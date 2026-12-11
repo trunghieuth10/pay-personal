@@ -13,7 +13,8 @@ import {
   Tag,
   Plus,
 } from 'lucide-react';
-import type { KnownAccountOption, TransactionRecord, TransactionTagRecord } from '../../shared/types';
+import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord } from '../../shared/types';
+import { doesTransactionMatchCard } from '../../shared/credit-cards';
 import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
@@ -63,6 +64,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState<KnownAccountOption[]>([]);
+  const [creditCards, setCreditCards] = useState<BankAccountRecord[]>([]);
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualType, setManualType] = useState<'debit' | 'credit'>('debit');
@@ -100,6 +102,19 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     }
   }, [page, debouncedSearch, bankCode, txType, source, whStatus, dateFrom, dateTo, selectedTagId, reportVisibility, notify]);
 
+  const isCreditCardTx = useCallback(
+    (tx: TransactionRecord): boolean => {
+      if (creditCards.some((card) => doesTransactionMatchCard(tx, card))) {
+        return true;
+      }
+      if (tx.description && /th[eẻ]\s+t[ií]n\s+d[uụ]ng|credit\s*card/i.test(tx.description)) {
+        return true;
+      }
+      return false;
+    },
+    [creditCards],
+  );
+
   const loadTags = useCallback(async () => {
     try {
       const res = await api.listTransactionTags();
@@ -130,6 +145,10 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     void api
       .listKnownAccounts()
       .then((res) => setSavedAccounts(res.data))
+      .catch(() => {});
+    void api
+      .listBankAccounts()
+      .then((res) => setCreditCards(res.data.filter((a) => a.account_type === 'credit_card')))
       .catch(() => {});
     void api
       .getSettings()
@@ -990,6 +1009,15 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                     <div className="mobile-tx-left">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                         <BankBadge code={tx.bank_code} name={tx.bank_name} />
+                        {isCreditCardTx(tx) && (
+                          <span
+                            className="badge badge-info"
+                            style={{ fontSize: '10.5px', padding: '1px 6px' }}
+                            title="Giao dịch thẻ tín dụng"
+                          >
+                            Credit
+                          </span>
+                        )}
                         {tx.order_id && <CopyChip value={tx.order_id} label="mã đơn" stopPropagation />}
                         {tx.exclude_from_report && (
                           <span className="badge badge-warning" style={{ fontSize: '10.5px', padding: '1px 6px' }}>
@@ -1125,6 +1153,15 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                         </td>
                         <td style={{ maxWidth: 360 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                            {isCreditCardTx(tx) && (
+                              <span
+                                className="badge badge-info"
+                                style={{ fontSize: '10.5px', padding: '1px 6px' }}
+                                title="Giao dịch thẻ tín dụng"
+                              >
+                                Credit
+                              </span>
+                            )}
                             {tx.order_id && <CopyChip value={tx.order_id} label="mã đơn" stopPropagation />}
                             {tx.exclude_from_report && (
                               <span
