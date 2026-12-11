@@ -57,7 +57,11 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const [dateTo, setDateTo] = useState('');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [tags, setTags] = useState<TransactionTagRecord[]>([]);
-  const [selectedTagId, setSelectedTagId] = useState<number | null>(null);
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const toggleSelectedTag = (id: number) => {
+    setSelectedTagIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setPage(1);
+  };
   const [showCreateTag, setShowCreateTag] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#2563eb');
@@ -98,7 +102,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         webhook_status: whStatus || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
-        tag_id: selectedTagId || undefined,
+        tag_ids: selectedTagIds.length > 0 ? selectedTagIds : undefined,
         report_visibility: reportVisibility || undefined,
       });
       setItems(res.data);
@@ -108,7 +112,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, bankCode, txType, source, whStatus, dateFrom, dateTo, selectedTagId, reportVisibility, notify]);
+  }, [page, debouncedSearch, bankCode, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
 
   const isCreditCardTx = useCallback(
     (tx: TransactionRecord): boolean => {
@@ -246,8 +250,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     if (!window.confirm(`Xóa thẻ "${name}"? (Các giao dịch vẫn giữ nguyên, chỉ gỡ thẻ này)`)) return;
     try {
       await api.deleteTransactionTag(tagId);
-      if (selectedTagId === tagId) {
-        setSelectedTagId(null);
+      if (selectedTagIds.includes(tagId)) {
+        setSelectedTagIds((prev) => prev.filter((id) => id !== tagId));
         setPage(1);
       }
       await Promise.all([loadTags(), load()]);
@@ -305,7 +309,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     setWhStatus('');
     setDateFrom('');
     setDateTo('');
-    setSelectedTagId(null);
+    setSelectedTagIds([]);
     setReportVisibility('');
     setPeriod('all');
     setPage(1);
@@ -339,7 +343,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         webhook_status: whStatus || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
-        tag_id: selectedTagId ? String(selectedTagId) : undefined,
+        tag_ids: selectedTagIds.length > 0 ? selectedTagIds : undefined,
         report_visibility: reportVisibility || undefined,
       });
       notify('Đã tải xuống file CSV');
@@ -713,7 +717,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           <button
             type="button"
             onClick={() => {
-              setSelectedTagId(null);
+              setSelectedTagIds([]);
               setPage(1);
             }}
             style={{
@@ -721,25 +725,22 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
               borderRadius: 999,
               fontSize: '12px',
               cursor: 'pointer',
-              border: selectedTagId === null ? '1.5px solid var(--brand, #2563eb)' : '1px solid var(--border-subtle)',
-              background: selectedTagId === null ? 'var(--brand-soft, rgba(37,99,235,0.1))' : 'var(--bg-surface, #fff)',
-              color: selectedTagId === null ? 'var(--brand, #2563eb)' : 'var(--ink-secondary)',
-              fontWeight: selectedTagId === null ? 600 : 500,
+              border: selectedTagIds.length === 0 ? '1.5px solid var(--brand, #2563eb)' : '1px solid var(--border-subtle)',
+              background: selectedTagIds.length === 0 ? 'var(--brand-soft, rgba(37,99,235,0.1))' : 'var(--bg-surface, #fff)',
+              color: selectedTagIds.length === 0 ? 'var(--brand, #2563eb)' : 'var(--ink-secondary)',
+              fontWeight: selectedTagIds.length === 0 ? 600 : 500,
             }}
           >
             Tất cả
           </button>
           {tags.length <= 5 ? (
             tags.map((tg) => {
-              const active = selectedTagId === tg.id;
+              const active = selectedTagIds.includes(tg.id);
               return (
                 <span key={tg.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedTagId(active ? null : tg.id);
-                      setPage(1);
-                    }}
+                    onClick={() => toggleSelectedTag(tg.id)}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -776,15 +777,13 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
             })
           ) : (
             <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              {(() => {
-                const activeTag = tags.find((t) => t.id === selectedTagId);
-                return activeTag ? (
+              {tags
+                .filter((t) => selectedTagIds.includes(t.id))
+                .map((activeTag) => (
                   <button
+                    key={activeTag.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedTagId(null);
-                      setPage(1);
-                    }}
+                    onClick={() => toggleSelectedTag(activeTag.id)}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -803,8 +802,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                     <span>{activeTag.name}</span>
                     <X size={12} aria-hidden="true" />
                   </button>
-                ) : null;
-              })()}
+                ))}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -847,16 +845,12 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                     {tags
                       .filter((tg) => !tagSearch.trim() || tg.name.toLowerCase().includes(tagSearch.trim().toLowerCase()))
                       .map((tg) => {
-                        const active = selectedTagId === tg.id;
+                        const active = selectedTagIds.includes(tg.id);
                         return (
                           <div key={tg.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                             <button
                               type="button"
-                              onClick={() => {
-                                setSelectedTagId(active ? null : tg.id);
-                                setPage(1);
-                                setTagDropdownOpen(false);
-                              }}
+                              onClick={() => toggleSelectedTag(tg.id)}
                               style={{
                                 flex: 1,
                                 display: 'flex',
@@ -905,7 +899,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                       type="button"
                       className="btn btn-ghost btn-sm"
                       onClick={() => {
-                        setSelectedTagId(null);
+                        setSelectedTagIds([]);
                         setPage(1);
                         setTagDropdownOpen(false);
                       }}

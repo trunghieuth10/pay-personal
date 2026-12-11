@@ -683,6 +683,10 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                     } else {
                       csvText = await file.text();
                     }
+                    if (!csvText.trim()) {
+                      notify('Không tìm thấy dữ liệu hợp lệ trong file', 'error');
+                      return;
+                    }
                     const res = await api.importPreciousHoldingsCsv(csvText);
                     notify(`Đã nhập ${res.data.imported} giao dịch vào Sổ Vàng & Bạc${res.data.skipped ? ` (bỏ qua ${res.data.skipped})` : ''}`);
                     await loadOverview();

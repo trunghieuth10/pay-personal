@@ -2155,6 +2155,7 @@ async function handleVisionVerifyReceipt(params: {
       date_from: url.searchParams.get('date_from') || undefined,
       date_to: url.searchParams.get('date_to') || undefined,
       tag_id: url.searchParams.get('tag_id') ? Number(url.searchParams.get('tag_id')) : undefined,
+      tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
     });
     return json(result);
   }
@@ -2182,6 +2183,7 @@ async function handleVisionVerifyReceipt(params: {
       date_from: url.searchParams.get('date_from') || undefined,
       date_to: url.searchParams.get('date_to') || undefined,
       tag_id: Number.isInteger(tagIdParam) && tagIdParam > 0 ? tagIdParam : undefined,
+      tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
       report_visibility: reportVisibility,
     });
     return new Response(csv, {

@@ -254,10 +254,14 @@ export const api = {
 
   dashboard: () => requestJson<{ data: DashboardSummary }>('/api/dashboard'),
 
-  listTransactions: (params: Record<string, string | number | undefined>) => {
+  listTransactions: (params: Record<string, string | number | number[] | undefined>) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== '') qs.set(k, String(v));
+      if (Array.isArray(v)) {
+        if (v.length > 0) qs.set(k, v.join(','));
+      } else if (v !== undefined && v !== '') {
+        qs.set(k, String(v));
+      }
     }
     return requestJson<{ data: TransactionRecord[]; total: number; page: number; limit: number }>(
       `/api/transactions?${qs.toString()}`,
@@ -331,10 +335,14 @@ export const api = {
       method: 'POST',
     }),
 
-  exportTransactionsCsv: async (params: Record<string, string | undefined>) => {
+  exportTransactionsCsv: async (params: Record<string, string | number[] | undefined>) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== '') qs.set(k, v);
+      if (Array.isArray(v)) {
+        if (v.length > 0) qs.set(k, v.join(','));
+      } else if (v !== undefined && v !== '') {
+        qs.set(k, v);
+      }
     }
     const res = await fetch(`/api/transactions/export.csv?${qs.toString()}`, {
       credentials: 'same-origin',

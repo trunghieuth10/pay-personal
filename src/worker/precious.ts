@@ -1307,6 +1307,18 @@ export async function importPreciousHoldingsCsv(
   let imported = 0;
   let skipped = 0;
   const errors: string[] = [];
+  const nowIso = new Date().toISOString();
+  const stmts: D1PreparedStatement[] = [];
+
+  const normText = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
 
   for (let i = 0; i < Math.min(rows.length, 500); i += 1) {
     const r = rows[i];
@@ -1329,15 +1341,6 @@ export async function importPreciousHoldingsCsv(
     const rawAction = idxAction >= 0 ? (r[idxAction] || '').toLowerCase() : '';
     const action: PreciousTradeAction = rawAction.includes('ban') || rawAction.includes('bán') || rawAction.includes('sell') ? 'sell' : 'buy';
 
-    const normText = (s: string) =>
-      s
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/đ/g, 'd')
-        .replace(/Đ/g, 'D')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, ' ')
-        .trim();
     const normBrand = normText(brand);
     const matchedQuote =
       quoteRows.find(
@@ -1360,27 +1363,25 @@ export async function importPreciousHoldingsCsv(
     const unit = normUnit || matchedQuote?.unit || (assetType === 'silver' ? 'lượng' : assetType === 'fx' ? 'VND' : 'chỉ');
     const tradeDate = idxDate >= 0 && /^\d{4}-\d{2}-\d{2}$/.test((r[idxDate] || '').trim())
       ? (r[idxDate] || '').trim()
-      : new Date().toISOString().slice(0, 10);
+      : nowIso.slice(0, 10);
+    const unitPrice = Math.round(price);
+    const totalAmount = Math.round(qty * unitPrice);
+    const noteVal = idxNote >= 0 && r[idxNote] ? String(r[idxNote]).trim().slice(0, 300) : null;
 
-    try {
-      await createPreciousHolding(db, {
-        asset_type: assetType,
-        action,
-        quote_code: quoteCode,
-        brand_name: brand,
-        quantity: qty,
-        unit,
-        unit_price: Math.round(price),
-        trade_date: tradeDate,
-        note: idxNote >= 0 ? r[idxNote] || null : null,
-      });
-      imported += 1;
-    } catch (e) {
-      skipped += 1;
-      if (errors.length < 5) {
-        errors.push(`Dòng ${i + 2}: ${e instanceof Error ? e.message : 'Lỗi không xác định'}`);
-      }
-    }
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO precious_holdings (
+            asset_type, action, quote_code, brand_name, quantity, unit, unit_price, total_amount, trade_date, note, image_data_url, is_hidden, linked_transaction_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, ?, ?)`,
+        )
+        .bind(assetType, action, quoteCode, brand, qty, unit, unitPrice, totalAmount, tradeDate, noteVal, nowIso, nowIso),
+    );
+    imported += 1;
+  }
+
+  for (let i = 0; i < stmts.length; i += 50) {
+    await db.batch(stmts.slice(i, i + 50));
   }
 
   return { imported, skipped, errors };

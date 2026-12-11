@@ -19,11 +19,10 @@ function readUint32LE(buf: Uint8Array, offset: number): number {
 
 async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream !== 'undefined') {
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    await writer.write(new Uint8Array(compressed));
-    await writer.close();
-    const out = await new Response(ds.readable).arrayBuffer();
+    const stream = new Blob([new Uint8Array(compressed)])
+      .stream()
+      .pipeThrough(new DecompressionStream('deflate-raw'));
+    const out = await new Response(stream).arrayBuffer();
     return new Uint8Array(out);
   }
   throw new Error('Trình duyệt không hỗ trợ giải nén file .xlsx (DecompressionStream)');

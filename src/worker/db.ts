@@ -2074,6 +2074,7 @@ export interface TransactionQueryFilters {
   date_from?: string;
   date_to?: string;
   tag_id?: number;
+  tag_ids?: number[];
   exclude_hidden?: boolean;
   report_visibility?: 'all' | 'visible' | 'hidden';
 }
@@ -2142,9 +2143,20 @@ export function buildTransactionWhere(
     clauses.push('transaction_date <= ?');
     params.push(endIso);
   }
-  if (filters.tag_id && Number.isInteger(Number(filters.tag_id)) && Number(filters.tag_id) > 0) {
+  const rawTagIds = [
+    ...(filters.tag_id ? [filters.tag_id] : []),
+    ...(Array.isArray(filters.tag_ids) ? filters.tag_ids : []),
+  ]
+    .map((v) => Math.floor(Number(v)))
+    .filter((v) => Number.isInteger(v) && v > 0);
+  const uniqueTagIds = Array.from(new Set(rawTagIds));
+  if (uniqueTagIds.length === 1) {
     clauses.push('id IN (SELECT transaction_id FROM transaction_tag_links WHERE tag_id = ?)');
-    params.push(Number(filters.tag_id));
+    params.push(uniqueTagIds[0]);
+  } else if (uniqueTagIds.length > 1) {
+    const ph = uniqueTagIds.map(() => '?').join(', ');
+    clauses.push(`id IN (SELECT transaction_id FROM transaction_tag_links WHERE tag_id IN (${ph}))`);
+    params.push(...uniqueTagIds);
   }
   if (filters.report_visibility === 'hidden') {
     clauses.push('COALESCE(exclude_from_report, 0) = 1');
