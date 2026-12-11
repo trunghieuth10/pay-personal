@@ -98,7 +98,14 @@ async function maybeRefineWithAi(params: {
   return result;
 }
 
-const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
+export const DEFAULT_DEDUPE_WINDOW_SECONDS = 600;
+
+export function resolveDedupeWindowMs(seconds?: number | null): number {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) {
+    return DEFAULT_DEDUPE_WINDOW_SECONDS * 1000;
+  }
+  return Math.min(86400, Math.max(0, Math.round(seconds))) * 1000;
+}
 const STORED_PAYLOAD_LIMIT = 16000;
 const CLEAN_ACC_SQL =
   "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(COALESCE(account_number, '')), ' ', ''), '-', ''), '.', ''), '*', ''), 'X', '')";
@@ -250,19 +257,104 @@ export async function previewDuplicateTransaction(params: {
     }
   }
 
-  if (parsed.order_id) {
-    const windowStartIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();
-    const orderDup = await db
-      .prepare(
-        'SELECT id FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
-      )
-      .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
+  const settings = await getSettings(db, {} as Env).catch(() => null);
+  const dedupeWindowMs = resolveDedupeWindowMs(settings?.dedupe_window_seconds);
+
+  if (dedupeWindowMs > 0) {
+    const windowStartIso = new Date(Date.now() - dedupeWindowMs).toISOString();
+    const hasStrongRef = cleanRef.length >= 4;
+
+    if (parsed.order_id) {
+      const orderDup = await db
+        .prepare(
+          'SELECT id FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
+        )
+        .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
+        .first<{ id: number }>();
+      if (orderDup) {
+        return {
+          would_be_duplicate: true,
+          reason: 'order_window_10m',
+          matched_transaction_id: Number(orderDup.id),
+          derived_event_key: derivedKey,
+        };
+      }
+    }
+
+    if (typeof parsed.balance_after === 'number' && Number.isFinite(parsed.balance_after) && parsed.balance_after > 0) {
+      const roundedBalance = Math.round(parsed.balance_after);
+      const balClauses = [
+        'bank_code = ?',
+        'transaction_type = ?',
+        'amount = ?',
+        'balance_after IS NOT NULL',
+        'ROUND(balance_after) = ?',
+        'created_at >= ?',
+      ];
+      const balBinds: unknown[] = [
+        parsed.bank_code,
+        parsed.transaction_type,
+        roundedAmount,
+        roundedBalance,
+        windowStartIso,
+      ];
+      if (accTail4) {
+        balClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+        balBinds.push(accTail4);
+      }
+      if (hasStrongRef) {
+        balClauses.push(
+          `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+        );
+        balBinds.push(cleanRef);
+      }
+      const balDup = await db
+        .prepare(`SELECT id FROM transactions WHERE ${balClauses.join(' AND ')} LIMIT 1`)
+        .bind(...balBinds)
+        .first<{ id: number }>();
+      if (balDup) {
+        return {
+          would_be_duplicate: true,
+          reason: 'balance_window',
+          matched_transaction_id: Number(balDup.id),
+          derived_event_key: derivedKey,
+        };
+      }
+    }
+
+    const crossClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'source != ?',
+      'created_at >= ?',
+    ];
+    const crossBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      channel,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      crossClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      crossBinds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      crossClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      crossBinds.push(cleanRef);
+    }
+    const crossDup = await db
+      .prepare(`SELECT id FROM transactions WHERE ${crossClauses.join(' AND ')} LIMIT 1`)
+      .bind(...crossBinds)
       .first<{ id: number }>();
-    if (orderDup) {
+    if (crossDup) {
       return {
         would_be_duplicate: true,
-        reason: 'order_window_10m',
-        matched_transaction_id: Number(orderDup.id),
+        reason: 'cross_channel_window',
+        matched_transaction_id: Number(crossDup.id),
         derived_event_key: derivedKey,
       };
     }
@@ -397,12 +489,17 @@ async function commitParsedTransaction(params: {
 
   // Layer 2 Dedupe:
   //   (a) strong reference_code match across channels (bank_code, transaction_type, amount, reference_code)
-  //   (b) 10-minute window on (bank_code, transaction_type, amount, order_id) when order_id exists
-  const windowStartIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();
+  //   (b) configurable time window on order_id, balance_after, or cross-channel (e.g. app notification + email)
+  const dedupeWindowMs = resolveDedupeWindowMs(settings.dedupe_window_seconds);
+  const hasTimeWindow = dedupeWindowMs > 0;
+  const windowStartIso = new Date(Date.now() - dedupeWindowMs).toISOString();
   const roundedAmount = Math.round(parsed.amount);
   const cleanRef = (parsed.reference_code || '').trim();
   const hasStrongRef = cleanRef.length >= 4;
   const accTail4 = extractAccountTail4(parsed.account_number);
+  const hasPositiveBalance =
+    typeof parsed.balance_after === 'number' && Number.isFinite(parsed.balance_after) && parsed.balance_after > 0;
+  const roundedBalance = hasPositiveBalance ? Math.round(parsed.balance_after as number) : null;
 
   const findRefDup = async () => {
     if (!hasStrongRef) return null;
@@ -415,15 +512,80 @@ async function commitParsedTransaction(params: {
     return db.prepare(sql).bind(...binds).first<Record<string, unknown>>();
   };
 
-  const findWindowDup = async () =>
-    parsed.order_id
-      ? db
-          .prepare(
-            'SELECT * FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
-          )
-          .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
-          .first<Record<string, unknown>>()
-      : null;
+  const findWindowDup = async () => {
+    if (!hasTimeWindow || !parsed.order_id) return null;
+    return db
+      .prepare(
+        'SELECT * FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
+      )
+      .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
+      .first<Record<string, unknown>>();
+  };
+
+  const findBalanceDup = async () => {
+    if (!hasTimeWindow || roundedBalance === null) return null;
+    const clauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'balance_after IS NOT NULL',
+      'ROUND(balance_after) = ?',
+      'created_at >= ?',
+    ];
+    const binds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      roundedBalance,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      clauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      binds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      clauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      binds.push(cleanRef);
+    }
+    return db
+      .prepare(`SELECT * FROM transactions WHERE ${clauses.join(' AND ')} LIMIT 1`)
+      .bind(...binds)
+      .first<Record<string, unknown>>();
+  };
+
+  const findCrossChannelDup = async () => {
+    if (!hasTimeWindow) return null;
+    const clauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'source != ?',
+      'created_at >= ?',
+    ];
+    const binds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      channel,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      clauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      binds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      clauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      binds.push(cleanRef);
+    }
+    return db
+      .prepare(`SELECT * FROM transactions WHERE ${clauses.join(' AND ')} LIMIT 1`)
+      .bind(...binds)
+      .first<Record<string, unknown>>();
+  };
 
   const markDuplicate = async (dupRow: Record<string, unknown>, reason: string, message: string): Promise<IngestOutcome> => {
     const dupTx = mapTransactionRow(dupRow);
@@ -473,7 +635,7 @@ async function commitParsedTransaction(params: {
       notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef);
     }
   }
-  if (parsed.order_id) {
+  if (hasTimeWindow && parsed.order_id) {
     notExistsClauses.push(
       `NOT EXISTS (
         SELECT 1 FROM transactions
@@ -481,6 +643,63 @@ async function commitParsedTransaction(params: {
       )`,
     );
     notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso);
+  }
+  if (hasTimeWindow && roundedBalance !== null) {
+    const balSubClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'balance_after IS NOT NULL',
+      'ROUND(balance_after) = ?',
+      'created_at >= ?',
+    ];
+    const balSubBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      roundedBalance,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      balSubClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      balSubBinds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      balSubClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      balSubBinds.push(cleanRef);
+    }
+    notExistsClauses.push(`NOT EXISTS (SELECT 1 FROM transactions WHERE ${balSubClauses.join(' AND ')})`);
+    notExistsBinds.push(...balSubBinds);
+  }
+  if (hasTimeWindow) {
+    const crossSubClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'source != ?',
+      'created_at >= ?',
+    ];
+    const crossSubBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      channel,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      crossSubClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      crossSubBinds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      crossSubClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      crossSubBinds.push(cleanRef);
+    }
+    notExistsClauses.push(`NOT EXISTS (SELECT 1 FROM transactions WHERE ${crossSubClauses.join(' AND ')})`);
+    notExistsBinds.push(...crossSubBinds);
   }
 
   const txInsert =
@@ -554,8 +773,24 @@ async function commitParsedTransaction(params: {
     if (winDup) {
       return markDuplicate(
         winDup,
-        'Trùng giao dịch trong cửa sổ 10 phút',
-        'Giao dịch trùng lặp trong cửa sổ 10 phút',
+        'Trùng mã đơn trong cửa sổ thời gian chống trùng',
+        'Giao dịch trùng lặp trong cửa sổ thời gian cấu hình',
+      );
+    }
+    const balDup = await findBalanceDup();
+    if (balDup) {
+      return markDuplicate(
+        balDup,
+        'Trùng số tiền và số dư sau giao dịch trong cửa sổ thời gian',
+        'Giao dịch trùng số dư sau giao dịch',
+      );
+    }
+    const crossDup = await findCrossChannelDup();
+    if (crossDup) {
+      return markDuplicate(
+        crossDup,
+        'Trùng giao dịch khác kênh (thông báo / email) trong cửa sổ thời gian',
+        'Giao dịch trùng giữa các kênh nhận tin',
       );
     }
   }

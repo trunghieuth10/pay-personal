@@ -312,6 +312,22 @@ function authMethodLabel(method: AdminAuthMethod | null | undefined): string {
   return 'Mật khẩu quản trị';
 }
 
+type DedupeTimeUnit = 'seconds' | 'minutes' | 'hours';
+
+function splitDedupeWindow(totalSeconds: number): { value: string; unit: DedupeTimeUnit } {
+  const s = Math.min(86400, Math.max(0, Math.round(totalSeconds)));
+  if (s > 0 && s % 3600 === 0) return { value: String(s / 3600), unit: 'hours' };
+  if (s > 0 && s % 60 === 0) return { value: String(s / 60), unit: 'minutes' };
+  return { value: String(s), unit: 'seconds' };
+}
+
+function toDedupeWindowSeconds(valueStr: string, unit: DedupeTimeUnit): number {
+  const num = Number(valueStr);
+  if (!Number.isFinite(num) || num < 0) return 600;
+  const mul = unit === 'hours' ? 3600 : unit === 'minutes' ? 60 : 1;
+  return Math.min(86400, Math.max(0, Math.round(num * mul)));
+}
+
 export function SettingsView({
   refreshTrigger = 0,
   edgeCapabilities,
@@ -350,6 +366,8 @@ export function SettingsView({
   const [checkoutTaxNote, setCheckoutTaxNote] = useState('');
   const [publicMaskCustomerName, setPublicMaskCustomerName] = useState(true);
   const [searchDebounceMs, setSearchDebounceMs] = useState('250');
+  const [dedupeWindowValue, setDedupeWindowValue] = useState('10');
+  const [dedupeWindowUnit, setDedupeWindowUnit] = useState<DedupeTimeUnit>('minutes');
   const [backupIncludeSecrets, setBackupIncludeSecrets] = useState(true);
   const [backupPassword, setBackupPassword] = useState('');
   const [showBackupPassword, setShowBackupPassword] = useState(false);
@@ -568,6 +586,9 @@ export function SettingsView({
     setCatalogPresetItems(Array.isArray(s.catalog_preset_items) ? s.catalog_preset_items : []);
     setPrefixes(s.order_prefixes);
     setStrictWhitelist(s.strict_email_whitelist);
+    const dedupeParts = splitDedupeWindow(typeof s.dedupe_window_seconds === 'number' ? s.dedupe_window_seconds : 600);
+    setDedupeWindowValue(dedupeParts.value);
+    setDedupeWindowUnit(dedupeParts.unit);
     setReportExcludeRules(Array.isArray(s.report_exclude_rules) ? s.report_exclude_rules : []);
     setAllowedSendersText(s.allowed_email_senders.join('\n'));
     setTeleEnabled(s.telegram_enabled);
@@ -702,6 +723,8 @@ export function SettingsView({
       JSON.stringify(catalogPresetItems) !== JSON.stringify(settings.catalog_preset_items || []) ||
       prefixes.join(',') !== settings.order_prefixes.join(',') ||
       strictWhitelist !== settings.strict_email_whitelist ||
+      toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) !==
+        (typeof settings.dedupe_window_seconds === 'number' ? settings.dedupe_window_seconds : 600) ||
       JSON.stringify(reportExcludeRules) !== JSON.stringify(settings.report_exclude_rules || []) ||
       parsedSenders.join('\n') !== settings.allowed_email_senders.join('\n') ||
       teleEnabled !== settings.telegram_enabled ||
@@ -750,6 +773,8 @@ export function SettingsView({
     catalogPresetItems,
     prefixes,
     strictWhitelist,
+    dedupeWindowValue,
+    dedupeWindowUnit,
     reportExcludeRules,
     parsedSenders,
     teleEnabled,
@@ -1273,6 +1298,7 @@ export function SettingsView({
         catalog_preset_items: catalogPresetItems,
         order_prefixes: prefixes,
         strict_email_whitelist: strictWhitelist,
+        dedupe_window_seconds: toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit),
         report_exclude_rules: reportExcludeRules,
         allowed_email_senders: parsedSenders,
         telegram_enabled: teleEnabled,
@@ -3821,6 +3847,80 @@ export function SettingsView({
                     </div>
                   </details>
                 )}
+
+                <hr className="section-divider" />
+
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ flex: '1 1 260px' }}>
+                      <div className="field-label" style={{ marginBottom: 2 }}>
+                        Cửa sổ thời gian chống trùng giao dịch đa kênh
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+                        Tự động gộp khi cả <strong>thông báo điện thoại</strong> và <strong>email</strong> cùng báo một giao dịch
+                        (trùng mã đơn, trùng số dư sau GD hoặc khác kênh nhận tin). Đặt <strong>0</strong> để chỉ chặn theo mã tham chiếu.
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={dedupeWindowUnit === 'hours' ? 24 : dedupeWindowUnit === 'minutes' ? 1440 : 86400}
+                        step={1}
+                        className="input mono"
+                        style={{ width: 92, textAlign: 'right' }}
+                        aria-label="Thời gian chống trùng giao dịch"
+                        value={dedupeWindowValue}
+                        onChange={(e) => setDedupeWindowValue(e.target.value)}
+                      />
+                      <select
+                        className="input"
+                        style={{ width: 102 }}
+                        aria-label="Đơn vị thời gian chống trùng"
+                        value={dedupeWindowUnit}
+                        onChange={(e) => setDedupeWindowUnit(e.target.value as DedupeTimeUnit)}
+                      >
+                        <option value="seconds">Giây</option>
+                        <option value="minutes">Phút</option>
+                        <option value="hours">Giờ</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {[
+                        { sec: 0, value: '0', unit: 'seconds' as DedupeTimeUnit, label: 'Tắt (0s)' },
+                        { sec: 60, value: '1', unit: 'minutes' as DedupeTimeUnit, label: '1 phút' },
+                        { sec: 300, value: '5', unit: 'minutes' as DedupeTimeUnit, label: '5 phút' },
+                        { sec: 600, value: '10', unit: 'minutes' as DedupeTimeUnit, label: '10 phút (Mặc định)' },
+                        { sec: 1800, value: '30', unit: 'minutes' as DedupeTimeUnit, label: '30 phút' },
+                        { sec: 3600, value: '1', unit: 'hours' as DedupeTimeUnit, label: '1 giờ' },
+                      ].map((preset) => {
+                        const active = toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) === preset.sec;
+                        return (
+                          <button
+                            key={preset.sec}
+                            type="button"
+                            className={`filter-chip${active ? ' is-active' : ''}`}
+                            onClick={() => {
+                              setDedupeWindowValue(preset.value);
+                              setDedupeWindowUnit(preset.unit);
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+                      {(() => {
+                        const sec = toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit);
+                        if (sec <= 0) return 'Chỉ chặn theo mã tham chiếu';
+                        return `= ${sec.toLocaleString('vi-VN')} giây`;
+                      })()}
+                    </span>
+                  </div>
+                </div>
               </div>
             </section>
 

@@ -1282,6 +1282,10 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
       const raw = map.has('search_debounce_ms') ? Number(map.get('search_debounce_ms')) : 250;
       return Number.isFinite(raw) ? Math.min(5000, Math.max(0, Math.round(raw))) : 250;
     })(),
+    dedupe_window_seconds: (() => {
+      const raw = map.has('dedupe_window_seconds') ? Number(map.get('dedupe_window_seconds')) : 600;
+      return Number.isFinite(raw) ? Math.min(86400, Math.max(0, Math.round(raw))) : 600;
+    })(),
     chart_image_scale: (() => {
       const raw = map.has('chart_image_scale') ? map.get('chart_image_scale') : DEFAULT_CHART_IMAGE_SCALE;
       return normalizeChartImageScale(raw, DEFAULT_CHART_IMAGE_SCALE);
@@ -1549,6 +1553,13 @@ export async function updateSettings(
       throw new Error('Độ trễ tìm kiếm tự động phải từ 0 đến 5000 ms');
     }
     entries.push(['search_debounce_ms', String(Math.round(n))]);
+  }
+  if (patch.dedupe_window_seconds !== undefined) {
+    const n = Number(patch.dedupe_window_seconds);
+    if (!Number.isFinite(n) || n < 0 || n > 86400) {
+      throw new Error('Thời gian cửa sổ chống trùng phải từ 0 giây đến 24 giờ (86400 giây)');
+    }
+    entries.push(['dedupe_window_seconds', String(Math.round(n))]);
   }
   if (patch.chart_image_scale !== undefined) {
     const n = Number(patch.chart_image_scale);

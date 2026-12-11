@@ -442,6 +442,7 @@ export interface AppSettings {
   credit_card_reminder_time?: string;
   auto_create_credit_cards?: boolean;
   search_debounce_ms?: number;
+  dedupe_window_seconds?: number;
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;
@@ -904,7 +905,7 @@ export interface ParserAiStatus {
 
 export interface DuplicateCheckPreview {
   would_be_duplicate: boolean;
-  reason: 'idempotency_key' | 'reference_code' | 'order_window_10m' | null;
+  reason: 'idempotency_key' | 'reference_code' | 'order_window_10m' | 'balance_window' | 'cross_channel_window' | null;
   matched_transaction_id: number | null;
   derived_event_key: string;
 }
