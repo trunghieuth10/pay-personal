@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ExternalLink,
   Check,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  EyeOff,
+  GripVertical,
   MailCheck,
   Monitor,
   Printer,
@@ -11,9 +17,20 @@ import {
   FileSpreadsheet,
   Bell,
   HelpCircle,
+  RotateCcw,
+  SlidersHorizontal,
   X,
   Coins,
 } from 'lucide-react';
+import {
+  DASHBOARD_WIDGET_DEFINITIONS,
+  DEFAULT_DASHBOARD_LAYOUT,
+  moveDashboardWidget,
+  normalizeDashboardLayout,
+  toggleDashboardWidgetHidden,
+  type DashboardLayoutConfig,
+  type DashboardWidgetId,
+} from '../../shared/dashboard-layout';
 import type { AppSettings, BankAccountRecord, DashboardSummary, PreciousOverviewResponse, TransactionRecord } from '../../shared/types';
 import { findBank } from '../../shared/banks';
 import {
@@ -184,6 +201,18 @@ export function DashboardView({
     }
   });
   const [showGuideWhenConfigured, setShowGuideWhenConfigured] = useState(false);
+  const [dashboardLayout, setDashboardLayout] = useState<DashboardLayoutConfig>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_dashboard_layout');
+      return raw ? normalizeDashboardLayout(JSON.parse(raw)) : DEFAULT_DASHBOARD_LAYOUT;
+    } catch {
+      return DEFAULT_DASHBOARD_LAYOUT;
+    }
+  });
+  const [showLayoutModal, setShowLayoutModal] = useState(false);
+  const [draftLayout, setDraftLayout] = useState<DashboardLayoutConfig>(DEFAULT_DASHBOARD_LAYOUT);
+  const [savingLayout, setSavingLayout] = useState(false);
+  const [draggedWidgetId, setDraggedWidgetId] = useState<DashboardWidgetId | null>(null);
   const { notify } = useToast();
 
   const load = useCallback(async () => {
@@ -197,7 +226,18 @@ export function DashboardView({
       ]);
       setData(dashRes.data);
       setAccounts(Array.isArray(accRes?.data) ? accRes.data : []);
-      if (setRes?.data) setSettings(setRes.data);
+      if (setRes?.data) {
+        setSettings(setRes.data);
+        if (setRes.data.dashboard_layout) {
+          const synced = normalizeDashboardLayout(setRes.data.dashboard_layout);
+          setDashboardLayout(synced);
+          try {
+            window.localStorage.setItem('pp_dashboard_layout', JSON.stringify(synced));
+          } catch {
+            // ignore
+          }
+        }
+      }
       if (precRes?.data) setPrecious(precRes.data);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi tải dữ liệu tổng quan', 'error');
@@ -216,6 +256,34 @@ export function DashboardView({
       window.localStorage.setItem('pp_hide_onboarding', hide ? '1' : '0');
     } catch {
       // ignore
+    }
+  };
+
+  const openLayoutModal = () => {
+    setDraftLayout({
+      order: [...dashboardLayout.order],
+      hidden: [...dashboardLayout.hidden],
+    });
+    setShowLayoutModal(true);
+  };
+
+  const handleSaveDashboardLayout = async () => {
+    const clean = normalizeDashboardLayout(draftLayout);
+    setSavingLayout(true);
+    try {
+      setDashboardLayout(clean);
+      try {
+        window.localStorage.setItem('pp_dashboard_layout', JSON.stringify(clean));
+      } catch {
+        // ignore
+      }
+      await api.updateSettings({ dashboard_layout: clean });
+      setShowLayoutModal(false);
+      notify('Đã lưu bố cục trang Tổng quan (đồng bộ đa thiết bị)');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể lưu bố cục trang Tổng quan', 'error');
+    } finally {
+      setSavingLayout(false);
     }
   };
 
@@ -344,6 +412,10 @@ export function DashboardView({
               <span>Cài đặt tài khoản</span>
             </button>
           )}
+          <button type="button" className="btn" onClick={openLayoutModal} title="Ẩn/hiện và sắp xếp các mục trên trang Tổng quan">
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            <span>Tuỳ chỉnh</span>
+          </button>
           <button type="button" className="btn" onClick={() => onNavigate('orders')}>
             <Link2 size={15} aria-hidden="true" />
             <span>Tạo Link thu tiền</span>
@@ -503,7 +575,27 @@ export function DashboardView({
         </section>
       )}
 
-      {/* 4-Cell Tabular Metric Strip */}
+      {(() => {
+        const hiddenSet = new Set<DashboardWidgetId>(dashboardLayout.hidden);
+        const visibleIds = dashboardLayout.order.filter((id) => !hiddenSet.has(id));
+        if (visibleIds.length === 0) {
+          return (
+            <section className="panel" style={{ marginBottom: 20 }}>
+              <div className="panel-body" style={{ textAlign: 'center', padding: '28px 16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                <div style={{ fontWeight: 700, fontSize: '15px' }}>Tất cả các mục trên trang Tổng quan đang được ẩn</div>
+                <div style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                  Bấm nút bên dưới để bật lại hoặc sắp xếp các hạng mục bạn muốn theo dõi.
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={openLayoutModal}>
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  <span>Mở tuỳ chỉnh bố cục</span>
+                </button>
+              </div>
+            </section>
+          );
+        }
+        const widgetNodes: Record<DashboardWidgetId, React.ReactNode> = {
+          metrics: (
       <section className="metric-strip" aria-label="Tổng hợp thu chi hôm nay">
         <div className="metric-cell">
           <div className="metric-label">Tiền vào hôm nay</div>
@@ -577,8 +669,10 @@ export function DashboardView({
           </div>
         </div>
       </section>
-
-      {/* Per-Account Balance & Cashflow Summary (SePay style) */}
+          ),
+          accounts: (
+            <>
+              {/* Per-Account Balance & Cashflow Summary (SePay style) */}
       {(data?.account_summaries?.length || 0) > 0 && (
         <section style={{ marginBottom: 20 }} aria-label="Số dư theo tài khoản ngân hàng">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -627,8 +721,9 @@ export function DashboardView({
           </div>
         </section>
       )}
-
-      {/* 7-Day Cashflow SVG Mini-Chart */}
+            </>
+          ),
+          cashflow_7d: (
       <section className="panel" style={{ marginBottom: 20 }}>
         <div className="panel-header">
           <div>
@@ -786,8 +881,8 @@ export function DashboardView({
           )}
         </div>
       </section>
-
-      {/* Pie / Donut Breakdown Chart */}
+          ),
+          pie_breakdown: (
       <section className="panel" style={{ marginBottom: 20 }}>
         <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
           <div>
@@ -997,8 +1092,10 @@ export function DashboardView({
           )}
         </div>
       </section>
-
-      {/* Compact Precious Assets & Top Market Quotes Widget */}
+          ),
+          precious: (
+            <>
+              {/* Compact Precious Assets & Top Market Quotes Widget */}
       {precious && (
         <section className="panel" style={{ marginBottom: 20 }}>
           <div className="panel-header">
@@ -1097,8 +1194,9 @@ export function DashboardView({
           </div>
         </section>
       )}
-
-      {/* Recent Transactions (Desktop Table + Mobile Activity List) */}
+            </>
+          ),
+          recent_tx: (
       <section className="panel">
         <div className="panel-header">
           <div>
@@ -1258,6 +1356,173 @@ export function DashboardView({
           </>
         )}
       </section>
+          ),
+        };
+        return visibleIds.map((id) => (
+          <React.Fragment key={id}>{widgetNodes[id]}</React.Fragment>
+        ));
+      })()}
+
+      {showLayoutModal && createPortal(
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!savingLayout) setShowLayoutModal(false);
+          }}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+            <div className="modal-header">
+              <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <SlidersHorizontal size={16} aria-hidden="true" />
+                <span>Tuỳ chỉnh trang Tổng quan</span>
+              </h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={savingLayout}
+                onClick={() => setShowLayoutModal(false)}
+                aria-label="Đóng"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                Bật/tắt các hạng mục muốn hiển thị và kéo thả hoặc bấm mũi tên ▲ / ▼ để sắp xếp thứ tự. Cấu hình tự động đồng bộ giữa máy tính và điện thoại.
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {draftLayout.order.map((widgetId, idx) => {
+                  const def = DASHBOARD_WIDGET_DEFINITIONS.find((d) => d.id === widgetId);
+                  if (!def) return null;
+                  const isHidden = draftLayout.hidden.includes(widgetId);
+                  return (
+                    <div
+                      key={widgetId}
+                      draggable
+                      onDragStart={() => setDraggedWidgetId(widgetId)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => {
+                        if (!draggedWidgetId || draggedWidgetId === widgetId) return;
+                        const fromIdx = draftLayout.order.indexOf(draggedWidgetId);
+                        const toIdx = draftLayout.order.indexOf(widgetId);
+                        if (fromIdx >= 0 && toIdx >= 0) {
+                          setDraftLayout((prev) => ({
+                            ...prev,
+                            order: moveDashboardWidget(prev.order, fromIdx, toIdx),
+                          }));
+                        }
+                        setDraggedWidgetId(null);
+                      }}
+                      onDragEnd={() => setDraggedWidgetId(null)}
+                      className="flat-well"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '10px 12px',
+                        opacity: isHidden ? 0.58 : 1,
+                        cursor: 'grab',
+                        borderColor: draggedWidgetId === widgetId ? 'var(--brand-border)' : undefined,
+                      }}
+                    >
+                      <GripVertical size={15} style={{ color: 'var(--ink-muted)', flexShrink: 0 }} aria-hidden="true" />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
+                          {idx + 1}. {def.label}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', marginTop: 2 }}>
+                          {def.description}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '4px 6px' }}
+                          disabled={idx === 0}
+                          title="Đưa lên trên"
+                          aria-label={`Đưa ${def.label} lên trên`}
+                          onClick={() =>
+                            setDraftLayout((prev) => ({
+                              ...prev,
+                              order: moveDashboardWidget(prev.order, idx, idx - 1),
+                            }))
+                          }
+                        >
+                          <ArrowUp size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ padding: '4px 6px' }}
+                          disabled={idx === draftLayout.order.length - 1}
+                          title="Đưa xuống dưới"
+                          aria-label={`Đưa ${def.label} xuống dưới`}
+                          onClick={() =>
+                            setDraftLayout((prev) => ({
+                              ...prev,
+                              order: moveDashboardWidget(prev.order, idx, idx + 1),
+                            }))
+                          }
+                        >
+                          <ArrowDown size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm${isHidden ? '' : ' btn-primary'}`}
+                          style={{ padding: '4px 8px' }}
+                          title={isHidden ? 'Đang ẩn — bấm để hiện' : 'Đang hiện — bấm để ẩn'}
+                          onClick={() =>
+                            setDraftLayout((prev) => ({
+                              ...prev,
+                              hidden: toggleDashboardWidgetHidden(prev.hidden, widgetId),
+                            }))
+                          }
+                        >
+                          {isHidden ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={savingLayout}
+                  onClick={() => setDraftLayout({ order: [...DEFAULT_DASHBOARD_LAYOUT.order], hidden: [] })}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span>Mặc định</span>
+                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={savingLayout}
+                    onClick={() => setShowLayoutModal(false)}
+                  >
+                    Huỷ
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingLayout}
+                    onClick={() => void handleSaveDashboardLayout()}
+                  >
+                    <Check size={14} aria-hidden="true" />
+                    <span>{savingLayout ? 'Đang lưu...' : 'Lưu bố cục'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

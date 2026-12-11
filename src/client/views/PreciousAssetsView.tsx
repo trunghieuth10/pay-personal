@@ -1773,7 +1773,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))',
                     gap: 12,
                   }}
                 >
@@ -2366,7 +2366,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))',
                   gap: 12,
                 }}
               >

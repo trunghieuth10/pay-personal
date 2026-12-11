@@ -1476,13 +1476,13 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
             alignItems: 'center',
             justifyContent: 'center',
             padding: 16,
-            zIndex: 60,
+            zIndex: 250,
           }}
           onClick={() => !manualSaving && setShowManualModal(false)}
         >
           <form
             className="panel"
-            style={{ width: '100%', maxWidth: 460, margin: 0 }}
+            style={{ width: '100%', maxWidth: 460, maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto', margin: 0 }}
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveManual}
           >

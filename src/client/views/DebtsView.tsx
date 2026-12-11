@@ -667,7 +667,7 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
           };
 
           return (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 310px), 1fr))', gap: 14 }}>
               <section className="panel">
                 <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <h3 style={{ margin: 0, fontSize: '15px' }}>Tiến độ thu hồi &amp; trả nợ</h3>
@@ -732,7 +732,7 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
           );
         })()
       ) : viewMode === 'people' ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 310px), 1fr))', gap: 14 }}>
           {groupedByPerson.map((person) => {
             const net = person.lendRemaining - person.borrowRemaining;
             return (
@@ -1248,7 +1248,7 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
               </button>
             </div>
 
-            <div className="flat-well" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: '12.5px' }}>
+            <div className="flat-well" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 110px), 1fr))', gap: 8, fontSize: '12.5px' }}>
               <div>
                 <div style={{ color: 'var(--ink-secondary)' }}>Tiền gốc</div>
                 <div className="mono" style={{ fontWeight: 700 }}>{formatVND(detailDebt.principal_amount)}</div>

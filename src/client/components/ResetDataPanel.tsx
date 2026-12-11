@@ -120,7 +120,7 @@ export function ResetDataPanel({ onResetSuccess }: ResetDataPanelProps) {
             <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink-primary)' }}>
               2. Nội dung tuỳ chọn (Không tích mặc định)
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 8 }}>
               {RESET_SCOPE_DEFINITIONS.filter((d) => d.group === 'optional').map((def) => {
                 const checked = resetScopes.includes(def.id);
                 const requiredBy = RESET_SCOPE_DEFINITIONS.filter(

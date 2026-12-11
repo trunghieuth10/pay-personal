@@ -5737,7 +5737,8 @@ export function SettingsView({
           />
         )}
 
-        {/* Save Bar (Sticky when dirty, works across all D1 settings tabs!) */}
+        {/* Save Bar (Sticky when dirty, works across all D1 settings tabs except Reset!) */}
+        {subTab !== 'reset' && (
         <div
           className={isDirty ? 'sticky-save-bar' : 'panel'}
           style={
@@ -5781,6 +5782,7 @@ export function SettingsView({
             </button>
           </div>
         </div>
+        )}
       </form>
 
     </div>

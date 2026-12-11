@@ -1,3 +1,4 @@
+import { normalizeDashboardLayout } from '../shared/dashboard-layout';
 import { parseCsvNumber, parseCsvTable } from '../shared/csv';
 import { computeCreditCardSummary, isCreditCardRepaymentText } from '../shared/credit-cards';
 import { normalizeReportExcludeRules, shouldAutoExcludeFromReport } from '../shared/report-exclude';
@@ -1409,6 +1410,15 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
         return [];
       }
     })(),
+    dashboard_layout: (() => {
+      const raw = map.get('dashboard_layout');
+      if (!raw) return normalizeDashboardLayout();
+      try {
+        return normalizeDashboardLayout(JSON.parse(raw));
+      } catch {
+        return normalizeDashboardLayout();
+      }
+    })(),
     precious_telegram_schedule_mode: (() => {
       const m = map.get('precious_telegram_schedule_mode');
       return m === 'hourly' || m === 'daily' || m === 'weekly' || m === 'monthly' ? m : 'interval';
@@ -1750,6 +1760,9 @@ export async function updateSettings(
       ? Array.from(new Set(patch.precious_pinned_quote_codes.map((x) => String(x || '').trim()).filter(Boolean))).slice(0, 5)
       : [];
     entries.push(['precious_pinned_quote_codes', JSON.stringify(clean)]);
+  }
+  if (patch.dashboard_layout !== undefined) {
+    entries.push(['dashboard_layout', JSON.stringify(normalizeDashboardLayout(patch.dashboard_layout))]);
   }
   if (patch.precious_telegram_schedule_mode !== undefined) {
     const m = patch.precious_telegram_schedule_mode;

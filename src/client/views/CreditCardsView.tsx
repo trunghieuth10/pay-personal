@@ -614,7 +614,7 @@ export default function CreditCardsView({
           </div>
         </section>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: 16 }}>
           {cards.map((item) => {
             const { card } = item;
             const tail = card.account_number.slice(-4);

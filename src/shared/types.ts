@@ -1,3 +1,4 @@
+import type { DashboardLayoutConfig } from './dashboard-layout';
 export type TransactionDirection = 'credit' | 'debit';
 export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom';
 export type WebhookAuthType = 'hmac' | 'api_key' | 'bearer' | 'none';
@@ -459,6 +460,7 @@ export interface AppSettings {
   precious_telegram_last_snapshot?: string;
   precious_telegram_quote_codes?: string[];
   precious_pinned_quote_codes?: string[];
+  dashboard_layout?: DashboardLayoutConfig;
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;
