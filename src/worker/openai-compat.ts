@@ -2,6 +2,7 @@ import { readResponseBytesBounded } from './catalog-fetcher';
 import { assertAllowedWebhookUrl } from './dispatcher';
 
 const MAX_OPENAI_RESPONSE_BYTES = 256 * 1024;
+const MAX_OPENAI_MODELS_BYTES = 4 * 1024 * 1024;
 const DEFAULT_CHAT_TIMEOUT_MS = 6500;
 const DEFAULT_MODELS_TIMEOUT_MS = 5000;
 
@@ -246,6 +247,7 @@ async function fetchBoundedJsonOrThrow(params: {
   init: RequestInit;
   timeoutMs: number;
   apiKey?: string;
+  maxBytes?: number;
 }): Promise<{ ok: true; status: number; json: Record<string, unknown> } | { ok: false; status: number; bodyText: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs);
@@ -258,10 +260,12 @@ async function fetchBoundedJsonOrThrow(params: {
     if (res.status >= 300 && res.status < 400) {
       throw new Error(`API AI trả về chuyển hướng HTTP ${res.status} (từ chối redirect để bảo mật)`);
     }
+    const limitBytes = params.maxBytes ?? MAX_OPENAI_RESPONSE_BYTES;
+    const limitLabel = limitBytes >= 1024 * 1024 ? `${Math.round(limitBytes / (1024 * 1024))} MB` : `${Math.round(limitBytes / 1024)} KB`;
     const bytes = await readResponseBytesBounded(
       res,
-      MAX_OPENAI_RESPONSE_BYTES,
-      'Phản hồi từ API AI vượt quá 256 KB',
+      limitBytes,
+      `Phản hồi từ API AI vượt quá ${limitLabel}`,
     );
     const bodyText = new TextDecoder().decode(bytes);
     if (!res.ok) {
@@ -373,6 +377,7 @@ export async function fetchOpenAiCompatibleModels(params: {
     url: endpoints.modelsUrl,
     timeoutMs: params.timeoutMs ?? DEFAULT_MODELS_TIMEOUT_MS,
     apiKey: params.apiKey,
+    maxBytes: MAX_OPENAI_MODELS_BYTES,
     init: {
       method: 'GET',
       headers,
@@ -409,7 +414,7 @@ export async function fetchOpenAiCompatibleModels(params: {
     if (!seen.has(id)) {
       seen.add(id);
       models.push(id);
-      if (models.length >= 120) break;
+      if (models.length >= 400) break;
     }
   }
 
