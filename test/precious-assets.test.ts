@@ -8,6 +8,8 @@ import {
   shouldSendPreciousTelegramAlert,
   resolveTelegramQuoteCodes,
   reorderArray,
+  normalizeViSearchText,
+  splitTelegramHtmlMessage,
 } from '../src/shared/precious-assets';
 import { parseHtmlTableRows, parseVndCellPrice, parseSjcXmlRows } from '../src/worker/precious';
 import type { PreciousHoldingRecord, PreciousQuoteRecord } from '../src/shared/types';
@@ -375,5 +377,13 @@ describe('precious assets helpers', () => {
     expect(rows[0].buy_price).toBe(13_130_000);
     expect(rows[0].sell_price).toBe(13_432_000);
     expect(rows[1].code).toBe('GOLD:SJC_NT9999');
+  });
+
+  it('normalizes Vietnamese search text and splits oversized Telegram messages', () => {
+    expect(normalizeViSearchText('Vàng Nhẫn Đẹp 9999')).toBe('vang nhan dep 9999');
+    const lines = Array.from({ length: 10 }, (_, i) => `Line ${i}: ${'x'.repeat(20)}`);
+    const chunks = splitTelegramHtmlMessage(lines, 90);
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(chunks.every((c) => c.length <= 90)).toBe(true);
   });
 });

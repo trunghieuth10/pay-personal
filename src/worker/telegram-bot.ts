@@ -29,6 +29,7 @@ import {
   createManualTransaction,
   getTransactionDetail,
   advanceCreditCardInstallment,
+  createCreditCardInstallment,
   invalidateBankAccountsCache,
   listBankAccounts,
   listCreditCardSummaries,
@@ -68,7 +69,8 @@ import { parseBankNotification } from './parser';
 import { reparseInboundEventWithAi } from './pipeline';
 import { renderVietQrPng } from './qr-png';
 import { s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
-import { convertTransactionToPreciousHolding, getPreciousHoldingByTransactionId, listPreciousOverview, sendPreciousTelegramAlertIfDue, syncPreciousMarketPrices } from './precious';
+import { normalizeViSearchText } from '../shared/precious-assets';
+import { convertTransactionToPreciousHolding, createPreciousHolding, getPreciousHoldingByTransactionId, listPreciousOverview, sendPreciousTelegramAlertIfDue, syncPreciousMarketPrices } from './precious';
 
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'start', description: 'Khởi động bot & mở bảng điều khiển' },
@@ -117,10 +119,12 @@ export const QUICK_MENU_LABELS = new Set<string>([
 ]);
 
 interface PendingBotAction {
-  action: 'edit_tx' | 'add_tag' | 'add_bank' | 'add_user' | 'lookup_user' | 'create_qr' | 'search_tx' | 'create_tag' | 'view_tx' | 'edit_tx_cmd' | 'create_debt' | 'pay_debt' | 'create_tx' | 'cc_repay' | 'cc_create' | 'chart_scale';
+  action: 'edit_tx' | 'add_tag' | 'add_bank' | 'add_user' | 'lookup_user' | 'create_qr' | 'search_tx' | 'create_tag' | 'view_tx' | 'edit_tx_cmd' | 'create_debt' | 'pay_debt' | 'create_tx' | 'cc_repay' | 'cc_create' | 'cc_new_inst' | 'precious_add' | 'chart_scale';
   tx_id?: number;
   debt_id?: number;
   card_id?: number;
+  precious_asset_type?: 'gold' | 'silver' | 'fx';
+  precious_quote_code?: string;
   tx_type?: 'debit' | 'credit';
   bank_code?: string;
   bank_name?: string;
@@ -661,7 +665,7 @@ async function buildDebtChartPayload(db: D1Database, env?: Env): Promise<{ png: 
 }
 
 
-type PreciousBotView = 'portfolio' | 'gold' | 'silver' | 'fx' | 'world' | 'schedule';
+type PreciousBotView = 'portfolio' | 'holdings' | 'gold' | 'silver' | 'fx' | 'world' | 'schedule';
 
 function formatPreciousScheduleLabel(s: AppSettings): string {
   const hh = String(s.precious_telegram_hour ?? 8).padStart(2, '0');
@@ -681,11 +685,19 @@ function formatPreciousScheduleLabel(s: AppSettings): string {
   }
 }
 
+function buildPreciousWebButton(origin: string): Record<string, unknown> {
+  const targetUrl = `${origin}/#precious`;
+  return origin.startsWith('https://')
+    ? { text: '🌐 Mở Sổ Vàng & Bạc', web_app: { url: targetUrl } }
+    : { text: '🌐 Mở Sổ Vàng & Bạc', url: targetUrl };
+}
+
 async function buildPreciousBotMessage(
   db: D1Database,
   env: Env,
   origin: string,
   view: PreciousBotView = 'portfolio',
+  searchQuery?: string,
 ): Promise<{ text: string; reply_markup: { inline_keyboard: Array<Array<Record<string, unknown>>> } }> {
   const [overview, settings] = await Promise.all([
     listPreciousOverview(db, env),
@@ -694,13 +706,60 @@ async function buildPreciousBotMessage(
 
   const erroredCount = overview.quotes.filter((q) => q.sync_status === 'error').length;
   const lines: string[] = [];
+  const cleanQuery = (searchQuery || '').trim();
+
+  if (cleanQuery) {
+    const qNorm = normalizeViSearchText(cleanQuery);
+    const matched = overview.quotes
+      .filter((q) => {
+        const hay = normalizeViSearchText(`${q.name} ${q.code} ${q.source_name || ''}`);
+        return hay.includes(qNorm);
+      })
+      .slice(0, 15);
+    lines.push(`🔍 <b>TÌM GIÁ VÀNG · BẠC · NGOẠI TỆ: "${escapeHtml(cleanQuery)}"</b>`, '');
+    if (matched.length === 0) {
+      lines.push('<i>Không tìm thấy mã giá nào khớp từ khoá. Thử /vang sjc, /vang doji, /vang pnj, /vang usd...</i>');
+    } else {
+      for (const q of matched) {
+        const isWorld = q.unit === 'USD/oz' || q.unit === 'điểm';
+        const buyStr = isWorld ? q.buy_price.toFixed(2) : `${Math.round(q.buy_price).toLocaleString('vi-VN')}đ`;
+        const sellStr = isWorld ? q.sell_price.toFixed(2) : `${Math.round(q.sell_price).toLocaleString('vi-VN')}đ`;
+        const errTag = q.sync_status === 'error' ? ' ⚠️' : '';
+        if (isWorld) {
+          lines.push(`• <b>${escapeHtml(q.name)}</b>: <code>${sellStr}</code> ${escapeHtml(q.unit)}${errTag}`);
+        } else {
+          const spread = q.sell_price > 0 && q.buy_price > 0 ? Math.round(q.sell_price - q.buy_price) : 0;
+          const spreadNote = spread > 0 ? ` (chênh ${spread.toLocaleString('vi-VN')}đ)` : '';
+          lines.push(
+            `• <b>${escapeHtml(q.name)}</b> (/${escapeHtml(q.unit)}): Mua <code>${buyStr}</code> · Bán <code>${sellStr}</code>${spreadNote}${errTag}`,
+          );
+        }
+      }
+    }
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '💼 Sổ tích lũy', callback_data: 'precious:view:portfolio' },
+            { text: '🔄 Cập nhật giá', callback_data: 'precious:refresh' },
+          ],
+          [buildPreciousWebButton(origin), { text: '❌ Đóng', callback_data: 'ui:close' }],
+        ],
+      },
+    };
+  }
 
   if (view === 'schedule') {
+    const curPct = Number(settings.precious_telegram_min_change_pct || 0);
     lines.push('⏰ <b>CẤU HÌNH BÁO GIÁ TELEGRAM</b>', '');
     lines.push(`• Trạng thái: <b>${settings.precious_telegram_enabled ? '🟢 Đang BẬT' : '⚪ Đang TẮT'}</b>`);
     lines.push(`• Lịch gửi: <b>${escapeHtml(formatPreciousScheduleLabel(settings))}</b>`);
-    lines.push(`• Ngưỡng biến động tối thiểu: <b>${settings.precious_telegram_min_change_pct}%</b>`);
+    lines.push(`• Ngưỡng biến động tối thiểu: <b>${curPct}%</b>`);
     lines.push(`• Cron cập nhật giá: <b>${settings.precious_cron_minutes} phút/lần</b>`);
+    if (Array.isArray(settings.precious_telegram_quote_codes) && settings.precious_telegram_quote_codes.length > 0) {
+      lines.push(`• Số mã theo dõi trong bản tin: <b>${settings.precious_telegram_quote_codes.length} mã</b> (chỉnh thứ tự trên Web)`);
+    }
     if (settings.precious_telegram_last_sent_at) {
       lines.push(`• Gửi gần nhất: <code>${escapeHtml(settings.precious_telegram_last_sent_at.slice(0, 19).replace('T', ' '))}</code>`);
     }
@@ -725,9 +784,48 @@ async function buildPreciousBotMessage(
             { text: '🗓️ Mỗi tháng N1', callback_data: 'precious:mode:monthly' },
           ],
           [
+            { text: `${curPct === 0 ? '✅ ' : ''}0%`, callback_data: 'precious:minpct:0' },
+            { text: `${curPct === 0.3 ? '✅ ' : ''}0.3%`, callback_data: 'precious:minpct:0.3' },
+            { text: `${curPct === 0.5 ? '✅ ' : ''}0.5%`, callback_data: 'precious:minpct:0.5' },
+            { text: `${curPct === 1 ? '✅ ' : ''}1%`, callback_data: 'precious:minpct:1' },
+            { text: `${curPct === 2 ? '✅ ' : ''}2%`, callback_data: 'precious:minpct:2' },
+          ],
+          [
             { text: '⬅️ Sổ Vàng & Bạc', callback_data: 'precious:view:portfolio' },
             { text: '❌ Đóng', callback_data: 'ui:close' },
           ],
+        ],
+      },
+    };
+  }
+
+  if (view === 'holdings') {
+    const visibleHoldings = overview.holdings.filter((h) => !h.is_hidden).slice(0, 12);
+    lines.push('📋 <b>LỊCH SỬ TÍCH LUỸ VÀNG · BẠC · NGOẠI TỆ</b>', '');
+    if (visibleHoldings.length === 0) {
+      lines.push('<i>Chưa có lô tích luỹ nào. Bấm "➕ Ghi mua / bán" bên dưới để thêm ngay.</i>');
+    } else {
+      for (const h of visibleHoldings) {
+        const icon = h.asset_type === 'gold' ? '🟡' : h.asset_type === 'silver' ? '⚪' : '💱';
+        const act = h.action === 'sell' ? 'Bán' : 'Mua';
+        const noteStr = h.note ? ` · <i>${escapeHtml(h.note.slice(0, 32))}</i>` : '';
+        lines.push(
+          `${icon} <b>${act} ${h.quantity.toLocaleString('vi-VN')} ${escapeHtml(h.unit)}</b> ${escapeHtml(h.brand_name)} — <code>${formatVND(h.total_amount)}</code> (${escapeHtml(h.trade_date)})${noteStr}`,
+        );
+      }
+      if (overview.holdings.length > visibleHoldings.length) {
+        lines.push('', `<i>Hiển thị ${visibleHoldings.length}/${overview.holdings.length} bản ghi gần nhất. Mở Web để xem & lọc đầy đủ.</i>`);
+      }
+    }
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '➕ Ghi mua / bán mới', callback_data: 'precious:add' },
+            { text: '⬅️ Tổng quan sổ', callback_data: 'precious:view:portfolio' },
+          ],
+          [buildPreciousWebButton(origin), { text: '❌ Đóng', callback_data: 'ui:close' }],
         ],
       },
     };
@@ -741,7 +839,8 @@ async function buildPreciousBotMessage(
       world: '🌍 GIÁ THẾ GIỚI & DXY',
     };
     lines.push(`<b>${titleMap[view]}</b>`, '');
-    const filtered = overview.quotes.filter((q) => q.asset_type === view).slice(0, 12);
+    const allType = overview.quotes.filter((q) => q.asset_type === view);
+    const filtered = allType.slice(0, 12);
     if (filtered.length === 0) {
       lines.push('<i>Chưa có dữ liệu. Bấm "🔄 Cập nhật giá" để đồng bộ từ nguồn.</i>');
     } else {
@@ -755,6 +854,9 @@ async function buildPreciousBotMessage(
         } else {
           lines.push(`• <b>${escapeHtml(q.name)}</b> (/${escapeHtml(q.unit)}): Mua <code>${buyStr}</code> · Bán <code>${sellStr}</code>${errTag}`);
         }
+      }
+      if (allType.length > filtered.length) {
+        lines.push('', `<i>Còn ${allType.length - filtered.length} mã nữa — gõ <code>/vang từ_khoá</code> để tìm nhanh.</i>`);
       }
     }
     if (erroredCount > 0) {
@@ -771,21 +873,34 @@ async function buildPreciousBotMessage(
         `${label}: <b>${s.total_quantity.toLocaleString('vi-VN')} ${unitLabel}</b> · Giá trị <code>${formatVND(s.current_value)}</code> (${sign}${formatVND(s.pnl_amount)} / ${sign}${s.pnl_pct}%)`,
       );
     }
-    const topCodes = ['GOLD:SJL1L10', 'GOLD:SJ9999', 'SILVER:WORLD_LUONG', 'FX:USD'];
-    const topQuotes = topCodes
+    const pinnedCodes = Array.isArray(settings.precious_pinned_quote_codes)
+      ? settings.precious_pinned_quote_codes.filter(Boolean).slice(0, 5)
+      : [];
+    const tgCodes = Array.isArray(settings.precious_telegram_quote_codes)
+      ? settings.precious_telegram_quote_codes.filter(Boolean).slice(0, 5)
+      : [];
+    const defaultCodes = ['GOLD:SJL1L10', 'GOLD:SJ9999', 'SILVER:WORLD_LUONG', 'FX:USD'];
+    const watchCodes = pinnedCodes.length > 0 ? pinnedCodes : tgCodes.length > 0 ? tgCodes : defaultCodes;
+    const topQuotes = watchCodes
       .map((c) => overview.quotes.find((q) => q.code === c))
       .filter((q): q is NonNullable<typeof q> => Boolean(q));
     if (topQuotes.length > 0) {
-      lines.push('', '📊 <b>Giá tham khảo nhanh:</b>');
+      lines.push('', pinnedCodes.length > 0 ? '📌 <b>Giá ghim theo dõi nhanh:</b>' : '📊 <b>Giá tham khảo nhanh:</b>');
       for (const q of topQuotes) {
-        lines.push(
-          `• <b>${escapeHtml(q.name)}</b>: Mua <code>${Math.round(q.buy_price).toLocaleString('vi-VN')}đ</code> · Bán <code>${Math.round(q.sell_price).toLocaleString('vi-VN')}đ</code>`,
-        );
+        const isWorld = q.unit === 'USD/oz' || q.unit === 'điểm';
+        if (isWorld) {
+          lines.push(`• <b>${escapeHtml(q.name)}</b>: <code>${q.sell_price.toFixed(2)}</code> ${escapeHtml(q.unit)}`);
+        } else {
+          lines.push(
+            `• <b>${escapeHtml(q.name)}</b>: Mua <code>${Math.round(q.buy_price).toLocaleString('vi-VN')}đ</code> · Bán <code>${Math.round(q.sell_price).toLocaleString('vi-VN')}đ</code>`,
+          );
+        }
       }
     }
     lines.push(
       '',
       `⏰ Báo giá Telegram: <b>${settings.precious_telegram_enabled ? 'BẬT' : 'TẮT'}</b> — ${escapeHtml(formatPreciousScheduleLabel(settings))}`,
+      '<i>Mẹo: gõ <code>/vang doji</code> hoặc <code>/vang usd</code> để tra cứu nhanh từng mã.</i>',
     );
     if (erroredCount > 0) {
       lines.push(`⚠️ Có <b>${erroredCount}</b> hạng mục đang lỗi cập nhật nguồn.`);
@@ -803,12 +918,16 @@ async function buildPreciousBotMessage(
           { text: '🌍 Thế giới', callback_data: 'precious:view:world' },
         ],
         [
+          { text: '📋 Lịch sử tích luỹ', callback_data: 'precious:view:holdings' },
+          { text: '➕ Ghi mua/bán', callback_data: 'precious:add' },
+        ],
+        [
           { text: '💼 Sổ tích lũy', callback_data: 'precious:view:portfolio' },
           { text: '🔄 Cập nhật giá', callback_data: 'precious:refresh' },
           { text: '⏰ Lịch báo giá', callback_data: 'precious:view:schedule' },
         ],
         [
-          { text: '🌐 Mở Sổ Vàng & Bạc trên Web', url: origin },
+          buildPreciousWebButton(origin),
           { text: '❌ Đóng', callback_data: 'ui:close' },
         ],
       ],
@@ -944,6 +1063,10 @@ async function buildCreditCardDetailMessage(db: D1Database, cardId: number) {
     {
       text: '🔗 Gán từ GD chuyển đi',
       callback_data: `cc:from_tx:${item.card.id}`,
+    },
+    {
+      text: '➕ Tạo trả góp',
+      callback_data: `cc:newinst:${item.card.id}`,
     },
   ]);
 
@@ -4001,7 +4124,7 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
-    const preciousViewMatch = data.match(/^precious:view:(portfolio|gold|silver|fx|world|schedule)$/);
+    const preciousViewMatch = data.match(/^precious:view:(portfolio|holdings|gold|silver|fx|world|schedule)$/);
     if (preciousViewMatch) {
       const msg = await buildPreciousBotMessage(env.DB, env, origin, preciousViewMatch[1] as PreciousBotView);
       await telegramApiCall(token, 'editMessageText', {
@@ -4010,6 +4133,106 @@ export async function handleTelegramWebhookUpdate(
         text: msg.text,
         parse_mode: 'HTML',
         reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    const preciousMinPctMatch = data.match(/^precious:minpct:(\d+(?:\.\d+)?)$/);
+    if (preciousMinPctMatch) {
+      const pct = Math.max(0, Math.min(50, Number(preciousMinPctMatch[1]) || 0));
+      await updateSettings(env.DB, { precious_telegram_min_change_pct: pct }, env);
+      const msg = await buildPreciousBotMessage(env.DB, env, origin, 'schedule');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'precious:add') {
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: '➕ <b>GHI MUA / BÁN TÍCH LUỸ</b>\n\nChọn loại tài sản muốn ghi nhận:',
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '🟡 Vàng', callback_data: 'precious:add_type:gold' },
+              { text: '⚪ Bạc', callback_data: 'precious:add_type:silver' },
+              { text: '💱 Ngoại tệ', callback_data: 'precious:add_type:fx' },
+            ],
+            [
+              { text: '⬅️ Quay lại', callback_data: 'precious:view:portfolio' },
+              { text: '❌ Đóng', callback_data: 'ui:close' },
+            ],
+          ],
+        },
+      });
+      return;
+    }
+
+    const preciousAddTypeMatch = data.match(/^precious:add_type:(gold|silver|fx)$/);
+    if (preciousAddTypeMatch) {
+      const aType = preciousAddTypeMatch[1] as 'gold' | 'silver' | 'fx';
+      const overview = await listPreciousOverview(env.DB, env);
+      const quotes = overview.quotes.filter((q) => q.asset_type === aType).slice(0, 10);
+      const rows = quotes.map((q, idx) => [
+        {
+          text: `${q.name} (${Math.round(q.sell_price || q.buy_price).toLocaleString('vi-VN')}đ/${q.unit})`,
+          callback_data: `precious:add_q:${aType}:${idx}`,
+        },
+      ]);
+      rows.push([
+        { text: '⬅️ Chọn lại loại', callback_data: 'precious:add' },
+        { text: '❌ Đóng', callback_data: 'ui:close' },
+      ]);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: '➕ <b>CHỌN MÃ / THƯƠNG HIỆU TÀI SẢN</b>\n\nChọn loại giá tham chiếu để ghi vào sổ:',
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: rows },
+      });
+      return;
+    }
+
+    const preciousAddQuoteMatch = data.match(/^precious:add_q:(gold|silver|fx):(\d+)$/);
+    if (preciousAddQuoteMatch) {
+      const aType = preciousAddQuoteMatch[1] as 'gold' | 'silver' | 'fx';
+      const quoteIdx = Number(preciousAddQuoteMatch[2]);
+      const overview = await listPreciousOverview(env.DB, env);
+      const quote = overview.quotes.filter((q) => q.asset_type === aType)[quoteIdx];
+      if (!quote) {
+        await sendTelegramMessage(token, chatId, '⚠️ Không tìm thấy mã giá đã chọn.');
+        return;
+      }
+      const refPrice = Math.round(quote.sell_price || quote.buy_price || 0);
+      const sent = await sendTelegramMessage(
+        token,
+        chatId,
+        [
+          `➕ <b>Ghi mua/bán: ${escapeHtml(quote.name)}</b> (đơn vị: <b>${escapeHtml(quote.unit)}</b>)`,
+          `Giá thị trường hiện tại: <code>${refPrice.toLocaleString('vi-VN')}đ/${escapeHtml(quote.unit)}</code>`,
+          '',
+          'Nhập theo mẫu:',
+          '<code>mua/ban | Số lượng | Đơn giá (để trống = giá TT) | Ghi chú</code>',
+          '• Ví dụ: <code>mua | 2 | 9200000 | Tiết kiệm T12</code>',
+          '• Hoặc gõ nhanh: <code>mua | 1.5</code> (tự lấy giá thị trường)',
+          '• Gõ /cancel để huỷ',
+        ].join('\n'),
+        { reply_markup: QUICK_REPLY_KEYBOARD },
+      );
+      await setPendingAction(env.DB, chatId, fromId, token, {
+        action: 'precious_add',
+        precious_asset_type: aType,
+        precious_quote_code: quote.code,
+        prompt_msg_id: sent.message_id,
+        source_msg_id: msgId,
+        created_at: Date.now(),
       });
       return;
     }
@@ -4187,6 +4410,31 @@ export async function handleTelegramWebhookUpdate(
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'cc_repay',
+        card_id: cardId,
+        prompt_msg_id: sent.message_id,
+        source_msg_id: msgId,
+        created_at: Date.now(),
+      });
+      return;
+    }
+
+    const ccNewInstMatch = data.match(/^cc:newinst:(\d+)$/);
+    if (ccNewInstMatch) {
+      const cardId = Number(ccNewInstMatch[1]);
+      const sent = await sendTelegramMessage(
+        token,
+        chatId,
+        [
+          '📦 <b>TẠO KHOẢN TRẢ GÓP MỚI</b>',
+          'Nhập theo mẫu:',
+          '<code>Tên khoản | Tổng tiền | Số kỳ (tháng) | Đã trả (tuỳ chọn)</code>',
+          '• Ví dụ: <code>iPhone 16 | 24tr | 12</code> hoặc <code>Laptop | 18000000 | 6 | 1</code>',
+          '• Gõ /cancel để huỷ',
+        ].join('\n'),
+        { reply_markup: QUICK_REPLY_KEYBOARD },
+      );
+      await setPendingAction(env.DB, chatId, fromId, token, {
+        action: 'cc_new_inst',
         card_id: cardId,
         prompt_msg_id: sent.message_id,
         source_msg_id: msgId,
@@ -4771,6 +5019,94 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
+    if (pending?.action === 'cc_new_inst' && pending.card_id && !rawText.startsWith('/')) {
+      const parts = rawText.split('|').map((x) => x.trim());
+      const title = (parts[0] || '').trim();
+      const totalAmount = parseShorthandAmount(parts[1] || '');
+      const totalMonths = Math.trunc(Number(parts[2] || 0));
+      const paidMonths = parts[3] ? Math.max(0, Math.trunc(Number(parts[3]) || 0)) : 0;
+      if (!title || totalAmount <= 0 || !Number.isFinite(totalMonths) || totalMonths < 1 || totalMonths > 60) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⚠️ Dữ liệu chưa đúng. Nhập: <code>Tên khoản | Tổng tiền | Số kỳ (1-60) | Đã trả</code> (VD: <code>iPhone 16 | 24tr | 12</code>). Gõ /cancel để huỷ.',
+        );
+        return;
+      }
+      await clearPendingAction(env.DB, chatId, fromId, token, pending.prompt_msg_id);
+      await createCreditCardInstallment(env.DB, {
+        cardId: pending.card_id,
+        title,
+        totalAmount,
+        totalMonths,
+        paidMonths: Math.min(paidMonths, totalMonths),
+      });
+      const detail = await buildCreditCardDetailMessage(env.DB, pending.card_id);
+      if (detail) {
+        await sendTelegramMessage(token, chatId, `✅ Đã tạo khoản trả góp <b>${escapeHtml(title)}</b>!\n\n${detail.text}`, {
+          reply_markup: detail.reply_markup,
+        });
+      }
+      return;
+    }
+
+    if (pending?.action === 'precious_add' && pending.precious_asset_type && pending.precious_quote_code && !rawText.startsWith('/')) {
+      const parts = rawText.split('|').map((x) => x.trim());
+      const firstNorm = normalizeViSearchText(parts[0] || '');
+      let tradeAction: 'buy' | 'sell' = 'buy';
+      let qtyIdx = 1;
+      if (firstNorm === 'ban' || firstNorm === 'sell') {
+        tradeAction = 'sell';
+      } else if (firstNorm === 'mua' || firstNorm === 'buy') {
+        tradeAction = 'buy';
+      } else {
+        qtyIdx = 0;
+      }
+      const qty = Number(String(parts[qtyIdx] || '').replace(',', '.'));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⚠️ Số lượng chưa hợp lệ. Nhập: <code>mua/ban | Số lượng | Đơn giá | Ghi chú</code> (VD: <code>mua | 2 | 9.2tr | Tiết kiệm</code>). Gõ /cancel để huỷ.',
+        );
+        return;
+      }
+      const overview = await listPreciousOverview(env.DB, env);
+      const quote = overview.quotes.find((q) => q.code === pending.precious_quote_code);
+      const fallbackPrice = quote ? Math.round(tradeAction === 'sell' ? (quote.buy_price || quote.sell_price) : (quote.sell_price || quote.buy_price)) : 0;
+      const customPrice = parts[qtyIdx + 1] ? parseShorthandAmount(parts[qtyIdx + 1]) : 0;
+      const unitPrice = customPrice > 0 ? customPrice : fallbackPrice;
+      const note = parts[qtyIdx + 2] || null;
+      if (unitPrice <= 0) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⚠️ Chưa có giá thị trường, vui lòng nhập rõ đơn giá (VD: <code>mua | 2 | 9200000</code>). Gõ /cancel để huỷ.',
+        );
+        return;
+      }
+      await clearPendingAction(env.DB, chatId, fromId, token, pending.prompt_msg_id);
+      const created = await createPreciousHolding(env.DB, {
+        asset_type: pending.precious_asset_type,
+        action: tradeAction,
+        quote_code: pending.precious_quote_code,
+        brand_name: quote?.name || pending.precious_quote_code,
+        quantity: qty,
+        unit: quote?.unit || (pending.precious_asset_type === 'gold' ? 'chỉ' : pending.precious_asset_type === 'silver' ? 'lượng' : 'USD'),
+        unit_price: unitPrice,
+        trade_date: vnDateStr(),
+        note,
+      });
+      const msg = await buildPreciousBotMessage(env.DB, env, origin, 'holdings');
+      await sendTelegramMessage(
+        token,
+        chatId,
+        `✅ Đã ghi <b>${tradeAction === 'sell' ? 'Bán' : 'Mua'} ${created.quantity} ${escapeHtml(created.unit)} ${escapeHtml(created.brand_name)}</b> (${formatVND(created.total_amount)})!\n\n${msg.text}`,
+        { reply_markup: msg.reply_markup },
+      );
+      return;
+    }
+
     if (pending?.action === 'pay_debt' && pending.debt_id && !rawText.startsWith('/')) {
       const parts = rawText.split('|').map((x) => x.trim());
       const amount = parseShorthandAmount(parts[0] || '');
@@ -4897,7 +5233,8 @@ export async function handleTelegramWebhookUpdate(
   }
 
   if (cmd === '/vang' || cmd === '/giavang' || cmd === '/sovang' || rawText === '🪙 Vàng & Bạc') {
-    const msg = await buildPreciousBotMessage(env.DB, env, origin, 'portfolio');
+    const searchArg = rawText === '🪙 Vàng & Bạc' ? '' : rawText.replace(/^\/[a-z0-9_]+(?:@[a-z0-9_]+)?\s*/i, '').trim();
+    const msg = await buildPreciousBotMessage(env.DB, env, origin, 'portfolio', searchArg || undefined);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'precious', msg.text, { reply_markup: msg.reply_markup });
     return;
   }

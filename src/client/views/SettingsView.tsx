@@ -79,12 +79,7 @@ import {
   type ReceiptTemplateMeta,
 } from '../receipt-templates';
 import { formatVND } from '../../shared/vietqr';
-import {
-  RESET_SCOPE_DEFINITIONS,
-  getDefaultResetScopes,
-  toggleResetScope,
-  type ResetScopeId,
-} from '../../shared/reset-data';
+import { ResetDataPanel } from '../components/ResetDataPanel';
 import {
   CHART_IMAGE_PRESETS,
   DEFAULT_CHART_IMAGE_SCALE,
@@ -376,16 +371,6 @@ export function SettingsView({
   const [searchDebounceMs, setSearchDebounceMs] = useState('250');
   const [dedupeWindowValue, setDedupeWindowValue] = useState('10');
   const [preciousCronMinutes, setPreciousCronMinutes] = useState('30');
-  const [preciousTgEnabled, setPreciousTgEnabled] = useState(false);
-  const [preciousTgMode, setPreciousTgMode] = useState<'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly'>('interval');
-  const [preciousTgStartHour, setPreciousTgStartHour] = useState('8');
-  const [preciousTgEndHour, setPreciousTgEndHour] = useState('21');
-  const [preciousTgIntervalMins, setPreciousTgIntervalMins] = useState('60');
-  const [preciousTgMinute, setPreciousTgMinute] = useState('0');
-  const [preciousTgHour, setPreciousTgHour] = useState('8');
-  const [preciousTgWeekday, setPreciousTgWeekday] = useState('1');
-  const [preciousTgMonthday, setPreciousTgMonthday] = useState('1');
-  const [preciousTgMinPct, setPreciousTgMinPct] = useState('0');
   const [dedupeWindowUnit, setDedupeWindowUnit] = useState<DedupeTimeUnit>('minutes');
   const [backupIncludeSecrets, setBackupIncludeSecrets] = useState(true);
   const [backupPassword, setBackupPassword] = useState('');
@@ -470,12 +455,6 @@ export function SettingsView({
   const [teleWebhookSecret, setTeleWebhookSecret] = useState('');
   const [showTeleWebhookSecret, setShowTeleWebhookSecret] = useState(false);
   const [revealingTeleWebhookSecret, setRevealingTeleWebhookSecret] = useState(false);
-  const [resetScopes, setResetScopes] = useState<ResetScopeId[]>(() => getDefaultResetScopes());
-  const [resetSequenceFlag, setResetSequenceFlag] = useState(true);
-  const [showResetModal, setShowResetModal] = useState(false);
-  const [resetPassword, setResetPassword] = useState('');
-  const [resetError, setResetError] = useState('');
-  const [resettingData, setResettingData] = useState(false);
   const [teleWebhookInfo, setTeleWebhookInfo] = useState<{
     url: string;
     pending_update_count: number;
@@ -622,16 +601,6 @@ export function SettingsView({
     setDedupeWindowValue(dedupeParts.value);
     setDedupeWindowUnit(dedupeParts.unit);
     setPreciousCronMinutes(String(typeof s.precious_cron_minutes === 'number' ? s.precious_cron_minutes : 30));
-    setPreciousTgEnabled(Boolean(s.precious_telegram_enabled));
-    setPreciousTgMode(s.precious_telegram_schedule_mode || 'interval');
-    setPreciousTgStartHour(String(typeof s.precious_telegram_start_hour === 'number' ? s.precious_telegram_start_hour : 8));
-    setPreciousTgEndHour(String(typeof s.precious_telegram_end_hour === 'number' ? s.precious_telegram_end_hour : 21));
-    setPreciousTgIntervalMins(String(typeof s.precious_telegram_interval_minutes === 'number' ? s.precious_telegram_interval_minutes : 60));
-    setPreciousTgMinute(String(typeof s.precious_telegram_minute === 'number' ? s.precious_telegram_minute : 0));
-    setPreciousTgHour(String(typeof s.precious_telegram_hour === 'number' ? s.precious_telegram_hour : 8));
-    setPreciousTgWeekday(String(typeof s.precious_telegram_weekday === 'number' ? s.precious_telegram_weekday : 1));
-    setPreciousTgMonthday(String(typeof s.precious_telegram_monthday === 'number' ? s.precious_telegram_monthday : 1));
-    setPreciousTgMinPct(String(typeof s.precious_telegram_min_change_pct === 'number' ? s.precious_telegram_min_change_pct : 0));
     setReportExcludeRules(Array.isArray(s.report_exclude_rules) ? s.report_exclude_rules : []);
     setAllowedSendersText(s.allowed_email_senders.join('\n'));
     setTeleEnabled(s.telegram_enabled);
@@ -781,16 +750,6 @@ export function SettingsView({
       toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) !==
         (typeof settings.dedupe_window_seconds === 'number' ? settings.dedupe_window_seconds : 600) ||
       (Number(preciousCronMinutes) || 0) !== (typeof settings.precious_cron_minutes === 'number' ? settings.precious_cron_minutes : 30) ||
-      preciousTgEnabled !== Boolean(settings.precious_telegram_enabled) ||
-      preciousTgMode !== (settings.precious_telegram_schedule_mode || 'interval') ||
-      (Number(preciousTgStartHour) || 8) !== (settings.precious_telegram_start_hour ?? 8) ||
-      (Number(preciousTgEndHour) || 21) !== (settings.precious_telegram_end_hour ?? 21) ||
-      (Number(preciousTgIntervalMins) || 60) !== (settings.precious_telegram_interval_minutes ?? 60) ||
-      (Number(preciousTgMinute) || 0) !== (settings.precious_telegram_minute ?? 0) ||
-      (Number(preciousTgHour) || 8) !== (settings.precious_telegram_hour ?? 8) ||
-      (Number(preciousTgWeekday) || 1) !== (settings.precious_telegram_weekday ?? 1) ||
-      (Number(preciousTgMonthday) || 1) !== (settings.precious_telegram_monthday ?? 1) ||
-      (Number(preciousTgMinPct) || 0) !== (settings.precious_telegram_min_change_pct ?? 0) ||
       JSON.stringify(reportExcludeRules) !== JSON.stringify(settings.report_exclude_rules || []) ||
       parsedSenders.join('\n') !== settings.allowed_email_senders.join('\n') ||
       teleEnabled !== settings.telegram_enabled ||
@@ -855,16 +814,6 @@ export function SettingsView({
     dedupeWindowValue,
     dedupeWindowUnit,
     preciousCronMinutes,
-    preciousTgEnabled,
-    preciousTgMode,
-    preciousTgStartHour,
-    preciousTgEndHour,
-    preciousTgIntervalMins,
-    preciousTgMinute,
-    preciousTgHour,
-    preciousTgWeekday,
-    preciousTgMonthday,
-    preciousTgMinPct,
     reportExcludeRules,
     parsedSenders,
     teleEnabled,
@@ -1398,16 +1347,6 @@ export function SettingsView({
         strict_email_whitelist: strictWhitelist,
         dedupe_window_seconds: toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit),
         precious_cron_minutes: Math.min(1440, Math.max(0, Math.round(Number(preciousCronMinutes) || 0))),
-        precious_telegram_enabled: preciousTgEnabled,
-        precious_telegram_schedule_mode: preciousTgMode,
-        precious_telegram_start_hour: Math.min(23, Math.max(0, Math.trunc(Number(preciousTgStartHour) || 0))),
-        precious_telegram_end_hour: Math.min(23, Math.max(0, Math.trunc(Number(preciousTgEndHour) || 0))),
-        precious_telegram_interval_minutes: Math.min(1440, Math.max(5, Math.round(Number(preciousTgIntervalMins) || 60))),
-        precious_telegram_minute: Math.min(59, Math.max(0, Math.trunc(Number(preciousTgMinute) || 0))),
-        precious_telegram_hour: Math.min(23, Math.max(0, Math.trunc(Number(preciousTgHour) || 0))),
-        precious_telegram_weekday: Math.min(6, Math.max(0, Math.trunc(Number(preciousTgWeekday) || 0))),
-        precious_telegram_monthday: Math.min(31, Math.max(1, Math.trunc(Number(preciousTgMonthday) || 1))),
-        precious_telegram_min_change_pct: Math.max(0, Number(preciousTgMinPct) || 0),
         report_exclude_rules: reportExcludeRules,
         allowed_email_senders: parsedSenders,
         telegram_enabled: teleEnabled,
@@ -4153,164 +4092,44 @@ export function SettingsView({
                 )}
               </div>
 
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
-                  <label className="field">
-                    <span className="field-label">Cron cập nhật giá (phút, 0 = tắt)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={1440}
-                      className="input"
-                      value={preciousCronMinutes}
-                      onChange={(e) => setPreciousCronMinutes(e.target.value)}
-                    />
-                  </label>
-                  <label className="field">
-                    <span className="field-label">Ngưỡng biến động gửi Telegram (%)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.1"
-                      className="input"
-                      value={preciousTgMinPct}
-                      onChange={(e) => setPreciousTgMinPct(e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                <label className="switch-row" style={{ cursor: 'pointer' }}>
-                  <div className="switch-copy">
-                    <strong>Gửi biến động giá Vàng · Bạc · Ngoại tệ qua Telegram</strong>
-                    <span>Tự động gửi bản tin theo lịch cài đặt bên dưới khi có biến động giá đạt ngưỡng.</span>
-                  </div>
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label className="field" style={{ maxWidth: 280 }}>
+                  <span className="field-label">Cron cập nhật giá tự động (phút, 0 = tắt)</span>
                   <input
-                    type="checkbox"
-                    checked={preciousTgEnabled}
-                    onChange={(e) => setPreciousTgEnabled(e.target.checked)}
+                    type="number"
+                    min={0}
+                    max={1440}
+                    className="input"
+                    value={preciousCronMinutes}
+                    onChange={(e) => setPreciousCronMinutes(e.target.value)}
                   />
                 </label>
 
-                {preciousTgEnabled && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
-                    <label className="field">
-                      <span className="field-label">Chế độ lịch gửi</span>
-                      <select
-                        className="input"
-                        value={preciousTgMode}
-                        onChange={(e) => setPreciousTgMode(e.target.value as typeof preciousTgMode)}
-                      >
-                        <option value="interval">Theo chu kỳ (phút)</option>
-                        <option value="hourly">Mỗi giờ lúc :mm</option>
-                        <option value="daily">Mỗi ngày lúc HH:mm</option>
-                        <option value="weekly">Mỗi tuần vào Thứ</option>
-                        <option value="monthly">Mỗi tháng vào Ngày</option>
-                      </select>
-                    </label>
-
-                    {preciousTgMode === 'interval' && (
-                      <label className="field">
-                        <span className="field-label">Chu kỳ (phút)</span>
-                        <input
-                          type="number"
-                          min={5}
-                          max={1440}
-                          className="input"
-                          value={preciousTgIntervalMins}
-                          onChange={(e) => setPreciousTgIntervalMins(e.target.value)}
-                        />
-                      </label>
-                    )}
-
-                    {(preciousTgMode === 'interval' || preciousTgMode === 'hourly') && (
-                      <>
-                        <label className="field">
-                          <span className="field-label">Từ giờ (VN)</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={23}
-                            className="input"
-                            value={preciousTgStartHour}
-                            onChange={(e) => setPreciousTgStartHour(e.target.value)}
-                          />
-                        </label>
-                        <label className="field">
-                          <span className="field-label">Đến giờ (VN)</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={23}
-                            className="input"
-                            value={preciousTgEndHour}
-                            onChange={(e) => setPreciousTgEndHour(e.target.value)}
-                          />
-                        </label>
-                      </>
-                    )}
-
-                    {(preciousTgMode === 'daily' || preciousTgMode === 'weekly' || preciousTgMode === 'monthly') && (
-                      <label className="field">
-                        <span className="field-label">Giờ gửi (0–23h VN)</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={23}
-                          className="input"
-                          value={preciousTgHour}
-                          onChange={(e) => setPreciousTgHour(e.target.value)}
-                        />
-                      </label>
-                    )}
-
-                    {preciousTgMode !== 'interval' && (
-                      <label className="field">
-                        <span className="field-label">Phút (:00–:55)</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={59}
-                          className="input"
-                          value={preciousTgMinute}
-                          onChange={(e) => setPreciousTgMinute(e.target.value)}
-                        />
-                      </label>
-                    )}
-
-                    {preciousTgMode === 'weekly' && (
-                      <label className="field">
-                        <span className="field-label">Thứ trong tuần</span>
-                        <select
-                          className="input"
-                          value={preciousTgWeekday}
-                          onChange={(e) => setPreciousTgWeekday(e.target.value)}
-                        >
-                          <option value="1">Thứ 2</option>
-                          <option value="2">Thứ 3</option>
-                          <option value="3">Thứ 4</option>
-                          <option value="4">Thứ 5</option>
-                          <option value="5">Thứ 6</option>
-                          <option value="6">Thứ 7</option>
-                          <option value="0">Chủ nhật</option>
-                        </select>
-                      </label>
-                    )}
-
-                    {preciousTgMode === 'monthly' && (
-                      <label className="field">
-                        <span className="field-label">Ngày trong tháng (1–31)</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={31}
-                          className="input"
-                          value={preciousTgMonthday}
-                          onChange={(e) => setPreciousTgMonthday(e.target.value)}
-                        />
-                      </label>
-                    )}
+                <div
+                  className="flat-well"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: '1 1 240px', fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                    <strong style={{ color: 'var(--ink-primary)' }}>
+                      Lịch gửi báo giá Telegram:{' '}
+                      {settings?.precious_telegram_enabled ? 'Đang bật' : 'Đang tắt'}
+                    </strong>
+                    <div>
+                      Chế độ gửi, khung giờ, ngưỡng biến động và danh sách mã ưu tiên được quản lý tập trung tại mục <strong>Sổ Vàng &amp; Bạc</strong> để tránh ghi đè cấu hình giữa hai màn hình.
+                    </div>
                   </div>
-                )}
+                  {onNavigate && (
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => onNavigate('precious')}>
+                      <span>Cấu hình tại Sổ Vàng &amp; Bạc →</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </section>
 
@@ -5910,198 +5729,12 @@ export function SettingsView({
         )}
 
         {subTab === 'reset' && (
-          <section className="panel">
-            <div className="panel-header">
-              <div>
-                <h2>Reset dữ liệu &amp; Đặt lại bộ đếm ID (#1)</h2>
-                <p className="panel-sub">
-                  Xoá sạch dữ liệu phát sinh để nhận lại giao dịch từ đầu. Cấu hình Bot Telegram, AI Key, Webhook và Tài khoản quản trị được giữ nguyên.
-                </p>
-              </div>
-              <span className="badge badge-danger">Thao tác không thể hoàn tác</span>
-            </div>
-
-            <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
-                  Đang chọn <strong>{resetScopes.length}</strong> / {RESET_SCOPE_DEFINITIONS.length} nhóm bảng. Các bảng có ràng buộc liên kết sẽ tự động được chọn cùng nhau để tránh lỗi.
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setResetScopes(getDefaultResetScopes())}
-                  >
-                    Chọn mặc định (bắt buộc)
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setResetScopes(RESET_SCOPE_DEFINITIONS.map((d) => d.id))}
-                  >
-                    Chọn tất cả
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-                  1. Nội dung mặc định (Bắt buộc khi nhận lại giao dịch từ đầu)
-                </div>
-                {RESET_SCOPE_DEFINITIONS.filter((d) => d.group === 'required').map((def) => {
-                  const checked = resetScopes.includes(def.id);
-                  const requiredBy = RESET_SCOPE_DEFINITIONS.filter(
-                    (parent) => parent.id !== def.id && resetScopes.includes(parent.id) && parent.requires.includes(def.id),
-                  );
-                  return (
-                    <label
-                      key={def.id}
-                      className="flat-well"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 10,
-                        padding: '10px 12px',
-                        cursor: 'pointer',
-                        borderColor: checked ? 'var(--danger-border, rgba(220,38,38,0.35))' : undefined,
-                        background: checked ? 'var(--danger-soft, rgba(220,38,38,0.05))' : undefined,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        style={{ marginTop: 3 }}
-                        onChange={(e) => setResetScopes((prev) => toggleResetScope(prev, def.id, e.target.checked))}
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: '13.5px' }}>{def.label}</strong>
-                          <code className="mono" style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>{def.id}</code>
-                          <span className="badge badge-warning" style={{ fontSize: '10.5px' }}>Mặc định</span>
-                        </div>
-                        <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-                          {def.description}
-                        </div>
-                        {def.requires.length > 0 && (
-                          <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)', marginTop: 2 }}>
-                            Tự động chọn kèm:{' '}
-                            {def.requires
-                              .map((r) => RESET_SCOPE_DEFINITIONS.find((x) => x.id === r)?.label || r)
-                              .join(', ')}
-                          </div>
-                        )}
-                        {requiredBy.length > 0 && (
-                          <div style={{ fontSize: '11.5px', color: 'var(--danger)', marginTop: 2 }}>
-                            Đang liên kết bắt buộc với: {requiredBy.map((p) => p.label).join(', ')}
-                          </div>
-                        )}
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-                  2. Nội dung tuỳ chọn (Không tích mặc định)
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 8 }}>
-                  {RESET_SCOPE_DEFINITIONS.filter((d) => d.group === 'optional').map((def) => {
-                    const checked = resetScopes.includes(def.id);
-                    const requiredBy = RESET_SCOPE_DEFINITIONS.filter(
-                      (parent) => parent.id !== def.id && resetScopes.includes(parent.id) && parent.requires.includes(def.id),
-                    );
-                    return (
-                      <label
-                        key={def.id}
-                        className="flat-well"
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: 10,
-                          padding: '10px 12px',
-                          cursor: 'pointer',
-                          borderColor: checked ? 'var(--danger-border, rgba(220,38,38,0.35))' : undefined,
-                          background: checked ? 'var(--danger-soft, rgba(220,38,38,0.05))' : undefined,
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          style={{ marginTop: 3 }}
-                          onChange={(e) => setResetScopes((prev) => toggleResetScope(prev, def.id, e.target.checked))}
-                        />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: '13px' }}>{def.label}</strong>
-                            <code className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-muted)' }}>{def.id}</code>
-                          </div>
-                          <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-                            {def.description}
-                          </div>
-                          {def.requires.length > 0 && (
-                            <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginTop: 2 }}>
-                              Tự động chọn kèm:{' '}
-                              {def.requires
-                                .map((r) => RESET_SCOPE_DEFINITIONS.find((x) => x.id === r)?.label || r)
-                                .join(', ')}
-                            </div>
-                          )}
-                          {requiredBy.length > 0 && (
-                            <div style={{ fontSize: '11px', color: 'var(--danger)', marginTop: 2 }}>
-                              Đang liên kết với: {requiredBy.map((p) => p.label).join(', ')}
-                            </div>
-                          )}
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <label className="switch-row" style={{ cursor: 'pointer' }}>
-                <div className="switch-copy">
-                  <strong>Đặt lại bộ đếm ID (sqlite_sequence) về #1</strong>
-                  <span>Giao dịch mới nhận vào sau khi reset sẽ đếm lại từ #1 cho các bảng đã chọn xoá.</span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={resetSequenceFlag}
-                  onChange={(e) => setResetSequenceFlag(e.target.checked)}
-                />
-              </label>
-
-              <div
-                className="flat-well"
-                style={{
-                  borderColor: 'var(--danger-border, rgba(220,38,38,0.35))',
-                  background: 'var(--danger-soft, rgba(220,38,38,0.05))',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 12,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div style={{ fontSize: '12.5px', color: 'var(--danger)', flex: '1 1 260px' }}>
-                  Hãy tải bản sao lưu ở tab <strong>Sao lưu &amp; Khôi phục</strong> trước nếu cần giữ lại lịch sử cũ. Khi bấm nút bên cạnh, hệ thống sẽ mở popup yêu cầu nhập lại mật khẩu quản trị để xác nhận.
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  disabled={resettingData || resetScopes.length === 0}
-                  onClick={() => {
-                    setResetPassword('');
-                    setResetError('');
-                    setShowResetModal(true);
-                  }}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  <span>Thực hiện Reset dữ liệu</span>
-                </button>
-              </div>
-            </div>
-          </section>
+          <ResetDataPanel
+            onResetSuccess={async () => {
+              await load();
+              onSettingsSaved?.();
+            }}
+          />
         )}
 
         {/* Save Bar (Sticky when dirty, works across all D1 settings tabs!) */}
@@ -6150,104 +5783,6 @@ export function SettingsView({
         </div>
       </form>
 
-      {showResetModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => {
-            if (!resettingData) setShowResetModal(false);
-          }}
-        >
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
-            <div className="modal-header">
-              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--danger)' }}>
-                <Lock size={16} aria-hidden="true" />
-                <span>Xác nhận mật khẩu để Reset dữ liệu</span>
-              </h3>
-            </div>
-            <form
-              className="modal-body"
-              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!resetPassword) {
-                  setResetError('Vui lòng nhập mật khẩu quản trị');
-                  return;
-                }
-                setResettingData(true);
-                setResetError('');
-                try {
-                  const res = await api.resetSelectedData({
-                    scopes: resetScopes,
-                    reset_sequence: resetSequenceFlag,
-                    password: resetPassword,
-                  });
-                  setResetPassword('');
-                  setShowResetModal(false);
-                  notify(
-                    `Đã xoá ${res.data.cleared_tables.length} bảng dữ liệu${res.data.reset_sequence ? ' và đặt lại ID về #1' : ''}!`,
-                  );
-                  await load();
-                  onSettingsSaved?.();
-                } catch (err) {
-                  setResetError(err instanceof Error ? err.message : 'Xác thực hoặc reset dữ liệu thất bại');
-                } finally {
-                  setResettingData(false);
-                }
-              }}
-            >
-              <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                Bạn sắp xoá sạch dữ liệu của <strong>{resetScopes.length} nhóm bảng</strong> (
-                {resetScopes
-                  .map((id) => RESET_SCOPE_DEFINITIONS.find((d) => d.id === id)?.label || id)
-                  .join(', ')}
-                )
-                {resetSequenceFlag ? ' và đặt lại bộ đếm ID về #1' : ''}. Thao tác này không thể hoàn tác.
-              </div>
-
-              <label className="field">
-                <span className="field-label">Nhập lại mật khẩu quản trị</span>
-                <input
-                  type="password"
-                  className="input"
-                  autoFocus
-                  required
-                  placeholder="Nhập mật khẩu đăng nhập..."
-                  value={resetPassword}
-                  onChange={(e) => {
-                    setResetPassword(e.target.value);
-                    if (resetError) setResetError('');
-                  }}
-                />
-              </label>
-
-              {resetError && (
-                <div style={{ fontSize: '12.5px', color: 'var(--danger)' }}>
-                  {resetError}
-                </div>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={resettingData}
-                  onClick={() => setShowResetModal(false)}
-                >
-                  Huỷ
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-danger"
-                  disabled={resettingData || !resetPassword}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  <span>{resettingData ? 'Đang xoá...' : 'Xác nhận xoá dữ liệu'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

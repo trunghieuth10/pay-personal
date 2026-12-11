@@ -32,7 +32,7 @@ import type {
   PreciousTradeAction,
 } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
-import { reorderArray } from '../../shared/precious-assets';
+import { reorderArray, normalizeViSearchText } from '../../shared/precious-assets';
 import { api } from '../api';
 import { parseXlsxSheets, sheetsToPreciousCsv } from '../xlsx-reader';
 import { useToast } from '../components/Toast';
@@ -42,16 +42,6 @@ type MarketFilter = 'all' | 'gold' | 'silver' | 'world_fx';
 type MarketSortMode = 'default' | 'buy_desc' | 'buy_asc' | 'sell_asc' | 'sell_desc' | 'spread_asc';
 type TgQuoteGroup = 'all' | 'gold' | 'silver' | 'fx' | 'world';
 type CronUnit = 'minutes' | 'hours';
-
-function normalizeSearchText(input: string): string {
-  return input
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'd')
-    .toLowerCase()
-    .trim();
-}
 
 function assetTypeLabel(t: PreciousAssetType): string {
   if (t === 'gold') return 'Vàng';
@@ -328,15 +318,15 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   }, [quotesByGroup]);
 
   const filteredQuotes = useMemo(() => {
-    const needle = normalizeSearchText(marketSearch);
+    const needle = normalizeViSearchText(marketSearch);
     const list = quotesByGroup.filter((q) => {
       if (marketSource && q.source_name !== marketSource) return false;
       if (!needle) return true;
       return (
-        normalizeSearchText(q.name).includes(needle) ||
-        normalizeSearchText(q.code).includes(needle) ||
-        normalizeSearchText(q.source_name).includes(needle) ||
-        normalizeSearchText(q.unit).includes(needle)
+        normalizeViSearchText(q.name).includes(needle) ||
+        normalizeViSearchText(q.code).includes(needle) ||
+        normalizeViSearchText(q.source_name).includes(needle) ||
+        normalizeViSearchText(q.unit).includes(needle)
       );
     });
     if (marketSort === 'default') return list;
@@ -369,14 +359,14 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   }, [quotesByGroup, marketSearch, marketSource, marketSort]);
 
   const tgPickerQuotes = useMemo(() => {
-    const needle = normalizeSearchText(tgQuoteSearch);
+    const needle = normalizeViSearchText(tgQuoteSearch);
     return quotes.filter((q) => {
       if (tgQuoteGroup !== 'all' && q.asset_type !== tgQuoteGroup) return false;
       if (!needle) return true;
       return (
-        normalizeSearchText(q.name).includes(needle) ||
-        normalizeSearchText(q.code).includes(needle) ||
-        normalizeSearchText(q.source_name).includes(needle)
+        normalizeViSearchText(q.name).includes(needle) ||
+        normalizeViSearchText(q.code).includes(needle) ||
+        normalizeViSearchText(q.source_name).includes(needle)
       );
     });
   }, [quotes, tgQuoteGroup, tgQuoteSearch]);
@@ -390,14 +380,14 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   };
 
   const pinPickerQuotes = useMemo(() => {
-    const needle = normalizeSearchText(pinSearch);
+    const needle = normalizeViSearchText(pinSearch);
     return quotes.filter((q) => {
       if (pinGroup !== 'all' && q.asset_type !== pinGroup) return false;
       if (!needle) return true;
       return (
-        normalizeSearchText(q.name).includes(needle) ||
-        normalizeSearchText(q.code).includes(needle) ||
-        normalizeSearchText(q.source_name).includes(needle)
+        normalizeViSearchText(q.name).includes(needle) ||
+        normalizeViSearchText(q.code).includes(needle) ||
+        normalizeViSearchText(q.source_name).includes(needle)
       );
     });
   }, [quotes, pinGroup, pinSearch]);

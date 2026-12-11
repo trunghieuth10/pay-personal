@@ -156,6 +156,7 @@ async function signedS3Fetch(
     method,
     headers: fetchHeaders,
     body: method === 'PUT' ? body : undefined,
+    signal: AbortSignal.timeout(20_000),
   });
 }
 

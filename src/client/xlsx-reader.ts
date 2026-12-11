@@ -1,4 +1,4 @@
-export interface XlsxSheetData {
+interface XlsxSheetData {
   name: string;
   rows: string[][];
 }
@@ -28,7 +28,7 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
   throw new Error('Trình duyệt không hỗ trợ giải nén file .xlsx (DecompressionStream)');
 }
 
-export async function unzipXlsxEntries(
+async function unzipXlsxEntries(
   buffer: ArrayBuffer,
   customInflate?: (data: Uint8Array) => Promise<Uint8Array>,
 ): Promise<Map<string, string>> {

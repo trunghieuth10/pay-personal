@@ -1,3 +1,4 @@
+import { escapeHtml } from '../shared/html';
 import { readResponseBytesBounded } from './catalog-fetcher';
 import { generateRandomSecret, hmacSha256Hex, sha256Hex, timingSafeEqualStr } from './crypto';
 import {
@@ -110,15 +111,6 @@ function oauthError(
   extra?: Record<string, string>,
 ): Response {
   return oauthJson({ error, error_description: description }, status, extra);
-}
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function getClientIp(request: Request): string {

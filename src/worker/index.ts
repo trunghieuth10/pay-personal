@@ -3536,7 +3536,7 @@ async function handleVisionVerifyReceipt(params: {
     const adminSecrets = await resolveRuntimeSecrets(env.DB, env);
     if (!(await verifyAdminPasswordInput(suppliedPassword, adminSecrets))) {
       await recordLoginFailure(env.DB, rateKey);
-      return json({ error: 'Mật khẩu quản trị không chính xác' }, 401);
+      return json({ error: 'Mật khẩu quản trị không chính xác' }, 403);
     }
     await clearLoginFailures(env.DB, rateKey);
 
@@ -5011,39 +5011,68 @@ export default {
     }
   },
 
-  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
     const schedDate = new Date(controller?.scheduledTime || Date.now());
     const scheduledMinute = schedDate.getUTCMinutes();
     const shouldPruneAuth = !controller?.scheduledTime || scheduledMinute < 5;
-    const work = Promise.all([
-      retryDueDeliveries(env.DB, allowLocal, async (txId) => {
-        const row = await env.DB
-          .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
-          .bind(txId)
-          .first<Record<string, unknown>>();
-        if (row) {
-          await broadcastRealtimeTransactionUpdate(env, { ...mapTransactionRow(row), deliveries: [] });
-        }
-      }),
-      expireDuePaymentLinks(env.DB).then(async (expired) => {
-        if (expired.length > 0) {
-          await Promise.all(expired.map((link) => broadcastRealtimePaymentLink(env, link)));
-        }
-      }),
-      shouldPruneAuth ? pruneExpiredAuthArtifacts(env.DB) : Promise.resolve(),
-      sendCreditCardDueReminders(env, schedDate),
-      expireDueTelegramQrSessions(env.DB, env),
-      getSettings(env.DB, env)
-        .then(async (s) => {
+    const tasks: Array<{ name: string; run: () => Promise<unknown> }> = [
+      {
+        name: 'retryDueDeliveries',
+        run: () =>
+          retryDueDeliveries(env.DB, allowLocal, async (txId) => {
+            const row = await env.DB
+              .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
+              .bind(txId)
+              .first<Record<string, unknown>>();
+            if (row) {
+              await broadcastRealtimeTransactionUpdate(env, { ...mapTransactionRow(row), deliveries: [] });
+            }
+          }),
+      },
+      {
+        name: 'expireDuePaymentLinks',
+        run: () =>
+          expireDuePaymentLinks(env.DB).then(async (expired) => {
+            if (expired.length > 0) {
+              await Promise.allSettled(expired.map((link) => broadcastRealtimePaymentLink(env, link)));
+            }
+          }),
+      },
+      {
+        name: 'pruneExpiredAuthArtifacts',
+        run: () => (shouldPruneAuth ? pruneExpiredAuthArtifacts(env.DB) : Promise.resolve()),
+      },
+      {
+        name: 'sendCreditCardDueReminders',
+        run: () => sendCreditCardDueReminders(env, schedDate),
+      },
+      {
+        name: 'expireDueTelegramQrSessions',
+        run: () => expireDueTelegramQrSessions(env.DB, env),
+      },
+      {
+        name: 'preciousCronSync',
+        run: async () => {
+          const s = await getSettings(env.DB, env);
           if (shouldRunPreciousCron(s.precious_cron_minutes, s.precious_last_sync_at, schedDate.getTime())) {
             await syncPreciousMarketPrices(env.DB, env);
           }
           await sendPreciousTelegramAlertIfDue(env.DB, env, schedDate.getTime(), false);
-        })
-        .catch((err) => console.warn('[pay-personal] Precious cron sync failed:', err)),
-    ]).then(() => syncRealtimeAlarmFromDb(env));
-    if (ctx?.waitUntil) ctx.waitUntil(work);
-    await work;
+        },
+      },
+    ];
+    const results = await Promise.allSettled(tasks.map((t) => t.run()));
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
+      if (r.status === 'rejected') {
+        console.error(`[pay-personal] scheduled task "${tasks[i].name}" failed:`, r.reason);
+      }
+    }
+    try {
+      await syncRealtimeAlarmFromDb(env);
+    } catch (err) {
+      console.error('[pay-personal] scheduled syncRealtimeAlarmFromDb failed:', err);
+    }
   },
 } satisfies ExportedHandler<Env>;

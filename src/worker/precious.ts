@@ -6,6 +6,8 @@ import {
   extractJsonByPath,
   shouldSendPreciousTelegramAlert,
   resolveTelegramQuoteCodes,
+  normalizeViSearchText,
+  splitTelegramHtmlMessage,
 } from '../shared/precious-assets';
 import { escapeHtml, parseTelegramChatIds, sendTelegramMessage } from './dispatcher';
 import type {
@@ -133,7 +135,7 @@ export function parseHtmlTableRows(html: string): string[][] {
   return rows;
 }
 
-export function assertSafeSourceUrl(rawUrl: string): string {
+function assertSafeSourceUrl(rawUrl: string): string {
   const trimmed = String(rawUrl || '').trim();
   let parsed: URL;
   try {
@@ -144,14 +146,22 @@ export function assertSafeSourceUrl(rawUrl: string): string {
   if (parsed.protocol !== 'https:') {
     throw new Error('URL nguồn giá phải sử dụng HTTPS');
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     host === 'localhost' ||
+    host === '0.0.0.0' ||
     host === '127.0.0.1' ||
+    host === '::' ||
     host === '::1' ||
+    host.startsWith('fc') ||
+    host.startsWith('fd') ||
+    host.startsWith('fe80:') ||
+    host.startsWith('::ffff:') ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
+    /^127\./.test(host) ||
     /^10\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
     /^192\.168\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
     /^169\.254\./.test(host)
@@ -225,7 +235,10 @@ function mapHoldingRow(row: Record<string, unknown>): PreciousHoldingRecord {
   };
 }
 
-export async function ensurePreciousDefaults(db: D1Database): Promise<void> {
+const initializedPreciousDbs = new WeakSet<D1Database>();
+
+async function ensurePreciousDefaults(db: D1Database): Promise<void> {
+  if (initializedPreciousDbs.has(db)) return;
   await ensureSchema(db);
   const nowIso = new Date().toISOString();
   const stmts = DEFAULT_SOURCES.map((s) =>
@@ -238,6 +251,7 @@ export async function ensurePreciousDefaults(db: D1Database): Promise<void> {
       .bind(s.code, s.name, s.asset_type, s.url, nowIso),
   );
   await db.batch(stmts);
+  initializedPreciousDbs.add(db);
 }
 
 export async function listPreciousOverview(db: D1Database, env?: Env): Promise<PreciousOverviewResponse> {
@@ -267,17 +281,32 @@ export async function listPreciousOverview(db: D1Database, env?: Env): Promise<P
   };
 }
 
-async function fetchWithTimeout(url: string, timeoutMs: number = 8000): Promise<Response> {
+const MAX_PRECIOUS_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number = 8000,
+  options?: { blockRedirects?: boolean },
+): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, {
+    const res = await fetch(url, {
       signal: controller.signal,
+      redirect: options?.blockRedirects ? 'manual' : 'follow',
       headers: {
         'User-Agent': FETCH_UA,
         Accept: 'application/json, application/xml, text/xml, */*',
       },
     });
+    if (options?.blockRedirects && res.status >= 300 && res.status < 400) {
+      throw new Error('Nguồn tuỳ chỉnh không cho phép chuyển hướng (redirect)');
+    }
+    const contentLen = Number(res.headers.get('content-length') || 0);
+    if (contentLen > MAX_PRECIOUS_RESPONSE_BYTES) {
+      throw new Error('Phản hồi từ nguồn giá vượt quá giới hạn 2 MB');
+    }
+    return res;
   } finally {
     clearTimeout(timer);
   }
@@ -764,7 +793,7 @@ async function fetchQuotesFromSource(
     return fetchSjcWithFallback(source.url, nowIso);
   }
 
-  const res = await fetchWithTimeout(source.url, 8000);
+  const res = await fetchWithTimeout(source.url, 8000, { blockRedirects: source.source_kind === 'custom_json' });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
@@ -903,14 +932,7 @@ async function fetchQuotesFromSource(
   if (source.code === 'builtin:phuquy_gold') {
     const html = await res.text();
     const rows = parseHtmlTableRows(html);
-    const normalizeLabel = (v: string) =>
-      v
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/đ/g, 'd')
-        .replace(/Đ/g, 'D')
-        .toLowerCase()
-        .trim();
+
     const specs: Array<{ match: string; code: string; name: string; asset_type: PreciousAssetType; unit: string }> = [
       { match: 'nhan tron phu quy 999.9', code: 'GOLD:PQ_NHAN9999', name: 'Nhẫn tròn Phú Quý 999.9', asset_type: 'gold', unit: 'chỉ' },
       { match: 'phu quy 1 luong 999.9', code: 'GOLD:PQ_1L9999', name: 'Phú Quý 1 Lượng 999.9', asset_type: 'gold', unit: 'chỉ' },
@@ -925,7 +947,7 @@ async function fetchQuotesFromSource(
     const seen = new Set<string>();
     for (const cells of rows) {
       if (cells.length < 3) continue;
-      const norm = normalizeLabel(cells[0]);
+      const norm = normalizeViSearchText(cells[0]);
       const spec = specs.find((sp) => norm === sp.match || norm.startsWith(sp.match));
       if (!spec || seen.has(spec.code)) continue;
       const buy = parseVndCellPrice(cells[1]);
@@ -984,14 +1006,7 @@ async function fetchQuotesFromSource(
   if (source.code === 'builtin:huythanh_gold') {
     const html = await res.text();
     const rows = parseHtmlTableRows(html);
-    const normalizeLabel = (v: string) =>
-      v
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/đ/g, 'd')
-        .replace(/Đ/g, 'D')
-        .toLowerCase()
-        .trim();
+
     const specs: Array<{ match: string; code: string; name: string }> = [
       { match: 'vang huy thanh 24k', code: 'GOLD:HT_24K', name: 'Vàng Huy Thanh 24K' },
       { match: 'gia nguyen lieu 22k', code: 'GOLD:HT_22K', name: 'Vàng nguyên liệu 22K Huy Thanh' },
@@ -1003,7 +1018,7 @@ async function fetchQuotesFromSource(
     const seen = new Set<string>();
     for (const cells of rows) {
       if (cells.length < 3) continue;
-      const norm = normalizeLabel(cells[0]);
+      const norm = normalizeViSearchText(cells[0]);
       const spec = specs.find((sp) => norm.includes(sp.match));
       if (!spec || seen.has(spec.code)) continue;
       const buy = parseVndCellPrice(cells[1]);
@@ -1099,38 +1114,6 @@ async function fetchQuotesFromSource(
     ];
   }
 
-  if (source.code === 'builtin:vcb_xml') {
-    const xml = await res.text();
-    const out: PreciousQuoteRecord[] = [];
-    const exRe = /<Exrate\s+([^>]+?)\/>/gi;
-    for (const m of xml.matchAll(exRe)) {
-      const attrs = m[1];
-      const codeMatch = attrs.match(/CurrencyCode="([^"]+)"/i)?.[1]?.trim().toUpperCase();
-      if (!codeMatch || !TRACKED_FX_CODES.has(codeMatch)) continue;
-      const cname = attrs.match(/CurrencyName="([^"]+)"/i)?.[1]?.trim() || codeMatch;
-      const buyCash = parseVcbNumber(attrs.match(/Buy="([^"]+)"/i)?.[1]);
-      const buyTransfer = parseVcbNumber(attrs.match(/Transfer="([^"]+)"/i)?.[1]);
-      const sell = parseVcbNumber(attrs.match(/Sell="([^"]+)"/i)?.[1]);
-      const buy = buyTransfer > 0 ? buyTransfer : buyCash;
-      if (buy <= 0 && sell <= 0) continue;
-      out.push({
-        code: `FX:${codeMatch}`,
-        asset_type: 'fx',
-        name: `${codeMatch} (${cname})`,
-        unit: 'VND',
-        buy_price: buy,
-        sell_price: sell,
-        change_buy: 0,
-        change_sell: 0,
-        source_name: 'Vietcombank',
-        is_manual: false,
-        updated_at: nowIso,
-      });
-    }
-    if (out.length === 0) throw new Error('Không đọc được dữ liệu Exrate từ XML Vietcombank');
-    return out;
-  }
-
   if (source.code === 'builtin:yahoo_dxy') {
     const json = (await res.json()) as {
       chart?: { result?: Array<{ meta?: { regularMarketPrice?: number; chartPreviousClose?: number } }> };
@@ -1212,25 +1195,34 @@ export async function syncPreciousMarketPrices(
   const errors: Array<{ source: string; error: string }> = [];
   let totalQuotes = 0;
 
+  const statusStmts: D1PreparedStatement[] = [];
+  const recordSourceOk = async (src: PreciousPriceSourceRecord, quotes: PreciousQuoteRecord[]) => {
+    await upsertSyncedQuotes(db, src.code, quotes);
+    totalQuotes += quotes.length;
+    statusStmts.push(
+      db
+        .prepare("UPDATE precious_price_sources SET last_status = 'ok', last_error = NULL, last_fetched_at = ? WHERE id = ?")
+        .bind(nowIso, src.id),
+    );
+  };
+  const recordSourceError = async (src: PreciousPriceSourceRecord, msg: string) => {
+    errors.push({ source: src.name, error: msg });
+    await markSourceQuotesError(db, src.code, msg);
+    statusStmts.push(
+      db
+        .prepare("UPDATE precious_price_sources SET last_status = 'error', last_error = ?, last_fetched_at = ? WHERE id = ?")
+        .bind(msg.slice(0, 300), nowIso, src.id),
+    );
+  };
+
   if (vcbSource) {
     try {
       const fxQuotes = await fetchQuotesFromSource(vcbSource, usdVndRef);
-      await upsertSyncedQuotes(db, vcbSource.code, fxQuotes);
-      totalQuotes += fxQuotes.length;
       const usdItem = fxQuotes.find((q) => q.code === 'FX:USD');
       if (usdItem && usdItem.sell_price > 0) usdVndRef = usdItem.sell_price;
-      await db
-        .prepare("UPDATE precious_price_sources SET last_status = 'ok', last_error = NULL, last_fetched_at = ? WHERE id = ?")
-        .bind(nowIso, vcbSource.id)
-        .run();
+      await recordSourceOk(vcbSource, fxQuotes);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Lỗi kết nối';
-      errors.push({ source: vcbSource.name, error: msg });
-      await markSourceQuotesError(db, vcbSource.code, msg);
-      await db
-        .prepare("UPDATE precious_price_sources SET last_status = 'error', last_error = ?, last_fetched_at = ? WHERE id = ?")
-        .bind(msg.slice(0, 300), nowIso, vcbSource.id)
-        .run();
+      await recordSourceError(vcbSource, err instanceof Error ? err.message : 'Lỗi kết nối');
     }
   }
 
@@ -1241,25 +1233,18 @@ export async function syncPreciousMarketPrices(
     }),
   );
 
-  for (let i = 0; i < settled.length; i += 1) {
-    const item = settled[i];
-    const src = otherSources[i];
-    if (item.status === 'fulfilled') {
-      await upsertSyncedQuotes(db, src.code, item.value.quotes);
-      totalQuotes += item.value.quotes.length;
-      await db
-        .prepare("UPDATE precious_price_sources SET last_status = 'ok', last_error = NULL, last_fetched_at = ? WHERE id = ?")
-        .bind(nowIso, src.id)
-        .run();
-    } else {
-      const msg = item.reason instanceof Error ? item.reason.message : 'Lỗi đồng bộ';
-      errors.push({ source: src.name, error: msg });
-      await markSourceQuotesError(db, src.code, msg);
-      await db
-        .prepare("UPDATE precious_price_sources SET last_status = 'error', last_error = ?, last_fetched_at = ? WHERE id = ?")
-        .bind(msg.slice(0, 300), nowIso, src.id)
-        .run();
-    }
+  await Promise.all(
+    settled.map((item, i) => {
+      const src = otherSources[i];
+      if (item.status === 'fulfilled') {
+        return recordSourceOk(src, item.value.quotes);
+      }
+      return recordSourceError(src, item.reason instanceof Error ? item.reason.message : 'Lỗi đồng bộ');
+    }),
+  );
+
+  if (statusStmts.length > 0) {
+    await db.batch(statusStmts);
   }
 
   await updateSettings(db, { precious_last_sync_at: nowIso }, env ?? ({} as Env));
@@ -1663,12 +1648,21 @@ export async function sendPreciousTelegramAlertIfDue(
     lines.push('', `⚠️ Có <b>${errored.length}</b> hạng mục đang lỗi cập nhật nguồn.`);
   }
 
-  const msgText = lines.join('\n');
-  let sentChats = 0;
-  for (const chatId of chatIds) {
-    const res = await sendTelegramMessage(token, chatId, msgText);
-    if (res.ok) sentChats += 1;
-  }
+  const chunks = splitTelegramHtmlMessage(lines, 3800);
+  const chatResults = await Promise.all(
+    chatIds.map(async (chatId) => {
+      let okAll = true;
+      for (const chunk of chunks) {
+        const res = await sendTelegramMessage(token, chatId, chunk);
+        if (!res.ok) {
+          okAll = false;
+          break;
+        }
+      }
+      return okAll;
+    }),
+  );
+  const sentChats = chatResults.filter(Boolean).length;
 
   if (sentChats > 0) {
     const nextSnap: Record<string, { buy: number; sell: number }> = {};

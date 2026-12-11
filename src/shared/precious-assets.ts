@@ -4,7 +4,7 @@ import type {
   PreciousQuoteRecord,
 } from './types';
 
-export const DEFAULT_PRECIOUS_CRON_MINUTES = 30;
+const DEFAULT_PRECIOUS_CRON_MINUTES = 30;
 
 export function clampPreciousCronMinutes(val: unknown): number {
   const n = Number(val);
@@ -219,7 +219,7 @@ export function shouldSendPreciousTelegramAlert(params: {
   return false;
 }
 
-export const DEFAULT_PRECIOUS_TELEGRAM_PRIORITY_CODES = [
+const DEFAULT_PRECIOUS_TELEGRAM_PRIORITY_CODES = [
   'GOLD:SJL1L10',
   'GOLD:SJ9999',
   'GOLD:BT9999NTT',
@@ -263,4 +263,32 @@ export function reorderArray<T>(list: readonly T[], fromIndex: number, toIndex: 
   const [moved] = next.splice(fromIndex, 1);
   next.splice(toIndex, 0, moved);
   return next;
+}
+
+export function normalizeViSearchText(input: string): string {
+  return String(input || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+export function splitTelegramHtmlMessage(lines: readonly string[], maxLen: number = 3800): string[] {
+  const chunks: string[] = [];
+  let current = '';
+  for (const line of lines) {
+    const piece = line.length > maxLen ? `${line.slice(0, maxLen - 1)}…` : line;
+    if (!current) {
+      current = piece;
+    } else if (current.length + 1 + piece.length <= maxLen) {
+      current = `${current}\n${piece}`;
+    } else {
+      chunks.push(current);
+      current = piece;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
 }

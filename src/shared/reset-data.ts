@@ -131,7 +131,7 @@ export function getDefaultResetScopes(): ResetScopeId[] {
   return RESET_SCOPE_DEFINITIONS.filter((d) => d.defaultChecked).map((d) => d.id);
 }
 
-export function isValidResetScopeId(id: string): id is ResetScopeId {
+function isValidResetScopeId(id: string): id is ResetScopeId {
   return SCOPE_MAP.has(id as ResetScopeId);
 }
 

@@ -1,3 +1,4 @@
+import { escapeHtml } from '../shared/html';
 import type {
   AppSettings,
   TransactionTagRecord,
@@ -1085,6 +1086,4 @@ export async function sendTelegramTransactionAlert(
   };
 }
 
-export function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
+export { escapeHtml };
