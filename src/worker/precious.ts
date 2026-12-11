@@ -20,6 +20,7 @@ import type {
 import { ensureSchema, getSettings, updateSettings } from './db';
 
 const FETCH_UA = 'Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)';
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const DEFAULT_SOURCES: Array<{
   code: string;
@@ -527,6 +528,230 @@ async function fetchVcbWithFallback(sourceUrl: string, nowIso: string): Promise<
   throw new Error(errors.join(' | ') || 'Không lấy được tỷ giá ngoại tệ');
 }
 
+
+const SJC_ITEM_SPECS: Array<{ match: string; code: string; name: string }> = [
+  { match: 'Vàng SJC 5 chỉ', code: 'GOLD:SJC_5C', name: 'Vàng miếng SJC 5 chỉ' },
+  { match: 'Vàng SJC 0.5 chỉ', code: 'GOLD:SJC_05_2C', name: 'Vàng miếng SJC 0.5–2 chỉ' },
+  { match: 'Vàng nhẫn SJC 99,99% 0.5 chỉ', code: 'GOLD:SJC_NHAN_05', name: 'Vàng nhẫn SJC 99,99% (0.3–0.5 chỉ)' },
+  { match: 'Nữ trang 99,99%', code: 'GOLD:SJC_NT9999', name: 'Vàng nữ trang SJC 99,99%' },
+  { match: 'Nữ trang 99%', code: 'GOLD:SJC_NT99', name: 'Vàng nữ trang SJC 99%' },
+  { match: 'Nữ trang 75%', code: 'GOLD:SJC_NT75', name: 'Vàng nữ trang SJC 75% (18K)' },
+];
+
+function normalizeSjcXmlOrTablePriceToChi(rawVal: string | number): number {
+  if (typeof rawVal === 'number') {
+    if (!Number.isFinite(rawVal) || rawVal <= 0) return 0;
+    return rawVal >= 50_000_000 ? Math.round(rawVal / 10) : Math.round(rawVal);
+  }
+  const str = String(rawVal || '').trim();
+  if (!str) return 0;
+  // Format like "131.300" (nghìn/lượng) -> 13,130,000 VND/chỉ
+  if (/^\d{2,3}[.,]\d{3}$/.test(str)) {
+    const num = Number(str.replace(',', '.'));
+    if (Number.isFinite(num) && num > 0) return Math.round(num * 100_000);
+  }
+  const digits = parseVndCellPrice(str);
+  if (digits <= 0) return 0;
+  if (digits >= 50_000_000) return Math.round(digits / 10);
+  if (digits >= 5_000_000) return digits;
+  if (digits >= 50_000) return digits * 100;
+  return digits * 1000;
+}
+
+export function parseSjcXmlRows(
+  xml: string,
+  nowIso: string = new Date().toISOString(),
+): PreciousQuoteRecord[] {
+  const out: PreciousQuoteRecord[] = [];
+  const seen = new Set<string>();
+  const itemRe = /<item\s+([^>]+?)\/>/gi;
+  for (const m of xml.matchAll(itemRe)) {
+    const attrs = m[1];
+    const typeName = (attrs.match(/type="([^"]+)"/i)?.[1] || '').trim();
+    const buyRaw = attrs.match(/buy="([^"]+)"/i)?.[1] || '';
+    const sellRaw = attrs.match(/sell="([^"]+)"/i)?.[1] || '';
+    const buyChi = normalizeSjcXmlOrTablePriceToChi(buyRaw);
+    const sellChi = normalizeSjcXmlOrTablePriceToChi(sellRaw);
+    if (!typeName || buyChi <= 0 || sellChi <= 0) continue;
+    const spec = SJC_ITEM_SPECS.find((sp) => typeName.startsWith(sp.match));
+    if (!spec || seen.has(spec.code)) continue;
+    seen.add(spec.code);
+    out.push({
+      code: spec.code,
+      asset_type: 'gold',
+      name: spec.name,
+      unit: 'chỉ',
+      buy_price: buyChi,
+      sell_price: sellChi,
+      change_buy: 0,
+      change_sell: 0,
+      source_name: 'SJC',
+      is_manual: false,
+      updated_at: nowIso,
+    });
+  }
+  return out;
+}
+
+async function fetchSjcWithFallback(
+  sourceUrl: string,
+  nowIso: string,
+): Promise<PreciousQuoteRecord[]> {
+  const errors: string[] = [];
+  const sjcHeaders: Record<string, string> = {
+    'User-Agent': BROWSER_UA,
+    Accept: 'application/json, text/javascript, */*; q=0.01',
+    'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
+    Referer: 'https://sjc.com.vn/gia-vang-online',
+    Origin: 'https://sjc.com.vn',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+
+  // Tier 1: PriceService.ashx (try POST then GET with browser headers)
+  for (const method of ['POST', 'GET'] as const) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      try {
+        const res = await fetch(sourceUrl, {
+          method,
+          signal: ctrl.signal,
+          headers:
+            method === 'POST'
+              ? { ...sjcHeaders, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }
+              : sjcHeaders,
+          body: method === 'POST' ? 'method=GetSJCGoldPriceByDate' : undefined,
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            data?: Array<{
+              TypeName?: string;
+              BranchName?: string;
+              BuyValue?: number;
+              SellValue?: number;
+            }>;
+          };
+          const rows = Array.isArray(json?.data) ? json.data : [];
+          const out: PreciousQuoteRecord[] = [];
+          const seen = new Set<string>();
+          for (const item of rows) {
+            const typeName = String(item?.TypeName || '').trim();
+            const buyVal = Number(item?.BuyValue || 0);
+            const sellVal = Number(item?.SellValue || 0);
+            if (!typeName || buyVal <= 0 || sellVal <= 0) continue;
+            const spec = SJC_ITEM_SPECS.find((sp) => typeName.startsWith(sp.match));
+            if (!spec || seen.has(spec.code)) continue;
+            seen.add(spec.code);
+            out.push({
+              code: spec.code,
+              asset_type: 'gold',
+              name: spec.name,
+              unit: 'chỉ',
+              buy_price: Math.round(buyVal / 10),
+              sell_price: Math.round(sellVal / 10),
+              change_buy: 0,
+              change_sell: 0,
+              source_name: 'SJC',
+              is_manual: false,
+              updated_at: nowIso,
+            });
+          }
+          if (out.length > 0) return out;
+          errors.push(`SJC JSON (${method}): Không có dòng dữ liệu`);
+        } else {
+          errors.push(`SJC JSON (${method}) HTTP ${res.status}`);
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (e) {
+      errors.push(`SJC JSON (${method}): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // Tier 2: Official SJC XML endpoint
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const r2 = await fetch('https://sjc.com.vn/xml/tygiavang.xml', {
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Accept: 'application/xml, text/xml, */*',
+          Referer: 'https://sjc.com.vn/',
+        },
+      });
+      if (r2.ok) {
+        const xml = await r2.text();
+        const out = parseSjcXmlRows(xml, nowIso);
+        if (out.length > 0) return out;
+        errors.push('SJC XML: Không có dòng dữ liệu');
+      } else {
+        errors.push(`SJC XML HTTP ${r2.status}`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (e) {
+    errors.push(`SJC XML: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // Tier 3: Webgia.com SJC mirror when sjc.com.vn WAF blocks Cloudflare edge IP
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const r3 = await fetch('https://webgia.com/gia-vang/sjc/', {
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Accept: 'text/html,application/xhtml+xml,*/*',
+        },
+      });
+      if (r3.ok) {
+        const html = await r3.text();
+        const rows = parseHtmlTableRows(html);
+        const out: PreciousQuoteRecord[] = [];
+        const seen = new Set<string>();
+        for (const cells of rows) {
+          if (cells.length < 3) continue;
+          const label = cells[0].trim();
+          const spec = SJC_ITEM_SPECS.find((sp) => label.toLowerCase().includes(sp.match.toLowerCase()));
+          if (!spec || seen.has(spec.code)) continue;
+          const buyChi = normalizeSjcXmlOrTablePriceToChi(cells[cells.length - 2]);
+          const sellChi = normalizeSjcXmlOrTablePriceToChi(cells[cells.length - 1]);
+          if (buyChi <= 0 || sellChi <= 0) continue;
+          seen.add(spec.code);
+          out.push({
+            code: spec.code,
+            asset_type: 'gold',
+            name: spec.name,
+            unit: 'chỉ',
+            buy_price: buyChi,
+            sell_price: sellChi,
+            change_buy: 0,
+            change_sell: 0,
+            source_name: 'SJC (Webgia)',
+            is_manual: false,
+            updated_at: nowIso,
+          });
+        }
+        if (out.length > 0) return out;
+        errors.push('Webgia SJC: Không khớp dòng giá');
+      } else {
+        errors.push(`Webgia SJC HTTP ${r3.status}`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (e) {
+    errors.push(`Webgia SJC: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  throw new Error(errors.join(' | ') || 'Không lấy được giá SJC');
+}
+
 async function fetchQuotesFromSource(
   source: PreciousPriceSourceRecord,
   usdVndRef: number,
@@ -534,6 +759,9 @@ async function fetchQuotesFromSource(
   const nowIso = new Date().toISOString();
   if (source.code === 'builtin:vcb_xml') {
     return fetchVcbWithFallback(source.url, nowIso);
+  }
+  if (source.code === 'builtin:sjc_gold') {
+    return fetchSjcWithFallback(source.url, nowIso);
   }
 
   const res = await fetchWithTimeout(source.url, 8000);
@@ -584,51 +812,6 @@ async function fetchQuotesFromSource(
         change_buy: Math.round(Number(item.change_buy || 0) / 10),
         change_sell: Math.round(Number(item.change_sell || 0) / 10),
         source_name: 'Vang.today',
-        is_manual: false,
-        updated_at: nowIso,
-      });
-    }
-    return out;
-  }
-
-  if (source.code === 'builtin:sjc_gold') {
-    const json = (await res.json()) as {
-      data?: Array<{
-        TypeName?: string;
-        BranchName?: string;
-        BuyValue?: number;
-        SellValue?: number;
-      }>;
-    };
-    const rows = Array.isArray(json?.data) ? json.data : [];
-    const sjcMap: Array<{ match: string; code: string; name: string }> = [
-      { match: 'Vàng SJC 5 chỉ', code: 'GOLD:SJC_5C', name: 'Vàng miếng SJC 5 chỉ' },
-      { match: 'Vàng SJC 0.5 chỉ', code: 'GOLD:SJC_05_2C', name: 'Vàng miếng SJC 0.5–2 chỉ' },
-      { match: 'Vàng nhẫn SJC 99,99% 0.5 chỉ', code: 'GOLD:SJC_NHAN_05', name: 'Vàng nhẫn SJC 99,99% (0.3–0.5 chỉ)' },
-      { match: 'Nữ trang 99,99%', code: 'GOLD:SJC_NT9999', name: 'Vàng nữ trang SJC 99,99%' },
-      { match: 'Nữ trang 99%', code: 'GOLD:SJC_NT99', name: 'Vàng nữ trang SJC 99%' },
-      { match: 'Nữ trang 75%', code: 'GOLD:SJC_NT75', name: 'Vàng nữ trang SJC 75% (18K)' },
-    ];
-    const out: PreciousQuoteRecord[] = [];
-    const seen = new Set<string>();
-    for (const item of rows) {
-      const typeName = String(item?.TypeName || '').trim();
-      const buyVal = Number(item?.BuyValue || 0);
-      const sellVal = Number(item?.SellValue || 0);
-      if (!typeName || buyVal <= 0 || sellVal <= 0) continue;
-      const spec = sjcMap.find((m) => typeName.startsWith(m.match));
-      if (!spec || seen.has(spec.code)) continue;
-      seen.add(spec.code);
-      out.push({
-        code: spec.code,
-        asset_type: 'gold',
-        name: spec.name,
-        unit: 'chỉ',
-        buy_price: Math.round(buyVal / 10),
-        sell_price: Math.round(sellVal / 10),
-        change_buy: 0,
-        change_sell: 0,
-        source_name: 'SJC',
         is_manual: false,
         updated_at: nowIso,
       });

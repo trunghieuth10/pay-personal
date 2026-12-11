@@ -9,7 +9,7 @@ import {
   resolveTelegramQuoteCodes,
   reorderArray,
 } from '../src/shared/precious-assets';
-import { parseHtmlTableRows, parseVndCellPrice } from '../src/worker/precious';
+import { parseHtmlTableRows, parseVndCellPrice, parseSjcXmlRows } from '../src/worker/precious';
 import type { PreciousHoldingRecord, PreciousQuoteRecord } from '../src/shared/types';
 
 describe('precious assets helpers', () => {
@@ -358,5 +358,22 @@ describe('precious assets helpers', () => {
     expect(reorderArray(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
     expect(reorderArray(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a']);
     expect(reorderArray(['a', 'b'], -1, 1)).toEqual(['a', 'b']);
+  });
+
+  it('parses SJC XML tygiavang rows and converts to VND/chi', () => {
+    const xml = `
+      <root><ratelist>
+        <city name="Hồ Chí Minh">
+          <item buy="131.300" sell="134.320" type="Vàng SJC 5 chỉ"/>
+          <item buy="130.800" sell="133.900" type="Nữ trang 99,99%"/>
+        </city>
+      </ratelist></root>
+    `;
+    const rows = parseSjcXmlRows(xml, '2026-12-11T10:00:00.000Z');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].code).toBe('GOLD:SJC_5C');
+    expect(rows[0].buy_price).toBe(13_130_000);
+    expect(rows[0].sell_price).toBe(13_432_000);
+    expect(rows[1].code).toBe('GOLD:SJC_NT9999');
   });
 });
