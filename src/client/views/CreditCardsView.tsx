@@ -427,33 +427,49 @@ export default function CreditCardsView({
         </div>
 
         <div className="panel-body">
-          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
-            <div className="kpi-card">
-              <div className="kpi-label">Tổng dư nợ thẻ</div>
-              <div className="kpi-value" style={{ color: totals.totalDebt > 0 ? 'var(--danger)' : undefined }}>
+          <div className="metric-strip">
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Tổng dư nợ thẻ</span>
+                <CreditCard size={15} style={{ color: 'var(--danger)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: totals.totalDebt > 0 ? 'var(--danger)' : undefined }}>
                 {formatVND(totals.totalDebt)}
               </div>
+              <div className="metric-foot">Tổng dư nợ hiện tại</div>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Đã chốt (Cần thanh toán)</div>
-              <div className="kpi-value" style={{ color: totals.totalBilled > 0 ? 'var(--warning)' : 'var(--success)' }}>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Đã chốt (Cần thanh toán)</span>
+                <Wallet size={15} style={{ color: totals.totalBilled > 0 ? 'var(--warning)' : 'var(--success)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: totals.totalBilled > 0 ? 'var(--warning)' : 'var(--success)' }}>
                 {formatVND(totals.totalBilled)}
               </div>
+              <div className="metric-foot">Kỳ sao kê hiện tại</div>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Trả góp hàng tháng</div>
-              <div className="kpi-value">{formatVND(totals.totalInstallmentMonthly)}</div>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Trả góp hàng tháng</span>
+                <Layers size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">{formatVND(totals.totalInstallmentMonthly)}</div>
+              <div className="metric-foot">Định kỳ mỗi tháng</div>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Ước tính hoàn tiền kỳ này</div>
-              <div className="kpi-value" style={{ color: 'var(--success)' }}>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Hoàn tiền &amp; Hạn thanh toán</span>
+                <CalendarClock size={15} style={{ color: totals.dueSoonCount > 0 ? 'var(--danger)' : 'var(--success)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: 'var(--success)' }}>
                 +{formatVND(totals.totalCashback)}
               </div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Thẻ sắp đến hạn (≤ 5 ngày)</div>
-              <div className="kpi-value" style={{ color: totals.dueSoonCount > 0 ? 'var(--danger)' : undefined }}>
-                {totals.dueSoonCount}
+              <div className="metric-foot">
+                {totals.dueSoonCount > 0 ? (
+                  <span style={{ color: 'var(--danger)', fontWeight: 600 }}>{totals.dueSoonCount} thẻ sắp đến hạn (≤ 5 ngày)</span>
+                ) : (
+                  'Không có thẻ sắp đến hạn'
+                )}
               </div>
             </div>
           </div>

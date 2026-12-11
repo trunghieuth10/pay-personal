@@ -328,11 +328,155 @@ async function markSourceQuotesError(db: D1Database, sourceCode: string, errorMs
     .run();
 }
 
+async function fetchVcbWithFallback(sourceUrl: string, nowIso: string): Promise<PreciousQuoteRecord[]> {
+  const vnToday = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  const errors: string[] = [];
+
+  // Tier 1: Official Vietcombank JSON API
+  try {
+    const jsonUrl = `https://www.vietcombank.com.vn/api/exchangerates?date=${vnToday}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    try {
+      const r1 = await fetch(jsonUrl, {
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': FETCH_UA,
+          Accept: 'application/json, text/plain, */*',
+          Referer: 'https://www.vietcombank.com.vn/',
+        },
+      });
+      if (r1.ok) {
+        const body = (await r1.json()) as {
+          Data?: Array<{
+            currencyCode?: string;
+            currencyName?: string;
+            cash?: string | number;
+            transfer?: string | number;
+            sell?: string | number;
+          }>;
+        };
+        const out: PreciousQuoteRecord[] = [];
+        for (const item of body?.Data || []) {
+          const code = String(item.currencyCode || '').trim().toUpperCase();
+          if (!code || !TRACKED_FX_CODES.has(code)) continue;
+          const cname = String(item.currencyName || code).trim();
+          const buyCash = parseVcbNumber(item.cash != null ? String(item.cash) : '');
+          const buyTransfer = parseVcbNumber(item.transfer != null ? String(item.transfer) : '');
+          const sell = parseVcbNumber(item.sell != null ? String(item.sell) : '');
+          const buy = buyTransfer > 0 ? buyTransfer : buyCash;
+          if (buy <= 0 && sell <= 0) continue;
+          out.push({
+            code: `FX:${code}`,
+            asset_type: 'fx',
+            name: `${code} (${cname})`,
+            unit: 'VND',
+            buy_price: buy,
+            sell_price: sell,
+            change_buy: 0,
+            change_sell: 0,
+            source_name: 'Vietcombank',
+            is_manual: false,
+            updated_at: nowIso,
+          });
+        }
+        if (out.length > 0) return out;
+      } else {
+        errors.push(`VCB JSON HTTP ${r1.status}`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (e) {
+    errors.push(`VCB JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // Tier 2: Vietcombank XML endpoint
+  try {
+    const r2 = await fetchWithTimeout(sourceUrl, 7000);
+    if (r2.ok) {
+      const xml = await r2.text();
+      const out: PreciousQuoteRecord[] = [];
+      const exRe = /<Exrate\s+([^>]+?)\/>/gi;
+      for (const m of xml.matchAll(exRe)) {
+        const attrs = m[1];
+        const codeMatch = attrs.match(/CurrencyCode="([^"]+)"/i)?.[1]?.trim().toUpperCase();
+        if (!codeMatch || !TRACKED_FX_CODES.has(codeMatch)) continue;
+        const cname = attrs.match(/CurrencyName="([^"]+)"/i)?.[1]?.trim() || codeMatch;
+        const buyCash = parseVcbNumber(attrs.match(/Buy="([^"]+)"/i)?.[1]);
+        const buyTransfer = parseVcbNumber(attrs.match(/Transfer="([^"]+)"/i)?.[1]);
+        const sell = parseVcbNumber(attrs.match(/Sell="([^"]+)"/i)?.[1]);
+        const buy = buyTransfer > 0 ? buyTransfer : buyCash;
+        if (buy <= 0 && sell <= 0) continue;
+        out.push({
+          code: `FX:${codeMatch}`,
+          asset_type: 'fx',
+          name: `${codeMatch} (${cname})`,
+          unit: 'VND',
+          buy_price: buy,
+          sell_price: sell,
+          change_buy: 0,
+          change_sell: 0,
+          source_name: 'Vietcombank',
+          is_manual: false,
+          updated_at: nowIso,
+        });
+      }
+      if (out.length > 0) return out;
+    } else {
+      errors.push(`VCB XML HTTP ${r2.status}`);
+    }
+  } catch (e) {
+    errors.push(`VCB XML: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  // Tier 3: Global ExchangeRate-API fallback (when VCB blocks Cloudflare edge IP)
+  try {
+    const r3 = await fetchWithTimeout('https://open.er-api.com/v6/latest/USD', 7000);
+    if (r3.ok) {
+      const fx = (await r3.json()) as { rates?: Record<string, number> };
+      const vndPerUsd = Number(fx?.rates?.VND || 0);
+      if (vndPerUsd > 0) {
+        const out: PreciousQuoteRecord[] = [];
+        for (const code of TRACKED_FX_CODES) {
+          const perUsd = code === 'USD' ? 1 : Number(fx?.rates?.[code] || 0);
+          if (!Number.isFinite(perUsd) || perUsd <= 0) continue;
+          const vndVal = Math.round((vndPerUsd / perUsd) * 100) / 100;
+          out.push({
+            code: `FX:${code}`,
+            asset_type: 'fx',
+            name: `${code} (Tỷ giá tham chiếu)`,
+            unit: 'VND',
+            buy_price: vndVal,
+            sell_price: vndVal,
+            change_buy: 0,
+            change_sell: 0,
+            source_name: 'ExchangeRate-API',
+            is_manual: false,
+            updated_at: nowIso,
+          });
+        }
+        if (out.length > 0) return out;
+      }
+    } else {
+      errors.push(`ER-API HTTP ${r3.status}`);
+    }
+  } catch (e) {
+    errors.push(`ER-API: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  throw new Error(errors.join(' | ') || 'Không lấy được tỷ giá ngoại tệ');
+}
+
 async function fetchQuotesFromSource(
   source: PreciousPriceSourceRecord,
   usdVndRef: number,
 ): Promise<PreciousQuoteRecord[]> {
   const nowIso = new Date().toISOString();
+  if (source.code === 'builtin:vcb_xml') {
+    return fetchVcbWithFallback(source.url, nowIso);
+  }
+
   const res = await fetchWithTimeout(source.url, 8000);
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);

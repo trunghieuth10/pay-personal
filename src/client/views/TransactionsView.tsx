@@ -427,6 +427,48 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         </div>
       </header>
 
+      <section className="metric-strip" aria-label="Tổng hợp giao dịch đang hiển thị" style={{ marginBottom: 16 }}>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Tổng giao dịch khớp lọc</span>
+            <ListFilter size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+          </div>
+          <div className="metric-value">{total.toLocaleString('vi-VN')}</div>
+          <div className="metric-foot">Đang xem {items.length} GD ở trang {page}</div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Tiền vào trang này</span>
+          </div>
+          <div className="metric-value" style={{ color: 'var(--success)' }}>
+            +{formatVND(pageSubtotals.credit)}
+          </div>
+          <div className="metric-foot">Tổng ghi có (+)</div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Tiền ra trang này</span>
+          </div>
+          <div className="metric-value" style={{ color: 'var(--danger)' }}>
+            -{formatVND(pageSubtotals.debit)}
+          </div>
+          <div className="metric-foot">Tổng ghi nợ (-)</div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Chênh lệch ròng</span>
+          </div>
+          <div
+            className="metric-value"
+            style={{ color: pageSubtotals.credit - pageSubtotals.debit >= 0 ? 'var(--success)' : 'var(--danger)' }}
+          >
+            {pageSubtotals.credit - pageSubtotals.debit >= 0 ? '+' : ''}
+            {formatVND(pageSubtotals.credit - pageSubtotals.debit)}
+          </div>
+          <div className="metric-foot">Thu − Chi trên trang hiện tại</div>
+        </div>
+      </section>
+
       <section className="panel">
         {/* Primary Search & Quick Chips — 1 compact line on desktop, wraps cleanly on mobile */}
         <div className="panel-header">

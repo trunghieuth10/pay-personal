@@ -672,49 +672,57 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
             </div>
           </div>
 
-          <div className="kpi-grid">
-            <div className="kpi-card">
-              <div className="kpi-label">Tổng chi phí vốn</div>
-              <div className="kpi-value">{formatVND(activeSummary.total_cost)}</div>
-              <div className="kpi-sub">
+          <div className="metric-strip">
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Tổng chi phí vốn</span>
+                <Coins size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">{formatVND(activeSummary.total_cost)}</div>
+              <div className="metric-foot">
                 TB vốn: {activeSummary.avg_cost_price > 0 ? formatVND(activeSummary.avg_cost_price) : '—'}
               </div>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Giá trị hiện tại</div>
-              <div className="kpi-value">{formatVND(activeSummary.current_value)}</div>
-              <div className="kpi-sub">
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Giá trị hiện tại</span>
+                <Globe size={15} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">{formatVND(activeSummary.current_value)}</div>
+              <div className="metric-foot">
                 TB thị trường: {activeSummary.avg_market_price > 0 ? formatVND(activeSummary.avg_market_price) : '—'}
               </div>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Tổng số lượng nắm giữ</div>
-              <div className="kpi-value">
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Tổng số lượng nắm giữ</span>
+                <Coins size={15} style={{ color: '#d97706' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">
                 {activeSummary.total_quantity.toLocaleString('vi-VN')}{' '}
                 {ledgerAsset === 'gold' ? 'chỉ' : ledgerAsset === 'silver' ? 'lượng' : 'đơn vị'}
               </div>
-              <div className="kpi-sub">
+              <div className="metric-foot">
                 {activeSummary.buy_count} lần mua · {activeSummary.sell_count} lần bán
               </div>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Lãi / Lỗ tạm tính</div>
-              <div
-                className="kpi-value"
-                style={{
-                  color: activeSummary.pnl_amount >= 0 ? 'var(--emerald-ink)' : 'var(--danger)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                {activeSummary.pnl_amount >= 0 ? <TrendingUp size={18} /> : <TrendingDown size={18} />}
-                <span>
-                  {activeSummary.pnl_amount >= 0 ? '+' : ''}
-                  {formatVND(activeSummary.pnl_amount)}
-                </span>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Lãi / Lỗ tạm tính</span>
+                {activeSummary.pnl_amount >= 0 ? (
+                  <TrendingUp size={15} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
+                ) : (
+                  <TrendingDown size={15} style={{ color: 'var(--danger)' }} aria-hidden="true" />
+                )}
               </div>
-              <div className="kpi-sub">
+              <div
+                className="metric-value"
+                style={{ color: activeSummary.pnl_amount >= 0 ? 'var(--emerald-ink)' : 'var(--danger)' }}
+              >
+                {activeSummary.pnl_amount >= 0 ? '+' : ''}
+                {formatVND(activeSummary.pnl_amount)}
+              </div>
+              <div className="metric-foot">
                 <span className={`badge ${activeSummary.pnl_amount >= 0 ? 'badge-success' : 'badge-danger'}`}>
                   {activeSummary.pnl_pct >= 0 ? '+' : ''}
                   {activeSummary.pnl_pct}%
