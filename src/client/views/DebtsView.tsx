@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Upload,
   Edit3,
   HandCoins,
   Plus,
@@ -19,6 +20,7 @@ import {
 import type { BankAccountRecord, DebtDirection, DebtRecord, DebtSummary } from '../../shared/types';
 import { buildVietQRImageUrl, formatVND } from '../../shared/vietqr';
 import { api } from '../api';
+import { parseXlsxSheets, sheetToGenericCsv } from '../xlsx-reader';
 import { useToast } from '../components/Toast';
 
 interface DebtsViewProps {
@@ -74,6 +76,8 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
   const [items, setItems] = useState<DebtRecord[]>([]);
   const [summary, setSummary] = useState<DebtSummary>(EMPTY_SUMMARY);
   const [loading, setLoading] = useState(true);
+  const [importingCsv, setImportingCsv] = useState(false);
+  const debtCsvInputRef = useRef<HTMLInputElement | null>(null);
   const [bankAccounts, setBankAccounts] = useState<BankAccountRecord[]>([]);
 
   // Filters
@@ -498,6 +502,37 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <input
+                ref={debtCsvInputRef}
+                type="file"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setImportingCsv(true);
+                  try {
+                    const text = file.name.toLowerCase().endsWith('.xlsx') ? sheetToGenericCsv((await parseXlsxSheets(await file.arrayBuffer()))[0] || { name: 'Sheet1', rows: [] }) : await file.text();
+                    const res = await api.importDebtsCsv(text);
+                    notify(`Đã nhập ${res.data.imported} khoản vay/nợ từ CSV${res.data.skipped ? ` (bỏ qua ${res.data.skipped})` : ''}`);
+                    await loadDebts();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Lỗi nhập CSV vay nợ', 'error');
+                  } finally {
+                    setImportingCsv(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={importingCsv}
+                onClick={() => debtCsvInputRef.current?.click()}
+              >
+                <Upload size={14} aria-hidden="true" />
+                <span>{importingCsv ? 'Đang nhập...' : 'Nhập CSV'}</span>
+              </button>
               <a href={csvUrl} className="btn btn-secondary btn-sm" download>
                 <Download size={14} aria-hidden="true" />
                 <span>Xuất CSV</span>

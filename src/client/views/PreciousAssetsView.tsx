@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Coins,
   Download,
+  Upload,
   Edit3,
   Globe,
   Plus,
@@ -26,6 +27,7 @@ import type {
 } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
+import { parseXlsxSheets, sheetsToPreciousCsv } from '../xlsx-reader';
 import { useToast } from '../components/Toast';
 
 type PreciousSubTab = 'ledger' | 'market' | 'sources';
@@ -111,6 +113,8 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   const [subTab, setSubTab] = useState<PreciousSubTab>('ledger');
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [importingCsv, setImportingCsv] = useState(false);
+  const precCsvInputRef = React.useRef<HTMLInputElement | null>(null);
   const [overview, setOverview] = useState<PreciousOverviewResponse | null>(null);
 
   // Ledger state
@@ -661,6 +665,43 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
               ))}
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                ref={precCsvInputRef}
+                type="file"
+                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setImportingCsv(true);
+                  try {
+                    let csvText = '';
+                    if (file.name.toLowerCase().endsWith('.xlsx')) {
+                      const sheets = await parseXlsxSheets(await file.arrayBuffer());
+                      csvText = sheetsToPreciousCsv(sheets);
+                    } else {
+                      csvText = await file.text();
+                    }
+                    const res = await api.importPreciousHoldingsCsv(csvText);
+                    notify(`Đã nhập ${res.data.imported} giao dịch vào Sổ Vàng & Bạc${res.data.skipped ? ` (bỏ qua ${res.data.skipped})` : ''}`);
+                    await loadOverview();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Lỗi nhập file Sổ Vàng & Bạc', 'error');
+                  } finally {
+                    setImportingCsv(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={importingCsv}
+                onClick={() => precCsvInputRef.current?.click()}
+              >
+                <Upload size={14} />
+                <span>{importingCsv ? 'Đang nhập...' : 'Nhập Excel / CSV'}</span>
+              </button>
               <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
                 <Download size={14} />
                 <span>Xuất CSV</span>

@@ -17,6 +17,7 @@ import {
   upsertManualPreciousQuote,
   getPreciousHoldingByTransactionId,
   convertTransactionToPreciousHolding,
+  importPreciousHoldingsCsv,
 } from './precious';
 import { BANK_APP_DEEPLINKS } from '../shared/deeplinks';
 import { bytesToBase64, sanitizeHalftonePreset } from '../shared/halftone';
@@ -105,6 +106,8 @@ import {
   ensureSchema,
   expireDuePaymentLinks,
   exportTransactionsCsv,
+  importTransactionsCsv,
+  importDebtsCsv,
   getDashboardSummary,
   getInboundEvent,
   getPublicPaymentLinkBySlug,
@@ -2156,6 +2159,16 @@ async function handleVisionVerifyReceipt(params: {
     return json(result);
   }
 
+  if (method === 'POST' && path === '/api/transactions/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importTransactionsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV giao dịch' }, 400);
+    }
+  }
+
   if (method === 'GET' && path === '/api/transactions/export.csv') {
     const rv = url.searchParams.get('report_visibility');
     const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
@@ -2215,6 +2228,16 @@ async function handleVisionVerifyReceipt(params: {
       q: url.searchParams.get('q') || undefined,
     });
     return json(data);
+  }
+
+  if (method === 'POST' && path === '/api/debts/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importDebtsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV vay nợ' }, 400);
+    }
   }
 
   if (method === 'GET' && path === '/api/debts/export.csv') {
@@ -2767,6 +2790,16 @@ async function handleVisionVerifyReceipt(params: {
     const code = decodeURIComponent(path.slice('/api/precious/quotes/'.length));
     await deletePreciousQuote(env.DB, code);
     return json({ data: { ok: true } });
+  }
+
+  if (method === 'POST' && path === '/api/precious/holdings/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importPreciousHoldingsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV Sổ Vàng & Bạc' }, 400);
+    }
   }
 
   if (method === 'POST' && path === '/api/precious/holdings') {

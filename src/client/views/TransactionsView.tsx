@@ -12,12 +12,16 @@ import {
   SlidersHorizontal,
   Tag,
   Plus,
+  Upload,
+  Check,
+  ChevronDown,
 } from 'lucide-react';
 import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord } from '../../shared/types';
 import { doesTransactionMatchCard } from '../../shared/credit-cards';
 import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
+import { parseXlsxSheets, sheetToGenericCsv } from '../xlsx-reader';
 import { CopyChip, useToast } from '../components/Toast';
 import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
 
@@ -58,6 +62,10 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#2563eb');
   const [manageTags, setManageTags] = useState(false);
+  const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
+  const [tagSearch, setTagSearch] = useState('');
+  const [importingCsv, setImportingCsv] = useState(false);
+  const csvInputRef = React.useRef<HTMLInputElement | null>(null);
   const [bulkTagId, setBulkTagId] = useState<string>('');
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -303,6 +311,23 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     setPage(1);
   };
 
+  const handleImportCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportingCsv(true);
+    try {
+      const text = file.name.toLowerCase().endsWith('.xlsx') ? sheetToGenericCsv((await parseXlsxSheets(await file.arrayBuffer()))[0] || { name: 'Sheet1', rows: [] }) : await file.text();
+      const res = await api.importTransactionsCsv(text);
+      notify(`Đã nhập ${res.data.imported} giao dịch từ CSV${res.data.skipped ? ` (bỏ qua ${res.data.skipped} dòng)` : ''}`);
+      await load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lỗi nhập CSV giao dịch', 'error');
+    } finally {
+      setImportingCsv(false);
+    }
+  };
+
   const handleExport = async () => {
     setExporting(true);
     try {
@@ -415,6 +440,22 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           <button type="button" className="btn btn-primary" onClick={openManualModal}>
             <Plus size={15} aria-hidden="true" />
             <span>Ghi tay</span>
+          </button>
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleImportCsvFile(e)}
+          />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => csvInputRef.current?.click()}
+            disabled={importingCsv}
+          >
+            <Upload size={15} aria-hidden="true" />
+            <span>{importingCsv ? 'Đang nhập...' : 'Nhập CSV'}</span>
           </button>
           <button type="button" className="btn" onClick={() => void handleExport()} disabled={exporting}>
             <Download size={15} aria-hidden="true" />
@@ -653,38 +694,6 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </div>
         )}
 
-        {/* Subtotals Summary Strip */}
-        {items.length > 0 && (
-          <div
-            style={{
-              padding: '9px 18px',
-              background: 'var(--bg-subtle)',
-              borderBottom: '1px solid var(--border-subtle)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-              fontSize: '12.5px',
-              color: 'var(--ink-secondary)',
-            }}
-          >
-            <span>
-              Tìm thấy <strong className="mono">{total.toLocaleString('vi-VN')}</strong> giao dịch
-            </span>
-            <span>
-              Tổng trang hiện tại:{' '}
-              <strong className="amount-credit">+{formatVND(pageSubtotals.credit)}</strong>
-              {pageSubtotals.debit > 0 && (
-                <>
-                  {' · '}
-                  <strong className="amount-debit">-{formatVND(pageSubtotals.debit)}</strong>
-                </>
-              )}
-            </span>
-          </div>
-        )}
-
         {/* Tag Filter & Quick Tag Manager */}
         <div
           style={{
@@ -720,50 +729,197 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           >
             Tất cả
           </button>
-          {tags.map((tg) => {
-            const active = selectedTagId === tg.id;
-            return (
-              <span key={tg.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedTagId(active ? null : tg.id);
-                    setPage(1);
-                  }}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    fontSize: '12px',
-                    cursor: 'pointer',
-                    border: active ? `1.5px solid ${tg.color}` : '1px solid var(--border-subtle)',
-                    background: active ? `${tg.color}18` : 'var(--bg-surface, #fff)',
-                    color: active ? tg.color : 'var(--ink-secondary)',
-                    fontWeight: active ? 600 : 500,
-                  }}
-                >
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: tg.color }} />
-                  <span>{tg.name}</span>
-                  {typeof tg.count === 'number' ? (
-                    <span className="mono" style={{ opacity: 0.72, fontSize: '11px' }}>({tg.count})</span>
-                  ) : null}
-                </button>
-                {manageTags ? (
+          {tags.length <= 5 ? (
+            tags.map((tg) => {
+              const active = selectedTagId === tg.id;
+              return (
+                <span key={tg.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
-                    aria-label={`Xóa thẻ ${tg.name}`}
-                    onClick={() => void handleDeleteTag(tg.id, tg.name)}
-                    style={{ padding: '2px 5px', height: 24, color: 'var(--danger, #dc2626)' }}
+                    onClick={() => {
+                      setSelectedTagId(active ? null : tg.id);
+                      setPage(1);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                      border: active ? `1.5px solid ${tg.color}` : '1px solid var(--border-subtle)',
+                      background: active ? `${tg.color}18` : 'var(--bg-surface, #fff)',
+                      color: active ? tg.color : 'var(--ink-secondary)',
+                      fontWeight: active ? 600 : 500,
+                    }}
                   >
-                    <X size={12} />
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: tg.color }} />
+                    <span>{tg.name}</span>
+                    {typeof tg.count === 'number' ? (
+                      <span className="mono" style={{ opacity: 0.72, fontSize: '11px' }}>({tg.count})</span>
+                    ) : null}
                   </button>
-                ) : null}
-              </span>
-            );
-          })}
+                  {manageTags ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Xóa thẻ ${tg.name}`}
+                      onClick={() => void handleDeleteTag(tg.id, tg.name)}
+                      style={{ padding: '2px 5px', height: 24, color: 'var(--danger, #dc2626)' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  ) : null}
+                </span>
+              );
+            })
+          ) : (
+            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {(() => {
+                const activeTag = tags.find((t) => t.id === selectedTagId);
+                return activeTag ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTagId(null);
+                      setPage(1);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                      border: `1.5px solid ${activeTag.color}`,
+                      background: `${activeTag.color}18`,
+                      color: activeTag.color,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: activeTag.color }} />
+                    <span>{activeTag.name}</span>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null;
+              })()}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setTagDropdownOpen((v) => !v)}
+                style={{ height: 28, padding: '2px 10px', gap: 5 }}
+              >
+                <span>Chọn thẻ ({tags.length})</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+              {tagDropdownOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    marginTop: 6,
+                    width: 270,
+                    maxWidth: '85vw',
+                    zIndex: 40,
+                    background: 'var(--bg-surface, #fff)',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 12,
+                    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.14)',
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <input
+                    type="search"
+                    className="input"
+                    style={{ height: 32, fontSize: '12.5px' }}
+                    placeholder="Tìm nhanh thẻ..."
+                    value={tagSearch}
+                    onChange={(e) => setTagSearch(e.target.value)}
+                    autoFocus
+                  />
+                  <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {tags
+                      .filter((tg) => !tagSearch.trim() || tg.name.toLowerCase().includes(tagSearch.trim().toLowerCase()))
+                      .map((tg) => {
+                        const active = selectedTagId === tg.id;
+                        return (
+                          <div key={tg.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedTagId(active ? null : tg.id);
+                                setPage(1);
+                                setTagDropdownOpen(false);
+                              }}
+                              style={{
+                                flex: 1,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '6px 8px',
+                                borderRadius: 8,
+                                border: 'none',
+                                cursor: 'pointer',
+                                fontSize: '12.5px',
+                                background: active ? `${tg.color}18` : 'transparent',
+                                color: active ? tg.color : 'var(--ink-primary)',
+                                fontWeight: active ? 600 : 500,
+                                textAlign: 'left',
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, overflow: 'hidden' }}>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: tg.color, flexShrink: 0 }} />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tg.name}</span>
+                              </span>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                {typeof tg.count === 'number' && (
+                                  <span className="mono" style={{ fontSize: '11px', opacity: 0.7 }}>({tg.count})</span>
+                                )}
+                                {active && <Check size={13} aria-hidden="true" />}
+                              </span>
+                            </button>
+                            {manageTags && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                aria-label={`Xóa thẻ ${tg.name}`}
+                                onClick={() => void handleDeleteTag(tg.id, tg.name)}
+                                style={{ padding: '2px 5px', height: 26, color: 'var(--danger, #dc2626)' }}
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-subtle)', paddingTop: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setSelectedTagId(null);
+                        setPage(1);
+                        setTagDropdownOpen(false);
+                      }}
+                    >
+                      Bỏ lọc thẻ
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTagDropdownOpen(false)}>
+                      Đóng
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <button
             type="button"
             className="btn btn-sm"

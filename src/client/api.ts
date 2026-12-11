@@ -655,6 +655,24 @@ export const api = {
       },
     ),
 
+  importTransactionsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/transactions/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  importDebtsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/debts/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  importPreciousHoldingsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/precious/holdings/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
   deletePreciousHolding: (id: number) =>
     requestJson<{ data: { ok: boolean } }>(`/api/precious/holdings/${id}`, {
       method: 'DELETE',

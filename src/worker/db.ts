@@ -1,3 +1,4 @@
+import { parseCsvNumber, parseCsvTable } from '../shared/csv';
 import { computeCreditCardSummary, isCreditCardRepaymentText } from '../shared/credit-cards';
 import { normalizeReportExcludeRules, shouldAutoExcludeFromReport } from '../shared/report-exclude';
 import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
@@ -5617,4 +5618,170 @@ export async function maybeAutoCreateCreditCard(
     .bind(Number(ins.meta.last_row_id))
     .first<Record<string, unknown>>();
   return row ? mapBankAccountRow(row) : null;
+}
+
+
+export async function importTransactionsCsv(
+  db: D1Database,
+  csvText: string,
+): Promise<{ imported: number; skipped: number; errors: string[] }> {
+  await ensureSchema(db);
+  const { normalizedHeaders, rows } = parseCsvTable(csvText);
+  if (normalizedHeaders.length === 0 || rows.length === 0) {
+    throw new Error('File CSV trống hoặc không có dòng dữ liệu hợp lệ');
+  }
+
+  const colIdx = (...candidates: string[]): number =>
+    normalizedHeaders.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
+
+  const idxDate = colIdx('thoi gian', 'ngay', 'transaction date', 'date');
+  const idxBank = colIdx('ngan hang', 'bank code', 'bank');
+  const idxAcc = colIdx('so tai khoan', 'account number', 'tai khoan');
+  const idxType = colIdx('loai', 'transaction type', 'type');
+  const idxAmount = colIdx('so tien', 'amount');
+  const idxOrder = colIdx('ma don', 'order id');
+  const idxRef = colIdx('ma tham chieu', 'reference code');
+  const idxSender = colIdx('nguoi gui', 'sender');
+  const idxDesc = colIdx('noi dung', 'description', 'ghi chu');
+  const idxExclude = colIdx('an bao cao', 'exclude');
+
+  if (idxAmount < 0) {
+    throw new Error('Thiếu cột Số tiền (VND) trong file CSV');
+  }
+
+  let imported = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < Math.min(rows.length, 500); i += 1) {
+    const r = rows[i];
+    const amt = Math.abs(parseCsvNumber(r[idxAmount]));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      skipped += 1;
+      continue;
+    }
+
+    const rawType = idxType >= 0 ? (r[idxType] || '').toLowerCase() : '';
+    const txType: 'credit' | 'debit' =
+      rawType.includes('chi') || rawType.includes('debit') || rawType.includes('-') ? 'debit' : 'credit';
+
+    const rawDate = idxDate >= 0 ? (r[idxDate] || '').trim() : '';
+    let txDate = new Date().toISOString();
+    if (/^\d{4}-\d{2}-\d{2}/.test(rawDate)) {
+      txDate = rawDate.includes('T') ? rawDate : `${rawDate.slice(0, 10)}T12:00:00+07:00`;
+    } else {
+      const dm = rawDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+      if (dm) {
+        const yyyy = dm[3];
+        const mm = dm[2].padStart(2, '0');
+        const dd = dm[1].padStart(2, '0');
+        const hh = (dm[4] || '12').padStart(2, '0');
+        const mi = (dm[5] || '00').padStart(2, '0');
+        const ss = (dm[6] || '00').padStart(2, '0');
+        txDate = `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
+      }
+    }
+
+    const rawExcl = idxExclude >= 0 ? (r[idxExclude] || '').trim().toLowerCase() : '';
+    const excludeFromReport = rawExcl === 'có' || rawExcl === 'co' || rawExcl === '1' || rawExcl === 'true';
+
+    try {
+      await createManualTransaction(db, {
+        amount: Math.round(amt),
+        transaction_type: txType,
+        bank_code: (idxBank >= 0 ? r[idxBank] : '') || 'CASH',
+        bank_name: (idxBank >= 0 ? r[idxBank] : '') || 'Tiền mặt / CSV',
+        account_number: idxAcc >= 0 ? r[idxAcc] || undefined : undefined,
+        sender_name: idxSender >= 0 ? r[idxSender] || undefined : undefined,
+        description: (idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ CSV',
+        transaction_date: txDate,
+        exclude_from_report: excludeFromReport,
+      });
+      imported += 1;
+    } catch (e) {
+      skipped += 1;
+      if (errors.length < 5) {
+        errors.push(`Dòng ${i + 2}: ${e instanceof Error ? e.message : 'Lỗi không xác định'}`);
+      }
+    }
+  }
+
+  return { imported, skipped, errors };
+}
+
+export async function importDebtsCsv(
+  db: D1Database,
+  csvText: string,
+): Promise<{ imported: number; skipped: number; errors: string[] }> {
+  await ensureSchema(db);
+  const { normalizedHeaders, rows } = parseCsvTable(csvText);
+  if (normalizedHeaders.length === 0 || rows.length === 0) {
+    throw new Error('File CSV trống hoặc không có dòng dữ liệu hợp lệ');
+  }
+
+  const colIdx = (...candidates: string[]): number =>
+    normalizedHeaders.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
+
+  const idxDir = colIdx('loai', 'direction', 'type');
+  const idxParty = colIdx('doi tac', 'counterparty', 'nguoi');
+  const idxPhone = colIdx('sdt', 'lien he', 'phone');
+  const idxTitle = colIdx('khoan vay', 'title', 'tieu de');
+  const idxPrincipal = colIdx('tien goc', 'principal', 'so tien');
+  const idxPaid = colIdx('da tra', 'da thu', 'paid');
+  const idxRate = colIdx('lai suat', 'interest');
+  const idxStart = colIdx('ngay bat dau', 'start date');
+  const idxDue = colIdx('han tra', 'due date');
+  const idxNote = colIdx('ghi chu', 'note');
+
+  if (idxParty < 0 || idxPrincipal < 0) {
+    throw new Error('Thiếu cột Đối tác hoặc Tiền gốc trong file CSV');
+  }
+
+  let imported = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < Math.min(rows.length, 300); i += 1) {
+    const r = rows[i];
+    const party = (r[idxParty] || '').trim();
+    const principal = Math.abs(parseCsvNumber(r[idxPrincipal]));
+    if (!party || !Number.isFinite(principal) || principal <= 0) {
+      skipped += 1;
+      continue;
+    }
+
+    const rawDir = idxDir >= 0 ? (r[idxDir] || '').toLowerCase() : '';
+    const direction: DebtDirection = rawDir.includes('di vay') || rawDir.includes('borrow') || rawDir.includes('phai tra') ? 'borrow' : 'lend';
+    const paid = idxPaid >= 0 ? Math.max(0, parseCsvNumber(r[idxPaid]) || 0) : 0;
+    const rate = idxRate >= 0 ? Math.max(0, parseCsvNumber(r[idxRate]) || 0) : 0;
+
+    try {
+      const created = await createDebt(db, {
+        direction,
+        counterparty_name: party,
+        counterparty_phone: idxPhone >= 0 ? r[idxPhone] || undefined : undefined,
+        title: (idxTitle >= 0 ? r[idxTitle] : '') || `Khoản ${direction === 'lend' ? 'cho vay' : 'đi vay'} (${party})`,
+        principal_amount: Math.round(principal),
+        interest_rate: rate,
+        started_at: idxStart >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(r[idxStart] || '') ? r[idxStart] : undefined,
+        due_date: idxDue >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(r[idxDue] || '') ? r[idxDue] : undefined,
+        note: idxNote >= 0 ? r[idxNote] || undefined : undefined,
+      });
+      if (paid > 0) {
+        await addDebtPayment(db, created.id, {
+          amount: Math.min(Math.round(paid), Math.round(principal)),
+          note: 'Số đã trả/thu khi nhập CSV',
+          create_transaction: false,
+        });
+      }
+      imported += 1;
+    } catch (e) {
+      skipped += 1;
+      if (errors.length < 5) {
+        errors.push(`Dòng ${i + 2}: ${e instanceof Error ? e.message : 'Lỗi không xác định'}`);
+      }
+    }
+  }
+
+  return { imported, skipped, errors };
 }

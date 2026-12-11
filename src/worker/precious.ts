@@ -1,3 +1,4 @@
+import { parseCsvNumber, parseCsvTable } from '../shared/csv';
 import type { Env } from './env';
 import {
   clampPreciousCronMinutes,
@@ -1270,4 +1271,117 @@ export async function convertTransactionToPreciousHolding(
   }
 
   return { holding, transaction_excluded: excluded };
+}
+
+
+export async function importPreciousHoldingsCsv(
+  db: D1Database,
+  csvText: string,
+): Promise<{ imported: number; skipped: number; errors: string[] }> {
+  await ensurePreciousDefaults(db);
+  const { normalizedHeaders, rows } = parseCsvTable(csvText);
+  if (normalizedHeaders.length === 0 || rows.length === 0) {
+    throw new Error('File CSV trống hoặc không có dòng dữ liệu hợp lệ');
+  }
+
+  const colIdx = (...candidates: string[]): number =>
+    normalizedHeaders.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
+
+  const idxDate = colIdx('ngay', 'trade date', 'date');
+  const idxType = colIdx('loai', 'asset type');
+  const idxAction = colIdx('hanh dong', 'action');
+  const idxBrand = colIdx('thuong hieu', 'san pham', 'brand');
+  const idxQty = colIdx('so luong', 'quantity');
+  const idxUnit = colIdx('don vi', 'unit');
+  const idxPrice = colIdx('don gia', 'ty gia', 'unit price', 'price');
+  const idxNote = colIdx('ghi chu', 'note');
+
+  if (idxBrand < 0 || idxQty < 0 || idxPrice < 0) {
+    throw new Error('Thiếu cột Thương hiệu, Số lượng hoặc Đơn giá trong file CSV');
+  }
+
+  const { results: quoteRows } = await db
+    .prepare('SELECT code, asset_type, name, unit FROM precious_quotes')
+    .all<{ code: string; asset_type: string; name: string; unit: string }>();
+
+  let imported = 0;
+  let skipped = 0;
+  const errors: string[] = [];
+
+  for (let i = 0; i < Math.min(rows.length, 500); i += 1) {
+    const r = rows[i];
+    const brand = (r[idxBrand] || '').trim();
+    const qty = parseCsvNumber(r[idxQty]);
+    const price = parseCsvNumber(r[idxPrice]);
+    if (!brand || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
+      skipped += 1;
+      continue;
+    }
+
+    const rawType = idxType >= 0 ? (r[idxType] || '').toLowerCase() : '';
+    const assetType: 'gold' | 'silver' | 'fx' =
+      rawType.includes('bac') || rawType.includes('bạc') || rawType.includes('silver')
+        ? 'silver'
+        : rawType.includes('ngoai') || rawType.includes('ngoại') || rawType.includes('fx')
+          ? 'fx'
+          : 'gold';
+
+    const rawAction = idxAction >= 0 ? (r[idxAction] || '').toLowerCase() : '';
+    const action: PreciousTradeAction = rawAction.includes('ban') || rawAction.includes('bán') || rawAction.includes('sell') ? 'sell' : 'buy';
+
+    const normText = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const normBrand = normText(brand);
+    const matchedQuote =
+      quoteRows.find(
+        (q) => q.name.toLowerCase() === brand.toLowerCase() || q.code.toLowerCase() === brand.toLowerCase(),
+      ) ||
+      quoteRows.find((q) => {
+        if (q.asset_type !== assetType) return false;
+        const nq = normText(q.name);
+        return nq === normBrand || nq.includes(normBrand) || normBrand.includes(nq);
+      });
+    const quoteCode = matchedQuote?.code || `MANUAL:${assetType.toUpperCase()}`;
+    const rawUnit = idxUnit >= 0 ? (r[idxUnit] || '').trim() : '';
+    const normUnit = rawUnit.toLowerCase() === 'chi' || rawUnit.toLowerCase() === 'chỉ'
+      ? 'chỉ'
+      : rawUnit.toLowerCase() === 'luong' || rawUnit.toLowerCase() === 'lượng'
+        ? 'lượng'
+        : rawUnit.toLowerCase() === 'kg' || rawUnit.toLowerCase() === 'kilo'
+          ? 'kg'
+          : rawUnit;
+    const unit = normUnit || matchedQuote?.unit || (assetType === 'silver' ? 'lượng' : assetType === 'fx' ? 'VND' : 'chỉ');
+    const tradeDate = idxDate >= 0 && /^\d{4}-\d{2}-\d{2}$/.test((r[idxDate] || '').trim())
+      ? (r[idxDate] || '').trim()
+      : new Date().toISOString().slice(0, 10);
+
+    try {
+      await createPreciousHolding(db, {
+        asset_type: assetType,
+        action,
+        quote_code: quoteCode,
+        brand_name: brand,
+        quantity: qty,
+        unit,
+        unit_price: Math.round(price),
+        trade_date: tradeDate,
+        note: idxNote >= 0 ? r[idxNote] || null : null,
+      });
+      imported += 1;
+    } catch (e) {
+      skipped += 1;
+      if (errors.length < 5) {
+        errors.push(`Dòng ${i + 2}: ${e instanceof Error ? e.message : 'Lỗi không xác định'}`);
+      }
+    }
+  }
+
+  return { imported, skipped, errors };
 }
