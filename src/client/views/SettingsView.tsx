@@ -3,6 +3,7 @@ import {
   Bot,
   CheckCircle2,
   Cloud,
+  Copy,
   Database,
   Download,
   Eye,
@@ -459,6 +460,9 @@ export function SettingsView({
   const [teleQrTtl, setTeleQrTtl] = useState('10');
   const [chartImageScale, setChartImageScale] = useState(String(DEFAULT_CHART_IMAGE_SCALE));
   const [settingUpBot, setSettingUpBot] = useState(false);
+  const [teleWebhookSecret, setTeleWebhookSecret] = useState('');
+  const [showTeleWebhookSecret, setShowTeleWebhookSecret] = useState(false);
+  const [revealingTeleWebhookSecret, setRevealingTeleWebhookSecret] = useState(false);
   const [teleWebhookInfo, setTeleWebhookInfo] = useState<{
     url: string;
     pending_update_count: number;
@@ -1802,6 +1806,9 @@ export function SettingsView({
       applyLoaded(saved.data);
       const res = await api.setupTelegramBot();
       if (res.data.info) setTeleWebhookInfo(res.data.info);
+      if (showTeleWebhookSecret) {
+        void api.revealTelegramWebhookSecret().then((r) => setTeleWebhookSecret(r.data.telegram_webhook_secret || '')).catch(() => {});
+      }
       if (res.data.ok) {
         notify('Đã kích hoạt Bot Telegram, Webhook & Menu lệnh (/menu, /homnay, /the)!');
       } else {
@@ -3628,6 +3635,86 @@ export function SettingsView({
                     ) : null}
                   </div>
                 ) : null}
+
+                <div className="flat-well" style={{ fontSize: '12.5px', lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong>Webhook Secret Token (cấu hình Cloudflare WAF Bypass)</strong>
+                    <span className="badge badge-neutral mono" style={{ fontSize: '11px' }}>
+                      Header: X-Telegram-Bot-Api-Secret-Token
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      type={showTeleWebhookSecret ? 'text' : 'password'}
+                      readOnly
+                      className="input mono"
+                      style={{ flex: '1 1 220px', fontSize: '12px' }}
+                      value={showTeleWebhookSecret && teleWebhookSecret ? teleWebhookSecret : '••••••••••••••••••••••••'}
+                      aria-label="Telegram Webhook Secret Token"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={revealingTeleWebhookSecret}
+                      onClick={async () => {
+                        if (showTeleWebhookSecret) {
+                          setShowTeleWebhookSecret(false);
+                          return;
+                        }
+                        if (!teleWebhookSecret) {
+                          setRevealingTeleWebhookSecret(true);
+                          try {
+                            const r = await api.revealTelegramWebhookSecret();
+                            setTeleWebhookSecret(r.data.telegram_webhook_secret || '');
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Không lấy được Webhook Secret', 'error');
+                            setRevealingTeleWebhookSecret(false);
+                            return;
+                          } finally {
+                            setRevealingTeleWebhookSecret(false);
+                          }
+                        }
+                        setShowTeleWebhookSecret(true);
+                      }}
+                    >
+                      {showTeleWebhookSecret ? <EyeOff size={13} /> : <Eye size={13} />}
+                      <span>{revealingTeleWebhookSecret ? 'Đang lấy...' : showTeleWebhookSecret ? 'Ẩn' : 'Hiện'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={revealingTeleWebhookSecret}
+                      onClick={async () => {
+                        let sec = teleWebhookSecret;
+                        if (!sec) {
+                          setRevealingTeleWebhookSecret(true);
+                          try {
+                            const r = await api.revealTelegramWebhookSecret();
+                            sec = r.data.telegram_webhook_secret || '';
+                            setTeleWebhookSecret(sec);
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Không lấy được Webhook Secret', 'error');
+                            setRevealingTeleWebhookSecret(false);
+                            return;
+                          } finally {
+                            setRevealingTeleWebhookSecret(false);
+                          }
+                        }
+                        if (sec && navigator.clipboard) {
+                          await navigator.clipboard.writeText(sec);
+                          notify('Đã copy Webhook Secret Token!');
+                        }
+                      }}
+                    >
+                      <Copy size={13} />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+                    Trên Cloudflare → <strong>Security → WAF → Custom rules</strong>, tạo rule <strong>Skip</strong> (bỏ qua Bot Fight Mode / Managed Rules) khi:{' '}
+                    <code>URI Path equals /api/telegram/webhook</code> và Header <code>X-Telegram-Bot-Api-Secret-Token</code> bằng giá trị Secret trên.
+                  </div>
+                </div>
               </div>
             </section>
 

@@ -3513,6 +3513,21 @@ async function handleVisionVerifyReceipt(params: {
     });
   }
 
+  if (method === 'GET' && path === '/api/settings/reveal-telegram-webhook-secret') {
+    const settings = await getSettings(env.DB, env);
+    let secret = (settings.telegram_webhook_secret || '').trim();
+    if (!secret) {
+      secret = generateRandomSecret('tgwh_', 20).replace(/[^A-Za-z0-9_-]/g, '');
+      await updateSettings(env.DB, { telegram_webhook_secret: secret }, env);
+    }
+    return json({
+      ok: true,
+      data: {
+        telegram_webhook_secret: secret,
+      },
+    });
+  }
+
   if (method === 'POST' && path === '/api/settings/rotate-keys') {
     const body = await readJsonBody<{ target?: 'api_key' | 'hmac' | 'both' | 'staff_token' | 'mcp_key' }>(request);
     const target = body.target || 'both';
