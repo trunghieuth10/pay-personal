@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check, Tag, Plus, Bug, Eye, EyeOff, HandCoins, CreditCard } from 'lucide-react';
+import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check, Tag, Plus, Bug, Eye, EyeOff, HandCoins, CreditCard, Coins } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
-import type { CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
+import type { CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, PreciousHoldingRecord, PreciousQuoteRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../../shared/vn-speech';
 import { api } from '../api';
@@ -115,6 +115,16 @@ export function TransactionDetailDrawer({
   }, [transactionId]);
   const [tagBusy, setTagBusy] = useState(false);
   const [togglingReport, setTogglingReport] = useState(false);
+  const [linkedPrecious, setLinkedPrecious] = useState<PreciousHoldingRecord | null>(null);
+  const [preciousPanelOpen, setPreciousPanelOpen] = useState(false);
+  const [preciousQuotes, setPreciousQuotes] = useState<PreciousQuoteRecord[]>([]);
+  const [precAssetType, setPrecAssetType] = useState<'gold' | 'silver' | 'fx'>('gold');
+  const [precQuoteCode, setPrecQuoteCode] = useState('');
+  const [precQty, setPrecQty] = useState('1');
+  const [precUnitPrice, setPrecUnitPrice] = useState('');
+  const [precNote, setPrecNote] = useState('');
+  const [precExcludeReport, setPrecExcludeReport] = useState(true);
+  const [precBusy, setPrecBusy] = useState(false);
   const { notify } = useToast();
 
   useEffect(() => {
@@ -132,6 +142,14 @@ export function TransactionDetailDrawer({
         setDraft(null);
       }
       let cancelled = false;
+      void api
+        .getTransactionPreciousHolding(transactionId)
+        .then((res) => {
+          if (!cancelled) setLinkedPrecious(res.data || null);
+        })
+        .catch(() => {
+          if (!cancelled) setLinkedPrecious(null);
+        });
       void api
         .getTransaction(transactionId)
         .then((res) => {
@@ -157,6 +175,8 @@ export function TransactionDetailDrawer({
       setIsEditing(false);
       setResendWebhooks(false);
       setDraft(null);
+      setLinkedPrecious(null);
+      setPreciousPanelOpen(false);
     }
   }, [transactionId, refreshTrigger, notify]);
 
@@ -278,6 +298,79 @@ export function TransactionDetailDrawer({
       notify(err instanceof Error ? err.message : 'Không thể chuyển thành thanh toán thẻ', 'error');
     } finally {
       setCcBusy(false);
+    }
+  };
+
+  const openPreciousPanel = async () => {
+    if (!tx) return;
+    setPreciousPanelOpen(true);
+    setCcPanelOpen(false);
+    setDebtPanelOpen(false);
+    try {
+      const res = await api.getPreciousOverview();
+      const quotes = res.data?.quotes || [];
+      setPreciousQuotes(quotes);
+      const firstMatch = quotes.find((q) => q.asset_type === precAssetType) || quotes[0];
+      if (firstMatch) {
+        setPrecQuoteCode(firstMatch.code);
+        const qtyNum = Number(precQty) || 1;
+        setPrecUnitPrice(String(Math.round(tx.amount / qtyNum)));
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectPreciousAsset = (nextType: 'gold' | 'silver' | 'fx') => {
+    setPrecAssetType(nextType);
+    const firstMatch = preciousQuotes.find((q) => q.asset_type === nextType);
+    if (firstMatch) setPrecQuoteCode(firstMatch.code);
+  };
+
+  const handleUseCurrentQuoteForTx = () => {
+    if (!tx) return;
+    const q = preciousQuotes.find((x) => x.code === precQuoteCode);
+    if (!q) return;
+    const price = tx.transaction_type === 'credit' ? q.sell_price || q.buy_price : q.buy_price || q.sell_price;
+    if (price > 0) {
+      setPrecUnitPrice(String(Math.round(price)));
+      setPrecQty(String(Math.round((tx.amount / price) * 10000) / 10000));
+    }
+  };
+
+  const handleConvertTxToPrecious = async () => {
+    if (!tx) return;
+    const q = preciousQuotes.find((x) => x.code === precQuoteCode);
+    const qtyNum = Number(precQty);
+    const unitPriceNum = Number(precUnitPrice);
+    if ((!Number.isFinite(qtyNum) || qtyNum <= 0) && (!Number.isFinite(unitPriceNum) || unitPriceNum <= 0)) {
+      notify('Vui lòng nhập số lượng hoặc đơn giá hợp lệ', 'error');
+      return;
+    }
+    setPrecBusy(true);
+    try {
+      const res = await api.convertTransactionToPrecious(tx.id, {
+        asset_type: precAssetType,
+        quote_code: q?.code || `MANUAL:${precAssetType.toUpperCase()}`,
+        brand_name: q?.name || (precAssetType === 'gold' ? 'Vàng' : precAssetType === 'silver' ? 'Bạc' : 'Ngoại tệ'),
+        unit: q?.unit || (precAssetType === 'silver' ? 'lượng' : precAssetType === 'fx' ? 'VND' : 'chỉ'),
+        quantity: Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : undefined,
+        unit_price: Number.isFinite(unitPriceNum) && unitPriceNum > 0 ? unitPriceNum : undefined,
+        note: precNote.trim() || undefined,
+        exclude_from_report: precExcludeReport,
+      });
+      setLinkedPrecious(res.data.holding);
+      setPreciousPanelOpen(false);
+      if (res.data.transaction_excluded) {
+        const updated = await api.getTransaction(tx.id);
+        setTx(updated.data);
+      }
+      notify(`Đã ghi GD #${tx.id} sang Sổ Vàng, Bạc & Ngoại tệ!`);
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể liên kết giao dịch sang Sổ Vàng & Bạc', 'error');
+    } finally {
+      setPrecBusy(false);
     }
   };
 
@@ -1248,6 +1341,147 @@ export function TransactionDetailDrawer({
                     )}
                   </div>
                 )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Coins size={14} aria-hidden="true" />
+                      <span>Liên kết sang Sổ Vàng, Bạc &amp; Ngoại tệ</span>
+                    </span>
+                    {linkedPrecious ? (
+                      <button
+                        type="button"
+                        className="badge badge-success"
+                        style={{ cursor: onNavigate ? 'pointer' : 'default', border: 'none' }}
+                        onClick={() => {
+                          if (onNavigate) {
+                            onClose();
+                            onNavigate('precious');
+                          }
+                        }}
+                      >
+                        Đã ghi: {linkedPrecious.brand_name} ({linkedPrecious.quantity} {linkedPrecious.unit})
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void openPreciousPanel()}
+                      >
+                        {tx.transaction_type === 'credit' ? 'Ghi bán Vàng / Ngoại tệ' : 'Ghi mua Vàng / Ngoại tệ'}
+                      </button>
+                    )}
+                  </div>
+
+                  {preciousPanelOpen && !linkedPrecious && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6 }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {(
+                          [
+                            { id: 'gold', label: 'Vàng' },
+                            { id: 'silver', label: 'Bạc' },
+                            { id: 'fx', label: 'Ngoại tệ' },
+                          ] as const
+                        ).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={`filter-chip${precAssetType === item.id ? ' is-active' : ''}`}
+                            onClick={() => handleSelectPreciousAsset(item.id)}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <select
+                        className="input"
+                        value={precQuoteCode}
+                        onChange={(e) => setPrecQuoteCode(e.target.value)}
+                      >
+                        {preciousQuotes
+                          .filter((q) => q.asset_type === precAssetType)
+                          .map((q) => (
+                            <option key={q.code} value={q.code}>
+                              {q.name} ({q.unit}) — Mua {Math.round(q.buy_price).toLocaleString('vi-VN')} / Bán{' '}
+                              {Math.round(q.sell_price).toLocaleString('vi-VN')}
+                            </option>
+                          ))}
+                      </select>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          className="input"
+                          placeholder="Số lượng"
+                          value={precQty}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPrecQty(val);
+                            const qNum = Number(val);
+                            if (Number.isFinite(qNum) && qNum > 0) {
+                              setPrecUnitPrice(String(Math.round(tx.amount / qNum)));
+                            }
+                          }}
+                        />
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          className="input"
+                          placeholder="Đơn giá / Tỷ giá"
+                          value={precUnitPrice}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPrecUnitPrice(val);
+                            const pNum = Number(val);
+                            if (Number.isFinite(pNum) && pNum > 0) {
+                              setPrecQty(String(Math.round((tx.amount / pNum) * 10000) / 10000));
+                            }
+                          }}
+                        />
+                        <button type="button" className="btn btn-sm" onClick={handleUseCurrentQuoteForTx}>
+                          Giá hiện tại
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        className="input"
+                        placeholder="Ghi chú (tuỳ chọn)"
+                        value={precNote}
+                        onChange={(e) => setPrecNote(e.target.value)}
+                      />
+
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={precExcludeReport}
+                          onChange={(e) => setPrecExcludeReport(e.target.checked)}
+                        />
+                        <span>Loại trừ giao dịch ngân hàng gốc khỏi báo cáo thu chi</span>
+                      </label>
+
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreciousPanelOpen(false)}>
+                          Đóng
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={precBusy}
+                          onClick={() => void handleConvertTxToPrecious()}
+                        >
+                          {precBusy
+                            ? 'Đang lưu...'
+                            : `Lưu ${tx.transaction_type === 'credit' ? 'Bán' : 'Mua'} (${formatVND(tx.amount)})`}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Outbound Webhook Delivery Timeline */}

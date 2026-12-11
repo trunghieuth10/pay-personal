@@ -1,6 +1,23 @@
 import { expireDueTelegramQrSessions, getTelegramWebhookInfo, handleTelegramWebhookUpdate, setupTelegramBotWebhook } from './telegram-bot';
 import QRCode from 'qrcode';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
+import { shouldRunPreciousCron } from '../shared/precious-assets';
+import {
+  createCustomPreciousSource,
+  createPreciousHolding,
+  deletePreciousHolding,
+  deletePreciousQuote,
+  deletePreciousSource,
+  listPreciousOverview,
+  sendPreciousTelegramAlertIfDue,
+  syncPreciousMarketPrices,
+  testPreciousSource,
+  updatePreciousHolding,
+  updatePreciousSource,
+  upsertManualPreciousQuote,
+  getPreciousHoldingByTransactionId,
+  convertTransactionToPreciousHolding,
+} from './precious';
 import { BANK_APP_DEEPLINKS } from '../shared/deeplinks';
 import { bytesToBase64, sanitizeHalftonePreset } from '../shared/halftone';
 import type {
@@ -2711,6 +2728,135 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   // Bank Accounts (for VietQR)
+  if (method === 'GET' && path === '/api/precious/overview') {
+    return json({ data: await listPreciousOverview(env.DB, env) });
+  }
+
+  if (method === 'POST' && path === '/api/precious/telegram-test') {
+    const res = await sendPreciousTelegramAlertIfDue(env.DB, env, Date.now(), true);
+    if (!res.sent) {
+      return json({ error: res.reason || 'Không gửi được tin nhắn Telegram' }, 400);
+    }
+    return json({ data: res });
+  }
+
+  if (method === 'POST' && path === '/api/precious/sync') {
+    const syncRes = await syncPreciousMarketPrices(env.DB, env);
+    const overview = await listPreciousOverview(env.DB, env);
+    return json({ data: { ...overview, sync_result: syncRes } });
+  }
+
+  if (method === 'POST' && path === '/api/precious/quotes') {
+    const body = await readJsonBody<{
+      code?: string;
+      asset_type: 'gold' | 'silver' | 'fx' | 'world';
+      name: string;
+      unit: string;
+      buy_price: number;
+      sell_price: number;
+    }>(request);
+    try {
+      const saved = await upsertManualPreciousQuote(env.DB, body);
+      return json({ data: saved }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi lưu giá thủ công' }, 400);
+    }
+  }
+
+  if (method === 'DELETE' && path.startsWith('/api/precious/quotes/')) {
+    const code = decodeURIComponent(path.slice('/api/precious/quotes/'.length));
+    await deletePreciousQuote(env.DB, code);
+    return json({ data: { ok: true } });
+  }
+
+  if (method === 'POST' && path === '/api/precious/holdings') {
+    const body = await readJsonBody<{
+      asset_type: 'gold' | 'silver' | 'fx';
+      action?: 'buy' | 'sell';
+      quote_code: string;
+      brand_name: string;
+      quantity: number;
+      unit: string;
+      unit_price: number;
+      trade_date: string;
+      note?: string | null;
+      image_data_url?: string | null;
+      is_hidden?: boolean;
+    }>(request);
+    try {
+      const created = await createPreciousHolding(env.DB, body);
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi lưu giao dịch tích lũy' }, 400);
+    }
+  }
+
+  const holdingMatch = path.match(/^\/api\/precious\/holdings\/(\d+)$/);
+  if (holdingMatch) {
+    const holdingId = Number(holdingMatch[1]);
+    if (method === 'PATCH') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updatePreciousHolding(env.DB, holdingId, body);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật giao dịch' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      await deletePreciousHolding(env.DB, holdingId);
+      return json({ data: { ok: true } });
+    }
+  }
+
+  if (method === 'POST' && path === '/api/precious/sources') {
+    const body = await readJsonBody<{
+      name: string;
+      asset_type: 'gold' | 'silver' | 'fx' | 'world';
+      url: string;
+      config?: Record<string, unknown>;
+    }>(request);
+    try {
+      const created = await createCustomPreciousSource(env.DB, body);
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi thêm nguồn giá' }, 400);
+    }
+  }
+
+  const sourceTestMatch = path.match(/^\/api\/precious\/sources\/(\d+)\/test$/);
+  if (sourceTestMatch && method === 'POST') {
+    const srcId = Number(sourceTestMatch[1]);
+    try {
+      const res = await testPreciousSource(env.DB, srcId);
+      return json({ data: res });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Test nguồn thất bại' }, 400);
+    }
+  }
+
+  const sourceMatch = path.match(/^\/api\/precious\/sources\/(\d+)$/);
+  if (sourceMatch) {
+    const srcId = Number(sourceMatch[1]);
+    if (method === 'PATCH') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updatePreciousSource(env.DB, srcId, body);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật nguồn' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      try {
+        await deletePreciousSource(env.DB, srcId);
+        return json({ data: { ok: true } });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể xóa nguồn' }, 400);
+      }
+    }
+  }
+
   if (method === 'GET' && path === '/api/known-accounts') {
     return json({ data: await listKnownAccounts(env.DB) });
   }
@@ -2944,6 +3090,43 @@ async function handleVisionVerifyReceipt(params: {
     return json({ ok: true, data: out });
   }
 
+
+  const txPreciousMatch = path.match(/^\/api\/transactions\/(\d+)\/precious$/);
+  if (txPreciousMatch && method === 'GET') {
+    const holding = await getPreciousHoldingByTransactionId(env.DB, Number(txPreciousMatch[1]));
+    return json({ data: holding });
+  }
+
+  const txToPreciousMatch = path.match(/^\/api\/transactions\/(\d+)\/to-precious$/);
+  if (txToPreciousMatch && method === 'POST') {
+    const transactionId = Number(txToPreciousMatch[1]);
+    const body = await readJsonBody<{
+      asset_type?: 'gold' | 'silver' | 'fx';
+      quote_code?: string;
+      brand_name?: string;
+      unit?: string;
+      quantity?: number;
+      unit_price?: number;
+      note?: string | null;
+      exclude_from_report?: boolean;
+    }>(request);
+    try {
+      const out = await convertTransactionToPreciousHolding(env.DB, {
+        transactionId,
+        asset_type: body.asset_type === 'silver' ? 'silver' : body.asset_type === 'fx' ? 'fx' : 'gold',
+        quote_code: String(body.quote_code || ''),
+        brand_name: String(body.brand_name || ''),
+        unit: String(body.unit || (body.asset_type === 'silver' ? 'lượng' : body.asset_type === 'fx' ? 'VND' : 'chỉ')),
+        quantity: body.quantity !== undefined ? Number(body.quantity) : undefined,
+        unit_price: body.unit_price !== undefined ? Number(body.unit_price) : undefined,
+        note: body.note ?? null,
+        exclude_from_report: Boolean(body.exclude_from_report),
+      });
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi liên kết giao dịch sang Sổ Vàng & Bạc' }, 400);
+    }
+  }
 
   const txCcRepayMatch = path.match(/^\/api\/transactions\/(\d+)\/credit-card-repay$/);
   if (txCcRepayMatch && method === 'POST') {
@@ -4751,6 +4934,14 @@ export default {
       shouldPruneAuth ? pruneExpiredAuthArtifacts(env.DB) : Promise.resolve(),
       sendCreditCardDueReminders(env, schedDate),
       expireDueTelegramQrSessions(env.DB, env),
+      getSettings(env.DB, env)
+        .then(async (s) => {
+          if (shouldRunPreciousCron(s.precious_cron_minutes, s.precious_last_sync_at, schedDate.getTime())) {
+            await syncPreciousMarketPrices(env.DB, env);
+          }
+          await sendPreciousTelegramAlertIfDue(env.DB, env, schedDate.getTime(), false);
+        })
+        .catch((err) => console.warn('[pay-personal] Precious cron sync failed:', err)),
     ]).then(() => syncRealtimeAlarmFromDb(env));
     if (ctx?.waitUntil) ctx.waitUntil(work);
     await work;

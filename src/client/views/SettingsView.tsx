@@ -367,6 +367,17 @@ export function SettingsView({
   const [publicMaskCustomerName, setPublicMaskCustomerName] = useState(true);
   const [searchDebounceMs, setSearchDebounceMs] = useState('250');
   const [dedupeWindowValue, setDedupeWindowValue] = useState('10');
+  const [preciousCronMinutes, setPreciousCronMinutes] = useState('30');
+  const [preciousTgEnabled, setPreciousTgEnabled] = useState(false);
+  const [preciousTgMode, setPreciousTgMode] = useState<'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly'>('interval');
+  const [preciousTgStartHour, setPreciousTgStartHour] = useState('8');
+  const [preciousTgEndHour, setPreciousTgEndHour] = useState('21');
+  const [preciousTgIntervalMins, setPreciousTgIntervalMins] = useState('60');
+  const [preciousTgMinute, setPreciousTgMinute] = useState('0');
+  const [preciousTgHour, setPreciousTgHour] = useState('8');
+  const [preciousTgWeekday, setPreciousTgWeekday] = useState('1');
+  const [preciousTgMonthday, setPreciousTgMonthday] = useState('1');
+  const [preciousTgMinPct, setPreciousTgMinPct] = useState('0');
   const [dedupeWindowUnit, setDedupeWindowUnit] = useState<DedupeTimeUnit>('minutes');
   const [backupIncludeSecrets, setBackupIncludeSecrets] = useState(true);
   const [backupPassword, setBackupPassword] = useState('');
@@ -589,6 +600,17 @@ export function SettingsView({
     const dedupeParts = splitDedupeWindow(typeof s.dedupe_window_seconds === 'number' ? s.dedupe_window_seconds : 600);
     setDedupeWindowValue(dedupeParts.value);
     setDedupeWindowUnit(dedupeParts.unit);
+    setPreciousCronMinutes(String(typeof s.precious_cron_minutes === 'number' ? s.precious_cron_minutes : 30));
+    setPreciousTgEnabled(Boolean(s.precious_telegram_enabled));
+    setPreciousTgMode(s.precious_telegram_schedule_mode || 'interval');
+    setPreciousTgStartHour(String(typeof s.precious_telegram_start_hour === 'number' ? s.precious_telegram_start_hour : 8));
+    setPreciousTgEndHour(String(typeof s.precious_telegram_end_hour === 'number' ? s.precious_telegram_end_hour : 21));
+    setPreciousTgIntervalMins(String(typeof s.precious_telegram_interval_minutes === 'number' ? s.precious_telegram_interval_minutes : 60));
+    setPreciousTgMinute(String(typeof s.precious_telegram_minute === 'number' ? s.precious_telegram_minute : 0));
+    setPreciousTgHour(String(typeof s.precious_telegram_hour === 'number' ? s.precious_telegram_hour : 8));
+    setPreciousTgWeekday(String(typeof s.precious_telegram_weekday === 'number' ? s.precious_telegram_weekday : 1));
+    setPreciousTgMonthday(String(typeof s.precious_telegram_monthday === 'number' ? s.precious_telegram_monthday : 1));
+    setPreciousTgMinPct(String(typeof s.precious_telegram_min_change_pct === 'number' ? s.precious_telegram_min_change_pct : 0));
     setReportExcludeRules(Array.isArray(s.report_exclude_rules) ? s.report_exclude_rules : []);
     setAllowedSendersText(s.allowed_email_senders.join('\n'));
     setTeleEnabled(s.telegram_enabled);
@@ -725,6 +747,17 @@ export function SettingsView({
       strictWhitelist !== settings.strict_email_whitelist ||
       toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) !==
         (typeof settings.dedupe_window_seconds === 'number' ? settings.dedupe_window_seconds : 600) ||
+      (Number(preciousCronMinutes) || 0) !== (typeof settings.precious_cron_minutes === 'number' ? settings.precious_cron_minutes : 30) ||
+      preciousTgEnabled !== Boolean(settings.precious_telegram_enabled) ||
+      preciousTgMode !== (settings.precious_telegram_schedule_mode || 'interval') ||
+      (Number(preciousTgStartHour) || 8) !== (settings.precious_telegram_start_hour ?? 8) ||
+      (Number(preciousTgEndHour) || 21) !== (settings.precious_telegram_end_hour ?? 21) ||
+      (Number(preciousTgIntervalMins) || 60) !== (settings.precious_telegram_interval_minutes ?? 60) ||
+      (Number(preciousTgMinute) || 0) !== (settings.precious_telegram_minute ?? 0) ||
+      (Number(preciousTgHour) || 8) !== (settings.precious_telegram_hour ?? 8) ||
+      (Number(preciousTgWeekday) || 1) !== (settings.precious_telegram_weekday ?? 1) ||
+      (Number(preciousTgMonthday) || 1) !== (settings.precious_telegram_monthday ?? 1) ||
+      (Number(preciousTgMinPct) || 0) !== (settings.precious_telegram_min_change_pct ?? 0) ||
       JSON.stringify(reportExcludeRules) !== JSON.stringify(settings.report_exclude_rules || []) ||
       parsedSenders.join('\n') !== settings.allowed_email_senders.join('\n') ||
       teleEnabled !== settings.telegram_enabled ||
@@ -1299,6 +1332,17 @@ export function SettingsView({
         order_prefixes: prefixes,
         strict_email_whitelist: strictWhitelist,
         dedupe_window_seconds: toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit),
+        precious_cron_minutes: Math.min(1440, Math.max(0, Math.round(Number(preciousCronMinutes) || 0))),
+        precious_telegram_enabled: preciousTgEnabled,
+        precious_telegram_schedule_mode: preciousTgMode,
+        precious_telegram_start_hour: Math.min(23, Math.max(0, Math.trunc(Number(preciousTgStartHour) || 0))),
+        precious_telegram_end_hour: Math.min(23, Math.max(0, Math.trunc(Number(preciousTgEndHour) || 0))),
+        precious_telegram_interval_minutes: Math.min(1440, Math.max(5, Math.round(Number(preciousTgIntervalMins) || 60))),
+        precious_telegram_minute: Math.min(59, Math.max(0, Math.trunc(Number(preciousTgMinute) || 0))),
+        precious_telegram_hour: Math.min(23, Math.max(0, Math.trunc(Number(preciousTgHour) || 0))),
+        precious_telegram_weekday: Math.min(6, Math.max(0, Math.trunc(Number(preciousTgWeekday) || 0))),
+        precious_telegram_monthday: Math.min(31, Math.max(1, Math.trunc(Number(preciousTgMonthday) || 1))),
+        precious_telegram_min_change_pct: Math.max(0, Number(preciousTgMinPct) || 0),
         report_exclude_rules: reportExcludeRules,
         allowed_email_senders: parsedSenders,
         telegram_enabled: teleEnabled,
@@ -3921,6 +3965,182 @@ export function SettingsView({
                     </span>
                   </div>
                 </div>
+              </div>
+            </section>
+
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2>Sổ Vàng, Bạc &amp; Ngoại tệ (Cron &amp; Báo giá Telegram)</h2>
+                  <p className="panel-sub">
+                    Đồng bộ tần suất cập nhật bảng giá tự động và lịch gửi biến động giá qua Telegram.
+                  </p>
+                </div>
+                {onNavigate && (
+                  <button type="button" className="btn btn-sm" onClick={() => onNavigate('precious')}>
+                    <span>Mở Sổ Vàng &amp; Bạc →</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
+                  <label className="field">
+                    <span className="field-label">Cron cập nhật giá (phút, 0 = tắt)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1440}
+                      className="input"
+                      value={preciousCronMinutes}
+                      onChange={(e) => setPreciousCronMinutes(e.target.value)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Ngưỡng biến động gửi Telegram (%)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.1"
+                      className="input"
+                      value={preciousTgMinPct}
+                      onChange={(e) => setPreciousTgMinPct(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <label className="switch-row" style={{ cursor: 'pointer' }}>
+                  <div className="switch-copy">
+                    <strong>Gửi biến động giá Vàng · Bạc · Ngoại tệ qua Telegram</strong>
+                    <span>Tự động gửi bản tin theo lịch cài đặt bên dưới khi có biến động giá đạt ngưỡng.</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={preciousTgEnabled}
+                    onChange={(e) => setPreciousTgEnabled(e.target.checked)}
+                  />
+                </label>
+
+                {preciousTgEnabled && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+                    <label className="field">
+                      <span className="field-label">Chế độ lịch gửi</span>
+                      <select
+                        className="input"
+                        value={preciousTgMode}
+                        onChange={(e) => setPreciousTgMode(e.target.value as typeof preciousTgMode)}
+                      >
+                        <option value="interval">Theo chu kỳ (phút)</option>
+                        <option value="hourly">Mỗi giờ lúc :mm</option>
+                        <option value="daily">Mỗi ngày lúc HH:mm</option>
+                        <option value="weekly">Mỗi tuần vào Thứ</option>
+                        <option value="monthly">Mỗi tháng vào Ngày</option>
+                      </select>
+                    </label>
+
+                    {preciousTgMode === 'interval' && (
+                      <label className="field">
+                        <span className="field-label">Chu kỳ (phút)</span>
+                        <input
+                          type="number"
+                          min={5}
+                          max={1440}
+                          className="input"
+                          value={preciousTgIntervalMins}
+                          onChange={(e) => setPreciousTgIntervalMins(e.target.value)}
+                        />
+                      </label>
+                    )}
+
+                    {(preciousTgMode === 'interval' || preciousTgMode === 'hourly') && (
+                      <>
+                        <label className="field">
+                          <span className="field-label">Từ giờ (VN)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={23}
+                            className="input"
+                            value={preciousTgStartHour}
+                            onChange={(e) => setPreciousTgStartHour(e.target.value)}
+                          />
+                        </label>
+                        <label className="field">
+                          <span className="field-label">Đến giờ (VN)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={23}
+                            className="input"
+                            value={preciousTgEndHour}
+                            onChange={(e) => setPreciousTgEndHour(e.target.value)}
+                          />
+                        </label>
+                      </>
+                    )}
+
+                    {(preciousTgMode === 'daily' || preciousTgMode === 'weekly' || preciousTgMode === 'monthly') && (
+                      <label className="field">
+                        <span className="field-label">Giờ gửi (0–23h VN)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={23}
+                          className="input"
+                          value={preciousTgHour}
+                          onChange={(e) => setPreciousTgHour(e.target.value)}
+                        />
+                      </label>
+                    )}
+
+                    {preciousTgMode !== 'interval' && (
+                      <label className="field">
+                        <span className="field-label">Phút (:00–:55)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={59}
+                          className="input"
+                          value={preciousTgMinute}
+                          onChange={(e) => setPreciousTgMinute(e.target.value)}
+                        />
+                      </label>
+                    )}
+
+                    {preciousTgMode === 'weekly' && (
+                      <label className="field">
+                        <span className="field-label">Thứ trong tuần</span>
+                        <select
+                          className="input"
+                          value={preciousTgWeekday}
+                          onChange={(e) => setPreciousTgWeekday(e.target.value)}
+                        >
+                          <option value="1">Thứ 2</option>
+                          <option value="2">Thứ 3</option>
+                          <option value="3">Thứ 4</option>
+                          <option value="4">Thứ 5</option>
+                          <option value="5">Thứ 6</option>
+                          <option value="6">Thứ 7</option>
+                          <option value="0">Chủ nhật</option>
+                        </select>
+                      </label>
+                    )}
+
+                    {preciousTgMode === 'monthly' && (
+                      <label className="field">
+                        <span className="field-label">Ngày trong tháng (1–31)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          className="input"
+                          value={preciousTgMonthday}
+                          onChange={(e) => setPreciousTgMonthday(e.target.value)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
               </div>
             </section>
 

@@ -443,6 +443,20 @@ export interface AppSettings {
   auto_create_credit_cards?: boolean;
   search_debounce_ms?: number;
   dedupe_window_seconds?: number;
+  precious_cron_minutes?: number;
+  precious_last_sync_at?: string;
+  precious_telegram_enabled?: boolean;
+  precious_telegram_start_hour?: number;
+  precious_telegram_end_hour?: number;
+  precious_telegram_interval_minutes?: number;
+  precious_telegram_min_change_pct?: number;
+  precious_telegram_schedule_mode?: 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly';
+  precious_telegram_minute?: number;
+  precious_telegram_hour?: number;
+  precious_telegram_weekday?: number;
+  precious_telegram_monthday?: number;
+  precious_telegram_last_sent_at?: string;
+  precious_telegram_last_snapshot?: string;
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;
@@ -991,4 +1005,90 @@ export interface S3BackupItem {
 export interface RestoreBackupResult {
   restored_at: string;
   counts: Record<string, number>;
+}
+
+
+export type PreciousAssetType = 'gold' | 'silver' | 'fx' | 'world';
+export type PreciousTradeAction = 'buy' | 'sell';
+
+export interface PreciousQuoteRecord {
+  code: string;
+  asset_type: PreciousAssetType;
+  name: string;
+  unit: string;
+  buy_price: number;
+  sell_price: number;
+  change_buy: number;
+  change_sell: number;
+  source_name: string;
+  source_code?: string | null;
+  sync_status?: 'ok' | 'error';
+  sync_error?: string | null;
+  is_manual: boolean;
+  updated_at: string;
+}
+
+export interface PreciousPriceSourceConfig {
+  item_code?: string;
+  item_name?: string;
+  unit?: string;
+  buy_path?: string;
+  sell_path?: string;
+  scale_multiplier?: number;
+}
+
+export interface PreciousPriceSourceRecord {
+  id: number;
+  code: string;
+  name: string;
+  asset_type: PreciousAssetType;
+  source_kind: 'builtin' | 'custom_json';
+  url: string;
+  enabled: boolean;
+  config: PreciousPriceSourceConfig;
+  last_status: string | null;
+  last_error: string | null;
+  last_fetched_at: string | null;
+  created_at: string;
+}
+
+export interface PreciousHoldingRecord {
+  id: number;
+  asset_type: 'gold' | 'silver' | 'fx';
+  action: PreciousTradeAction;
+  quote_code: string;
+  brand_name: string;
+  quantity: number;
+  unit: string;
+  unit_price: number;
+  total_amount: number;
+  trade_date: string;
+  note: string | null;
+  image_data_url?: string | null;
+  is_hidden?: boolean;
+  linked_transaction_id?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PreciousAssetSummary {
+  asset_type: 'gold' | 'silver' | 'fx';
+  total_cost: number;
+  current_value: number;
+  total_quantity: number;
+  buy_count: number;
+  sell_count: number;
+  avg_cost_price: number;
+  avg_market_price: number;
+  pnl_amount: number;
+  pnl_pct: number;
+}
+
+export interface PreciousOverviewResponse {
+  quotes: PreciousQuoteRecord[];
+  holdings: PreciousHoldingRecord[];
+  sources: PreciousPriceSourceRecord[];
+  summaries: Record<'gold' | 'silver' | 'fx', PreciousAssetSummary>;
+  cron_minutes: number;
+  last_sync_at: string | null;
 }

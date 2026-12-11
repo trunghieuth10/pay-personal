@@ -12,8 +12,9 @@ import {
   Bell,
   HelpCircle,
   X,
+  Coins,
 } from 'lucide-react';
-import type { AppSettings, BankAccountRecord, DashboardSummary, TransactionRecord } from '../../shared/types';
+import type { AppSettings, BankAccountRecord, DashboardSummary, PreciousOverviewResponse, TransactionRecord } from '../../shared/types';
 import { findBank } from '../../shared/banks';
 import {
   buildPieBreakdown,
@@ -172,6 +173,7 @@ export function DashboardView({
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [precious, setPrecious] = useState<PreciousOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [hideGuide, setHideGuide] = useState<boolean>(() => {
@@ -187,14 +189,16 @@ export function DashboardView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [dashRes, accRes, setRes] = await Promise.all([
+      const [dashRes, accRes, setRes, precRes] = await Promise.all([
         api.dashboard(),
         api.listBankAccounts().catch(() => ({ data: [] as BankAccountRecord[] })),
         api.getSettings().catch(() => ({ data: null as unknown as AppSettings })),
+        api.getPreciousOverview().catch(() => null),
       ]);
       setData(dashRes.data);
       setAccounts(Array.isArray(accRes?.data) ? accRes.data : []);
       if (setRes?.data) setSettings(setRes.data);
+      if (precRes?.data) setPrecious(precRes.data);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi tải dữ liệu tổng quan', 'error');
     } finally {
@@ -993,6 +997,106 @@ export function DashboardView({
           )}
         </div>
       </section>
+
+      {/* Compact Precious Assets & Top Market Quotes Widget */}
+      {precious && (
+        <section className="panel" style={{ marginBottom: 20 }}>
+          <div className="panel-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Coins size={18} style={{ color: '#d97706' }} aria-hidden="true" />
+              <div>
+                <h2>Sổ Vàng, Bạc &amp; Ngoại tệ</h2>
+                <p className="panel-sub">
+                  Tài sản tích lũy và bảng giá cập nhật tự động
+                </p>
+              </div>
+            </div>
+            <button type="button" className="link-btn" onClick={() => onNavigate('precious')}>
+              <span>Xem chi tiết</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="account-summary-grid">
+              {(['gold', 'silver', 'fx'] as const).map((t) => {
+                const s = precious.summaries[t];
+                const label = t === 'gold' ? 'Vàng' : t === 'silver' ? 'Bạc' : 'Ngoại tệ';
+                const unitLabel = t === 'gold' ? 'chỉ' : t === 'silver' ? 'lượng' : 'đơn vị';
+                const pnlPos = s.pnl_amount >= 0;
+                return (
+                  <div key={t} className="account-summary-card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ fontSize: '13.5px' }}>{label}</strong>
+                      <span className="badge badge-neutral mono">
+                        {s.total_quantity.toLocaleString('vi-VN')} {unitLabel}
+                      </span>
+                    </div>
+                    <div style={{ marginTop: 8 }}>
+                      <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>Giá trị hiện tại</div>
+                      <div className="mono" style={{ fontSize: '17px', fontWeight: 800, marginTop: 2 }}>
+                        {formatVND(s.current_value)}
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 6,
+                        borderTop: '1px dashed var(--border-subtle)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: '12px',
+                      }}
+                    >
+                      <span style={{ color: 'var(--ink-muted)' }}>Vốn: {formatVND(s.total_cost)}</span>
+                      <span className={pnlPos ? 'amount-credit mono' : 'amount-debit mono'}>
+                        {pnlPos ? '+' : ''}
+                        {formatVND(s.pnl_amount)} ({pnlPos ? '+' : ''}
+                        {s.pnl_pct}%)
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {precious.quotes.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {(['GOLD:SJL1L10', 'GOLD:SJ9999', 'SILVER:WORLD_LUONG', 'FX:USD']
+                  .map((c) => precious.quotes.find((q) => q.code === c))
+                  .filter((q): q is NonNullable<typeof q> => Boolean(q))
+                  .slice(0, 4)
+                ).map((q) => (
+                  <div
+                    key={q.code}
+                    style={{
+                      flex: '1 1 200px',
+                      padding: '8px 12px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-subtle)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                      fontSize: '12.5px',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {q.name}
+                    </span>
+                    <span className="mono" style={{ flexShrink: 0 }}>
+                      <span className="amount-debit">{Math.round(q.buy_price).toLocaleString('vi-VN')}</span>
+                      {' / '}
+                      <span className="amount-credit">{Math.round(q.sell_price).toLocaleString('vi-VN')}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Recent Transactions (Desktop Table + Mobile Activity List) */}
       <section className="panel">

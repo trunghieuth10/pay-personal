@@ -8,6 +8,13 @@ import type {
   AiTestMode,
   NotificationPipelineStages,
   ParserAiStatus,
+  PreciousAssetType,
+  PreciousHoldingRecord,
+  PreciousOverviewResponse,
+  PreciousPriceSourceConfig,
+  PreciousPriceSourceRecord,
+  PreciousQuoteRecord,
+  PreciousTradeAction,
   UniversalParsedTransaction,
   AppSettings,
   BankAccountRecord,
@@ -552,6 +559,135 @@ export const api = {
   deleteCreditCardInstallment: (planId: number) =>
     requestJson<{ ok: boolean }>(`/api/credit-cards/installments/${planId}`, {
       method: 'DELETE',
+    }),
+
+  getPreciousOverview: () => requestJson<{ data: PreciousOverviewResponse }>('/api/precious/overview'),
+
+  testPreciousTelegramAlert: () =>
+    requestJson<{ data: { sent: boolean; chats?: number; reason?: string } }>(
+      '/api/precious/telegram-test',
+      { method: 'POST' },
+    ),
+
+  syncPreciousPrices: () =>
+    requestJson<{ data: PreciousOverviewResponse & { sync_result: { synced_quotes: number; errors: Array<{ source: string; error: string }> } } }>(
+      '/api/precious/sync',
+      { method: 'POST' },
+    ),
+
+  upsertPreciousQuote: (payload: {
+    code?: string;
+    asset_type: PreciousAssetType;
+    name: string;
+    unit: string;
+    buy_price: number;
+    sell_price: number;
+  }) =>
+    requestJson<{ data: PreciousQuoteRecord }>('/api/precious/quotes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePreciousQuote: (code: string) =>
+    requestJson<{ data: { ok: boolean } }>(`/api/precious/quotes/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    }),
+
+  createPreciousHolding: (payload: {
+    asset_type: 'gold' | 'silver' | 'fx';
+    action?: PreciousTradeAction;
+    quote_code: string;
+    brand_name: string;
+    quantity: number;
+    unit: string;
+    unit_price: number;
+    trade_date: string;
+    note?: string | null;
+    image_data_url?: string | null;
+    is_hidden?: boolean;
+  }) =>
+    requestJson<{ data: PreciousHoldingRecord }>('/api/precious/holdings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePreciousHolding: (
+    id: number,
+    patch: Partial<{
+      action: PreciousTradeAction;
+      quote_code: string;
+      brand_name: string;
+      quantity: number;
+      unit: string;
+      unit_price: number;
+      trade_date: string;
+      note: string | null;
+      image_data_url: string | null;
+      is_hidden: boolean;
+    }>,
+  ) =>
+    requestJson<{ data: PreciousHoldingRecord }>(`/api/precious/holdings/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  getTransactionPreciousHolding: (txId: number) =>
+    requestJson<{ data: PreciousHoldingRecord | null }>(`/api/transactions/${txId}/precious`),
+
+  convertTransactionToPrecious: (
+    txId: number,
+    payload: {
+      asset_type: 'gold' | 'silver' | 'fx';
+      quote_code: string;
+      brand_name: string;
+      unit: string;
+      quantity?: number;
+      unit_price?: number;
+      note?: string | null;
+      exclude_from_report?: boolean;
+    },
+  ) =>
+    requestJson<{ data: { holding: PreciousHoldingRecord; transaction_excluded: boolean } }>(
+      `/api/transactions/${txId}/to-precious`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deletePreciousHolding: (id: number) =>
+    requestJson<{ data: { ok: boolean } }>(`/api/precious/holdings/${id}`, {
+      method: 'DELETE',
+    }),
+
+  createPreciousSource: (payload: {
+    name: string;
+    asset_type: PreciousAssetType;
+    url: string;
+    config?: PreciousPriceSourceConfig;
+  }) =>
+    requestJson<{ data: PreciousPriceSourceRecord }>('/api/precious/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePreciousSource: (
+    id: number,
+    patch: { enabled?: boolean; name?: string; url?: string; config?: PreciousPriceSourceConfig },
+  ) =>
+    requestJson<{ data: PreciousPriceSourceRecord }>(`/api/precious/sources/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deletePreciousSource: (id: number) =>
+    requestJson<{ data: { ok: boolean } }>(`/api/precious/sources/${id}`, {
+      method: 'DELETE',
+    }),
+
+  testPreciousSource: (id: number) =>
+    requestJson<{ data: { quotes: PreciousQuoteRecord[] } }>(`/api/precious/sources/${id}/test`, {
+      method: 'POST',
     }),
 
   listKnownAccounts: () => requestJson<{ data: KnownAccountOption[] }>('/api/known-accounts'),

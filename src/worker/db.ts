@@ -670,7 +670,83 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       created_at TEXT NOT NULL
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_cc_installments_card ON credit_card_installments(card_id, status)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS precious_price_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      asset_type TEXT NOT NULL DEFAULT 'gold',
+      source_kind TEXT NOT NULL DEFAULT 'builtin',
+      url TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      config_json TEXT NOT NULL DEFAULT '{}',
+      last_status TEXT,
+      last_error TEXT,
+      last_fetched_at TEXT,
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS precious_quotes (
+      code TEXT PRIMARY KEY,
+      asset_type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      unit TEXT NOT NULL,
+      buy_price REAL NOT NULL DEFAULT 0,
+      sell_price REAL NOT NULL DEFAULT 0,
+      change_buy REAL NOT NULL DEFAULT 0,
+      change_sell REAL NOT NULL DEFAULT 0,
+      source_name TEXT NOT NULL,
+      source_code TEXT,
+      sync_status TEXT NOT NULL DEFAULT 'ok',
+      sync_error TEXT,
+      is_manual INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS precious_holdings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_type TEXT NOT NULL,
+      action TEXT NOT NULL DEFAULT 'buy',
+      quote_code TEXT NOT NULL,
+      brand_name TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit TEXT NOT NULL,
+      unit_price REAL NOT NULL,
+      total_amount REAL NOT NULL,
+      trade_date TEXT NOT NULL,
+      note TEXT,
+      image_data_url TEXT,
+      is_hidden INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_precious_holdings_type_date ON precious_holdings (asset_type, trade_date DESC, id DESC)'),
   ]);
+
+  const pqInfo = await db.prepare('PRAGMA table_info(precious_quotes)').all<Record<string, unknown>>();
+  if (pqInfo.results.length > 0) {
+    const pqCols = new Set(pqInfo.results.map((r) => String(r.name)));
+    if (!pqCols.has('source_code')) {
+      await db.prepare('ALTER TABLE precious_quotes ADD COLUMN source_code TEXT').run();
+    }
+    if (!pqCols.has('sync_status')) {
+      await db.prepare("ALTER TABLE precious_quotes ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'ok'").run();
+    }
+    if (!pqCols.has('sync_error')) {
+      await db.prepare('ALTER TABLE precious_quotes ADD COLUMN sync_error TEXT').run();
+    }
+  }
+
+  const phInfo = await db.prepare('PRAGMA table_info(precious_holdings)').all<Record<string, unknown>>();
+  if (phInfo.results.length > 0) {
+    const phCols = new Set(phInfo.results.map((r) => String(r.name)));
+    if (!phCols.has('image_data_url')) {
+      await db.prepare('ALTER TABLE precious_holdings ADD COLUMN image_data_url TEXT').run();
+    }
+    if (!phCols.has('linked_transaction_id')) {
+      await db.prepare('ALTER TABLE precious_holdings ADD COLUMN linked_transaction_id INTEGER').run();
+    }
+    if (!phCols.has('is_hidden')) {
+      await db.prepare('ALTER TABLE precious_holdings ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0').run();
+    }
+  }
 
   // Migrate older databases that created transactions without exclude_from_report
   const txInfo = await db.prepare('PRAGMA table_info(transactions)').all<{ name: string }>();
@@ -1286,6 +1362,50 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
       const raw = map.has('dedupe_window_seconds') ? Number(map.get('dedupe_window_seconds')) : 600;
       return Number.isFinite(raw) ? Math.min(86400, Math.max(0, Math.round(raw))) : 600;
     })(),
+    precious_cron_minutes: (() => {
+      const raw = map.has('precious_cron_minutes') ? Number(map.get('precious_cron_minutes')) : 30;
+      return Number.isFinite(raw) ? Math.min(1440, Math.max(0, Math.round(raw))) : 30;
+    })(),
+    precious_last_sync_at: map.get('precious_last_sync_at') || '',
+    precious_telegram_enabled: map.get('precious_telegram_enabled') === 'true',
+    precious_telegram_start_hour: (() => {
+      const raw = map.has('precious_telegram_start_hour') ? Number(map.get('precious_telegram_start_hour')) : 8;
+      return Number.isFinite(raw) ? Math.min(23, Math.max(0, Math.trunc(raw))) : 8;
+    })(),
+    precious_telegram_end_hour: (() => {
+      const raw = map.has('precious_telegram_end_hour') ? Number(map.get('precious_telegram_end_hour')) : 21;
+      return Number.isFinite(raw) ? Math.min(23, Math.max(0, Math.trunc(raw))) : 21;
+    })(),
+    precious_telegram_interval_minutes: (() => {
+      const raw = map.has('precious_telegram_interval_minutes') ? Number(map.get('precious_telegram_interval_minutes')) : 60;
+      return Number.isFinite(raw) ? Math.min(1440, Math.max(5, Math.round(raw))) : 60;
+    })(),
+    precious_telegram_min_change_pct: (() => {
+      const raw = map.has('precious_telegram_min_change_pct') ? Number(map.get('precious_telegram_min_change_pct')) : 0;
+      return Number.isFinite(raw) ? Math.min(50, Math.max(0, raw)) : 0;
+    })(),
+    precious_telegram_last_sent_at: map.get('precious_telegram_last_sent_at') || '',
+    precious_telegram_last_snapshot: map.get('precious_telegram_last_snapshot') || '',
+    precious_telegram_schedule_mode: (() => {
+      const m = map.get('precious_telegram_schedule_mode');
+      return m === 'hourly' || m === 'daily' || m === 'weekly' || m === 'monthly' ? m : 'interval';
+    })(),
+    precious_telegram_minute: (() => {
+      const raw = map.has('precious_telegram_minute') ? Number(map.get('precious_telegram_minute')) : 0;
+      return Number.isFinite(raw) ? Math.min(59, Math.max(0, Math.trunc(raw))) : 0;
+    })(),
+    precious_telegram_hour: (() => {
+      const raw = map.has('precious_telegram_hour') ? Number(map.get('precious_telegram_hour')) : 8;
+      return Number.isFinite(raw) ? Math.min(23, Math.max(0, Math.trunc(raw))) : 8;
+    })(),
+    precious_telegram_weekday: (() => {
+      const raw = map.has('precious_telegram_weekday') ? Number(map.get('precious_telegram_weekday')) : 1;
+      return Number.isFinite(raw) ? Math.min(6, Math.max(0, Math.trunc(raw))) : 1;
+    })(),
+    precious_telegram_monthday: (() => {
+      const raw = map.has('precious_telegram_monthday') ? Number(map.get('precious_telegram_monthday')) : 1;
+      return Number.isFinite(raw) ? Math.min(31, Math.max(1, Math.trunc(raw))) : 1;
+    })(),
     chart_image_scale: (() => {
       const raw = map.has('chart_image_scale') ? map.get('chart_image_scale') : DEFAULT_CHART_IMAGE_SCALE;
       return normalizeChartImageScale(raw, DEFAULT_CHART_IMAGE_SCALE);
@@ -1560,6 +1680,62 @@ export async function updateSettings(
       throw new Error('Thời gian cửa sổ chống trùng phải từ 0 giây đến 24 giờ (86400 giây)');
     }
     entries.push(['dedupe_window_seconds', String(Math.round(n))]);
+  }
+  if (patch.precious_cron_minutes !== undefined) {
+    const n = Number(patch.precious_cron_minutes);
+    if (!Number.isFinite(n) || n < 0 || n > 1440) {
+      throw new Error('Tần suất cập nhật giá vàng/bạc/ngoại tệ phải từ 0 đến 1440 phút');
+    }
+    entries.push(['precious_cron_minutes', String(Math.round(n))]);
+  }
+  if (patch.precious_last_sync_at !== undefined) {
+    entries.push(['precious_last_sync_at', String(patch.precious_last_sync_at || '').slice(0, 64)]);
+  }
+  if (patch.precious_telegram_enabled !== undefined) {
+    entries.push(['precious_telegram_enabled', patch.precious_telegram_enabled ? 'true' : 'false']);
+  }
+  if (patch.precious_telegram_start_hour !== undefined) {
+    const h = Math.min(23, Math.max(0, Math.trunc(Number(patch.precious_telegram_start_hour) || 0)));
+    entries.push(['precious_telegram_start_hour', String(h)]);
+  }
+  if (patch.precious_telegram_end_hour !== undefined) {
+    const h = Math.min(23, Math.max(0, Math.trunc(Number(patch.precious_telegram_end_hour) || 0)));
+    entries.push(['precious_telegram_end_hour', String(h)]);
+  }
+  if (patch.precious_telegram_interval_minutes !== undefined) {
+    const m = Math.min(1440, Math.max(5, Math.round(Number(patch.precious_telegram_interval_minutes) || 60)));
+    entries.push(['precious_telegram_interval_minutes', String(m)]);
+  }
+  if (patch.precious_telegram_min_change_pct !== undefined) {
+    const pct = Math.min(50, Math.max(0, Number(patch.precious_telegram_min_change_pct) || 0));
+    entries.push(['precious_telegram_min_change_pct', String(pct)]);
+  }
+  if (patch.precious_telegram_last_sent_at !== undefined) {
+    entries.push(['precious_telegram_last_sent_at', String(patch.precious_telegram_last_sent_at || '').slice(0, 64)]);
+  }
+  if (patch.precious_telegram_last_snapshot !== undefined) {
+    entries.push(['precious_telegram_last_snapshot', String(patch.precious_telegram_last_snapshot || '').slice(0, 16000)]);
+  }
+  if (patch.precious_telegram_schedule_mode !== undefined) {
+    const m = patch.precious_telegram_schedule_mode;
+    const valid = m === 'hourly' || m === 'daily' || m === 'weekly' || m === 'monthly' ? m : 'interval';
+    entries.push(['precious_telegram_schedule_mode', valid]);
+  }
+  if (patch.precious_telegram_minute !== undefined) {
+    const m = Math.min(59, Math.max(0, Math.trunc(Number(patch.precious_telegram_minute) || 0)));
+    entries.push(['precious_telegram_minute', String(m)]);
+  }
+  if (patch.precious_telegram_hour !== undefined) {
+    const h = Math.min(23, Math.max(0, Math.trunc(Number(patch.precious_telegram_hour) || 0)));
+    entries.push(['precious_telegram_hour', String(h)]);
+  }
+  if (patch.precious_telegram_weekday !== undefined) {
+    const w = Math.min(6, Math.max(0, Math.trunc(Number(patch.precious_telegram_weekday) || 0)));
+    entries.push(['precious_telegram_weekday', String(w)]);
+  }
+  if (patch.precious_telegram_monthday !== undefined) {
+    const md = Math.min(31, Math.max(1, Math.trunc(Number(patch.precious_telegram_monthday) || 1)));
+    entries.push(['precious_telegram_monthday', String(md)]);
   }
   if (patch.chart_image_scale !== undefined) {
     const n = Number(patch.chart_image_scale);

@@ -28,6 +28,7 @@ import {
   FlaskConical,
   Bug,
   Wallet,
+  Coins,
 } from 'lucide-react';
 import type {
   BugReportInitialContext,
@@ -64,6 +65,9 @@ import { DashboardView } from './views/DashboardView';
 import type { SettingsSection } from './views/SettingsView';
 
 import type { FinanceSection } from './views/FinanceHubView';
+const PreciousAssetsView = lazy(() =>
+  import('./views/PreciousAssetsView').then((m) => ({ default: m.PreciousAssetsView })),
+);
 const FinanceHubView = lazy(() =>
   import('./views/FinanceHubView').then((m) => ({ default: m.FinanceHubView })),
 );
@@ -133,6 +137,7 @@ export type ActiveTab =
   | 'dashboard'
   | 'transactions'
   | 'finance'
+  | 'precious'
   | 'debts'
   | 'credit-cards'
   | 'orders'
@@ -151,6 +156,7 @@ const VALID_TABS: readonly ActiveTab[] = [
   'dashboard',
   'transactions',
   'finance',
+  'precious',
   'debts',
   'credit-cards',
   'orders',
@@ -170,6 +176,7 @@ const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   dashboard: { label: 'Tổng quan', shortDesc: 'Thu chi hôm nay & tình hình cửa hàng' },
   transactions: { label: 'Lịch sử giao dịch', shortDesc: 'Tra cứu tiền vào, tiền ra & xuất file CSV' },
   finance: { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
+  precious: { label: 'Sổ Vàng, Bạc & Ngoại tệ', shortDesc: 'Theo dõi tích lũy, bảng giá vàng bạc, tỷ giá & lời lãi theo thời gian thực' },
   debts: { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   'credit-cards': { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   orders: { label: 'Link thu tiền', shortDesc: 'Gửi link cho khách & tự kiểm tra đủ, thiếu, dư tiền' },
@@ -629,6 +636,7 @@ function WorkspaceShell() {
       items: [
         { key: 'transactions', label: 'Lịch sử giao dịch', icon: <ListOrdered size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'finance', label: 'Tài khoản, Thẻ & Vay nợ', icon: <Wallet size={16} strokeWidth={1.85} aria-hidden="true" /> },
+        { key: 'precious', label: 'Sổ Vàng & Bạc', icon: <Coins size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'inbound', label: 'Kết nối nhận tin', icon: <Inbox size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'parser', label: 'Universal Parser', icon: <FlaskConical size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'mailbox', label: 'Hộp thư đến', icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" /> },
@@ -952,6 +960,7 @@ function WorkspaceShell() {
                 onNavigate={navigate}
               />
             )}
+            {tab === 'precious' && <PreciousAssetsView refreshTrigger={refreshTick} />}
             {(tab === 'finance' || tab === 'credit-cards' || tab === 'debts') && (
               <FinanceHubView
                 refreshTrigger={refreshTick}
