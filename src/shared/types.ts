@@ -457,6 +457,8 @@ export interface AppSettings {
   precious_telegram_monthday?: number;
   precious_telegram_last_sent_at?: string;
   precious_telegram_last_snapshot?: string;
+  precious_telegram_quote_codes?: string[];
+  precious_pinned_quote_codes?: string[];
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;

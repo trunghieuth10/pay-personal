@@ -218,3 +218,49 @@ export function shouldSendPreciousTelegramAlert(params: {
 
   return false;
 }
+
+export const DEFAULT_PRECIOUS_TELEGRAM_PRIORITY_CODES = [
+  'GOLD:SJL1L10',
+  'GOLD:SJ9999',
+  'GOLD:BT9999NTT',
+  'GOLD:DOHCML',
+  'SILVER:WORLD_LUONG',
+  'WORLD:XAUUSD',
+  'WORLD:XAGUSD',
+  'WORLD:DXY',
+  'FX:USD',
+] as const;
+
+export function resolveTelegramQuoteCodes(
+  customCodes: string[] | undefined | null,
+  holdingCodes: Iterable<string>,
+  availableCodes: Set<string>,
+  maxDefault: number = 12,
+  maxCustom: number = 40,
+): string[] {
+  const custom = Array.isArray(customCodes)
+    ? Array.from(new Set(customCodes.map((c) => String(c || '').trim()).filter((c) => c && availableCodes.has(c))))
+    : [];
+  if (custom.length > 0) {
+    return custom.slice(0, maxCustom);
+  }
+  return Array.from(new Set([...holdingCodes, ...DEFAULT_PRECIOUS_TELEGRAM_PRIORITY_CODES]))
+    .filter((c) => availableCodes.has(c))
+    .slice(0, maxDefault);
+}
+
+export function reorderArray<T>(list: readonly T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= list.length ||
+    toIndex >= list.length
+  ) {
+    return list.slice();
+  }
+  const next = list.slice();
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}

@@ -16,6 +16,12 @@ import {
   Eye,
   EyeOff,
   Image as ImageIcon,
+  ArrowUp,
+  ArrowDown,
+  X,
+  Search,
+  GripVertical,
+  Star,
 } from 'lucide-react';
 import type {
   PreciousAssetType,
@@ -26,13 +32,33 @@ import type {
   PreciousTradeAction,
 } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
+import { reorderArray } from '../../shared/precious-assets';
 import { api } from '../api';
 import { parseXlsxSheets, sheetsToPreciousCsv } from '../xlsx-reader';
 import { useToast } from '../components/Toast';
 
 type PreciousSubTab = 'ledger' | 'market' | 'sources';
-type MarketFilter = 'gold' | 'silver' | 'world_fx';
+type MarketFilter = 'all' | 'gold' | 'silver' | 'world_fx';
+type MarketSortMode = 'default' | 'buy_desc' | 'buy_asc' | 'sell_asc' | 'sell_desc' | 'spread_asc';
+type TgQuoteGroup = 'all' | 'gold' | 'silver' | 'fx' | 'world';
 type CronUnit = 'minutes' | 'hours';
+
+function normalizeSearchText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+function assetTypeLabel(t: PreciousAssetType): string {
+  if (t === 'gold') return 'Vàng';
+  if (t === 'silver') return 'Bạc';
+  if (t === 'fx') return 'Ngoại tệ';
+  return 'Thế giới';
+}
 
 interface PreciousAssetsViewProps {
   refreshTrigger?: number;
@@ -139,6 +165,9 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
 
   // Market state
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('gold');
+  const [marketSearch, setMarketSearch] = useState('');
+  const [marketSource, setMarketSource] = useState('');
+  const [marketSort, setMarketSort] = useState<MarketSortMode>('default');
   const [showQuoteModal, setShowQuoteModal] = useState(false);
   const [qCode, setQCode] = useState('');
   const [qAssetType, setQAssetType] = useState<PreciousAssetType>('gold');
@@ -176,6 +205,20 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   const [tgIntervalValue, setTgIntervalValue] = useState('60');
   const [tgIntervalUnit, setTgIntervalUnit] = useState<CronUnit>('minutes');
   const [tgMinChangePct, setTgMinChangePct] = useState('0');
+  const [tgQuoteCodes, setTgQuoteCodes] = useState<string[]>([]);
+  const [tgQuoteGroup, setTgQuoteGroup] = useState<TgQuoteGroup>('all');
+  const [tgQuoteSearch, setTgQuoteSearch] = useState('');
+  const [dragTgIndex, setDragTgIndex] = useState<number | null>(null);
+  const [dragOverTgIndex, setDragOverTgIndex] = useState<number | null>(null);
+
+  // Pinned quick-watch quotes on ledger tab (max 5)
+  const [pinnedQuoteCodes, setPinnedQuoteCodes] = useState<string[]>([]);
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [pinGroup, setPinGroup] = useState<TgQuoteGroup>('all');
+  const [pinSearch, setPinSearch] = useState('');
+  const [savingPins, setSavingPins] = useState(false);
+  const [dragPinIndex, setDragPinIndex] = useState<number | null>(null);
+  const [dragOverPinIndex, setDragOverPinIndex] = useState<number | null>(null);
   const [savingTg, setSavingTg] = useState(false);
   const [testingTg, setTestingTg] = useState(false);
 
@@ -204,6 +247,8 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
         setTgIntervalValue(tgParts.value);
         setTgIntervalUnit(tgParts.unit);
         setTgMinChangePct(String(s.precious_telegram_min_change_pct ?? 0));
+        setTgQuoteCodes(Array.isArray(s.precious_telegram_quote_codes) ? s.precious_telegram_quote_codes : []);
+        setPinnedQuoteCodes(Array.isArray(s.precious_pinned_quote_codes) ? s.precious_pinned_quote_codes.slice(0, 5) : []);
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi tải dữ liệu Sổ Vàng & Bạc', 'error');
@@ -267,11 +312,131 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
     });
   }, [holdings, ledgerAsset, ledgerSearch, ledgerSort]);
 
-  const filteredQuotes = useMemo(() => {
+  const quotesByGroup = useMemo(() => {
+    if (marketFilter === 'all') return quotes;
     if (marketFilter === 'gold') return quotes.filter((q) => q.asset_type === 'gold');
     if (marketFilter === 'silver') return quotes.filter((q) => q.asset_type === 'silver');
     return quotes.filter((q) => q.asset_type === 'world' || q.asset_type === 'fx');
   }, [quotes, marketFilter]);
+
+  const marketSources = useMemo(() => {
+    const set = new Set<string>();
+    for (const q of quotesByGroup) {
+      if (q.source_name) set.add(q.source_name);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [quotesByGroup]);
+
+  const filteredQuotes = useMemo(() => {
+    const needle = normalizeSearchText(marketSearch);
+    const list = quotesByGroup.filter((q) => {
+      if (marketSource && q.source_name !== marketSource) return false;
+      if (!needle) return true;
+      return (
+        normalizeSearchText(q.name).includes(needle) ||
+        normalizeSearchText(q.code).includes(needle) ||
+        normalizeSearchText(q.source_name).includes(needle) ||
+        normalizeSearchText(q.unit).includes(needle)
+      );
+    });
+    if (marketSort === 'default') return list;
+    return list.slice().sort((a, b) => {
+      if (marketSort === 'buy_desc') {
+        const av = a.buy_price > 0 ? a.buy_price : -1;
+        const bv = b.buy_price > 0 ? b.buy_price : -1;
+        return bv - av;
+      }
+      if (marketSort === 'buy_asc') {
+        const av = a.buy_price > 0 ? a.buy_price : Number.MAX_SAFE_INTEGER;
+        const bv = b.buy_price > 0 ? b.buy_price : Number.MAX_SAFE_INTEGER;
+        return av - bv;
+      }
+      if (marketSort === 'sell_asc') {
+        const av = a.sell_price > 0 ? a.sell_price : Number.MAX_SAFE_INTEGER;
+        const bv = b.sell_price > 0 ? b.sell_price : Number.MAX_SAFE_INTEGER;
+        return av - bv;
+      }
+      if (marketSort === 'sell_desc') {
+        const av = a.sell_price > 0 ? a.sell_price : -1;
+        const bv = b.sell_price > 0 ? b.sell_price : -1;
+        return bv - av;
+      }
+      // spread_asc
+      const aSpread = a.buy_price > 0 && a.sell_price > 0 ? a.sell_price - a.buy_price : Number.MAX_SAFE_INTEGER;
+      const bSpread = b.buy_price > 0 && b.sell_price > 0 ? b.sell_price - b.buy_price : Number.MAX_SAFE_INTEGER;
+      return aSpread - bSpread;
+    });
+  }, [quotesByGroup, marketSearch, marketSource, marketSort]);
+
+  const tgPickerQuotes = useMemo(() => {
+    const needle = normalizeSearchText(tgQuoteSearch);
+    return quotes.filter((q) => {
+      if (tgQuoteGroup !== 'all' && q.asset_type !== tgQuoteGroup) return false;
+      if (!needle) return true;
+      return (
+        normalizeSearchText(q.name).includes(needle) ||
+        normalizeSearchText(q.code).includes(needle) ||
+        normalizeSearchText(q.source_name).includes(needle)
+      );
+    });
+  }, [quotes, tgQuoteGroup, tgQuoteSearch]);
+
+  const toggleTgQuote = (code: string) => {
+    setTgQuoteCodes((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
+  };
+
+  const moveTgQuote = (index: number, delta: -1 | 1) => {
+    setTgQuoteCodes((prev) => reorderArray(prev, index, index + delta));
+  };
+
+  const pinPickerQuotes = useMemo(() => {
+    const needle = normalizeSearchText(pinSearch);
+    return quotes.filter((q) => {
+      if (pinGroup !== 'all' && q.asset_type !== pinGroup) return false;
+      if (!needle) return true;
+      return (
+        normalizeSearchText(q.name).includes(needle) ||
+        normalizeSearchText(q.code).includes(needle) ||
+        normalizeSearchText(q.source_name).includes(needle)
+      );
+    });
+  }, [quotes, pinGroup, pinSearch]);
+
+  const persistPinnedCodes = async (nextCodes: string[], successMsg?: string) => {
+    const clean = Array.from(new Set(nextCodes)).slice(0, 5);
+    setPinnedQuoteCodes(clean);
+    setSavingPins(true);
+    try {
+      await api.updateSettings({ precious_pinned_quote_codes: clean });
+      if (successMsg) notify(successMsg);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu mục ghim thất bại', 'error');
+    } finally {
+      setSavingPins(false);
+    }
+  };
+
+  const handleTogglePinQuote = (code: string, persistImmediately: boolean = true) => {
+    if (pinnedQuoteCodes.includes(code)) {
+      const next = pinnedQuoteCodes.filter((c) => c !== code);
+      if (persistImmediately) {
+        void persistPinnedCodes(next, 'Đã bỏ ghim khỏi trang Sổ');
+      } else {
+        setPinnedQuoteCodes(next);
+      }
+      return;
+    }
+    if (pinnedQuoteCodes.length >= 5) {
+      notify('Chỉ được chọn tối đa 5 mục hiển thị ngoài trang Sổ', 'info');
+      return;
+    }
+    const next = [...pinnedQuoteCodes, code];
+    if (persistImmediately) {
+      void persistPinnedCodes(next, `Đã ghim ra trang Sổ (${next.length}/5)`);
+    } else {
+      setPinnedQuoteCodes(next);
+    }
+  };
 
   const handleSyncNow = async () => {
     setSyncing(true);
@@ -482,6 +647,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
         precious_telegram_weekday: Math.min(6, Math.max(0, Math.trunc(Number(tgWeekday) || 0))),
         precious_telegram_monthday: Math.min(31, Math.max(1, Math.trunc(Number(tgMonthday) || 1))),
         precious_telegram_min_change_pct: Math.min(50, Math.max(0, Number(tgMinChangePct) || 0)),
+        precious_telegram_quote_codes: tgQuoteCodes,
       });
       notify(tgEnabled ? 'Đã lưu cấu hình gửi biến động giá về Telegram!' : 'Đã tắt thông báo giá về Telegram');
       await loadOverview();
@@ -495,6 +661,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   const handleTestTelegramAlert = async () => {
     setTestingTg(true);
     try {
+      await api.updateSettings({ precious_telegram_quote_codes: tgQuoteCodes });
       const res = await api.testPreciousTelegramAlert();
       notify(`Đã gửi bản tin giá vàng/bạc tới ${res.data.chats || 1} nhóm/chat Telegram!`);
     } catch (err) {
@@ -716,6 +883,106 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
               </button>
             </div>
           </div>
+
+          <section className="panel">
+            <div
+              className="panel-header"
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Star size={15} style={{ color: 'var(--warning, #d97706)' }} />
+                <h3 className="panel-title">Theo dõi giá nhanh ({pinnedQuoteCodes.length}/5)</h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowPinModal(true)}
+              >
+                <Edit3 size={13} />
+                <span>Chọn / Sắp xếp ({pinnedQuoteCodes.length}/5)</span>
+              </button>
+            </div>
+            <div className="panel-body">
+              {pinnedQuoteCodes.length === 0 ? (
+                <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                  Chưa chọn mục nào để theo dõi nhanh. Bấm <strong>Chọn / Sắp xếp</strong> hoặc bấm biểu tượng ngôi sao ở Bảng giá thị trường (tối đa 5 mục).
+                </div>
+              ) : (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
+                    gap: 10,
+                  }}
+                >
+                  {pinnedQuoteCodes.map((code) => {
+                    const q = quoteMap.get(code);
+                    if (!q) return null;
+                    const isWorld = q.unit === 'USD/oz' || q.unit === 'điểm';
+                    return (
+                      <div
+                        key={code}
+                        className="flat-well"
+                        style={{
+                          padding: '10px 12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                          position: 'relative',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: '13px', lineHeight: 1.3 }}>
+                              {q.name}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
+                              <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
+                                {assetTypeLabel(q.asset_type)}
+                              </span>
+                              <span style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>
+                                /{q.unit}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '2px 4px', flexShrink: 0 }}
+                            title="Bỏ ghim"
+                            onClick={() => handleTogglePinQuote(code, true)}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+
+                        {isWorld ? (
+                          <div className="mono" style={{ fontSize: '14px', fontWeight: 700, color: 'var(--emerald-ink)' }}>
+                            {formatPriceNumber(q.sell_price || q.buy_price, q.unit)} <span style={{ fontSize: '11px', fontWeight: 400 }}>{q.unit}</span>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: '12px' }}>
+                            <div>
+                              <div style={{ fontSize: '10.5px', color: 'var(--ink-muted)' }}>Mua vào</div>
+                              <div className="mono" style={{ fontWeight: 700, color: 'var(--danger)' }}>
+                                {formatPriceNumber(q.buy_price, q.unit)}
+                              </div>
+                            </div>
+                            <div style={{ textAlign: 'right' }}>
+                              <div style={{ fontSize: '10.5px', color: 'var(--ink-muted)' }}>Bán ra</div>
+                              <div className="mono" style={{ fontWeight: 700, color: 'var(--emerald-ink)' }}>
+                                {formatPriceNumber(q.sell_price, q.unit)}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
 
           <div className="metric-strip">
             <div className="metric-cell">
@@ -947,34 +1214,117 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
       {/* SUBTAB 2: BẢNG GIÁ THỊ TRƯỜNG */}
       {subTab === 'market' && overview && (
         <section className="panel">
-          <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={`filter-chip${marketFilter === 'gold' ? ' is-active' : ''}`}
-                onClick={() => setMarketFilter('gold')}
-              >
-                Giá vàng
-              </button>
-              <button
-                type="button"
-                className={`filter-chip${marketFilter === 'silver' ? ' is-active' : ''}`}
-                onClick={() => setMarketFilter('silver')}
-              >
-                Giá bạc
-              </button>
-              <button
-                type="button"
-                className={`filter-chip${marketFilter === 'world_fx' ? ' is-active' : ''}`}
-                onClick={() => setMarketFilter('world_fx')}
-              >
-                Thế giới &amp; Ngoại tệ
+          <div className="panel-header" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`filter-chip${marketFilter === 'all' ? ' is-active' : ''}`}
+                  onClick={() => { setMarketFilter('all'); setMarketSource(''); }}
+                >
+                  Tất cả ({quotes.length})
+                </button>
+                <button
+                  type="button"
+                  className={`filter-chip${marketFilter === 'gold' ? ' is-active' : ''}`}
+                  onClick={() => { setMarketFilter('gold'); setMarketSource(''); }}
+                >
+                  Giá vàng
+                </button>
+                <button
+                  type="button"
+                  className={`filter-chip${marketFilter === 'silver' ? ' is-active' : ''}`}
+                  onClick={() => { setMarketFilter('silver'); setMarketSource(''); }}
+                >
+                  Giá bạc
+                </button>
+                <button
+                  type="button"
+                  className={`filter-chip${marketFilter === 'world_fx' ? ' is-active' : ''}`}
+                  onClick={() => { setMarketFilter('world_fx'); setMarketSource(''); }}
+                >
+                  Thế giới &amp; Ngoại tệ
+                </button>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={() => openQuoteEditor()}>
+                <Plus size={14} />
+                <span>Thêm giá thủ công</span>
               </button>
             </div>
-            <button type="button" className="btn btn-sm" onClick={() => openQuoteEditor()}>
-              <Plus size={14} />
-              <span>Thêm giá thủ công</span>
-            </button>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: '1 1 210px', minWidth: 180 }}>
+                <Search
+                  size={14}
+                  style={{
+                    position: 'absolute',
+                    left: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--ink-muted)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <input
+                  type="text"
+                  className="input"
+                  style={{ paddingLeft: 30, paddingRight: marketSearch ? 28 : 10 }}
+                  placeholder="Tìm hãng, sản phẩm, mã..."
+                  value={marketSearch}
+                  onChange={(e) => setMarketSearch(e.target.value)}
+                />
+                {marketSearch && (
+                  <button
+                    type="button"
+                    aria-label="Xoá tìm kiếm"
+                    onClick={() => setMarketSearch('')}
+                    style={{
+                      position: 'absolute',
+                      right: 6,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--ink-muted)',
+                      cursor: 'pointer',
+                      padding: 2,
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <select
+                className="input"
+                style={{ flex: '0 1 190px', minWidth: 150 }}
+                value={marketSource}
+                onChange={(e) => setMarketSource(e.target.value)}
+                aria-label="Lọc theo nguồn"
+              >
+                <option value="">Tất cả nguồn ({marketSources.length})</option>
+                {marketSources.map((src) => (
+                  <option key={src} value={src}>
+                    {src}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="input"
+                style={{ flex: '0 1 210px', minWidth: 165 }}
+                value={marketSort}
+                onChange={(e) => setMarketSort(e.target.value as MarketSortMode)}
+                aria-label="Sắp xếp bảng giá"
+              >
+                <option value="default">Sắp xếp: Mặc định</option>
+                <option value="buy_desc">Giá mua cao → thấp</option>
+                <option value="buy_asc">Giá mua thấp → cao</option>
+                <option value="sell_asc">Giá bán thấp → cao</option>
+                <option value="sell_desc">Giá bán cao → thấp</option>
+                <option value="spread_asc">Chênh lệch mua/bán thấp nhất</option>
+              </select>
+            </div>
           </div>
 
           <div className="panel-body">
@@ -1036,7 +1386,12 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                           {formatPriceNumber(q.buy_price, q.unit)}
                         </td>
                         <td className="align-right mono" style={{ color: 'var(--emerald-ink)', fontWeight: 600 }}>
-                          {formatPriceNumber(q.sell_price, q.unit)}
+                          <div>{formatPriceNumber(q.sell_price, q.unit)}</div>
+                          {q.asset_type !== 'world' && q.buy_price > 0 && q.sell_price > q.buy_price && (
+                            <div style={{ fontSize: '10.5px', color: 'var(--ink-muted)', fontWeight: 400 }}>
+                              Lệch {formatPriceNumber(q.sell_price - q.buy_price, q.unit)}
+                            </div>
+                          )}
                         </td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1072,6 +1427,14 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                         </td>
                         <td className="align-right">
                           <div style={{ display: 'inline-flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className={`btn btn-sm${pinnedQuoteCodes.includes(q.code) ? ' btn-primary' : ''}`}
+                              title={pinnedQuoteCodes.includes(q.code) ? 'Bỏ ghim khỏi trang Sổ' : 'Ghim ra trang Sổ (tối đa 5)'}
+                              onClick={() => handleTogglePinQuote(q.code, true)}
+                            >
+                              <Star size={13} fill={pinnedQuoteCodes.includes(q.code) ? 'currentColor' : 'none'} />
+                            </button>
                             <button
                               type="button"
                               className="btn btn-sm"
@@ -1349,6 +1712,249 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                     </select>
                   </label>
                 )}
+              </div>
+
+              <div
+                className="flat-well"
+                style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12 }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: '13.5px' }}>Chọn hạng mục &amp; sắp xếp thứ tự trong tin nhắn</strong>
+                    <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                      {tgQuoteCodes.length > 0
+                        ? `Đang chọn ${tgQuoteCodes.length} hạng mục theo đúng thứ tự bên dưới.`
+                        : 'Đang dùng danh sách mặc định (mã đang nắm giữ + mã phổ biến). Chọn các mục bên dưới để tuỳ chỉnh.'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        const groupCodes = tgPickerQuotes.map((q) => q.code);
+                        setTgQuoteCodes((prev) => Array.from(new Set([...prev, ...groupCodes])));
+                      }}
+                      disabled={tgPickerQuotes.length === 0}
+                    >
+                      + Chọn hết đang lọc
+                    </button>
+                    {tgQuoteCodes.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setTgQuoteCodes([])}
+                      >
+                        Dùng mặc định
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {(
+                    [
+                      ['all', 'Tất cả'],
+                      ['gold', 'Vàng'],
+                      ['silver', 'Bạc'],
+                      ['fx', 'Ngoại tệ'],
+                      ['world', 'Thế giới'],
+                    ] as const
+                  ).map(([grp, label]) => (
+                    <button
+                      key={grp}
+                      type="button"
+                      className={`filter-chip${tgQuoteGroup === grp ? ' is-active' : ''}`}
+                      onClick={() => setTgQuoteGroup(grp)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <input
+                    type="text"
+                    className="input"
+                    style={{ flex: '1 1 180px', minWidth: 150, padding: '6px 10px', fontSize: '12.5px' }}
+                    placeholder="Lọc tên hạng mục..."
+                    value={tgQuoteSearch}
+                    onChange={(e) => setTgQuoteSearch(e.target.value)}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gap: 12,
+                  }}
+                >
+                  <div
+                    style={{
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 10,
+                      padding: 8,
+                      maxHeight: 260,
+                      overflowY: 'auto',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      background: 'var(--bg-surface)',
+                    }}
+                  >
+                    <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--ink-secondary)', padding: '2px 4px' }}>
+                      Kho hạng mục ({tgPickerQuotes.length})
+                    </div>
+                    {tgPickerQuotes.length === 0 ? (
+                      <div style={{ fontSize: '12px', color: 'var(--ink-muted)', padding: 8 }}>
+                        Không có hạng mục phù hợp.
+                      </div>
+                    ) : (
+                      tgPickerQuotes.map((q) => {
+                        const checked = tgQuoteCodes.includes(q.code);
+                        return (
+                          <label
+                            key={q.code}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '5px 8px',
+                              borderRadius: 8,
+                              cursor: 'pointer',
+                              background: checked ? 'var(--accent-soft)' : 'transparent',
+                              fontSize: '12.5px',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleTgQuote(q.code)}
+                              />
+                              <span style={{ fontWeight: checked ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {q.name}
+                              </span>
+                            </div>
+                            <span className="badge badge-neutral" style={{ flexShrink: 0, fontSize: '10.5px' }}>
+                              {assetTypeLabel(q.asset_type)}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <div
+                    style={{
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 10,
+                      padding: 8,
+                      maxHeight: 260,
+                      overflowY: 'auto',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      background: 'var(--bg-surface)',
+                    }}
+                  >
+                    <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--ink-secondary)', padding: '2px 4px' }}>
+                      Thứ tự trong tin nhắn ({tgQuoteCodes.length})
+                    </div>
+                    {tgQuoteCodes.length === 0 ? (
+                      <div style={{ fontSize: '12px', color: 'var(--ink-muted)', padding: 8, lineHeight: 1.45 }}>
+                        Chưa chọn mục riêng. Hệ thống sẽ tự gửi các mã bạn đang giữ trong Sổ cộng với các mã phổ biến (tối đa 12 mục).
+                      </div>
+                    ) : (
+                      tgQuoteCodes.map((code, idx) => {
+                        const q = quoteMap.get(code);
+                        const isDragging = dragTgIndex === idx;
+                        const isDragOver = dragOverTgIndex === idx && dragTgIndex !== idx;
+                        return (
+                          <div
+                            key={code}
+                            draggable
+                            onDragStart={() => setDragTgIndex(idx)}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              if (dragOverTgIndex !== idx) setDragOverTgIndex(idx);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              if (dragTgIndex !== null && dragTgIndex !== idx) {
+                                setTgQuoteCodes((prev) => reorderArray(prev, dragTgIndex, idx));
+                              }
+                              setDragTgIndex(null);
+                              setDragOverTgIndex(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragTgIndex(null);
+                              setDragOverTgIndex(null);
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                              padding: '5px 8px',
+                              borderRadius: 8,
+                              background: isDragging ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                              border: isDragOver ? '1px dashed var(--accent)' : '1px solid transparent',
+                              opacity: isDragging ? 0.65 : 1,
+                              cursor: 'grab',
+                              fontSize: '12.5px',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                              <GripVertical size={14} style={{ color: 'var(--ink-muted)', flexShrink: 0 }} />
+                              <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-muted)', width: 20 }}>
+                                {idx + 1}.
+                              </span>
+                              <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {q ? q.name : code}
+                              </span>
+                              {q && (
+                                <span className="badge badge-neutral" style={{ flexShrink: 0, fontSize: '10px' }}>
+                                  {assetTypeLabel(q.asset_type)}
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: '2px 5px' }}
+                                title="Đưa lên"
+                                disabled={idx === 0}
+                                onClick={() => moveTgQuote(idx, -1)}
+                              >
+                                <ArrowUp size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: '2px 5px' }}
+                                title="Đưa xuống"
+                                disabled={idx === tgQuoteCodes.length - 1}
+                                onClick={() => moveTgQuote(idx, 1)}
+                              >
+                                <ArrowDown size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: '2px 5px', color: 'var(--danger)' }}
+                                title="Bỏ chọn"
+                                onClick={() => toggleTgQuote(code)}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           </section>
@@ -1727,6 +2333,236 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
           </div>
         </div>
       )}
+      {/* MODAL: CHỌN TỐI ĐA 5 MỤC HIỂN THỊ NGOÀI TRANG SỔ */}
+      {showPinModal && (
+        <div className="modal-backdrop" onClick={() => setShowPinModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 680 }}>
+            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <h3 style={{ margin: 0 }}>Chọn mục theo dõi ngoài trang Sổ ({pinnedQuoteCodes.length}/5)</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setShowPinModal(false)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {(
+                  [
+                    ['all', 'Tất cả'],
+                    ['gold', 'Vàng'],
+                    ['silver', 'Bạc'],
+                    ['fx', 'Ngoại tệ'],
+                    ['world', 'Thế giới'],
+                  ] as const
+                ).map(([grp, label]) => (
+                  <button
+                    key={grp}
+                    type="button"
+                    className={`filter-chip${pinGroup === grp ? ' is-active' : ''}`}
+                    onClick={() => setPinGroup(grp)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <input
+                  type="text"
+                  className="input"
+                  style={{ flex: '1 1 180px', minWidth: 150, padding: '6px 10px', fontSize: '12.5px' }}
+                  placeholder="Tìm tên sản phẩm, hãng..."
+                  value={pinSearch}
+                  onChange={(e) => setPinSearch(e.target.value)}
+                />
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+                  gap: 12,
+                }}
+              >
+                <div
+                  style={{
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 10,
+                    padding: 8,
+                    maxHeight: 280,
+                    overflowY: 'auto',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--ink-secondary)', padding: '2px 4px' }}>
+                    Danh mục ({pinPickerQuotes.length})
+                  </div>
+                  {pinPickerQuotes.map((q) => {
+                    const checked = pinnedQuoteCodes.includes(q.code);
+                    return (
+                      <label
+                        key={q.code}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '5px 8px',
+                          borderRadius: 8,
+                          cursor: 'pointer',
+                          background: checked ? 'var(--accent-soft)' : 'transparent',
+                          fontSize: '12.5px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => handleTogglePinQuote(q.code, false)}
+                          />
+                          <span style={{ fontWeight: checked ? 600 : 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {q.name}
+                          </span>
+                        </div>
+                        <span className="badge badge-neutral" style={{ flexShrink: 0, fontSize: '10.5px' }}>
+                          {assetTypeLabel(q.asset_type)}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <div
+                  style={{
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 10,
+                    padding: 8,
+                    maxHeight: 280,
+                    overflowY: 'auto',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--ink-secondary)', padding: '2px 4px' }}>
+                    Kéo thả sắp xếp ({pinnedQuoteCodes.length}/5)
+                  </div>
+                  {pinnedQuoteCodes.length === 0 ? (
+                    <div style={{ fontSize: '12px', color: 'var(--ink-muted)', padding: 8 }}>
+                      Chọn tối đa 5 mục bên trái để ghim ra trang Sổ.
+                    </div>
+                  ) : (
+                    pinnedQuoteCodes.map((code, idx) => {
+                      const q = quoteMap.get(code);
+                      const isDragging = dragPinIndex === idx;
+                      const isDragOver = dragOverPinIndex === idx && dragPinIndex !== idx;
+                      return (
+                        <div
+                          key={code}
+                          draggable
+                          onDragStart={() => setDragPinIndex(idx)}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            if (dragOverPinIndex !== idx) setDragOverPinIndex(idx);
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            if (dragPinIndex !== null && dragPinIndex !== idx) {
+                              setPinnedQuoteCodes((prev) => reorderArray(prev, dragPinIndex, idx));
+                            }
+                            setDragPinIndex(null);
+                            setDragOverPinIndex(null);
+                          }}
+                          onDragEnd={() => {
+                            setDragPinIndex(null);
+                            setDragOverPinIndex(null);
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                            padding: '5px 8px',
+                            borderRadius: 8,
+                            background: isDragging ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                            border: isDragOver ? '1px dashed var(--accent)' : '1px solid transparent',
+                            cursor: 'grab',
+                            fontSize: '12.5px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                            <GripVertical size={14} style={{ color: 'var(--ink-muted)', flexShrink: 0 }} />
+                            <span className="mono" style={{ fontSize: '11px', color: 'var(--ink-muted)', width: 18 }}>
+                              {idx + 1}.
+                            </span>
+                            <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {q ? q.name : code}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '2px 5px' }}
+                              disabled={idx === 0}
+                              onClick={() => setPinnedQuoteCodes((prev) => reorderArray(prev, idx, idx - 1))}
+                            >
+                              <ArrowUp size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '2px 5px' }}
+                              disabled={idx === pinnedQuoteCodes.length - 1}
+                              onClick={() => setPinnedQuoteCodes((prev) => reorderArray(prev, idx, idx + 1))}
+                            >
+                              <ArrowDown size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ padding: '2px 5px', color: 'var(--danger)' }}
+                              onClick={() => setPinnedQuoteCodes((prev) => prev.filter((c) => c !== code))}
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setPinnedQuoteCodes([])}
+                  disabled={pinnedQuoteCodes.length === 0}
+                >
+                  Xoá hết
+                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn" onClick={() => setShowPinModal(false)}>
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={savingPins}
+                    onClick={async () => {
+                      await persistPinnedCodes(pinnedQuoteCodes, 'Đã lưu các mục theo dõi ngoài trang Sổ!');
+                      setShowPinModal(false);
+                    }}
+                  >
+                    {savingPins ? 'Đang lưu...' : 'Lưu hiển thị'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {previewImageUrl && (
         <div className="modal-backdrop" onClick={() => setPreviewImageUrl(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>

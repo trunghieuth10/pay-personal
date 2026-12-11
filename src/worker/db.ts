@@ -1387,6 +1387,28 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     })(),
     precious_telegram_last_sent_at: map.get('precious_telegram_last_sent_at') || '',
     precious_telegram_last_snapshot: map.get('precious_telegram_last_snapshot') || '',
+    precious_telegram_quote_codes: (() => {
+      const raw = map.get('precious_telegram_quote_codes');
+      if (!raw) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return Array.from(new Set(parsed.map((x) => String(x || '').trim()).filter(Boolean))).slice(0, 60);
+      } catch {
+        return [];
+      }
+    })(),
+    precious_pinned_quote_codes: (() => {
+      const raw = map.get('precious_pinned_quote_codes');
+      if (!raw) return [];
+      try {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return Array.from(new Set(parsed.map((x) => String(x || '').trim()).filter(Boolean))).slice(0, 5);
+      } catch {
+        return [];
+      }
+    })(),
     precious_telegram_schedule_mode: (() => {
       const m = map.get('precious_telegram_schedule_mode');
       return m === 'hourly' || m === 'daily' || m === 'weekly' || m === 'monthly' ? m : 'interval';
@@ -1716,6 +1738,18 @@ export async function updateSettings(
   }
   if (patch.precious_telegram_last_snapshot !== undefined) {
     entries.push(['precious_telegram_last_snapshot', String(patch.precious_telegram_last_snapshot || '').slice(0, 16000)]);
+  }
+  if (patch.precious_telegram_quote_codes !== undefined) {
+    const clean = Array.isArray(patch.precious_telegram_quote_codes)
+      ? Array.from(new Set(patch.precious_telegram_quote_codes.map((x) => String(x || '').trim()).filter(Boolean))).slice(0, 60)
+      : [];
+    entries.push(['precious_telegram_quote_codes', JSON.stringify(clean)]);
+  }
+  if (patch.precious_pinned_quote_codes !== undefined) {
+    const clean = Array.isArray(patch.precious_pinned_quote_codes)
+      ? Array.from(new Set(patch.precious_pinned_quote_codes.map((x) => String(x || '').trim()).filter(Boolean))).slice(0, 5)
+      : [];
+    entries.push(['precious_pinned_quote_codes', JSON.stringify(clean)]);
   }
   if (patch.precious_telegram_schedule_mode !== undefined) {
     const m = patch.precious_telegram_schedule_mode;

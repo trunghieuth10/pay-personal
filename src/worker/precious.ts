@@ -5,6 +5,7 @@ import {
   computePreciousSummary,
   extractJsonByPath,
   shouldSendPreciousTelegramAlert,
+  resolveTelegramQuoteCodes,
 } from '../shared/precious-assets';
 import { escapeHtml, parseTelegramChatIds, sendTelegramMessage } from './dispatcher';
 import type {
@@ -1411,9 +1412,21 @@ export async function sendPreciousTelegramAlertIfDue(
     prevSnap = {};
   }
 
+  const quoteMap = new Map(quotes.map((q) => [q.code, q]));
+  const holdingCodes = new Set(overview.holdings.map((h) => h.quote_code));
+  const selectedCodes = resolveTelegramQuoteCodes(
+    settings.precious_telegram_quote_codes,
+    holdingCodes,
+    new Set(quoteMap.keys()),
+  );
+  if (selectedCodes.length === 0) {
+    return { sent: false, reason: 'Không có hạng mục hợp lệ để gửi' };
+  }
+
   const minChangePct = Number(settings.precious_telegram_min_change_pct || 0);
   if (!force && minChangePct > 0 && Object.keys(prevSnap).length > 0) {
-    const hasSignificantChange = quotes.some((q) => {
+    const checkQuotes = selectedCodes.map((c) => quoteMap.get(c)!).filter(Boolean);
+    const hasSignificantChange = checkQuotes.some((q) => {
       const prev = prevSnap[q.code];
       if (!prev) return false;
       const curVal = q.sell_price || q.buy_price;
@@ -1426,11 +1439,6 @@ export async function sendPreciousTelegramAlertIfDue(
     }
   }
 
-  const quoteMap = new Map(quotes.map((q) => [q.code, q]));
-  const holdingCodes = new Set(overview.holdings.map((h) => h.quote_code));
-  const priorityCodes = ['GOLD:SJL1L10', 'GOLD:SJ9999', 'GOLD:BT9999NTT', 'GOLD:DOHCML', 'SILVER:WORLD_LUONG', 'WORLD:XAUUSD', 'WORLD:XAGUSD', 'WORLD:DXY', 'FX:USD'];
-  const selectedCodes = Array.from(new Set([...holdingCodes, ...priorityCodes])).filter((c) => quoteMap.has(c));
-
   const vnTime = new Date(nowMs + 7 * 3600 * 1000).toISOString().slice(11, 16);
   const vnDate = new Date(nowMs + 7 * 3600 * 1000).toISOString().slice(0, 10).split('-').reverse().join('/');
   const lines: string[] = [
@@ -1438,7 +1446,7 @@ export async function sendPreciousTelegramAlertIfDue(
     '',
   ];
 
-  for (const code of selectedCodes.slice(0, 12)) {
+  for (const code of selectedCodes) {
     const q = quoteMap.get(code)!;
     const prev = prevSnap[q.code];
     const isWorld = q.unit === 'USD/oz' || q.unit === 'điểm';

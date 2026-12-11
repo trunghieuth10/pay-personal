@@ -6,6 +6,8 @@ import {
   shouldRunPreciousCron,
   isVnHourInWindow,
   shouldSendPreciousTelegramAlert,
+  resolveTelegramQuoteCodes,
+  reorderArray,
 } from '../src/shared/precious-assets';
 import { parseHtmlTableRows, parseVndCellPrice } from '../src/worker/precious';
 import type { PreciousHoldingRecord, PreciousQuoteRecord } from '../src/shared/types';
@@ -323,5 +325,38 @@ describe('precious assets helpers', () => {
     expect(parseVndCellPrice(rows[1][1])).toBe(13_130_000);
     expect(parseVndCellPrice(rows[2][2])).toBe(13_500_000);
     expect(parseVndCellPrice('-')).toBe(0);
+  });
+
+  it('resolves custom Telegram quote codes preserving order and falling back when empty', () => {
+    const available = new Set([
+      'GOLD:SJL1L10',
+      'GOLD:SJ9999',
+      'GOLD:BT9999NTT',
+      'SILVER:PQ_LUONG',
+      'FX:USD',
+      'WORLD:XAUUSD',
+    ]);
+    const holdings = ['SILVER:PQ_LUONG'];
+
+    // Custom list preserves exact order, deduplicates, and filters unavailable codes
+    expect(
+      resolveTelegramQuoteCodes(
+        ['FX:USD', 'SILVER:PQ_LUONG', 'MISSING:CODE', 'FX:USD', 'GOLD:SJ9999'],
+        holdings,
+        available,
+      ),
+    ).toEqual(['FX:USD', 'SILVER:PQ_LUONG', 'GOLD:SJ9999']);
+
+    // Empty custom list falls back to holdings + priority codes
+    const fallback = resolveTelegramQuoteCodes([], holdings, available);
+    expect(fallback[0]).toBe('SILVER:PQ_LUONG');
+    expect(fallback).toContain('GOLD:SJL1L10');
+    expect(fallback).toContain('FX:USD');
+  });
+
+  it('reorders items cleanly for drag-and-drop and button moves', () => {
+    expect(reorderArray(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
+    expect(reorderArray(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a']);
+    expect(reorderArray(['a', 'b'], -1, 1)).toEqual(['a', 'b']);
   });
 });
