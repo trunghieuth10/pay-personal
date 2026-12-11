@@ -7,6 +7,7 @@ import {
   isVnHourInWindow,
   shouldSendPreciousTelegramAlert,
 } from '../src/shared/precious-assets';
+import { parseHtmlTableRows, parseVndCellPrice } from '../src/worker/precious';
 import type { PreciousHoldingRecord, PreciousQuoteRecord } from '../src/shared/types';
 
 describe('precious assets helpers', () => {
@@ -306,5 +307,21 @@ describe('precious assets helpers', () => {
     expect(summary.total_quantity).toBe(2);
     expect(summary.total_cost).toBe(24_000_000);
     expect(summary.current_value).toBe(26_000_000);
+  });
+
+  it('parses HTML gold price tables and VND cell strings cleanly', () => {
+    const html = `
+      <table>
+        <tr><th>Loại vàng</th><th>Mua vào</th><th>Bán ra</th></tr>
+        <tr><td>Nhẫn tròn Phú Quý 999.9</td><td>13,130,000</td><td>13,480,000</td></tr>
+        <tr><td>Vàng Huy Thanh 24k</td><td>13.100.000 VNĐ</td><td>13.500.000 VNĐ</td></tr>
+      </table>
+    `;
+    const rows = parseHtmlTableRows(html);
+    expect(rows).toHaveLength(3);
+    expect(rows[1][0]).toBe('Nhẫn tròn Phú Quý 999.9');
+    expect(parseVndCellPrice(rows[1][1])).toBe(13_130_000);
+    expect(parseVndCellPrice(rows[2][2])).toBe(13_500_000);
+    expect(parseVndCellPrice('-')).toBe(0);
   });
 });

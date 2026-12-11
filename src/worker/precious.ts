@@ -33,6 +33,36 @@ const DEFAULT_SOURCES: Array<{
     url: 'https://www.vang.today/api/prices',
   },
   {
+    code: 'builtin:sjc_gold',
+    name: 'SJC Chính thức (Miếng lẻ, Nhẫn & Nữ trang)',
+    asset_type: 'gold',
+    url: 'https://sjc.com.vn/GoldPrice/Services/PriceService.ashx',
+  },
+  {
+    code: 'builtin:pnj_gold',
+    name: 'PNJ Chính thức (Nhẫn trơn, Kim Bảo, Phúc Lộc Tài & Nữ trang)',
+    asset_type: 'gold',
+    url: 'https://edge-api.pnj.io/ecom-frontend/v1/get-gold-price?zone=11',
+  },
+  {
+    code: 'builtin:mihong_gold',
+    name: 'Mi Hồng Chính thức (SJC, 999, 985, 980, 750)',
+    asset_type: 'gold',
+    url: 'https://api.mihong.vn/v1/gold-prices?market=domestic',
+  },
+  {
+    code: 'builtin:phuquy_gold',
+    name: 'Phú Quý Group (Nhẫn tròn 999.9, 1 Lượng, Trang sức)',
+    asset_type: 'gold',
+    url: 'https://phuquygroup.vn/giavang',
+  },
+  {
+    code: 'builtin:huythanh_gold',
+    name: 'Huy Thanh Jewelry (Vàng 24K, 22K, 18K, 14K, 10K)',
+    asset_type: 'gold',
+    url: 'https://huythanhjewelry.vn/gia-vang-hom-nay',
+  },
+  {
     code: 'builtin:gold_api_xau',
     name: 'Gold-API (Vàng thế giới XAU/USD)',
     asset_type: 'world',
@@ -65,14 +95,41 @@ const GOLD_NAME_VI: Record<string, string> = {
   DOJINHTV: 'Vàng nhẫn DOJI Hưng Thịnh Vượng',
   DOHNL: 'Vàng SJC DOJI Hà Nội',
   DOHCML: 'Vàng SJC DOJI TP.HCM',
-  BT9999NTT: 'Vàng nhẫn Bảo Tín 9999',
-  BTSJC: 'Vàng SJC Bảo Tín',
+  BT9999NTT: 'Vàng nhẫn Bảo Tín Minh Châu 9999',
+  BTSJC: 'Vàng SJC Bảo Tín Minh Châu',
   PQHNVM: 'Vàng miếng Phú Quý',
   PQHN24NTT: 'Vàng nhẫn Phú Quý 24K',
   VIETTINMSJC: 'Vàng SJC VietinBank',
 };
 
 const TRACKED_FX_CODES = new Set(['USD', 'EUR', 'JPY', 'GBP', 'AUD', 'SGD', 'CAD', 'CHF', 'THB', 'KRW', 'CNY', 'HKD']);
+
+export function parseVndCellPrice(raw: string): number {
+  const cleaned = String(raw || '').replace(/[^0-9]/g, '');
+  if (!cleaned) return 0;
+  const val = Number(cleaned);
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
+
+export function parseHtmlTableRows(html: string): string[][] {
+  const rows: string[][] = [];
+  const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (const m of html.matchAll(trRe)) {
+    const cells: string[] = [];
+    const tdRe = /<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi;
+    for (const cm of m[1].matchAll(tdRe)) {
+      const text = cm[1]
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/\s+/g, ' ')
+        .trim();
+      cells.push(text);
+    }
+    if (cells.length >= 2) rows.push(cells);
+  }
+  return rows;
+}
 
 export function assertSafeSourceUrl(rawUrl: string): string {
   const trimmed = String(rawUrl || '').trim();
@@ -526,6 +583,259 @@ async function fetchQuotesFromSource(
         change_buy: Math.round(Number(item.change_buy || 0) / 10),
         change_sell: Math.round(Number(item.change_sell || 0) / 10),
         source_name: 'Vang.today',
+        is_manual: false,
+        updated_at: nowIso,
+      });
+    }
+    return out;
+  }
+
+  if (source.code === 'builtin:sjc_gold') {
+    const json = (await res.json()) as {
+      data?: Array<{
+        TypeName?: string;
+        BranchName?: string;
+        BuyValue?: number;
+        SellValue?: number;
+      }>;
+    };
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const sjcMap: Array<{ match: string; code: string; name: string }> = [
+      { match: 'Vàng SJC 5 chỉ', code: 'GOLD:SJC_5C', name: 'Vàng miếng SJC 5 chỉ' },
+      { match: 'Vàng SJC 0.5 chỉ', code: 'GOLD:SJC_05_2C', name: 'Vàng miếng SJC 0.5–2 chỉ' },
+      { match: 'Vàng nhẫn SJC 99,99% 0.5 chỉ', code: 'GOLD:SJC_NHAN_05', name: 'Vàng nhẫn SJC 99,99% (0.3–0.5 chỉ)' },
+      { match: 'Nữ trang 99,99%', code: 'GOLD:SJC_NT9999', name: 'Vàng nữ trang SJC 99,99%' },
+      { match: 'Nữ trang 99%', code: 'GOLD:SJC_NT99', name: 'Vàng nữ trang SJC 99%' },
+      { match: 'Nữ trang 75%', code: 'GOLD:SJC_NT75', name: 'Vàng nữ trang SJC 75% (18K)' },
+    ];
+    const out: PreciousQuoteRecord[] = [];
+    const seen = new Set<string>();
+    for (const item of rows) {
+      const typeName = String(item?.TypeName || '').trim();
+      const buyVal = Number(item?.BuyValue || 0);
+      const sellVal = Number(item?.SellValue || 0);
+      if (!typeName || buyVal <= 0 || sellVal <= 0) continue;
+      const spec = sjcMap.find((m) => typeName.startsWith(m.match));
+      if (!spec || seen.has(spec.code)) continue;
+      seen.add(spec.code);
+      out.push({
+        code: spec.code,
+        asset_type: 'gold',
+        name: spec.name,
+        unit: 'chỉ',
+        buy_price: Math.round(buyVal / 10),
+        sell_price: Math.round(sellVal / 10),
+        change_buy: 0,
+        change_sell: 0,
+        source_name: 'SJC',
+        is_manual: false,
+        updated_at: nowIso,
+      });
+    }
+    return out;
+  }
+
+  if (source.code === 'builtin:pnj_gold') {
+    const json = (await res.json()) as {
+      data?: Array<{ masp?: string; tensp?: string; giamua?: number; giaban?: number }>;
+    };
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const pnjMap: Record<string, { code: string; name: string }> = {
+      N24K: { code: 'GOLD:PNJ_N24K', name: 'Nhẫn trơn PNJ 999.9' },
+      KB: { code: 'GOLD:PNJ_KB', name: 'Vàng Kim Bảo PNJ 999.9' },
+      TL: { code: 'GOLD:PNJ_TL', name: 'Vàng Phúc Lộc Tài PNJ 999.9' },
+      PNJ: { code: 'GOLD:PNJ_PH', name: 'Vàng PNJ - Phượng Hoàng' },
+      '24K': { code: 'GOLD:PNJ_24K', name: 'Vàng nữ trang PNJ 999.9' },
+      '22K': { code: 'GOLD:PNJ_22K', name: 'Vàng PNJ 916 (22K)' },
+      '75': { code: 'GOLD:PNJ_75', name: 'Vàng PNJ 750 (18K)' },
+    };
+    const out: PreciousQuoteRecord[] = [];
+    for (const item of rows) {
+      const masp = String(item?.masp || '').trim();
+      const spec = pnjMap[masp];
+      if (!spec) continue;
+      const buy = Math.round(Number(item?.giamua || 0) * 1000);
+      const sell = Math.round(Number(item?.giaban || 0) * 1000);
+      if (buy <= 0 || sell <= 0) continue;
+      out.push({
+        code: spec.code,
+        asset_type: 'gold',
+        name: spec.name,
+        unit: 'chỉ',
+        buy_price: buy,
+        sell_price: sell,
+        change_buy: 0,
+        change_sell: 0,
+        source_name: 'PNJ',
+        is_manual: false,
+        updated_at: nowIso,
+      });
+    }
+    return out;
+  }
+
+  if (source.code === 'builtin:mihong_gold') {
+    const rows = (await res.json()) as Array<{
+      code?: string;
+      buyingPrice?: number;
+      sellingPrice?: number;
+      buyChange?: number;
+      sellChange?: number;
+    }>;
+    const mhMap: Record<string, { code: string; name: string }> = {
+      SJC: { code: 'GOLD:MIHONG_SJC', name: 'Vàng SJC Mi Hồng' },
+      '999': { code: 'GOLD:MIHONG_999', name: 'Vàng 999 Mi Hồng' },
+      '985': { code: 'GOLD:MIHONG_985', name: 'Vàng 985 Mi Hồng' },
+      '980': { code: 'GOLD:MIHONG_980', name: 'Vàng 980 Mi Hồng' },
+      '750': { code: 'GOLD:MIHONG_750', name: 'Vàng 750 (18K) Mi Hồng' },
+      '680': { code: 'GOLD:MIHONG_680', name: 'Vàng 680 Mi Hồng' },
+      '610': { code: 'GOLD:MIHONG_610', name: 'Vàng 610 Mi Hồng' },
+    };
+    const out: PreciousQuoteRecord[] = [];
+    for (const item of Array.isArray(rows) ? rows : []) {
+      const k = String(item?.code || '').trim();
+      const spec = mhMap[k];
+      if (!spec) continue;
+      const buy = Math.round(Number(item?.buyingPrice || 0));
+      const sell = Math.round(Number(item?.sellingPrice || 0));
+      if (buy <= 0 || sell <= 0) continue;
+      out.push({
+        code: spec.code,
+        asset_type: 'gold',
+        name: spec.name,
+        unit: 'chỉ',
+        buy_price: buy,
+        sell_price: sell,
+        change_buy: Math.round(Number(item?.buyChange || 0)),
+        change_sell: Math.round(Number(item?.sellChange || 0)),
+        source_name: 'Mi Hồng',
+        is_manual: false,
+        updated_at: nowIso,
+      });
+    }
+    return out;
+  }
+
+  if (source.code === 'builtin:phuquy_gold') {
+    const html = await res.text();
+    const rows = parseHtmlTableRows(html);
+    const normalizeLabel = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .trim();
+    const specs: Array<{ match: string; code: string; name: string; asset_type: PreciousAssetType; unit: string }> = [
+      { match: 'nhan tron phu quy 999.9', code: 'GOLD:PQ_NHAN9999', name: 'Nhẫn tròn Phú Quý 999.9', asset_type: 'gold', unit: 'chỉ' },
+      { match: 'phu quy 1 luong 999.9', code: 'GOLD:PQ_1L9999', name: 'Phú Quý 1 Lượng 999.9', asset_type: 'gold', unit: 'chỉ' },
+      { match: 'phu quy 1 luong 99.9', code: 'GOLD:PQ_1L999', name: 'Phú Quý 1 Lượng 99.9', asset_type: 'gold', unit: 'chỉ' },
+      { match: 'vang trang suc 999.9', code: 'GOLD:PQ_TS9999', name: 'Vàng trang sức Phú Quý 999.9', asset_type: 'gold', unit: 'chỉ' },
+      { match: 'vang trang suc 999', code: 'GOLD:PQ_TS999', name: 'Vàng trang sức Phú Quý 999', asset_type: 'gold', unit: 'chỉ' },
+      { match: 'vang trang suc 99', code: 'GOLD:PQ_TS99', name: 'Vàng trang sức Phú Quý 99', asset_type: 'gold', unit: 'chỉ' },
+      { match: 'vang trang suc 98', code: 'GOLD:PQ_TS98', name: 'Vàng trang sức Phú Quý 98', asset_type: 'gold', unit: 'chỉ' },
+      { match: 'bac thoi phu quy 999', code: 'SILVER:PQ_LUONG', name: 'Bạc thỏi Phú Quý 999 (1 Lượng)', asset_type: 'silver', unit: 'lượng' },
+    ];
+    const out: PreciousQuoteRecord[] = [];
+    const seen = new Set<string>();
+    for (const cells of rows) {
+      if (cells.length < 3) continue;
+      const norm = normalizeLabel(cells[0]);
+      const spec = specs.find((sp) => norm === sp.match || norm.startsWith(sp.match));
+      if (!spec || seen.has(spec.code)) continue;
+      const buy = parseVndCellPrice(cells[1]);
+      const sell = parseVndCellPrice(cells[2]);
+      if (buy <= 0 || sell <= 0) continue;
+      seen.add(spec.code);
+      if (spec.code === 'SILVER:PQ_LUONG') {
+        // Bảng Phú Quý niêm yết giá bạc theo chỉ (1 lượng = 10 chỉ, 1 kg ≈ 26.6667 lượng)
+        const buyLuong = Math.round(buy * 10);
+        const sellLuong = Math.round(sell * 10);
+        out.push({
+          code: 'SILVER:PQ_LUONG',
+          asset_type: 'silver',
+          name: 'Bạc thỏi Phú Quý 999 (1 Lượng)',
+          unit: 'lượng',
+          buy_price: buyLuong,
+          sell_price: sellLuong,
+          change_buy: 0,
+          change_sell: 0,
+          source_name: 'Phú Quý',
+          is_manual: false,
+          updated_at: nowIso,
+        });
+        out.push({
+          code: 'SILVER:PQ_KG',
+          asset_type: 'silver',
+          name: 'Bạc thỏi Phú Quý 999 (1 Kg)',
+          unit: 'kg',
+          buy_price: Math.round(buyLuong * 26.6667),
+          sell_price: Math.round(sellLuong * 26.6667),
+          change_buy: 0,
+          change_sell: 0,
+          source_name: 'Phú Quý',
+          is_manual: false,
+          updated_at: nowIso,
+        });
+        continue;
+      }
+      out.push({
+        code: spec.code,
+        asset_type: spec.asset_type,
+        name: spec.name,
+        unit: spec.unit,
+        buy_price: buy,
+        sell_price: sell,
+        change_buy: 0,
+        change_sell: 0,
+        source_name: 'Phú Quý',
+        is_manual: false,
+        updated_at: nowIso,
+      });
+    }
+    return out;
+  }
+
+  if (source.code === 'builtin:huythanh_gold') {
+    const html = await res.text();
+    const rows = parseHtmlTableRows(html);
+    const normalizeLabel = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .trim();
+    const specs: Array<{ match: string; code: string; name: string }> = [
+      { match: 'vang huy thanh 24k', code: 'GOLD:HT_24K', name: 'Vàng Huy Thanh 24K' },
+      { match: 'gia nguyen lieu 22k', code: 'GOLD:HT_22K', name: 'Vàng nguyên liệu 22K Huy Thanh' },
+      { match: 'gia nguyen lieu 18k', code: 'GOLD:HT_18K', name: 'Vàng nguyên liệu 18K Huy Thanh' },
+      { match: 'gia nguyen lieu 14k', code: 'GOLD:HT_14K', name: 'Vàng nguyên liệu 14K Huy Thanh' },
+      { match: 'gia nguyen lieu 10k', code: 'GOLD:HT_10K', name: 'Vàng nguyên liệu 10K Huy Thanh' },
+    ];
+    const out: PreciousQuoteRecord[] = [];
+    const seen = new Set<string>();
+    for (const cells of rows) {
+      if (cells.length < 3) continue;
+      const norm = normalizeLabel(cells[0]);
+      const spec = specs.find((sp) => norm.includes(sp.match));
+      if (!spec || seen.has(spec.code)) continue;
+      const buy = parseVndCellPrice(cells[1]);
+      const sell = parseVndCellPrice(cells[2]);
+      if (buy <= 0 || sell <= 0) continue;
+      seen.add(spec.code);
+      out.push({
+        code: spec.code,
+        asset_type: 'gold',
+        name: spec.name,
+        unit: 'chỉ',
+        buy_price: buy,
+        sell_price: sell,
+        change_buy: 0,
+        change_sell: 0,
+        source_name: 'Huy Thanh',
         is_manual: false,
         updated_at: nowIso,
       });
