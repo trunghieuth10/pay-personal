@@ -276,11 +276,13 @@ export function DashboardView({
         ? today
         : piePeriod === '7d'
           ? vnIsoDateOffset(-6)
-          : `${today.slice(0, 8)}01`;
+          : piePeriod === 'year'
+            ? `${today.slice(0, 4)}-01-01`
+            : `${today.slice(0, 8)}01`;
     setPieLoading(true);
     setActiveSliceIdx(null);
     void api
-      .listTransactions({ page: 1, limit: 200, date_from: dateFrom, date_to: today })
+      .listTransactions({ page: 1, limit: piePeriod === 'year' ? 500 : 200, date_from: dateFrom, date_to: today })
       .then((res) => {
         if (!cancelled) setPieTxs(res.data || []);
       })
@@ -797,6 +799,7 @@ export function DashboardView({
                   ['today', 'Hôm nay'],
                   ['7d', '7 ngày'],
                   ['month', 'Tháng này'],
+                  ['year', 'Năm nay'],
                 ] as const
               ).map(([p, label]) => (
                 <button

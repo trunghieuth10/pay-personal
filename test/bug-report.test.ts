@@ -489,7 +489,7 @@ describe('Bug Reporting & Structure-Preserving PII Redaction', () => {
     globalThis.fetch = vi.fn(async () => {
       throw new TypeError('Failed to fetch');
     }) as typeof fetch;
-    await expect(api.dashboard()).rejects.toThrow('Failed to fetch');
+    await expect(api.dashboard()).rejects.toThrow('Mất kết nối mạng tạm thời');
     expect(consumeRecentSystemErrorFlag()).toBe(true);
     expect(getRecentClientErrors()[0]).toMatchObject({
       kind: 'network',

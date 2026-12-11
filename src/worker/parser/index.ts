@@ -545,6 +545,10 @@ function parseAcbEmail(
       cleanText.match(/([0-9]{6,16})\s*(?:account|c[uủ]a Qu[yý] kh[aá]ch)/i);
     if (accMatch) res.account_number = accMatch[1].trim();
   }
+  if (!res.account_number) {
+    const cardNo = extractCardNumberFromText(cleanText);
+    if (cardNo) res.account_number = cardNo;
+  }
 
   const gdMatch = (res.description || cleanText).match(/\bGD\s+([0-9A-Za-z]{6,30})\b/);
   if (gdMatch) {
@@ -763,6 +767,35 @@ export function isExplicitNonTransactionNotice(subject: string, text: string): b
   return NON_TRANSACTION_NOTICE_RE.test(foldedHeaderAndNotice) && !STRONG_BALANCE_SIGNAL_RE.test(foldedClean);
 }
 
+export function extractCardNumberFromText(clean: string): string | null {
+  if (!clean) return null;
+  // 1. Spaced or dashed masked card numbers: "Thẻ: 4786 **** **** 3324", "Card: **** **** **** 3324", "Thẻ 4786-xxxx-xxxx-3324"
+  const fullCardMatch = clean.match(
+    /(?:th[eẻ](?:\s+(?:t[ií]n\s+d[uụ]ng|ghi\s+n[oợ]|qt|qu[oố]c\s+t[eế]|td))?|(?:credit|debit)?\s*card)(?:\s*(?:s[oố]|no\.?))?\s*[:#]?\s*([0-9]{4}(?:[\s.-]*[0-9xX*]{4}){2,3}|[xX*]{4}(?:[\s.-]*[xX*]{4}){1,2}[\s.-]*[0-9]{4}|[0-9]{4,8}[xX*]{4,10}[0-9]{3,4})/i,
+  );
+  if (fullCardMatch) {
+    return fullCardMatch[1].replace(/[\s.-]+/g, '').toUpperCase();
+  }
+
+  // 2. Short masked card tail: "Thẻ tín dụng X1459", "Thẻ **** 1459", "Card *3324"
+  const shortMaskMatch = clean.match(
+    /(?:th[eẻ](?:\s+(?:t[ií]n\s+d[uụ]ng|ghi\s+n[oợ]|qt|qu[oố]c\s+t[eế]|td))?|(?:credit|debit)?\s*card)(?:\s*(?:s[oố]|no\.?))?\s*[:#]?\s*([xX*]{1,12}[\s.-]*[0-9]{3,6})/i,
+  );
+  if (shortMaskMatch) {
+    return shortMaskMatch[1].replace(/[\s.-]+/g, '').toUpperCase();
+  }
+
+  // 3. Explicit last-4 tail phrasing: "Thẻ ...3324", "Thẻ đuôi 3324", "Thẻ số cuối 3324", "Card ending in 3324"
+  const tailMatch = clean.match(
+    /(?:th[eẻ](?:\s+(?:t[ií]n\s+d[uụ]ng|ghi\s+n[oợ]|qt|qu[oố]c\s+t[eế]|td))?|(?:credit|debit)?\s*card)\s*(?:[:#]\s*(?:\.{2,}|…)|(?:s[oố]\s+cu[oố]i|[dđ]u[oô]i|ending(?:\s+in)?|\.{2,}|…))\s*([0-9]{4})(?![0-9.,]*\s*(?:vnd|vn[dđ]|[dđ]ồng|₫|đ)\b)/i,
+  );
+  if (tailMatch) {
+    return `****${tailMatch[1]}`;
+  }
+
+  return null;
+}
+
 function parseGenericBankContent(
   sender: string,
   subject: string,
@@ -860,10 +893,8 @@ function parseGenericBankContent(
       ) {
         res.account_number = potMatch[1].trim();
       } else {
-        const cardMatch = clean.match(
-          /th[eẻ](?:\s+t[ií]n\s+d[uụ]ng)?\s+([X*x]{1,12}[0-9]{3,6}|[0-9]{4}[X*x]{4,10}[0-9]{3,4})/i,
-        );
-        if (cardMatch) res.account_number = cardMatch[1].toUpperCase();
+        const cardNo = extractCardNumberFromText(clean);
+        if (cardNo) res.account_number = cardNo;
       }
     }
   }

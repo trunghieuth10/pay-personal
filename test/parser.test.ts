@@ -10,6 +10,7 @@ import {
   parseBankNotification,
   splitNotificationBatch,
   extractForwardConfirmation,
+  extractCardNumberFromText,
   extractOrderId,
   isExplicitNonTransactionNotice,
 } from '../src/worker/parser';
@@ -846,5 +847,30 @@ describe('Unified Bank Email & Notification Parser', () => {
     expect(realTx.is_transaction).toBe(true);
     expect(realTx.amount).toBe(100000);
     expect(realTx.order_id).toBe('DH1024');
+  });
+});
+describe('Flexible credit card number extraction', () => {
+  it('extracts spaced masked cards, X1459, and last-4 card suffixes', () => {
+    const vp = parseBankNotification({
+      sender: 'VPBank NEO',
+      text: 'TITLE: - 333,769 đ\nBIG: Thẻ: 4786 **** **** 3324\nSố dư: 90,992,957 đ\nchi tieu Shopee',
+    });
+    expect(vp.is_transaction).toBe(true);
+    expect(vp.bank_code).toBe('VPB');
+    expect(vp.amount).toBe(333769);
+    expect(vp.account_number).toBe('4786********3324');
+
+    const hsbc = parseBankNotification({
+      sender: 'HSBC Vietnam',
+      subject: 'Giao dịch thẻ tín dụng',
+      text: 'Thẻ tín dụng X1459 đã thực hiện giao dịch VND6,453,000 tại Apple Store Online     Ha ngày 07/12/2026. Dư nợ hiện tại trên thẻ là VND48,049,069 và hạn mức khả dụng là VND103,950,931',
+    });
+    expect(hsbc.is_transaction).toBe(true);
+    expect(hsbc.bank_code).toBe('HSBC');
+    expect(hsbc.amount).toBe(6453000);
+    expect(hsbc.account_number).toBe('X1459');
+
+    expect(extractCardNumberFromText('Thẻ đuôi 3324 thanh toán 150.000đ')).toBe('****3324');
+    expect(extractCardNumberFromText('Card ...9988 charged 200,000 VND')).toBe('****9988');
   });
 });

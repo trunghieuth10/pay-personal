@@ -1,9 +1,17 @@
 import { parseHexRgb, type RgbColor } from '../shared/halftone';
-import type { DailyBarBucket, PieSlice } from '../shared/report-charts';
+import {
+  CHART_BASE_HEIGHT,
+  CHART_BASE_WIDTH,
+  type DailyBarBucket,
+  type PieSlice,
+} from '../shared/report-charts';
 import { encodeRgbPng } from './qr-png';
 
-const W = 640;
-const H = 360;
+function clampRenderScale(raw?: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.round(Math.min(4, Math.max(1, n)) * 100) / 100;
+}
 
 const BG_OUTER: RgbColor = [241, 245, 249];
 const BG_CARD: RgbColor = [255, 255, 255];
@@ -123,7 +131,7 @@ function formatCompactAscii(amount: number): string {
   return String(Math.round(abs));
 }
 
-function createCanvas(): Uint8Array {
+function createCanvas(W: number, H: number, s: number): Uint8Array {
   const rgb = new Uint8Array(W * H * 3);
   for (let i = 0; i < W * H; i++) {
     const p = i * 3;
@@ -131,12 +139,14 @@ function createCanvas(): Uint8Array {
     rgb[p + 1] = BG_OUTER[1];
     rgb[p + 2] = BG_OUTER[2];
   }
-  fillRoundedRect(rgb, 16, 16, W - 32, H - 32, 16, BG_CARD);
-  strokeRect(rgb, 16, 16, W - 32, H - 32, BORDER_CARD);
+  const pad = Math.round(16 * s);
+  const borderT = Math.max(1, Math.round(s));
+  fillRoundedRect(rgb, W, H, pad, pad, W - pad * 2, H - pad * 2, Math.round(16 * s), BG_CARD);
+  strokeRect(rgb, W, H, pad, pad, W - pad * 2, H - pad * 2, BORDER_CARD, borderT);
   return rgb;
 }
 
-function setPixel(rgb: Uint8Array, x: number, y: number, c: RgbColor): void {
+function setPixel(rgb: Uint8Array, W: number, H: number, x: number, y: number, c: RgbColor): void {
   if (x < 0 || x >= W || y < 0 || y >= H) return;
   const p = (y * W + x) * 3;
   rgb[p] = c[0];
@@ -144,7 +154,16 @@ function setPixel(rgb: Uint8Array, x: number, y: number, c: RgbColor): void {
   rgb[p + 2] = c[2];
 }
 
-function fillRect(rgb: Uint8Array, x: number, y: number, w: number, h: number, c: RgbColor): void {
+function fillRect(
+  rgb: Uint8Array,
+  W: number,
+  H: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  c: RgbColor,
+): void {
   const x0 = Math.max(0, Math.floor(x));
   const y0 = Math.max(0, Math.floor(y));
   const x1 = Math.min(W, Math.ceil(x + w));
@@ -159,15 +178,27 @@ function fillRect(rgb: Uint8Array, x: number, y: number, w: number, h: number, c
   }
 }
 
-function strokeRect(rgb: Uint8Array, x: number, y: number, w: number, h: number, c: RgbColor): void {
-  fillRect(rgb, x, y, w, 1, c);
-  fillRect(rgb, x, y + h - 1, w, 1, c);
-  fillRect(rgb, x, y, 1, h, c);
-  fillRect(rgb, x + w - 1, y, 1, h, c);
+function strokeRect(
+  rgb: Uint8Array,
+  W: number,
+  H: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  c: RgbColor,
+  thickness = 1,
+): void {
+  fillRect(rgb, W, H, x, y, w, thickness, c);
+  fillRect(rgb, W, H, x, y + h - thickness, w, thickness, c);
+  fillRect(rgb, W, H, x, y, thickness, h, c);
+  fillRect(rgb, W, H, x + w - thickness, y, thickness, h, c);
 }
 
 function fillRoundedRect(
   rgb: Uint8Array,
+  W: number,
+  H: number,
   x: number,
   y: number,
   w: number,
@@ -198,7 +229,7 @@ function fillRoundedRect(
         dy = py - (y1 - r - 1);
       }
       if (dx * dx + dy * dy <= r2) {
-        setPixel(rgb, px, py, c);
+        setPixel(rgb, W, H, px, py, c);
       }
     }
   }
@@ -206,29 +237,38 @@ function fillRoundedRect(
 
 function drawText(
   rgb: Uint8Array,
+  W: number,
+  H: number,
+  renderScale: number,
   rawText: string,
   x: number,
   y: number,
-  scale: number,
+  fontScale: number,
   color: RgbColor,
   align: 'left' | 'center' | 'right' = 'left',
 ): void {
   const text = foldToAscii(rawText);
-  const charAdvance = 6 * scale;
-  const totalW = Math.max(0, text.length * charAdvance - scale);
-  let cursorX = Math.round(x);
-  if (align === 'center') cursorX = Math.round(x - totalW / 2);
-  else if (align === 'right') cursorX = Math.round(x - totalW);
-  const startY = Math.round(y);
+  const pxSize = fontScale * renderScale;
+  const charAdvance = 6 * pxSize;
+  const totalW = Math.max(0, text.length * charAdvance - pxSize);
+  let cursorX = x * renderScale;
+  if (align === 'center') cursorX = x * renderScale - totalW / 2;
+  else if (align === 'right') cursorX = x * renderScale - totalW;
+  const startY = y * renderScale;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     const glyph = FONT_5X7[ch] || FONT_5X7[' '];
     for (let row = 0; row < 7; row++) {
       const bits = glyph[row];
+      const y0 = Math.round(startY + row * pxSize);
+      const y1 = Math.round(startY + (row + 1) * pxSize);
+      const rectH = Math.max(1, y1 - y0);
       for (let col = 0; col < 5; col++) {
         if ((bits & (1 << (4 - col))) !== 0) {
-          fillRect(rgb, cursorX + col * scale, startY + row * scale, scale, scale, color);
+          const x0 = Math.round(cursorX + col * pxSize);
+          const x1 = Math.round(cursorX + (col + 1) * pxSize);
+          fillRect(rgb, W, H, x0, y0, Math.max(1, x1 - x0), rectH, color);
         }
       }
     }
@@ -241,27 +281,44 @@ export function renderPieChartPng(input: {
   subtitle: string;
   totalLabel: string;
   slices: PieSlice[];
+  scale?: number;
 }): Uint8Array {
-  const rgb = createCanvas();
+  const s = clampRenderScale(input.scale);
+  const W = Math.round(CHART_BASE_WIDTH * s);
+  const H = Math.round(CHART_BASE_HEIGHT * s);
+  const rgb = createCanvas(W, H, s);
 
   // Header
-  drawText(rgb, truncateText(input.title, 34), 32, 28, 2, INK_PRIMARY, 'left');
-  drawText(rgb, truncateText(input.subtitle, 52), 32, 50, 2, INK_SECONDARY, 'left');
-  fillRect(rgb, 32, 74, W - 64, 1, BORDER_CARD);
+  drawText(rgb, W, H, s, truncateText(input.title, 34), 32, 28, 2, INK_PRIMARY, 'left');
+  drawText(rgb, W, H, s, truncateText(input.subtitle, 52), 32, 50, 2, INK_SECONDARY, 'left');
+  fillRect(rgb, W, H, Math.round(32 * s), Math.round(74 * s), W - Math.round(64 * s), Math.max(1, Math.round(s)), BORDER_CARD);
 
   if (input.slices.length === 0) {
-    drawText(rgb, 'Chua co du lieu giao dich trong ky nay', W / 2, H / 2 - 8, 2, INK_MUTED, 'center');
+    drawText(
+      rgb,
+      W,
+      H,
+      s,
+      'Chua co du lieu giao dich trong ky nay',
+      CHART_BASE_WIDTH / 2,
+      CHART_BASE_HEIGHT / 2 - 8,
+      2,
+      INK_MUTED,
+      'center',
+    );
     return encodeRgbPng(rgb, W, H, 1);
   }
 
-  const cx = 160;
-  const cy = 216;
-  const rOuter = 104;
-  const rInner = 52;
+  const cx = Math.round(160 * s);
+  const cy = Math.round(216 * s);
+  const rOuter = 104 * s;
+  const rInner = 52 * s;
   const rOuter2 = rOuter * rOuter;
   const rInner2 = rInner * rInner;
+  const sepInner2 = (rInner + 2 * s) * (rInner + 2 * s);
+  const sepThickness = 1.2 * s;
 
-  const totalVal = input.slices.reduce((acc, s) => acc + s.value, 0) || 1;
+  const totalVal = input.slices.reduce((acc, sl) => acc + sl.value, 0) || 1;
   const segments: Array<{ start: number; end: number; color: RgbColor }> = [];
   let cursor = -Math.PI / 2;
   for (const slice of input.slices) {
@@ -269,13 +326,18 @@ export function renderPieChartPng(input: {
     segments.push({
       start: cursor,
       end: cursor + sweep,
-      color: (parseHexRgb(slice.color) || [37, 99, 235]),
+      color: parseHexRgb(slice.color) || [37, 99, 235],
     });
     cursor += sweep;
   }
 
-  for (let py = cy - rOuter - 2; py <= cy + rOuter + 2; py++) {
-    for (let px = cx - rOuter - 2; px <= cx + rOuter + 2; px++) {
+  const pyMin = Math.max(0, Math.floor(cy - rOuter - 2 * s));
+  const pyMax = Math.min(H - 1, Math.ceil(cy + rOuter + 2 * s));
+  const pxMin = Math.max(0, Math.floor(cx - rOuter - 2 * s));
+  const pxMax = Math.min(W - 1, Math.ceil(cx + rOuter + 2 * s));
+
+  for (let py = pyMin; py <= pyMax; py++) {
+    for (let px = pxMin; px <= pxMax; px++) {
       const dx = px - cx;
       const dy = py - cy;
       const d2 = dx * dx + dy * dy;
@@ -288,11 +350,11 @@ export function renderPieChartPng(input: {
         if (angle >= seg.start && angle <= seg.end) {
           const p = (py * W + px) * 3;
           // Thin white separator between slices if >1 slice
-          if (segments.length > 1 && d2 > (rInner + 2) * (rInner + 2)) {
+          if (segments.length > 1 && d2 > sepInner2) {
             const dist = Math.sqrt(d2);
             const angDistStart = Math.abs(angle - seg.start) * dist;
             const angDistEnd = Math.abs(seg.end - angle) * dist;
-            if (angDistStart < 1.2 || angDistEnd < 1.2) {
+            if (angDistStart < sepThickness || angDistEnd < sepThickness) {
               rgb[p] = BG_CARD[0];
               rgb[p + 1] = BG_CARD[1];
               rgb[p + 2] = BG_CARD[2];
@@ -308,22 +370,32 @@ export function renderPieChartPng(input: {
     }
   }
 
-  // Center total inside donut
-  drawText(rgb, 'TONG', cx, cy - 14, 1, INK_MUTED, 'center');
-  drawText(rgb, truncateText(input.totalLabel, 12), cx, cy + 2, 1, INK_PRIMARY, 'center');
+  // Center total inside donut (logical coordinates)
+  drawText(rgb, W, H, s, 'TONG', 160, 216 - 14, 1, INK_MUTED, 'center');
+  drawText(rgb, W, H, s, truncateText(input.totalLabel, 12), 160, 216 + 2, 1, INK_PRIMARY, 'center');
 
   // Right-side legend
   const legendX = 296;
   let legendY = 92;
   const rowStep = 36;
   for (const slice of input.slices.slice(0, 7)) {
-    const c = (parseHexRgb(slice.color) || [37, 99, 235]);
-    fillRoundedRect(rgb, legendX, legendY + 2, 12, 12, 3, c);
-    drawText(rgb, truncateText(slice.label, 20), legendX + 18, legendY + 2, 2, INK_PRIMARY, 'left');
+    const c = parseHexRgb(slice.color) || [37, 99, 235];
+    fillRoundedRect(
+      rgb,
+      W,
+      H,
+      Math.round(legendX * s),
+      Math.round((legendY + 2) * s),
+      Math.round(12 * s),
+      Math.round(12 * s),
+      Math.max(1, Math.round(3 * s)),
+      c,
+    );
+    drawText(rgb, W, H, s, truncateText(slice.label, 20), legendX + 18, legendY + 2, 2, INK_PRIMARY, 'left');
     const rightText = `${slice.percent.toFixed(1).replace(/\.0$/, '')}%`;
-    drawText(rgb, rightText, W - 32, legendY + 2, 2, INK_PRIMARY, 'right');
+    drawText(rgb, W, H, s, rightText, CHART_BASE_WIDTH - 32, legendY + 2, 2, INK_PRIMARY, 'right');
     const subLine = `${formatVndAscii(slice.value)} (${slice.count} GD)`;
-    drawText(rgb, subLine, legendX + 18, legendY + 19, 1, INK_SECONDARY, 'left');
+    drawText(rgb, W, H, s, subLine, legendX + 18, legendY + 19, 1, INK_SECONDARY, 'left');
     legendY += rowStep;
   }
 
@@ -336,25 +408,40 @@ export function renderBarChartPng(input: {
   creditTotal: number;
   debitTotal: number;
   bars: DailyBarBucket[];
+  scale?: number;
 }): Uint8Array {
-  const rgb = createCanvas();
+  const s = clampRenderScale(input.scale);
+  const W = Math.round(CHART_BASE_WIDTH * s);
+  const H = Math.round(CHART_BASE_HEIGHT * s);
+  const rgb = createCanvas(W, H, s);
 
-  drawText(rgb, truncateText(input.title, 32), 32, 28, 2, INK_PRIMARY, 'left');
-  drawText(rgb, truncateText(input.subtitle, 44), 32, 50, 2, INK_SECONDARY, 'left');
+  drawText(rgb, W, H, s, truncateText(input.title, 32), 32, 28, 2, INK_PRIMARY, 'left');
+  drawText(rgb, W, H, s, truncateText(input.subtitle, 44), 32, 50, 2, INK_SECONDARY, 'left');
 
   // Summary pills top-right
-  drawText(rgb, `Thu: +${formatCompactAscii(input.creditTotal)}`, W - 32, 28, 2, GREEN_BAR, 'right');
-  drawText(rgb, `Chi: -${formatCompactAscii(input.debitTotal)}`, W - 32, 50, 2, RED_BAR, 'right');
+  drawText(rgb, W, H, s, `Thu: +${formatCompactAscii(input.creditTotal)}`, CHART_BASE_WIDTH - 32, 28, 2, GREEN_BAR, 'right');
+  drawText(rgb, W, H, s, `Chi: -${formatCompactAscii(input.debitTotal)}`, CHART_BASE_WIDTH - 32, 50, 2, RED_BAR, 'right');
 
-  fillRect(rgb, 32, 74, W - 64, 1, BORDER_CARD);
+  fillRect(rgb, W, H, Math.round(32 * s), Math.round(74 * s), W - Math.round(64 * s), Math.max(1, Math.round(s)), BORDER_CARD);
 
   if (input.bars.length === 0) {
-    drawText(rgb, 'Chua co du lieu giao dich trong ky nay', W / 2, H / 2 - 8, 2, INK_MUTED, 'center');
+    drawText(
+      rgb,
+      W,
+      H,
+      s,
+      'Chua co du lieu giao dich trong ky nay',
+      CHART_BASE_WIDTH / 2,
+      CHART_BASE_HEIGHT / 2 - 8,
+      2,
+      INK_MUTED,
+      'center',
+    );
     return encodeRgbPng(rgb, W, H, 1);
   }
 
   const plotLeft = 78;
-  const plotRight = W - 34;
+  const plotRight = CHART_BASE_WIDTH - 34;
   const plotTop = 94;
   const plotBottom = 304;
   const plotW = plotRight - plotLeft;
@@ -366,10 +453,11 @@ export function renderBarChartPng(input: {
   );
 
   // Horizontal gridlines (0%, 50%, 100%)
+  const lineH = Math.max(1, Math.round(s));
   for (const frac of [0, 0.5, 1]) {
-    const gy = Math.round(plotBottom - frac * plotH);
-    fillRect(rgb, plotLeft, gy, plotW, 1, GRID_LINE);
-    drawText(rgb, formatCompactAscii(maxVal * frac), plotLeft - 10, gy - 6, 2, INK_MUTED, 'right');
+    const gy = plotBottom - frac * plotH;
+    fillRect(rgb, W, H, Math.round(plotLeft * s), Math.round(gy * s), Math.round(plotW * s), lineH, GRID_LINE);
+    drawText(rgb, W, H, s, formatCompactAscii(maxVal * frac), plotLeft - 10, gy - 6, 2, INK_MUTED, 'right');
   }
 
   const n = input.bars.length;
@@ -384,19 +472,57 @@ export function renderBarChartPng(input: {
     const creditH = bar.credit > 0 ? Math.max(4, Math.round((bar.credit / maxVal) * plotH)) : 2;
     const debitH = bar.debit > 0 ? Math.max(4, Math.round((bar.debit / maxVal) * plotH)) : 2;
 
-    fillRect(rgb, cx - barW - gap / 2, plotBottom - creditH, barW, creditH, bar.credit > 0 ? GREEN_BAR : BORDER_CARD);
-    fillRect(rgb, cx + gap / 2, plotBottom - debitH, barW, debitH, bar.debit > 0 ? RED_BAR : BORDER_CARD);
+    fillRect(
+      rgb,
+      W,
+      H,
+      Math.round((cx - barW - gap / 2) * s),
+      Math.round((plotBottom - creditH) * s),
+      Math.max(1, Math.round(barW * s)),
+      Math.max(1, Math.round(creditH * s)),
+      bar.credit > 0 ? GREEN_BAR : BORDER_CARD,
+    );
+    fillRect(
+      rgb,
+      W,
+      H,
+      Math.round((cx + gap / 2) * s),
+      Math.round((plotBottom - debitH) * s),
+      Math.max(1, Math.round(barW * s)),
+      Math.max(1, Math.round(debitH * s)),
+      bar.debit > 0 ? RED_BAR : BORDER_CARD,
+    );
 
     if (i % labelStride === 0 || i === n - 1) {
-      drawText(rgb, bar.label, cx, plotBottom + 10, 1, INK_SECONDARY, 'center');
+      drawText(rgb, W, H, s, bar.label, cx, plotBottom + 10, 1, INK_SECONDARY, 'center');
     }
   }
 
   // Bottom legend
-  fillRoundedRect(rgb, plotLeft, 330, 10, 10, 2, GREEN_BAR);
-  drawText(rgb, `Thu (+${formatVndAscii(input.creditTotal)})`, plotLeft + 16, 329, 2, INK_SECONDARY, 'left');
-  fillRoundedRect(rgb, plotLeft + 265, 330, 10, 10, 2, RED_BAR);
-  drawText(rgb, `Chi (-${formatVndAscii(input.debitTotal)})`, plotLeft + 281, 329, 2, INK_SECONDARY, 'left');
+  fillRoundedRect(
+    rgb,
+    W,
+    H,
+    Math.round(plotLeft * s),
+    Math.round(330 * s),
+    Math.round(10 * s),
+    Math.round(10 * s),
+    Math.max(1, Math.round(2 * s)),
+    GREEN_BAR,
+  );
+  drawText(rgb, W, H, s, `Thu (+${formatVndAscii(input.creditTotal)})`, plotLeft + 16, 329, 2, INK_SECONDARY, 'left');
+  fillRoundedRect(
+    rgb,
+    W,
+    H,
+    Math.round((plotLeft + 265) * s),
+    Math.round(330 * s),
+    Math.round(10 * s),
+    Math.round(10 * s),
+    Math.max(1, Math.round(2 * s)),
+    RED_BAR,
+  );
+  drawText(rgb, W, H, s, `Chi (-${formatVndAscii(input.debitTotal)})`, plotLeft + 281, 329, 2, INK_SECONDARY, 'left');
 
   return encodeRgbPng(rgb, W, H, 1);
 }

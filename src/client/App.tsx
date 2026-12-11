@@ -27,7 +27,7 @@ import {
   Sparkles,
   FlaskConical,
   Bug,
-  HandCoins,
+  Wallet,
 } from 'lucide-react';
 import type {
   BugReportInitialContext,
@@ -63,7 +63,10 @@ import { LoginView } from './views/LoginView';
 import { DashboardView } from './views/DashboardView';
 import type { SettingsSection } from './views/SettingsView';
 
-const DebtsView = lazy(() => import('./views/DebtsView'));
+import type { FinanceSection } from './views/FinanceHubView';
+const FinanceHubView = lazy(() =>
+  import('./views/FinanceHubView').then((m) => ({ default: m.FinanceHubView })),
+);
 const TransactionsView = lazy(() =>
   import('./views/TransactionsView').then((m) => ({ default: m.TransactionsView })),
 );
@@ -129,7 +132,9 @@ function RouteFallback() {
 export type ActiveTab =
   | 'dashboard'
   | 'transactions'
+  | 'finance'
   | 'debts'
+  | 'credit-cards'
   | 'orders'
   | 'vietqr'
   | 'qrdisplay'
@@ -145,7 +150,9 @@ export type ActiveTab =
 const VALID_TABS: readonly ActiveTab[] = [
   'dashboard',
   'transactions',
+  'finance',
   'debts',
+  'credit-cards',
   'orders',
   'vietqr',
   'qrdisplay',
@@ -162,7 +169,9 @@ const VALID_TABS: readonly ActiveTab[] = [
 const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   dashboard: { label: 'Tổng quan', shortDesc: 'Thu chi hôm nay & tình hình cửa hàng' },
   transactions: { label: 'Lịch sử giao dịch', shortDesc: 'Tra cứu tiền vào, tiền ra & xuất file CSV' },
-  debts: { label: 'Quản lý vay / nợ', shortDesc: 'Theo dõi cho vay, đi vay, trả nhiều đợt & tạo QR thu nợ' },
+  finance: { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
+  debts: { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
+  'credit-cards': { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   orders: { label: 'Link thu tiền', shortDesc: 'Gửi link cho khách & tự kiểm tra đủ, thiếu, dư tiền' },
   vietqr: { label: 'Tạo mã QR nhận tiền', shortDesc: 'Tạo ảnh mã QR kèm số tiền và mã đơn hàng' },
   qrdisplay: { label: 'Màn hình QR tại quầy', shortDesc: 'Hiện mã QR cỡ lớn cho khách quét & báo tiền về ngay' },
@@ -171,7 +180,7 @@ const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   inbound: { label: 'Kết nối nhận tin', shortDesc: 'Nhận tin báo tiền từ iPhone, Android hoặc Email ngân hàng' },
   parser: { label: 'Universal Parser', shortDesc: 'Tự tạo quy tắc Regex, Template & kiểm thử tách tin đa nguồn' },
   mailbox: { label: 'Hộp thư đến', shortDesc: 'Đọc lại email ngân hàng và thư xác nhận vừa gửi vào' },
-  webhooks: { label: 'Báo đơn tự động', shortDesc: 'Webhook đẩy đơn tự động & API Mở Realtime (0đ Free)' },
+  webhooks: { label: 'Webhook & API Mở', shortDesc: 'Đẩy giao dịch sang Web/App bán hàng, Web Push & API Mở Realtime' },
   mcp: { label: 'Trợ lý AI quản lý', shortDesc: 'Cho phép trợ lý AI xem sổ thu chi, kiểm tra đơn & tạo mã QR' },
   settings: {
     label: 'Cài đặt cửa hàng',
@@ -227,9 +236,18 @@ function WorkspaceShell() {
   const [runtimeOnline, setRuntimeOnline] = useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => readInitialTheme());
 
-  const [tab, setTab] = useState<ActiveTab>(() => readLocationHash().tab);
+  const [tab, setTab] = useState<ActiveTab>(() => {
+    const t = readLocationHash().tab;
+    return t === 'debts' || t === 'credit-cards' ? 'finance' : t;
+  });
   const [openMailId, setOpenMailId] = useState<number | null>(() => readLocationHash().mailId);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('accounts');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('store');
+  const [financeSection, setFinanceSection] = useState<FinanceSection>(() => {
+    const initial = readLocationHash().tab;
+    if (initial === 'credit-cards') return 'credit-cards';
+    if (initial === 'debts') return 'debts';
+    return 'accounts';
+  });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inspectTxId, setInspectTxId] = useState<number | null>(null);
   const [printTx, setPrintTx] = useState<TransactionRecord | null>(null);
@@ -444,7 +462,13 @@ function WorkspaceShell() {
   useEffect(() => {
     const onHash = () => {
       const next = readLocationHash();
-      setTab(next.tab);
+      if (next.tab === 'debts' || next.tab === 'credit-cards' || next.tab === 'finance') {
+        if (next.tab === 'debts') setFinanceSection('debts');
+        else if (next.tab === 'credit-cards') setFinanceSection('credit-cards');
+        setTab('finance');
+      } else {
+        setTab(next.tab);
+      }
       setOpenMailId(next.mailId);
     };
     window.addEventListener('hashchange', onHash);
@@ -481,6 +505,16 @@ function WorkspaceShell() {
       openMailbox(null);
       return;
     }
+    if (next === 'debts' || next === 'credit-cards' || next === 'finance') {
+      if (next === 'debts') setFinanceSection('debts');
+      else if (next === 'credit-cards') setFinanceSection('credit-cards');
+      window.location.hash = next;
+      setTab('finance');
+      setOpenMailId(null);
+      setSidebarOpen(false);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
     const safe = VALID_TABS.includes(next as ActiveTab) ? (next as ActiveTab) : 'dashboard';
     window.location.hash = safe;
     setTab(safe);
@@ -489,7 +523,12 @@ function WorkspaceShell() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const openSettings = (section: SettingsSection = 'accounts') => {
+  const openSettings = (section: SettingsSection = 'store') => {
+    if (section === 'accounts') {
+      setFinanceSection('accounts');
+      navigate('finance');
+      return;
+    }
     setSettingsSection(section);
     navigate('settings');
   };
@@ -589,11 +628,11 @@ function WorkspaceShell() {
       label: 'Sổ giao dịch & Tự động',
       items: [
         { key: 'transactions', label: 'Lịch sử giao dịch', icon: <ListOrdered size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'debts', label: 'Quản lý vay / nợ', icon: <HandCoins size={16} strokeWidth={1.85} aria-hidden="true" /> },
+        { key: 'finance', label: 'Tài khoản, Thẻ & Vay nợ', icon: <Wallet size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'inbound', label: 'Kết nối nhận tin', icon: <Inbox size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'parser', label: 'Universal Parser', icon: <FlaskConical size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'mailbox', label: 'Hộp thư đến', icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'webhooks', label: 'Báo đơn tự động', icon: <Webhook size={16} strokeWidth={1.85} aria-hidden="true" /> },
+        { key: 'webhooks', label: 'Webhook & API Mở', icon: <Webhook size={16} strokeWidth={1.85} aria-hidden="true" /> },
       ],
     },
     {
@@ -913,17 +952,29 @@ function WorkspaceShell() {
                 onNavigate={navigate}
               />
             )}
-            {tab === 'debts' && (
-              <DebtsView
+            {(tab === 'finance' || tab === 'credit-cards' || tab === 'debts') && (
+              <FinanceHubView
                 refreshTrigger={refreshTick}
+                initialSection={financeSection}
+                onSectionChange={(sec) => setFinanceSection(sec)}
                 onTransactionCreated={() => {
                   setRefreshTick((n) => n + 1);
                   setLastSyncClock(formatClock(new Date()));
                 }}
-                onOpenSettings={(section) => openSettings(section)}
+                onInspectTransaction={(id) => setInspectTxId(id)}
+                onAccountsChanged={() => {
+                  setRefreshTick((n) => n + 1);
+                  void checkSession(true);
+                }}
+                notify={notify}
               />
             )}
-            {tab === 'webhooks' && <WebhooksView refreshTrigger={refreshTick} />}
+            {tab === 'webhooks' && (
+              <WebhooksView
+                refreshTrigger={refreshTick}
+                onOpenTelegramSettings={() => openSettings('telegram')}
+              />
+            )}
             {tab === 'mcp' && (
               <McpControlView
                 refreshTrigger={refreshTick}

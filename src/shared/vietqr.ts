@@ -144,6 +144,17 @@ export function matchSavedBankAccount<T extends SavedBankAccountCandidate>(
       const matched = candidates.filter((c) => re.test(normalizeAccountNumber(c.account_number)));
       if (matched.length === 1) return matched[0];
       if (matched.length > 1) return matched.find((c) => Boolean(c.is_default)) || null;
+
+      // Bidirectional fallback when saved card is stored as short masked/last-4 (e.g. X1459, ****3324, 3324)
+      const tail4 = rawAcc.match(/(\d{4})$/)?.[1];
+      if (tail4) {
+        const tailMatched = candidates.filter((c) => {
+          const clean = normalizeAccountNumber(c.account_number);
+          return clean.endsWith(tail4) && (/[xX*]/.test(clean) || /^\d{4,6}$/.test(clean));
+        });
+        if (tailMatched.length === 1) return tailMatched[0];
+        if (tailMatched.length > 1) return tailMatched.find((c) => Boolean(c.is_default)) || null;
+      }
     }
     return null;
   }

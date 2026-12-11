@@ -2,10 +2,15 @@ import { findBank } from '../shared/banks';
 import type { AppSettings, ParsedTransactionResult, PaymentLinkRecord, TransactionRecord, TransactionTagRecord } from '../shared/types';
 import {
   buildDailyBarSeries,
+  buildMonthlyBarSeries,
   buildPieBreakdown,
+  getChartImageDimensions,
+  normalizeChartImageScale,
+  parseChartImageQualityInput,
   type ReportChartMode,
   type ReportChartPeriod,
 } from '../shared/report-charts';
+import { isCreditCardRepaymentText } from '../shared/credit-cards';
 import { shouldAutoExcludeFromReport } from '../shared/report-exclude';
 import { renderBarChartPng, renderPieChartPng } from './chart-png';
 import { formatVND, generateVietQRPayload, matchSavedBankAccount, normalizeAccountNumber } from '../shared/vietqr';
@@ -18,11 +23,18 @@ import {
   deleteInboundEvent,
   deleteTransactionTag,
   ensureSchema,
+  exportFullBackup,
   exportTransactionsCsv,
   getSettings,
   createManualTransaction,
   getTransactionDetail,
+  advanceCreditCardInstallment,
+  invalidateBankAccountsCache,
   listBankAccounts,
+  listCreditCardSummaries,
+  repayCreditCard,
+  convertTransactionToCreditCardRepayment,
+  deleteBankAccountWithOptions,
   listKnownAccounts,
   listInboundEvents,
   listPaymentLinks,
@@ -55,28 +67,32 @@ import type { Env } from './env';
 import { parseBankNotification } from './parser';
 import { reparseInboundEventWithAi } from './pipeline';
 import { renderVietQrPng } from './qr-png';
+import { s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
 
 export const TELEGRAM_BOT_COMMANDS = [
-  { command: 'menu', description: 'Mở bảng điều khiển nhanh' },
-  { command: 'homnay', description: 'Báo cáo thu chi hôm nay' },
-  { command: 'thang', description: 'Báo cáo thu chi tháng này' },
-  { command: 'bieudo', description: 'Biểu đồ tròn & cột thu chi' },
+  { command: 'start', description: 'Khởi động bot & mở bảng điều khiển' },
+  { command: 'menu', description: 'Mở bảng điều khiển & bàn phím tắt' },
   { command: 'ghinhanh', description: 'Ghi thu / chi chọn tài khoản' },
   { command: 'ganday', description: 'Xem các giao dịch gần nhất' },
+  { command: 'tim', description: 'Tìm giao dịch (/tim từ khoá)' },
   { command: 'gd', description: 'Xem / sửa giao dịch (/gd 12)' },
   { command: 'sua', description: 'Sửa GD (/sua 12 200k | Nội dung)' },
+  { command: 'homnay', description: 'Báo cáo thu chi hôm nay' },
+  { command: 'thang', description: 'Báo cáo thu chi tháng này' },
+  { command: 'nam', description: 'Báo cáo thu chi năm nay' },
+  { command: 'bieudo', description: 'Biểu đồ tròn & cột (/bieudo nam)' },
+  { command: 'the', description: 'Thẻ tín dụng, sao kê & trả nợ' },
+  { command: 'tag', description: 'Lọc giao dịch theo thẻ phân loại' },
+  { command: 'taothe', description: 'Tạo thẻ phân loại (/taothe Ăn uống)' },
+  { command: 'no', description: 'Quản lý Vay / Nợ & công nợ' },
   { command: 'qr', description: 'Tạo ảnh VietQR (/qr 150k Don A)' },
   { command: 'link', description: 'Tạo hoặc xem link thanh toán' },
-  { command: 'the', description: 'Lọc giao dịch theo thẻ' },
-  { command: 'taothe', description: 'Tạo thẻ mới (/taothe Ăn uống)' },
-  { command: 'tim', description: 'Tìm giao dịch (/tim từ khóa)' },
   { command: 'hopthu', description: 'Xem Hộp thư đến & Spam' },
-  { command: 'no', description: 'Quản lý Vay / Nợ & biểu đồ công nợ' },
-  { command: 'xuat', description: 'Xuất file CSV (chọn thu/chi/ẩn BC)' },
-  { command: 'caidat', description: 'Cài đặt nhanh AI & Tài khoản' },
-  { command: 'cancel', description: 'Hủy thao tác đang nhập' },
-  { command: 'members', description: 'Xem thành viên nhóm / tra cứu User (/members id)' },
+  { command: 'xuat', description: 'Xuất file CSV (ngày/tháng/năm)' },
+  { command: 'caidat', description: 'Cài đặt hệ thống & sao lưu' },
+  { command: 'members', description: 'Thành viên nhóm & cấp quyền' },
   { command: 'id', description: 'Xem User ID & Chat ID của bạn' },
+  { command: 'cancel', description: 'Huỷ thao tác đang nhập' },
   { command: 'help', description: 'Hướng dẫn ghi thu chi & lệnh bot' },
 ];
 
@@ -84,17 +100,25 @@ export const QUICK_REPLY_KEYBOARD = {
   keyboard: [
     [{ text: '➕ Ghi thu / chi' }, { text: '📒 Vay / Nợ' }, { text: '🧾 GD gần nhất' }],
     [{ text: '📊 Báo cáo hôm nay' }, { text: '📅 Báo cáo tháng' }, { text: '🏷️ Lọc theo thẻ' }],
-    [{ text: '📱 Tạo VietQR' }, { text: '📥 Hộp thư & Spam' }],
+    [{ text: '📱 Tạo VietQR' }, { text: '💳 Thẻ tín dụng' }, { text: '📥 Hộp thư & Spam' }],
     [{ text: '📤 Xuất CSV' }, { text: '⚙️ Cài đặt' }],
   ],
   resize_keyboard: true,
   is_persistent: true,
 };
 
+export const QUICK_MENU_LABELS = new Set<string>([
+  ...QUICK_REPLY_KEYBOARD.keyboard.flat().map((btn) => btn.text),
+  '📤 Xuất Excel',
+  '🔍 Tìm giao dịch',
+  '❓ Hướng dẫn',
+]);
+
 interface PendingBotAction {
-  action: 'edit_tx' | 'add_tag' | 'add_bank' | 'add_user' | 'lookup_user' | 'create_qr' | 'search_tx' | 'create_tag' | 'view_tx' | 'edit_tx_cmd' | 'create_debt' | 'pay_debt' | 'create_tx';
+  action: 'edit_tx' | 'add_tag' | 'add_bank' | 'add_user' | 'lookup_user' | 'create_qr' | 'search_tx' | 'create_tag' | 'view_tx' | 'edit_tx_cmd' | 'create_debt' | 'pay_debt' | 'create_tx' | 'cc_repay' | 'cc_create' | 'chart_scale';
   tx_id?: number;
   debt_id?: number;
+  card_id?: number;
   tx_type?: 'debit' | 'credit';
   bank_code?: string;
   bank_name?: string;
@@ -210,6 +234,10 @@ function vnDateStr(daysOffset = 0): string {
 
 function vnMonthStartStr(): string {
   return `${vnDateStr(0).slice(0, 7)}-01`;
+}
+
+function vnYearStartStr(): string {
+  return `${vnDateStr(0).slice(0, 4)}-01-01`;
 }
 
 function isAuthorizedTelegramActor(
@@ -580,8 +608,8 @@ async function buildDebtDetailMessage(
   return { text: lines.join('\n'), reply_markup: { inline_keyboard: rows } };
 }
 
-async function buildDebtChartPayload(db: D1Database): Promise<{ png: Uint8Array; caption: string; reply_markup: unknown }> {
-  const { summary } = await listDebts(db);
+async function buildDebtChartPayload(db: D1Database, env?: Env): Promise<{ png: Uint8Array; caption: string; reply_markup: unknown }> {
+  const [{ summary }, settings] = await Promise.all([listDebts(db), getSettings(db, env ?? ({} as Env))]);
   const lendPaid = Math.max(0, summary.total_lend_principal - summary.total_lend_remaining);
   const borrowPaid = Math.max(0, summary.total_borrow_principal - summary.total_borrow_remaining);
   const slices = [
@@ -605,6 +633,7 @@ async function buildDebtChartPayload(db: D1Database): Promise<{ png: Uint8Array;
     subtitle: `Phai thu: ${formatVND(summary.total_lend_remaining)} | Phai tra: ${formatVND(summary.total_borrow_remaining)}`,
     totalLabel: 'Can doi rong',
     slices: normalizedSlices,
+    scale: settings.chart_image_scale,
   });
 
   const caption = [
@@ -629,22 +658,184 @@ async function buildDebtChartPayload(db: D1Database): Promise<{ png: Uint8Array;
   };
 }
 
+
+async function buildCreditCardsListMessage(db: D1Database, origin: string) {
+  const { cards } = await listCreditCardSummaries(db);
+  if (cards.length === 0) {
+    return {
+      text: [
+        '💳 <b>QUẢN LÝ THẺ TÍN DỤNG</b>',
+        '',
+        'Chưa có thẻ tín dụng nào được cấu hình.',
+        'Hãy vào <b>Cài đặt → Tài khoản ngân hàng</b> trên Web và chọn loại <b>Thẻ tín dụng</b> để theo dõi sao kê, hạn mức và trả góp.',
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '➕ Thêm thẻ mới', callback_data: 'cc:new' }],
+          ...(origin.startsWith('https://')
+            ? [[{ text: '🌐 Mở Thẻ tín dụng', web_app: { url: `${origin}/#credit-cards` } }]]
+            : []),
+          [{ text: '❌ Đóng', callback_data: 'ui:close' }],
+        ],
+      },
+    };
+  }
+
+  let totalDebt = 0;
+  let totalBilled = 0;
+  const lines: string[] = ['💳 <b>QUẢN LÝ THẺ TÍN DỤNG</b>', ''];
+  const cardButtons: Array<Array<{ text: string; callback_data?: string; web_app?: { url: string } }>> = [];
+
+  for (const item of cards) {
+    totalDebt += item.total_debt;
+    totalBilled += item.billed_amount;
+    const tail = item.card.account_number.slice(-4);
+    const dueLabel =
+      item.billed_amount > 0 && item.days_until_due >= 0 && item.days_until_due <= 5
+        ? ` ⚠️ Còn ${item.days_until_due} ngày (${item.due_date})`
+        : ` (Hạn ${item.due_date})`;
+    lines.push(
+      `• <b>${escapeHtml(item.card.bank_name)} *${escapeHtml(tail)}</b>: Dư nợ <b>${formatVND(item.total_debt)}</b>${item.credit_limit > 0 ? ` (${item.utilization_pct}%)` : ''}`,
+      `  Chốt: <b>${formatVND(item.billed_amount)}</b> · Chưa chốt: ${formatVND(item.unbilled_amount)}${dueLabel}`,
+    );
+    if (item.estimated_cashback > 0) {
+      lines.push(`  Hoàn tiền ước tính (${item.cashback_rate_pct}%): <b>+${formatVND(item.estimated_cashback)}</b>`);
+    }
+    if (item.installment_remaining_total > 0) {
+      lines.push(`  Trả góp còn: ${formatVND(item.installment_remaining_total)} (${formatVND(item.installment_monthly_due)}/tháng)`);
+    }
+    cardButtons.push([
+      {
+        text: `💳 ${item.card.bank_name} *${tail} · Xem / Trả nợ`,
+        callback_data: `cc:view:${item.card.id}`,
+      },
+    ]);
+  }
+
+  lines.splice(
+    2,
+    0,
+    `Tổng dư nợ: <b>${formatVND(totalDebt)}</b> · Cần trả kỳ chốt: <b>${formatVND(totalBilled)}</b>`,
+    '',
+  );
+
+  return {
+    text: lines.join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        ...cardButtons,
+        [
+          { text: '➕ Thêm thẻ mới', callback_data: 'cc:new' },
+          ...(origin.startsWith('https://')
+            ? [{ text: '🌐 Mở Web', web_app: { url: `${origin}/#credit-cards` } }]
+            : []),
+          { text: '🔄 Làm mới', callback_data: 'cc:list' },
+          { text: '❌ Đóng', callback_data: 'ui:close' },
+        ],
+      ],
+    },
+  };
+}
+
+async function buildCreditCardDetailMessage(db: D1Database, cardId: number) {
+  const { cards } = await listCreditCardSummaries(db);
+  const item = cards.find((c) => c.card.id === cardId);
+  if (!item) return null;
+
+  const tail = item.card.account_number.slice(-4);
+  const lines = [
+    `💳 <b>${escapeHtml(item.card.bank_name)} *${escapeHtml(tail)}</b> (${escapeHtml(item.card.account_holder)})`,
+    `• Dư nợ hiện tại: <b>${formatVND(item.total_debt)}</b>${item.credit_limit > 0 ? ` / ${formatVND(item.credit_limit)} (${item.utilization_pct}%)` : ''}`,
+    `• Đã chốt (cần trả): <b>${formatVND(item.billed_amount)}</b>`,
+    `• Chưa chốt (kỳ này): <b>${formatVND(item.unbilled_amount)}</b>`,
+    `• Ngày chốt: ${item.statement_day} (${item.statement_date}) · Hạn trả: <b>${item.due_date}</b>`,
+  ];
+  if (item.cashback_rate_pct > 0) {
+    lines.push(`• Hoàn tiền ước tính (${item.cashback_rate_pct}%): <b>+${formatVND(item.estimated_cashback)}</b>`);
+  }
+
+  const activeInst = item.installments.filter((p) => p.status === 'active');
+  if (activeInst.length > 0) {
+    lines.push('', `<b>Trả góp đang chạy (${activeInst.length}):</b>`);
+    for (const p of activeInst.slice(0, 5)) {
+      lines.push(`• ${escapeHtml(p.title)}: ${p.paid_months}/${p.total_months} kỳ (${formatVND(p.monthly_amount)}/tháng)`);
+    }
+  }
+
+  if (item.recent_transactions.length > 0) {
+    lines.push('', '<b>Giao dịch gần đây:</b>');
+    for (const tx of item.recent_transactions.slice(0, 5)) {
+      const sign = tx.transaction_type === 'debit' ? '-' : '+';
+      lines.push(`• ${sign}${formatVND(tx.amount)} — ${escapeHtml((tx.description || '').slice(0, 48))}`);
+    }
+  }
+
+  const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+  const payRow: Array<{ text: string; callback_data: string }> = [];
+  if (item.billed_amount > 0) {
+    payRow.push({
+      text: `✅ Trả hết đã chốt (${formatVND(item.billed_amount)})`,
+      callback_data: `cc:repay_billed:${item.card.id}`,
+    });
+  }
+  payRow.push({
+    text: '💵 Nhập số tiền trả',
+    callback_data: `cc:repay_custom:${item.card.id}`,
+  });
+  rows.push(payRow);
+  rows.push([
+    {
+      text: '🔗 Gán từ GD chuyển đi',
+      callback_data: `cc:from_tx:${item.card.id}`,
+    },
+  ]);
+
+  for (const p of activeInst.slice(0, 3)) {
+    rows.push([
+      {
+        text: `📦 +1 kỳ: ${p.title.slice(0, 20)} (${p.paid_months}/${p.total_months})`,
+        callback_data: `cc:inst:${p.id}:${item.card.id}`,
+      },
+    ]);
+  }
+
+  rows.push([
+    { text: '⬅️ Danh sách thẻ', callback_data: 'cc:list' },
+    { text: '🗑️ Xoá thẻ', callback_data: `cc:del:${item.card.id}` },
+    { text: '❌ Đóng', callback_data: 'ui:close' },
+  ]);
+
+  return {
+    text: lines.join('\n'),
+    reply_markup: { inline_keyboard: rows },
+  };
+}
+
 export async function buildReportMessage(
   db: D1Database,
-  period: 'today' | '7d' | 'month',
+  period: 'today' | '7d' | 'month' | 'year',
 ): Promise<{ text: string; reply_markup: unknown }> {
   const today = vnDateStr(0);
-  const dateFrom = period === 'today' ? today : period === '7d' ? vnDateStr(-6) : vnMonthStartStr();
+  const dateFrom =
+    period === 'today'
+      ? today
+      : period === '7d'
+        ? vnDateStr(-6)
+        : period === 'year'
+          ? vnYearStartStr()
+          : vnMonthStartStr();
   const title =
     period === 'today'
       ? `📊 <b>BÁO CÁO HÔM NAY</b> (${today})`
       : period === '7d'
         ? `📊 <b>BÁO CÁO 7 NGÀY QUA</b> (${dateFrom} → ${today})`
-        : `📅 <b>BÁO CÁO THÁNG ${today.slice(5, 7)}/${today.slice(0, 4)}</b>`;
+        : period === 'year'
+          ? `📅 <b>BÁO CÁO NĂM ${today.slice(0, 4)}</b> (${dateFrom} → ${today})`
+          : `📅 <b>BÁO CÁO THÁNG ${today.slice(5, 7)}/${today.slice(0, 4)}</b>`;
 
   const res = await listTransactions(db, {
     page: 1,
-    limit: 200,
+    limit: period === 'year' ? 500 : 200,
     date_from: dateFrom,
     date_to: today,
   });
@@ -684,7 +875,7 @@ export async function buildReportMessage(
     `💰 Tổng thu (${creditCount} GD): <b>+${formatVND(credit)}</b>`,
     `🔻 Tổng chi (${debitCount} GD): <b>-${formatVND(debit)}</b>`,
     `⚖️ Chênh lệch: <b>${netSign}${formatVND(Math.abs(net))}</b>`,
-    `🧾 Giao dịch tính báo cáo: <b>${countedTotal}</b>${res.total > 200 ? ' <i>(trong 200 GD mới nhất)</i>' : ''}`,
+    `🧾 Giao dịch tính báo cáo: <b>${countedTotal}</b>${res.total > res.data.length ? ` <i>(trong ${res.data.length} GD mới nhất)</i>` : ''}`,
     excludedCount > 0 ? `🙈 Đã ẩn khỏi báo cáo: <b>${excludedCount}</b> GD` : null,
   ].filter(Boolean) as string[];
 
@@ -708,6 +899,7 @@ export async function buildReportMessage(
           { text: period === 'today' ? '✅ Hôm nay' : 'Hôm nay', callback_data: 'rpt:today' },
           { text: period === '7d' ? '✅ 7 ngày' : '7 ngày', callback_data: 'rpt:7d' },
           { text: period === 'month' ? '✅ Tháng này' : 'Tháng này', callback_data: 'rpt:month' },
+          { text: period === 'year' ? '✅ Năm nay' : 'Năm nay', callback_data: 'rpt:year' },
         ],
         [
           { text: '🥧 Biểu đồ tròn', callback_data: `rptchart:${period}:pie_debit_tag` },
@@ -730,51 +922,72 @@ export async function buildReportChartPayload(
   db: D1Database,
   period: ReportChartPeriod,
   mode: ReportChartMode = 'pie_debit_tag',
+  env?: Env,
 ): Promise<{ png: Uint8Array; caption: string; reply_markup: unknown }> {
   const today = vnDateStr(0);
-  const dateFrom = period === 'today' ? today : period === '7d' ? vnDateStr(-6) : vnMonthStartStr();
+  const dateFrom =
+    period === 'today'
+      ? today
+      : period === '7d'
+        ? vnDateStr(-6)
+        : period === 'year'
+          ? vnYearStartStr()
+          : vnMonthStartStr();
   const periodLabel =
     period === 'today'
       ? `Hom nay (${today})`
       : period === '7d'
         ? `7 ngay (${dateFrom} - ${today})`
-        : `Thang ${today.slice(5, 7)}/${today.slice(0, 4)}`;
+        : period === 'year'
+          ? `Nam ${today.slice(0, 4)}`
+          : `Thang ${today.slice(5, 7)}/${today.slice(0, 4)}`;
   const periodTitleHtml =
     period === 'today'
       ? `Hôm nay (${today})`
       : period === '7d'
         ? `7 ngày qua (${dateFrom} → ${today})`
-        : `Tháng ${today.slice(5, 7)}/${today.slice(0, 4)}`;
+        : period === 'year'
+          ? `Năm ${today.slice(0, 4)} (${dateFrom} → ${today})`
+          : `Tháng ${today.slice(5, 7)}/${today.slice(0, 4)}`;
 
-  const res = await listTransactions(db, {
-    page: 1,
-    limit: 500,
-    date_from: dateFrom,
-    date_to: today,
-  });
+  const [res, settings] = await Promise.all([
+    listTransactions(db, {
+      page: 1,
+      limit: 500,
+      date_from: dateFrom,
+      date_to: today,
+    }),
+    getSettings(db, env ?? ({} as Env)),
+  ]);
 
   let png: Uint8Array;
   let captionLines: string[];
 
   if (mode === 'bar') {
-    const dateKeys: string[] = [];
-    if (period === 'today') {
-      dateKeys.push(today);
-    } else if (period === '7d') {
-      for (let i = -6; i <= 0; i++) dateKeys.push(vnDateStr(i));
+    let series;
+    if (period === 'year') {
+      series = buildMonthlyBarSeries(res.data, today.slice(0, 4));
     } else {
-      const daysInMonthSoFar = Math.max(1, Number(today.slice(8, 10)) || 1);
-      for (let d = 1; d <= daysInMonthSoFar; d++) {
-        dateKeys.push(`${today.slice(0, 8)}${String(d).padStart(2, '0')}`);
+      const dateKeys: string[] = [];
+      if (period === 'today') {
+        dateKeys.push(today);
+      } else if (period === '7d') {
+        for (let i = -6; i <= 0; i++) dateKeys.push(vnDateStr(i));
+      } else {
+        const daysInMonthSoFar = Math.max(1, Number(today.slice(8, 10)) || 1);
+        for (let d = 1; d <= daysInMonthSoFar; d++) {
+          dateKeys.push(`${today.slice(0, 8)}${String(d).padStart(2, '0')}`);
+        }
       }
+      series = buildDailyBarSeries(res.data, dateKeys);
     }
-    const series = buildDailyBarSeries(res.data, dateKeys);
     png = renderBarChartPng({
       title: `THU CHI - ${periodLabel}`,
       subtitle: `${series.count} giao dich tinh bao cao`,
       creditTotal: series.creditTotal,
       debitTotal: series.debitTotal,
       bars: series.bars,
+      scale: settings.chart_image_scale,
     });
     const net = series.creditTotal - series.debitTotal;
     captionLines = [
@@ -817,6 +1030,7 @@ export async function buildReportChartPayload(
       subtitle: `${breakdown.count} giao dich tinh bao cao`,
       totalLabel: compactTotal,
       slices: breakdown.slices,
+      scale: settings.chart_image_scale,
     });
     captionLines = [
       `🥧 <b>BIỂU ĐỒ TRÒN (${modeTitleHtml}) — ${periodTitleHtml}</b>`,
@@ -846,6 +1060,7 @@ export async function buildReportChartPayload(
           { text: period === 'today' ? '✅ Hôm nay' : 'Hôm nay', callback_data: `rptchart:today:${mode}` },
           { text: period === '7d' ? '✅ 7 ngày' : '7 ngày', callback_data: `rptchart:7d:${mode}` },
           { text: period === 'month' ? '✅ Tháng này' : 'Tháng này', callback_data: `rptchart:month:${mode}` },
+          { text: period === 'year' ? '✅ Năm nay' : 'Năm nay', callback_data: `rptchart:year:${mode}` },
         ],
         mode === 'pie_debit_tag'
           ? [{ text: '📤 Xuất CSV Chi đã lọc', callback_data: `exp:${period}:debit:0` }]
@@ -863,7 +1078,7 @@ export async function buildReportChartPayload(
 }
 
 export function buildExportCsvMenu(
-  period: 'today' | '7d' | 'month' | 'all' = 'month',
+  period: 'today' | '7d' | 'month' | 'year' | 'all' = 'month',
   hiddenMode: '0' | '1' | '2' | boolean = '0',
 ): { text: string; reply_markup: unknown } {
   const modeFlag: '0' | '1' | '2' =
@@ -879,7 +1094,9 @@ export function buildExportCsvMenu(
         ? '7 ngày qua'
         : period === 'month'
           ? 'Tháng này'
-          : 'Tất cả giao dịch';
+          : period === 'year'
+            ? 'Năm nay'
+            : 'Tất cả giao dịch';
   const modeDesc =
     modeFlag === '2'
       ? 'Chỉ xuất giao dịch đang ẩn báo cáo'
@@ -902,6 +1119,7 @@ export function buildExportCsvMenu(
           { text: period === 'today' ? '✅ Hôm nay' : 'Hôm nay', callback_data: `expmenu:today:${modeFlag}` },
           { text: period === '7d' ? '✅ 7 ngày' : '7 ngày', callback_data: `expmenu:7d:${modeFlag}` },
           { text: period === 'month' ? '✅ Tháng này' : 'Tháng này', callback_data: `expmenu:month:${modeFlag}` },
+          { text: period === 'year' ? '✅ Năm nay' : 'Năm nay', callback_data: `expmenu:year:${modeFlag}` },
           { text: period === 'all' ? '✅ Tất cả' : 'Tất cả', callback_data: `expmenu:all:${modeFlag}` },
         ],
         [
@@ -1131,6 +1349,9 @@ async function buildTxDetailMessage(
         ],
         [
           { text: '🏦 Đổi tài khoản', callback_data: `tx:setacc:${tx.id}` },
+          ...(tx.transaction_type === 'debit'
+            ? [{ text: '💳 Trả thẻ tín dụng', callback_data: `tx:tocc:${tx.id}` }]
+            : []),
           ...(tags.length > 0 ? [{ text: '🗑️ Xóa thẻ', callback_data: `tx:deltagmenu:${tx.id}` }] : []),
         ],
         [
@@ -1576,80 +1797,284 @@ async function buildUserLookupMessage(
   };
 }
 
+type TelegramSettingsSection = 'home' | 'banks' | 'ai' | 'tele' | 'prefs' | 'users' | 'backup';
+
 async function buildQuickSettingsMessage(
   db: D1Database,
   env: Env,
+  section: TelegramSettingsSection = 'home',
 ): Promise<{ text: string; reply_markup: unknown }> {
-  const [settings, banks] = await Promise.all([getSettings(db, env), listBankAccounts(db)]);
-  const lines = [
-    '⚙️ <b>CÀI ĐẶT NHANH HỆ THỐNG</b>',
-    '',
-    `🤖 AI lọc & đọc giao dịch: <b>${settings.ai_fallback_enabled ? 'Đang BẬT' : 'Đang TẮT'}</b>`,
-    `📡 Báo đơn Telegram: <b>${settings.telegram_enabled ? 'Đang BẬT' : 'Đang TẮT'}</b>`,
-    `⏱️ Thời gian chờ QR tự xóa: <b>${settings.telegram_qr_ttl_minutes || 10} phút</b>`,
-    `👥 User điều khiển Bot: <code>${(settings.telegram_allowed_users || []).join(', ') || '(theo Chat ID)'}</code>`,
-    `🙈 Kênh nhận GD ẩn BC: <code>${escapeHtml(settings.telegram_hidden_chat_id || '(chưa cấu hình)')}</code> (${
-      settings.telegram_hidden_mode === 'only_hidden'
-        ? 'Chỉ gửi kênh ẩn giao dịch'
-        : settings.telegram_hidden_mode === 'parallel'
-          ? 'Gửi song song'
-          : 'Gửi kênh chính'
-    })`,
-    '',
-    '🏦 <b>Tài khoản ngân hàng mặc định (bấm để đổi):</b>',
-  ];
+  const [settings, banks] = await Promise.all([getSettings(db, env ?? ({} as Env)), listBankAccounts(db)]);
+  const defaultBank = banks.find((b) => b.is_default) || banks[0];
+  const debounceMs = typeof settings.search_debounce_ms === 'number' ? settings.search_debounce_ms : 250;
+  const ccReminderTime = settings.credit_card_reminder_time || '08:00';
+  const chartDim = getChartImageDimensions(settings.chart_image_scale);
+  const hiddenModeLabel =
+    settings.telegram_hidden_mode === 'only_hidden'
+      ? 'Chỉ gửi kênh ẩn giao dịch'
+      : settings.telegram_hidden_mode === 'parallel'
+        ? 'Gửi song song'
+        : 'Gửi kênh chính';
 
-  const bankButtons: Array<Array<{ text: string; callback_data: string }>> = [];
-  for (const b of banks.slice(0, 6)) {
-    const mark = b.is_default ? '✅ ' : '';
-    lines.push(`• ${mark}${escapeHtml(b.bank_name)} — <code>${escapeHtml(b.account_number)}</code>`);
-    bankButtons.push([
-      {
-        text: `${mark}${b.bank_code} · ${b.account_number}`,
-        callback_data: `cfg:bank:${b.id}`,
+  if (section === 'banks') {
+    const lines = [
+      '🏦 <b>TÀI KHOẢN &amp; THẺ NGÂN HÀNG</b>',
+      '',
+      `• Tự tạo thẻ tín dụng khi phát hiện GD thẻ: <b>${settings.auto_create_credit_cards ? 'BẬT' : 'TẮT'}</b>`,
+      '',
+      '<i>Chọn tài khoản mặc định để nhận mã VietQR nhanh:</i>',
+    ];
+    const bankButtons: Array<Array<{ text: string; callback_data: string }>> = [];
+    for (const b of banks.slice(0, 8)) {
+      const mark = b.is_default ? '✅ ' : '';
+      const kind = b.account_type === 'credit_card' ? '💳 ' : '';
+      lines.push(`• ${mark}${kind}${escapeHtml(b.bank_name)} — <code>${escapeHtml(b.account_number)}</code>`);
+      bankButtons.push([
+        {
+          text: `${mark}${kind}${b.bank_code} · ${b.account_number}`,
+          callback_data: `cfg:bank:${b.id}`,
+        },
+      ]);
+    }
+    if (banks.length === 0) {
+      lines.push('<i>Chưa có tài khoản nào. Bấm nút bên dưới để thêm mới.</i>');
+    }
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          ...bankButtons,
+          [
+            { text: '➕ Thêm TK ngân hàng', callback_data: 'cfg:addbank' },
+            { text: '💳 Thẻ tín dụng', callback_data: 'cc:list' },
+          ],
+          [
+            {
+              text: settings.auto_create_credit_cards ? '✅ Tự tạo thẻ TD: BẬT' : '💳 Tự tạo thẻ TD: TẮT',
+              callback_data: 'cfg:autocard:toggle',
+            },
+          ],
+          [
+            { text: '⬅️ Quay lại', callback_data: 'cfg:home' },
+            { text: '❌ Đóng', callback_data: 'ui:close' },
+          ],
+        ],
       },
-    ]);
+    };
   }
-  if (banks.length === 0) {
-    lines.push('<i>Chưa thêm tài khoản ngân hàng nào trên Web.</i>');
+
+  if (section === 'ai') {
+    const lines = [
+      '🤖 <b>AI &amp; BỘ LỌC NHẬN TIN</b>',
+      '',
+      `• AI lọc &amp; đọc giao dịch: <b>${settings.ai_fallback_enabled ? 'Đang BẬT' : 'Đang TẮT'}</b>`,
+      `• Báo lỗi AI qua Telegram: <b>${settings.ai_fallback_telegram_notify ? 'Đang BẬT' : 'Đang TẮT'}</b>`,
+      `• Chỉ nhận Email NH chính thức: <b>${settings.strict_email_whitelist ? 'Đang BẬT' : 'Đang TẮT'}</b>`,
+    ];
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: settings.ai_fallback_enabled ? '🤖 Tắt AI tự động' : '🤖 Bật AI tự động',
+              callback_data: 'cfg:ai:toggle',
+            },
+          ],
+          [
+            {
+              text: settings.ai_fallback_telegram_notify ? '🔔 Tắt báo lỗi AI' : '🔔 Bật báo lỗi AI',
+              callback_data: 'cfg:aitelenotify:toggle',
+            },
+          ],
+          [
+            {
+              text: settings.strict_email_whitelist ? '🛡️ Tắt lọc Email NH' : '🛡️ Bật lọc Email NH',
+              callback_data: 'cfg:whitelist:toggle',
+            },
+          ],
+          [
+            { text: '⬅️ Quay lại', callback_data: 'cfg:home' },
+            { text: '❌ Đóng', callback_data: 'ui:close' },
+          ],
+        ],
+      },
+    };
   }
+
+  if (section === 'tele') {
+    const lines = [
+      '📡 <b>TELEGRAM BOT &amp; MÃ QR</b>',
+      '',
+      `• Báo đơn tự động Telegram: <b>${settings.telegram_enabled ? 'Đang BẬT' : 'Đang TẮT'}</b>`,
+      `• Thời gian tự xoá QR thu tiền: <b>${settings.telegram_qr_ttl_minutes || 10} phút</b>`,
+      `• Kênh nhận GD ẩn BC: <code>${escapeHtml(settings.telegram_hidden_chat_id || '(chưa gắn)')}</code> (${hiddenModeLabel})`,
+    ];
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: settings.telegram_enabled ? '🔕 Tắt báo đơn Telegram' : '🔔 Bật báo đơn Telegram',
+              callback_data: 'cfg:tele:toggle',
+            },
+          ],
+          [
+            { text: `${settings.telegram_qr_ttl_minutes === 5 ? '✅ ' : ''}QR 5p`, callback_data: 'cfg:qrttl:5' },
+            { text: `${(settings.telegram_qr_ttl_minutes || 10) === 10 ? '✅ ' : ''}QR 10p`, callback_data: 'cfg:qrttl:10' },
+            { text: `${settings.telegram_qr_ttl_minutes === 15 ? '✅ ' : ''}QR 15p`, callback_data: 'cfg:qrttl:15' },
+            { text: `${settings.telegram_qr_ttl_minutes === 30 ? '✅ ' : ''}QR 30p`, callback_data: 'cfg:qrttl:30' },
+          ],
+          [
+            {
+              text: `${(settings.telegram_hidden_mode || 'same') === 'same' ? '✅ ' : ''}Ẩn→Chính`,
+              callback_data: 'cfg:hiddenmode:same',
+            },
+            {
+              text: `${settings.telegram_hidden_mode === 'parallel' ? '✅ ' : ''}Ẩn→Song song`,
+              callback_data: 'cfg:hiddenmode:parallel',
+            },
+            {
+              text: `${settings.telegram_hidden_mode === 'only_hidden' ? '✅ ' : ''}Chỉ kênh ẩn`,
+              callback_data: 'cfg:hiddenmode:only_hidden',
+            },
+          ],
+          [
+            { text: '⬅️ Quay lại', callback_data: 'cfg:home' },
+            { text: '❌ Đóng', callback_data: 'ui:close' },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (section === 'prefs') {
+    const lines = [
+      '🔍 <b>TÌM KIẾM, BIỂU ĐỒ &amp; NHẮC HẠN</b>',
+      '',
+      `• Độ trễ tìm kiếm Sổ GD (Web): <b>${debounceMs} ms</b>`,
+      `• Chất lượng ảnh biểu đồ báo cáo: <b>${chartDim.scale}× (${chartDim.width}×${chartDim.height} px)</b>`,
+      `• Giờ nhắc hạn thẻ tín dụng: <b>${escapeHtml(ccReminderTime)}</b> (giờ VN)`,
+    ];
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: `${debounceMs === 0 ? '✅ ' : ''}0ms`, callback_data: 'cfg:debounce:0' },
+            { text: `${debounceMs === 250 ? '✅ ' : ''}250ms`, callback_data: 'cfg:debounce:250' },
+            { text: `${debounceMs === 500 ? '✅ ' : ''}500ms`, callback_data: 'cfg:debounce:500' },
+            { text: `${debounceMs === 800 ? '✅ ' : ''}800ms`, callback_data: 'cfg:debounce:800' },
+          ],
+          [
+            { text: `${chartDim.scale === 1 ? '✅ ' : ''}1× (640p)`, callback_data: 'cfg:chartscale:1' },
+            { text: `${chartDim.scale === 1.5 ? '✅ ' : ''}1.5× (960p)`, callback_data: 'cfg:chartscale:1.5' },
+            { text: `${chartDim.scale === 2 ? '✅ ' : ''}2× HD`, callback_data: 'cfg:chartscale:2' },
+            { text: `${chartDim.scale === 3 ? '✅ ' : ''}3× FHD`, callback_data: 'cfg:chartscale:3' },
+          ],
+          [
+            { text: `${chartDim.scale === 4 ? '✅ ' : ''}4× 2K`, callback_data: 'cfg:chartscale:4' },
+            { text: '✏️ Nhập chất lượng tuỳ chỉnh', callback_data: 'cfg:chartscale:custom' },
+          ],
+          [
+            { text: `${ccReminderTime === '07:00' ? '✅ ' : ''}Nhắc 07:00`, callback_data: 'cfg:ccremind:07:00' },
+            { text: `${ccReminderTime === '08:00' ? '✅ ' : ''}Nhắc 08:00`, callback_data: 'cfg:ccremind:08:00' },
+            { text: `${ccReminderTime === '09:00' ? '✅ ' : ''}Nhắc 09:00`, callback_data: 'cfg:ccremind:09:00' },
+            { text: `${ccReminderTime === '20:00' ? '✅ ' : ''}Nhắc 20:00`, callback_data: 'cfg:ccremind:20:00' },
+          ],
+          [
+            { text: '⬅️ Quay lại', callback_data: 'cfg:home' },
+            { text: '❌ Đóng', callback_data: 'ui:close' },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (section === 'users') {
+    const allowed = (settings.telegram_allowed_users || []).join(', ') || '(theo Chat ID)';
+    const lines = [
+      '👥 <b>QUYỀN ĐIỀU KHIỂN BOT</b>',
+      '',
+      `• Danh sách User ID: <code>${escapeHtml(allowed)}</code>`,
+    ];
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '➕ Thêm User điều khiển', callback_data: 'cfg:adduser' },
+            { text: '👥 Thành viên nhóm', callback_data: 'cfg:members' },
+          ],
+          [{ text: '🔍 Tra cứu User ID', callback_data: 'cfg:lookupuser' }],
+          [
+            { text: '⬅️ Quay lại', callback_data: 'cfg:home' },
+            { text: '❌ Đóng', callback_data: 'ui:close' },
+          ],
+        ],
+      },
+    };
+  }
+
+  if (section === 'backup') {
+    const s3Ready = Boolean(
+      settings.backup_s3_endpoint &&
+        settings.backup_s3_bucket &&
+        settings.backup_s3_access_key &&
+        settings.backup_s3_secret_key,
+    );
+    const lines = [
+      '💾 <b>SAO LƯU &amp; KHÔI PHỤC DỮ LIỆU</b>',
+      '',
+      `• Kho đám mây S3/R2: <b>${s3Ready ? `Đã gắn (${escapeHtml(settings.backup_s3_bucket || '')})` : 'Chưa cấu hình'}</b>`,
+      '• Hỗ trợ xuất file <code>.json</code> về Telegram hoặc đẩy thẳng lên S3 / Cloudflare R2.',
+      '• Để khôi phục dữ liệu (từ file hoặc từ S3/R2), mở Web → <b>Cài đặt → Sao lưu &amp; Khôi phục</b>.',
+    ];
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '📤 Tải file sao lưu (.json)', callback_data: 'cfg:backup:export' }],
+          [
+            { text: '☁️ Sao lưu lên S3/R2', callback_data: 'cfg:backup:s3upload' },
+            { text: '☁️ Danh sách S3/R2', callback_data: 'cfg:backup:s3list' },
+          ],
+          [
+            { text: '⬅️ Quay lại', callback_data: 'cfg:home' },
+            { text: '❌ Đóng', callback_data: 'ui:close' },
+          ],
+        ],
+      },
+    };
+  }
+
+  const lines = [
+    '⚙️ <b>CÀI ĐẶT HỆ THỐNG</b>',
+    '',
+    `🏦 TK mặc định: <b>${defaultBank ? `${escapeHtml(defaultBank.bank_code)} · ${escapeHtml(defaultBank.account_number)}` : '(chưa có)'}</b> (${banks.length} TK/thẻ)`,
+    `🤖 AI đọc tin: <b>${settings.ai_fallback_enabled ? 'BẬT' : 'TẮT'}</b> · 📡 Báo Telegram: <b>${settings.telegram_enabled ? 'BẬT' : 'TẮT'}</b>`,
+    `⏱️ QR tự xoá: <b>${settings.telegram_qr_ttl_minutes || 10}p</b> · 🖼️ Biểu đồ: <b>${chartDim.scale}× (${chartDim.width}p)</b> · 🔍 <b>${debounceMs}ms</b> · ⏰ <b>${escapeHtml(ccReminderTime)}</b>`,
+    '',
+    '<i>Chọn mục bên dưới để chỉnh nhanh:</i>',
+  ];
 
   return {
     text: lines.join('\n'),
     reply_markup: {
       inline_keyboard: [
         [
-          {
-            text: settings.ai_fallback_enabled ? '🤖 Tắt AI tự động' : '🤖 Bật AI tự động',
-            callback_data: 'cfg:ai:toggle',
-          },
+          { text: '🏦 Tài khoản & Thẻ', callback_data: 'cfg:sec:banks' },
+          { text: '🤖 AI & Bộ lọc', callback_data: 'cfg:sec:ai' },
         ],
         [
-          { text: `${settings.telegram_qr_ttl_minutes === 5 ? '✅ ' : ''}QR 5p`, callback_data: 'cfg:qrttl:5' },
-          { text: `${(settings.telegram_qr_ttl_minutes || 10) === 10 ? '✅ ' : ''}QR 10p`, callback_data: 'cfg:qrttl:10' },
-          { text: `${settings.telegram_qr_ttl_minutes === 15 ? '✅ ' : ''}QR 15p`, callback_data: 'cfg:qrttl:15' },
-          { text: `${settings.telegram_qr_ttl_minutes === 30 ? '✅ ' : ''}QR 30p`, callback_data: 'cfg:qrttl:30' },
-        ],
-        ...bankButtons,
-        [
-          { text: '➕ Thêm tài khoản NH', callback_data: 'cfg:addbank' },
-          { text: '➕ Thêm User điều khiển', callback_data: 'cfg:adduser' },
+          { text: '📡 Telegram & QR', callback_data: 'cfg:sec:tele' },
+          { text: '🔍 Tuỳ chọn & Biểu đồ', callback_data: 'cfg:sec:prefs' },
         ],
         [
-          {
-            text: `${(settings.telegram_hidden_mode || 'same') === 'same' ? '✅ ' : ''}Ẩn→Chính`,
-            callback_data: 'cfg:hiddenmode:same',
-          },
-          {
-            text: `${settings.telegram_hidden_mode === 'parallel' ? '✅ ' : ''}Ẩn→Song song`,
-            callback_data: 'cfg:hiddenmode:parallel',
-          },
-          {
-            text: `${settings.telegram_hidden_mode === 'only_hidden' ? '✅ ' : ''}Chỉ gửi kênh ẩn`,
-            callback_data: 'cfg:hiddenmode:only_hidden',
-          },
+          { text: '👥 Quyền Bot', callback_data: 'cfg:sec:users' },
+          { text: '💾 Sao lưu dữ liệu', callback_data: 'cfg:sec:backup' },
         ],
-        [{ text: '👥 Thành viên nhóm', callback_data: 'cfg:members' }],
         [{ text: '❌ Đóng', callback_data: 'ui:close' }],
       ],
     },
@@ -1700,18 +2125,16 @@ function buildMainMenuText(): string {
     '• Hoặc forward tin nhắn biến động ngân hàng vào đây.',
     '',
     '<b>Các lệnh đầy đủ:</b>',
-    '• /homnay · /thang — Báo cáo thu chi & top ngân hàng',
-    '• /ganday · /gd <i>id</i> — Xem, sửa, gắn thẻ, xóa GD',
-    '• /sua <i>id số_tiền | nội_dung</i> — Sửa nhanh giao dịch',
-    '• /qr <i>số_tiền nội_dung</i> — Tạo ảnh VietQR nhận tiền',
-    '• /link [<i>số_tiền tiêu_đề</i>] — Xem / tạo link thanh toán',
-    '• /the · /taothe <i>tên</i> — Lọc & tạo thẻ phân loại',
-    '• /tim <i>từ_khóa</i> — Tìm giao dịch',
-    '• /hopthu · /spam — Xem hộp thư đến & phân tích AI',
-    '• /no — Xem tổng hợp sổ Vay / Nợ đang theo dõi',
-    '• /xuat [<i>homnay|thang</i>] — Mở menu xuất file CSV',
-    '• /members [id] — Xem thành viên nhóm & tra cứu User',
-    '• /caidat · /id — Cài đặt nhanh & xem ID',
+    '• /start · /menu · /help — Bảng điều khiển & hướng dẫn',
+    '• /ghinhanh · /ganday · /tim <i>từ_khoá</i> — Ghi & tra cứu GD',
+    '• /gd <i>id</i> · /sua <i>id số_tiền | nội_dung</i> — Xem & sửa GD',
+    '• /homnay · /thang · /nam — Báo cáo thu chi ngày/tháng/năm',
+    '• /bieudo [<i>homnay|7|thang|nam</i>] — Biểu đồ tròn & cột',
+    '• /the · /no — Thẻ tín dụng & sổ Vay / Nợ',
+    '• /tag · /taothe <i>tên</i> — Lọc & tạo thẻ phân loại',
+    '• /qr <i>số_tiền nội_dung</i> · /link — VietQR & link thanh toán',
+    '• /hopthu · /spam · /xuat — Hộp thư & xuất file CSV',
+    '• /caidat · /members · /id · /cancel — Cài đặt, quyền & ID',
   ].join('\n');
 }
 
@@ -1961,7 +2384,7 @@ export async function handleTelegramWebhookUpdate(
     }
 
     if (data === 'debt:chart') {
-      const chart = await buildDebtChartPayload(env.DB);
+      const chart = await buildDebtChartPayload(env.DB, env);
       await sendTelegramPhoto(token, chatId, chart.png, chart.caption, {
         reply_markup: chart.reply_markup,
       });
@@ -2366,11 +2789,11 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
-    const chartMatch = data.match(/^rptchart:(today|7d|month)(?::(pie_debit_tag|pie_credit_tag|pie_bank|pie_inout|bar))?$/);
+    const chartMatch = data.match(/^rptchart:(today|7d|month|year)(?::(pie_debit_tag|pie_credit_tag|pie_bank|pie_inout|bar))?$/);
     if (chartMatch) {
       const period = chartMatch[1] as ReportChartPeriod;
       const mode = (chartMatch[2] || 'pie_debit_tag') as ReportChartMode;
-      const chart = await buildReportChartPayload(env.DB, period, mode);
+      const chart = await buildReportChartPayload(env.DB, period, mode, env);
       const isPhotoMsg = Boolean((cb.message as { photo?: unknown[] } | undefined)?.photo?.length);
       if (isPhotoMsg) {
         await telegramApiCall(token, 'deleteMessage', { chat_id: chatId, message_id: msgId }).catch(() => {});
@@ -2381,8 +2804,8 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
-    if (data === 'rpt:today' || data === 'rpt:7d' || data === 'rpt:month') {
-      const period = data === 'rpt:7d' ? '7d' : data === 'rpt:month' ? 'month' : 'today';
+    if (data === 'rpt:today' || data === 'rpt:7d' || data === 'rpt:month' || data === 'rpt:year') {
+      const period = data === 'rpt:7d' ? '7d' : data === 'rpt:month' ? 'month' : data === 'rpt:year' ? 'year' : 'today';
       const msg = await buildReportMessage(env.DB, period);
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
@@ -2394,9 +2817,9 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
-    const expMenuMatch = data.match(/^expmenu:(today|7d|month|all):(0|1|2)$/);
+    const expMenuMatch = data.match(/^expmenu:(today|7d|month|year|all):(0|1|2)$/);
     if (expMenuMatch) {
-      const period = expMenuMatch[1] as 'today' | '7d' | 'month' | 'all';
+      const period = expMenuMatch[1] as 'today' | '7d' | 'month' | 'year' | 'all';
       const modeFlag = expMenuMatch[2] as '0' | '1' | '2';
       const menu = buildExportCsvMenu(period, modeFlag);
       await telegramApiCall(token, 'editMessageText', {
@@ -2409,9 +2832,9 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
-    const expMatch = data.match(/^exp:(today|7d|month|all)(?::(all|credit|debit)(?::(0|1|2)(?::(\d+))?)?)?$/);
+    const expMatch = data.match(/^exp:(today|7d|month|year|all)(?::(all|credit|debit)(?::(0|1|2)(?::(\d+))?)?)?$/);
     if (expMatch) {
-      const period = expMatch[1] as 'today' | '7d' | 'month' | 'all';
+      const period = expMatch[1] as 'today' | '7d' | 'month' | 'year' | 'all';
       const dir = (expMatch[2] || 'all') as 'all' | 'credit' | 'debit';
       const modeFlag: '0' | '1' | '2' =
         expMatch[3] === '1' ? '1' : expMatch[3] === '2' ? '2' : '0';
@@ -2424,7 +2847,9 @@ export async function handleTelegramWebhookUpdate(
             ? vnDateStr(-6)
             : period === 'month'
               ? vnMonthStartStr()
-              : undefined;
+              : period === 'year'
+                ? vnYearStartStr()
+                : undefined;
       const csv = await exportTransactionsCsv(env.DB, {
         date_from: dateFrom,
         date_to: dateFrom ? today : undefined,
@@ -2440,7 +2865,9 @@ export async function handleTelegramWebhookUpdate(
             ? `7 ngày (${dateFrom} → ${today})`
             : period === 'month'
               ? `Tháng này (${dateFrom} → ${today})`
-              : 'Tất cả thời gian';
+              : period === 'year'
+                ? `Năm nay (${dateFrom} → ${today})`
+                : 'Tất cả thời gian';
       const hiddenLabel =
         modeFlag === '2'
           ? 'Chỉ GD ẩn BC'
@@ -2870,11 +3297,240 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
+    if (data === 'cfg:home' || /^cfg:sec:(home|banks|ai|tele|prefs|users|backup)$/.test(data)) {
+      const sec = (data === 'cfg:home' ? 'home' : data.split(':')[2]) as TelegramSettingsSection;
+      const msg = await buildQuickSettingsMessage(env.DB, env, sec);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'cfg:tele:toggle') {
+      await updateSettings(env.DB, { telegram_enabled: !settings.telegram_enabled }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'tele');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'cfg:aitelenotify:toggle') {
+      await updateSettings(env.DB, { ai_fallback_telegram_notify: !settings.ai_fallback_telegram_notify }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'ai');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'cfg:autocard:toggle') {
+      await updateSettings(env.DB, { auto_create_credit_cards: !settings.auto_create_credit_cards }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'banks');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'cfg:whitelist:toggle') {
+      await updateSettings(env.DB, { strict_email_whitelist: !settings.strict_email_whitelist }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'ai');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    const debounceMatch = data.match(/^cfg:debounce:(\d+)$/);
+    if (debounceMatch) {
+      const ms = Math.min(5000, Math.max(0, Number(debounceMatch[1]) || 0));
+      await updateSettings(env.DB, { search_debounce_ms: ms }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'prefs');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'cfg:chartscale:custom') {
+      const sent = await sendTelegramMessage(
+        token,
+        chatId,
+        [
+          '🖼️ <b>Nhập chất lượng ảnh biểu đồ báo cáo tuỳ chỉnh</b>',
+          '',
+          'Bạn có thể nhập một trong hai kiểu:',
+          '• Hệ số phóng đại từ <code>1</code> đến <code>4</code> (VD: <code>1.5</code>, <code>2.5</code>, <code>3</code>)',
+          '• Hoặc chiều rộng px từ <code>640</code> đến <code>2560</code> (VD: <code>1280</code>, <code>1600</code>, <code>1920</code>)',
+          '',
+          '• Gõ /cancel để huỷ',
+        ].join('\n'),
+      );
+      await setPendingAction(env.DB, chatId, fromId, token, {
+        action: 'chart_scale',
+        prompt_msg_id: sent.message_id,
+        source_msg_id: msgId,
+        created_at: Date.now(),
+      });
+      return;
+    }
+
+    const chartScaleMatch = data.match(/^cfg:chartscale:(\d+(?:\.\d+)?)$/);
+    if (chartScaleMatch) {
+      const nextScale = normalizeChartImageScale(chartScaleMatch[1]);
+      await updateSettings(env.DB, { chart_image_scale: nextScale }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'prefs');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    const ccRemindMatch = data.match(/^cfg:ccremind:(\d{2}:\d{2})$/);
+    if (ccRemindMatch) {
+      await updateSettings(env.DB, { credit_card_reminder_time: ccRemindMatch[1] }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'prefs');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'cfg:backup:s3upload') {
+      try {
+        const backup = await exportFullBackup(env.DB, { includeSecrets: true });
+        const ts = new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const uploaded = await s3PutBackupObject(
+          {
+            endpoint: settings.backup_s3_endpoint,
+            region: settings.backup_s3_region,
+            bucket: settings.backup_s3_bucket,
+            prefix: settings.backup_s3_prefix,
+            accessKeyId: settings.backup_s3_access_key,
+            secretAccessKey: settings.backup_s3_secret_key,
+          },
+          `pay-personal-backup-${ts}.json`,
+          JSON.stringify(backup, null, 2),
+        );
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `☁️ <b>Đã sao lưu lên S3/R2 thành công</b>\n• File: <code>${escapeHtml(uploaded.key)}</code>\n• Dung lượng: <b>${Math.max(1, Math.round(uploaded.size / 1024))} KB</b> (${backup.counts?.transactions ?? 0} GD)`,
+        );
+      } catch (err) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `❌ Sao lưu S3/R2 thất bại: ${escapeHtml(err instanceof Error ? err.message : 'Lỗi không xác định')}`,
+        );
+      }
+      return;
+    }
+
+    if (data === 'cfg:backup:s3list') {
+      try {
+        const items = await s3ListBackupObjects(
+          {
+            endpoint: settings.backup_s3_endpoint,
+            region: settings.backup_s3_region,
+            bucket: settings.backup_s3_bucket,
+            prefix: settings.backup_s3_prefix,
+            accessKeyId: settings.backup_s3_access_key,
+            secretAccessKey: settings.backup_s3_secret_key,
+          },
+          10,
+        );
+        const lines = items.length
+          ? [
+              `☁️ <b>SAO LƯU TRÊN S3/R2 (${items.length} file gần nhất)</b>`,
+              '',
+              ...items.map(
+                (it, idx) =>
+                  `${idx + 1}. <code>${escapeHtml(it.key)}</code> (${Math.max(1, Math.round(it.size / 1024))} KB)`,
+              ),
+              '',
+              '<i>Để khôi phục từ các file trên, mở Web → Cài đặt → Sao lưu &amp; Khôi phục.</i>',
+            ]
+          : ['☁️ Chưa có file sao lưu <code>.json</code> nào trong bucket S3/R2.'];
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: lines.join('\n'),
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: '☁️ Sao lưu lên S3/R2 ngay', callback_data: 'cfg:backup:s3upload' }],
+              [
+                { text: '⬅️ Quay lại', callback_data: 'cfg:sec:backup' },
+                { text: '❌ Đóng', callback_data: 'ui:close' },
+              ],
+            ],
+          },
+        });
+      } catch (err) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `❌ Không đọc được danh sách S3/R2: ${escapeHtml(err instanceof Error ? err.message : 'Lỗi không xác định')}`,
+        );
+      }
+      return;
+    }
+
+    if (data === 'cfg:backup:export') {
+      const backup = await exportFullBackup(env.DB, { includeSecrets: true });
+      const today = vnDateStr(0);
+      const txCount = backup.counts?.transactions ?? 0;
+      const accCount = backup.counts?.bank_accounts ?? 0;
+      await sendTelegramDocument(
+        token,
+        chatId,
+        `pay-personal-backup-${today}.json`,
+        JSON.stringify(backup, null, 2),
+        'application/json; charset=utf-8',
+        `💾 Bản sao lưu toàn phần mềm (${today}) · ${txCount} GD · ${accCount} TK/thẻ`,
+      );
+      return;
+    }
+
     const hiddenModeMatch = data.match(/^cfg:hiddenmode:(same|parallel|only_hidden)$/);
     if (hiddenModeMatch) {
       const mode = hiddenModeMatch[1] as 'same' | 'parallel' | 'only_hidden';
       await updateSettings(env.DB, { telegram_hidden_mode: mode }, env);
-      const msg = await buildQuickSettingsMessage(env.DB, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'tele');
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,
@@ -2889,7 +3545,7 @@ export async function handleTelegramWebhookUpdate(
     if (qrTtlMatch) {
       const ttl = Math.min(1440, Math.max(1, Number(qrTtlMatch[1]) || 10));
       await updateSettings(env.DB, { telegram_qr_ttl_minutes: ttl }, env);
-      const msg = await buildQuickSettingsMessage(env.DB, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'tele');
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,
@@ -2902,7 +3558,7 @@ export async function handleTelegramWebhookUpdate(
 
     if (data === 'cfg:ai:toggle') {
       await updateSettings(env.DB, { ai_fallback_enabled: !settings.ai_fallback_enabled }, env);
-      const msg = await buildQuickSettingsMessage(env.DB, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'ai');
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,
@@ -3039,7 +3695,7 @@ export async function handleTelegramWebhookUpdate(
         env.DB.prepare('UPDATE bank_accounts SET is_default = 0'),
         env.DB.prepare('UPDATE bank_accounts SET is_default = 1 WHERE id = ?').bind(Number(cfgBankMatch[1])),
       ]);
-      const msg = await buildQuickSettingsMessage(env.DB, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'banks');
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,
@@ -3047,6 +3703,244 @@ export async function handleTelegramWebhookUpdate(
         parse_mode: 'HTML',
         reply_markup: msg.reply_markup,
       });
+      return;
+    }
+
+    if (data === 'cc:list') {
+      const msg = await buildCreditCardsListMessage(env.DB, origin);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    const ccViewMatch = data.match(/^cc:view:(\d+)$/);
+    if (ccViewMatch) {
+      const cardId = Number(ccViewMatch[1]);
+      const msg = await buildCreditCardDetailMessage(env.DB, cardId);
+      if (msg) {
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: msg.text,
+          parse_mode: 'HTML',
+          reply_markup: msg.reply_markup,
+        });
+      }
+      return;
+    }
+
+    if (data === 'cc:new') {
+      const sent = await sendTelegramMessage(
+        token,
+        chatId,
+        [
+          '💳 <b>Thêm thẻ tín dụng mới theo mẫu:</b>',
+          '<code>MãNH | 4 số cuối/Số thẻ | Tên hiển thị | Hạn mức | Ngày chốt | Ngày hạn | % hoàn tiền</code>',
+          'Ví dụ: <code>HSBC | X9999 | HSBC Cashback | 50000000 | 20 | 5 | 1.5</code>',
+          '• Có thể nhập ngắn gọn: <code>HSBC | X9999 | HSBC | 50000000</code>',
+          '• Gõ /cancel để huỷ',
+        ].join('\n'),
+        { reply_markup: QUICK_REPLY_KEYBOARD },
+      );
+      await setPendingAction(env.DB, chatId, fromId, token, {
+        action: 'cc_create',
+        prompt_msg_id: sent.message_id,
+        source_msg_id: msgId,
+        created_at: Date.now(),
+      });
+      return;
+    }
+
+    const ccDelMatch = data.match(/^cc:del:(\d+)$/);
+    if (ccDelMatch) {
+      const cardId = Number(ccDelMatch[1]);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: '⚠️ <b>Xác nhận xoá thẻ tín dụng này?</b>\nBạn có thể chọn giữ lại hoặc xoá toàn bộ giao dịch liên quan.',
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🗑️ Chỉ xoá thẻ (giữ giao dịch)', callback_data: `cc:del_ok:${cardId}:0` }],
+            [{ text: '💥 Xoá thẻ + toàn bộ giao dịch', callback_data: `cc:del_ok:${cardId}:1` }],
+            [{ text: '⬅️ Quay lại', callback_data: `cc:view:${cardId}` }],
+          ],
+        },
+      });
+      return;
+    }
+
+    const ccDelOkMatch = data.match(/^cc:del_ok:(\d+)(?::(0|1))?$/);
+    if (ccDelOkMatch) {
+      const cardId = Number(ccDelOkMatch[1]);
+      const delTx = ccDelOkMatch[2] === '1';
+      const out = await deleteBankAccountWithOptions(env.DB, cardId, { deleteTransactions: delTx });
+      const msg = await buildCreditCardsListMessage(env.DB, origin);
+      const notice = delTx
+        ? `🗑️ Đã xoá thẻ tín dụng và ${out.deleted_transactions} giao dịch liên quan.`
+        : '🗑️ Đã xoá thẻ tín dụng (giữ nguyên giao dịch).';
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: `${notice}\n\n${msg.text}`,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    const ccRepayBilledMatch = data.match(/^cc:repay_billed:(\d+)$/);
+    if (ccRepayBilledMatch) {
+      const cardId = Number(ccRepayBilledMatch[1]);
+      const { cards, payment_accounts } = await listCreditCardSummaries(env.DB);
+      const card = cards.find((c) => c.card.id === cardId);
+      if (card && card.billed_amount > 0) {
+        await repayCreditCard(env.DB, {
+          cardId,
+          amount: card.billed_amount,
+          fromAccountId: payment_accounts.find((a) => a.is_default)?.id ?? payment_accounts[0]?.id ?? null,
+          note: 'Trả hết sao kê qua Telegram',
+        });
+      }
+      const msg = await buildCreditCardDetailMessage(env.DB, cardId);
+      if (msg) {
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: msg.text,
+          parse_mode: 'HTML',
+          reply_markup: msg.reply_markup,
+        });
+      }
+      return;
+    }
+
+    const ccRepayCustomMatch = data.match(/^cc:repay_custom:(\d+)$/);
+    if (ccRepayCustomMatch) {
+      const cardId = Number(ccRepayCustomMatch[1]);
+      const sent = await sendTelegramMessage(
+        token,
+        chatId,
+        '💵 <b>Nhập số tiền thanh toán thẻ</b> (VD: <code>5000000</code> hoặc <code>5tr | Trả nợ tháng 12</code>):\n• Gõ /cancel để huỷ',
+        { reply_markup: QUICK_REPLY_KEYBOARD },
+      );
+      await setPendingAction(env.DB, chatId, fromId, token, {
+        action: 'cc_repay',
+        card_id: cardId,
+        prompt_msg_id: sent.message_id,
+        source_msg_id: msgId,
+        created_at: Date.now(),
+      });
+      return;
+    }
+
+    const ccInstMatch = data.match(/^cc:inst:(\d+):(\d+)$/);
+    if (ccInstMatch) {
+      const planId = Number(ccInstMatch[1]);
+      const cardId = Number(ccInstMatch[2]);
+      await advanceCreditCardInstallment(env.DB, planId, false);
+      const msg = await buildCreditCardDetailMessage(env.DB, cardId);
+      if (msg) {
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: msg.text,
+          parse_mode: 'HTML',
+          reply_markup: msg.reply_markup,
+        });
+      }
+      return;
+    }
+
+    const ccFromTxMatch = data.match(/^cc:from_tx:(\d+)$/);
+    if (ccFromTxMatch) {
+      const cardId = Number(ccFromTxMatch[1]);
+      const { cards } = await listCreditCardSummaries(env.DB);
+      const card = cards.find((c) => c.card.id === cardId);
+      const creditCardNums = new Set(cards.map((c) => `${c.card.bank_code}:${c.card.account_number}`));
+      const recentDebits = await listTransactions(env.DB, { page: 1, limit: 20, type: 'debit' });
+      const candidates = recentDebits.data
+        .filter((t) => !creditCardNums.has(`${t.bank_code}:${t.account_number || ''}`))
+        .slice(0, 6);
+
+      const rows = candidates.map((t) => [
+        {
+          text: `-#${t.id} ${formatVND(t.amount)} · ${(t.description || t.bank_name || '').slice(0, 26)}`,
+          callback_data: `tx:mkcc:${t.id}:${cardId}`,
+        },
+      ]);
+      rows.push([{ text: '⬅️ Quay lại thẻ', callback_data: `cc:view:${cardId}` }]);
+
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: [
+          `🔗 <b>Chọn giao dịch chuyển đi để gán thanh toán cho thẻ ${escapeHtml(card?.card.bank_name || '')}</b>`,
+          candidates.length === 0
+            ? 'Không tìm thấy giao dịch chi/chuyển đi nào gần đây từ tài khoản thanh toán.'
+            : 'Giao dịch được chọn sẽ tự động ẩn khỏi báo cáo thu chi và trừ thẳng vào dư nợ thẻ:',
+        ].join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: rows },
+      });
+      return;
+    }
+
+    const txToCcMatch = data.match(/^tx:tocc:(\d+)$/);
+    if (txToCcMatch) {
+      const txId = Number(txToCcMatch[1]);
+      const tx = await getTransactionDetail(env.DB, txId);
+      if (!tx) return;
+      const { cards } = await listCreditCardSummaries(env.DB);
+      const rows = cards.map((c) => [
+        {
+          text: `💳 ${c.card.bank_name} ••••${c.card.account_number.slice(-4)} (Nợ ${formatVND(c.total_debt)})`,
+          callback_data: `tx:mkcc:${tx.id}:${c.card.id}`,
+        },
+      ]);
+      rows.push([{ text: '⬅️ Quay lại chi tiết GD', callback_data: `tx:view:${tx.id}` }]);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: [
+          `💳 <b>Chuyển GD #${tx.id} (${formatVND(tx.amount)}) thành Thanh toán thẻ</b>`,
+          `Nội dung: <i>${escapeHtml(tx.description || '—')}</i>`,
+          cards.length === 0 ? '\nChưa có thẻ tín dụng nào. Vào /the để thêm thẻ trước.' : '\nChọn thẻ tín dụng cần thanh toán:',
+        ].join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: rows },
+      });
+      return;
+    }
+
+    const txMkCcMatch = data.match(/^tx:mkcc:(\d+):(\d+)$/);
+    if (txMkCcMatch) {
+      const txId = Number(txMkCcMatch[1]);
+      const cardId = Number(txMkCcMatch[2]);
+      try {
+        await convertTransactionToCreditCardRepayment(env.DB, { transactionId: txId, cardId });
+        const detail = await buildCreditCardDetailMessage(env.DB, cardId);
+        if (detail) {
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: `✅ <b>Đã chuyển GD #${txId} thành thanh toán thẻ và ẩn khỏi báo cáo!</b>\n\n${detail.text}`,
+            parse_mode: 'HTML',
+            reply_markup: detail.reply_markup,
+          });
+        }
+      } catch (err) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `⚠️ ${escapeHtml(err instanceof Error ? err.message : 'Không thể chuyển giao dịch thành thanh toán thẻ')}`,
+        );
+      }
       return;
     }
     return;
@@ -3102,6 +3996,11 @@ export async function handleTelegramWebhookUpdate(
 
   const cmd = rawText.split(/\s+/)[0].toLowerCase().replace(/@[a-z0-9_]+$/i, '');
 
+  if (!isAuthorizedTelegramActor(settings, fromId, chatId)) {
+    // Chỉ user đã được cấu hình mới được thao tác — bỏ qua im lặng để tránh rác chat
+    return;
+  }
+
   if (cmd === '/id') {
     const repliedUser = message.reply_to_message?.from;
     const lines = [
@@ -3114,33 +4013,6 @@ export async function handleTelegramWebhookUpdate(
     await sendTelegramMessage(token, chatId, lines.join('\n'));
     return;
   }
-
-  if (!isAuthorizedTelegramActor(settings, fromId, chatId)) {
-    if (message.chat.type === 'private' || rawText.startsWith('/')) {
-      await sendTelegramMessage(
-        token,
-        chatId,
-        `⛔ Bạn chưa được cấp quyền điều khiển bot.\nGửi ID <code>${escapeHtml(fromId)}</code> cho quản trị viên để thêm vào danh sách điều khiển.`,
-      );
-    }
-    return;
-  }
-
-  const QUICK_MENU_LABELS = new Set([
-    '➕ Ghi thu / chi',
-    '📒 Vay / Nợ',
-    '📊 Báo cáo hôm nay',
-    '📅 Báo cáo tháng',
-    '🧾 GD gần nhất',
-    '🏷️ Lọc theo thẻ',
-    '📱 Tạo VietQR',
-    '📥 Hộp thư & Spam',
-    '📤 Xuất CSV',
-    '📤 Xuất Excel',
-    '⚙️ Cài đặt',
-    '🔍 Tìm giao dịch',
-    '❓ Hướng dẫn',
-  ]);
 
   const pending = await getPendingAction(env.DB, chatId, fromId);
   const replyText = message.reply_to_message?.text || '';
@@ -3285,12 +4157,13 @@ export async function handleTelegramWebhookUpdate(
         );
         return;
       }
-      const bank = findBank(parts[0]);
+      const rawCode = (parts[0] || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const bank = findBank(parts[0]) || (rawCode ? { code: rawCode, bin: '', shortName: parts[0].trim() } : null);
       if (!bank) {
         await sendTelegramMessage(
           token,
           chatId,
-          `⚠️ Không tìm thấy mã ngân hàng "${escapeHtml(parts[0])}" (VD: VCB, TCB, MB, ACB, VPB, TPB, BIDV, CAKE...). Gõ /cancel để hủy.`,
+          '⚠️ Vui lòng nhập mã ngân hàng / ví hợp lệ (VD: VCB, MOMO, FE_CREDIT). Gõ /cancel để hủy.',
         );
         return;
       }
@@ -3332,6 +4205,33 @@ export async function handleTelegramWebhookUpdate(
       await clearPendingAction(env.DB, chatId, fromId, token, pending.prompt_msg_id);
       const msg = await buildUserLookupMessage(token, chatId, targetId, settings);
       await sendMenuAndReplaceOld(env.DB, token, chatId, 'members', msg.text, { reply_markup: msg.reply_markup });
+      return;
+    }
+
+    const isChartScale =
+      pending?.action === 'chart_scale' || /Nhập chất lượng ảnh biểu đồ báo cáo tuỳ chỉnh/i.test(replyText);
+    if (isChartScale && !rawText.startsWith('/')) {
+      const parsedScale = parseChartImageQualityInput(rawText);
+      if (parsedScale === null) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⚠️ Giá trị không hợp lệ. Nhập hệ số <code>1</code>–<code>4</code> (VD: <code>1.5</code>, <code>2.5</code>) hoặc chiều rộng <code>640</code>–<code>2560</code> (VD: <code>1280</code>, <code>1920</code>). Gõ /cancel để huỷ.',
+        );
+        return;
+      }
+      await updateSettings(env.DB, { chart_image_scale: parsedScale }, env);
+      await clearPendingAction(env.DB, chatId, fromId, token, pending?.prompt_msg_id);
+      const dim = getChartImageDimensions(parsedScale);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'prefs');
+      await sendMenuAndReplaceOld(
+        env.DB,
+        token,
+        chatId,
+        'settings',
+        `✅ Đã đặt chất lượng ảnh biểu đồ: <b>${dim.scale}× (${dim.width}×${dim.height} px)</b>\n\n${msg.text}`,
+        { reply_markup: msg.reply_markup },
+      );
       return;
     }
 
@@ -3456,6 +4356,65 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
+    if (pending?.action === 'cc_create' && !rawText.startsWith('/')) {
+      const parts = rawText.split('|').map((x) => x.trim());
+      const rawCcCode = (parts[0] || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const bank = findBank(parts[0] || '') || (rawCcCode ? { code: rawCcCode, bin: '', shortName: (parts[0] || '').trim() } : null);
+      const accNum = normalizeAccountNumber(parts[1] || '');
+      const holder = (parts[2] || '').toUpperCase();
+      if (!bank || !accNum || !holder) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⚠️ Thiếu ngân hàng, số thẻ hoặc tên chủ thẻ. Mẫu: <code>HSBC | X9999 | NGUYEN VAN A | 50tr | 25 | 10</code> (hoặc /cancel)',
+        );
+        return;
+      }
+      const limit = parts[3] ? parseShorthandAmount(parts[3]) : 0;
+      const stmtDay = Math.max(1, Math.min(31, Math.trunc(Number(parts[4] || 25) || 25)));
+      const dueDay = Math.max(1, Math.min(31, Math.trunc(Number(parts[5] || 10) || 10)));
+      await clearPendingAction(env.DB, chatId, fromId, token, pending.prompt_msg_id);
+      await env.DB
+        .prepare(
+          `INSERT INTO bank_accounts (
+            bank_code, bank_bin, bank_name, account_number, account_holder, default_prefix,
+            aliases_json, account_type, credit_limit, statement_day, payment_due_day, is_default, created_at
+          ) VALUES (?, ?, ?, ?, ?, 'DH', '[]', 'credit_card', ?, ?, ?, 0, ?)`,
+        )
+        .bind(bank.code, bank.bin, bank.shortName, accNum, holder, Math.max(0, limit), stmtDay, dueDay, new Date().toISOString())
+        .run();
+      invalidateBankAccountsCache(env.DB);
+      const listMsg = await buildCreditCardsListMessage(env.DB, origin);
+      await sendTelegramMessage(token, chatId, `✅ Đã thêm thẻ <b>${escapeHtml(bank.shortName)} *${escapeHtml(accNum.slice(-4))}</b>\n\n${listMsg.text}`, {
+        reply_markup: listMsg.reply_markup,
+      });
+      return;
+    }
+
+    if (pending?.action === 'cc_repay' && pending.card_id && !rawText.startsWith('/')) {
+      const parts = rawText.split('|').map((x) => x.trim());
+      const amount = parseShorthandAmount(parts[0] || '');
+      const note = parts[1] || 'Thanh toán thẻ qua Telegram';
+      if (amount <= 0) {
+        await sendTelegramMessage(token, chatId, '⚠️ Số tiền không hợp lệ (VD: 1.5tr | Tra the). Gõ /cancel để hủy.');
+        return;
+      }
+      await clearPendingAction(env.DB, chatId, fromId, token, pending.prompt_msg_id);
+      const { payment_accounts } = await listCreditCardSummaries(env.DB);
+      const defPayAcc = payment_accounts.find((a) => a.is_default) || payment_accounts[0];
+      await repayCreditCard(env.DB, {
+        cardId: pending.card_id,
+        amount,
+        fromAccountId: defPayAcc?.id ?? null,
+        note,
+      });
+      const detail = await buildCreditCardDetailMessage(env.DB, pending.card_id);
+      if (detail) {
+        await sendTelegramMessage(token, chatId, detail.text, { reply_markup: detail.reply_markup });
+      }
+      return;
+    }
+
     if (pending?.action === 'pay_debt' && pending.debt_id && !rawText.startsWith('/')) {
       const parts = rawText.split('|').map((x) => x.trim());
       const amount = parseShorthandAmount(parts[0] || '');
@@ -3560,23 +4519,36 @@ export async function handleTelegramWebhookUpdate(
   }
 
   if (cmd === '/ghinhanh' || cmd === '/ghitay' || rawText === '➕ Ghi thu / chi') {
-    await sendTelegramMessage(token, chatId, '➕ <b>Ghi thu / chi thủ công</b>\nChọn loại giao dịch bạn muốn ghi:', {
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: '💸 Chi tiền (-)', callback_data: 'tx:new:debit' },
-            { text: '💰 Thu tiền (+)', callback_data: 'tx:new:credit' },
+    await sendMenuAndReplaceOld(
+      env.DB,
+      token,
+      chatId,
+      'quick_tx',
+      '➕ <b>Ghi thu / chi thủ công</b>\nChọn loại giao dịch bạn muốn ghi:',
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '💸 Chi tiền (-)', callback_data: 'tx:new:debit' },
+              { text: '💰 Thu tiền (+)', callback_data: 'tx:new:credit' },
+            ],
+            [{ text: '❌ Đóng', callback_data: 'ui:close' }],
           ],
-          [{ text: '❌ Đóng', callback_data: 'ui:close' }],
-        ],
+        },
       },
-    });
+    );
+    return;
+  }
+
+  if (cmd === '/the' || cmd === '/thetd' || rawText === '💳 Thẻ tín dụng') {
+    const msg = await buildCreditCardsListMessage(env.DB, origin);
+    await sendMenuAndReplaceOld(env.DB, token, chatId, 'credit_cards', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
   if (cmd === '/no' || cmd === '/vayno' || rawText === '📒 Vay / Nợ') {
     const msg = await buildDebtListMessage(env.DB, 'active', origin);
-    await sendTelegramMessage(token, chatId, msg.text, { reply_markup: msg.reply_markup });
+    await sendMenuAndReplaceOld(env.DB, token, chatId, 'debts', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
@@ -3588,9 +4560,9 @@ export async function handleTelegramWebhookUpdate(
 
   if (cmd === '/bieudo' || cmd === '/chart') {
     const arg = rawText.split(/\s+/)[1]?.toLowerCase() || '';
-    const period: ReportChartPeriod = arg.includes('homnay') || arg === 'today' ? 'today' : arg.includes('7') ? '7d' : 'month';
+    const period: ReportChartPeriod = arg.includes('homnay') || arg === 'today' ? 'today' : arg.includes('7') ? '7d' : arg.includes('nam') || arg === 'year' ? 'year' : 'month';
     const mode: ReportChartMode = arg.includes('cot') || arg === 'bar' ? 'bar' : 'pie_debit_tag';
-    const chart = await buildReportChartPayload(env.DB, period, mode);
+    const chart = await buildReportChartPayload(env.DB, period, mode, env);
     await sendTelegramPhoto(token, chatId, chart.png, chart.caption, {
       reply_markup: chart.reply_markup,
     });
@@ -3599,6 +4571,12 @@ export async function handleTelegramWebhookUpdate(
 
   if (cmd === '/thang' || rawText === '📅 Báo cáo tháng') {
     const msg = await buildReportMessage(env.DB, 'month');
+    await sendMenuAndReplaceOld(env.DB, token, chatId, 'report', msg.text, { reply_markup: msg.reply_markup });
+    return;
+  }
+
+  if (cmd === '/nam' || rawText === '📅 Báo cáo năm') {
+    const msg = await buildReportMessage(env.DB, 'year');
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'report', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
@@ -3732,7 +4710,7 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/the' || rawText === '🏷️ Lọc theo thẻ') {
+  if (cmd === '/tag' || rawText === '🏷️ Lọc theo thẻ') {
     const arg = rawText.startsWith('/the') ? rawText.slice(4).trim() : '';
     if (arg) {
       const tags = await listTransactionTags(env.DB);
@@ -3960,7 +4938,7 @@ export async function setupTelegramBotWebhook(params: {
 }> {
   const { db, env, origin } = params;
   await ensureSchema(db);
-  let settings = await getSettings(db, env);
+  let settings = await getSettings(db, env ?? ({} as Env));
   const token = settings.telegram_bot_token.trim();
   if (!token) {
     throw new Error('Vui lòng nhập và lưu Telegram Bot Token trước');
@@ -4012,7 +4990,7 @@ export async function getTelegramWebhookInfo(
   env: Env,
 ): Promise<TelegramWebhookStatusInfo | null> {
   await ensureSchema(db);
-  const settings = await getSettings(db, env);
+  const settings = await getSettings(db, env ?? ({} as Env));
   const token = settings.telegram_bot_token.trim();
   if (!token) return null;
   const res = await telegramApiCall<TelegramWebhookStatusInfo>(token, 'getWebhookInfo', {});
@@ -4124,7 +5102,7 @@ export async function handlePaidTelegramQrSessions(
 ): Promise<number> {
   if (tx.transaction_type !== 'credit') return 0;
   await ensureSchema(db);
-  const settings = await getSettings(db, env);
+  const settings = await getSettings(db, env ?? ({} as Env));
   const token = settings.telegram_bot_token.trim();
   if (!token) return 0;
 
@@ -4185,7 +5163,7 @@ export async function handlePaidTelegramQrSessions(
 
 export async function expireDueTelegramQrSessions(db: D1Database, env: Env): Promise<number> {
   await ensureSchema(db);
-  const settings = await getSettings(db, env);
+  const settings = await getSettings(db, env ?? ({} as Env));
   const token = settings.telegram_bot_token.trim();
   const nowIso = new Date().toISOString();
 

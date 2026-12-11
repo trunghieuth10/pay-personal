@@ -113,7 +113,7 @@ describe('OpenAI-Compatible Custom AI Provider (Text, Vision, Failover & Securit
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions') {
         callIdx += 1;
-        expect(init?.redirect).toBe('error');
+        expect(init?.redirect).toBe('manual');
         const headers = new Headers(init?.headers);
         seenAuthHeaders.push(headers.get('Authorization') || '');
         const body = JSON.parse(String(init?.body || '{}')) as {

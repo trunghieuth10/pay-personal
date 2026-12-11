@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check, Tag, Plus, Bug, Eye, EyeOff, HandCoins } from 'lucide-react';
+import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check, Tag, Plus, Bug, Eye, EyeOff, HandCoins, CreditCard } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
-import type { KnownAccountOption, DebtDirection, DebtRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
+import type { CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../../shared/vn-speech';
 import { api } from '../api';
@@ -102,9 +102,16 @@ export function TransactionDetailDrawer({
   const [activeDebts, setActiveDebts] = useState<DebtRecord[]>([]);
   const [selectedDebtId, setSelectedDebtId] = useState<string>('');
   const [debtBusy, setDebtBusy] = useState(false);
+  const [ccPanelOpen, setCcPanelOpen] = useState(false);
+  const [ccCards, setCcCards] = useState<CreditCardSummary[]>([]);
+  const [selectedCardId, setSelectedCardId] = useState<string>('');
+  const [ccNote, setCcNote] = useState('');
+  const [ccBusy, setCcBusy] = useState(false);
 
   useEffect(() => {
     setDebtPanelOpen(false);
+    setCcPanelOpen(false);
+    setCcNote('');
   }, [transactionId]);
   const [tagBusy, setTagBusy] = useState(false);
   const [togglingReport, setTogglingReport] = useState(false);
@@ -234,6 +241,43 @@ export function TransactionDetailDrawer({
       notify(err instanceof Error ? err.message : 'Không thể tạo khoản vay/nợ', 'error');
     } finally {
       setDebtBusy(false);
+    }
+  };
+
+  const openCcRepayPanel = async () => {
+    if (!tx) return;
+    setCcPanelOpen(true);
+    setDebtPanelOpen(false);
+    try {
+      const res = await api.listCreditCards();
+      const cards = res.data?.cards || [];
+      setCcCards(cards);
+      if (cards.length > 0 && !selectedCardId) {
+        setSelectedCardId(String(cards[0].card.id));
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleConvertTxToCcRepay = async () => {
+    if (!tx || !selectedCardId) return;
+    setCcBusy(true);
+    try {
+      await api.convertTransactionToCreditCardRepayment(tx.id, {
+        card_id: Number(selectedCardId),
+        note: ccNote.trim() || undefined,
+      });
+      const updated = await api.getTransaction(tx.id);
+      setTx(updated.data);
+      setCcPanelOpen(false);
+      setCcNote('');
+      notify(`Đã chuyển GD #${tx.id} thành thanh toán thẻ và ẩn khỏi báo cáo thu chi!`);
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể chuyển thành thanh toán thẻ', 'error');
+    } finally {
+      setCcBusy(false);
     }
   };
 
@@ -1137,6 +1181,70 @@ export function TransactionDetailDrawer({
                           </>
                         )}
                       </>
+                    )}
+                  </div>
+                )}
+
+                {tx.transaction_type === 'debit' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <CreditCard size={14} aria-hidden="true" />
+                        <span>Chuyển thành Thanh toán thẻ tín dụng</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void openCcRepayPanel()}
+                      >
+                        Chọn thẻ thanh toán
+                      </button>
+                    </div>
+                    {ccPanelOpen && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6 }}>
+                        {ccCards.length === 0 ? (
+                          <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                            Chưa có thẻ tín dụng nào. Hãy thêm thẻ ở mục Thẻ tín dụng trước.
+                          </div>
+                        ) : (
+                          <>
+                            <select
+                              className="input"
+                              value={selectedCardId}
+                              onChange={(e) => setSelectedCardId(e.target.value)}
+                            >
+                              {ccCards.map((c) => (
+                                <option key={c.card.id} value={c.card.id}>
+                                  {c.card.bank_name} ••••{c.card.account_number.slice(-4)} — Đã chốt {formatVND(c.billed_amount)} · Tổng nợ {formatVND(c.total_debt)}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              className="input"
+                              placeholder="Ghi chú (tuỳ chọn)"
+                              value={ccNote}
+                              onChange={(e) => setCcNote(e.target.value)}
+                            />
+                            <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                              Giao dịch chuyển đi này sẽ được ẩn khỏi báo cáo thu chi (tránh tính trùng) và ghi nhận giảm dư nợ cho thẻ đã chọn.
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCcPanelOpen(false)}>
+                                Đóng
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={ccBusy || !selectedCardId}
+                                onClick={() => void handleConvertTxToCcRepay()}
+                              >
+                                {ccBusy ? 'Đang xử lý...' : `Xác nhận thanh toán thẻ (${formatVND(tx.amount)})`}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

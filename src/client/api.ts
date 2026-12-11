@@ -11,6 +11,9 @@ import type {
   UniversalParsedTransaction,
   AppSettings,
   BankAccountRecord,
+  BankAccountType,
+  CreditCardInstallmentRecord,
+  CreditCardSummary,
   KnownAccountOption,
   CatalogFieldMapping,
   CatalogItem,
@@ -19,6 +22,9 @@ import type {
   DashboardSummary,
   DebtRecord,
   DebtSummary,
+  FullBackupPayload,
+  RestoreBackupResult,
+  S3BackupItem,
   UpdateDebtInput,
   EdgeCapabilities,
   HalftonePreset,
@@ -145,7 +151,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetchWithRetry(path, init);
   } catch (err) {
-    const isCallerAbort = err instanceof DOMException && err.name === 'AbortError' && init?.signal?.aborted;
+    const isCallerAbort = err instanceof DOMException && err.name === 'AbortError';
     if (!isCallerAbort && !isDiagnostics) {
       recordClientError({
         kind: 'network',
@@ -500,16 +506,74 @@ export const api = {
       },
     ),
 
+  listCreditCards: () =>
+    requestJson<{ data: { cards: CreditCardSummary[]; payment_accounts: BankAccountRecord[] } }>('/api/credit-cards'),
+
+  repayCreditCard: (
+    cardId: number,
+    payload: { amount: number; from_account_id?: number | null; note?: string; paid_at?: string },
+  ) =>
+    requestJson<{ data: { ok: boolean; card_id: number; amount: number } }>(
+      `/api/credit-cards/${cardId}/repay`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  convertTransactionToCreditCardRepayment: (
+    transactionId: number,
+    payload: { card_id: number; note?: string },
+  ) =>
+    requestJson<{ data: { ok: boolean; card_id: number; source_transaction_id: number; amount: number } }>(
+      `/api/transactions/${transactionId}/credit-card-repay`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  createCreditCardInstallment: (
+    cardId: number,
+    payload: {
+      title: string;
+      total_amount: number;
+      total_months: number;
+      paid_months?: number;
+      start_date?: string;
+      note?: string;
+    },
+  ) =>
+    requestJson<{ data: CreditCardInstallmentRecord }>(`/api/credit-cards/${cardId}/installments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  advanceCreditCardInstallment: (planId: number, recordTransaction = false) =>
+    requestJson<{ data: { ok: boolean; paid_months: number; status: 'active' | 'completed' } }>(
+      `/api/credit-cards/installments/${planId}/advance`,
+      { method: 'POST', body: JSON.stringify({ record_transaction: recordTransaction }) },
+    ),
+
+  deleteCreditCardInstallment: (planId: number) =>
+    requestJson<{ ok: boolean }>(`/api/credit-cards/installments/${planId}`, {
+      method: 'DELETE',
+    }),
+
   listKnownAccounts: () => requestJson<{ data: KnownAccountOption[] }>('/api/known-accounts'),
 
   listBankAccounts: () => requestJson<{ data: BankAccountRecord[] }>('/api/bank-accounts'),
 
   createBankAccount: (payload: {
     bank_code: string;
+    bank_name?: string;
+    bank_bin?: string;
     account_number: string;
     account_holder: string;
     default_prefix?: string;
     aliases?: string[] | string;
+    account_type?: BankAccountType;
+    credit_limit?: number;
+    statement_day?: number | null;
+    payment_due_day?: number | null;
+    cashback_rate_pct?: number;
+    cashback_cap_monthly?: number;
+    due_reminder_enabled?: boolean;
+    due_reminder_days_before?: number;
     is_default?: boolean;
   }) =>
     requestJson<{ data: BankAccountRecord[] }>('/api/bank-accounts', {
@@ -523,6 +587,14 @@ export const api = {
       aliases?: string[] | string;
       account_holder?: string;
       default_prefix?: string;
+      account_type?: BankAccountType;
+      credit_limit?: number;
+      statement_day?: number | null;
+      payment_due_day?: number | null;
+      cashback_rate_pct?: number;
+      cashback_cap_monthly?: number;
+      due_reminder_enabled?: boolean;
+      due_reminder_days_before?: number;
     },
   ) =>
     requestJson<{ data: BankAccountRecord[] }>(`/api/bank-accounts/${id}`, {
@@ -532,8 +604,11 @@ export const api = {
 
   setDefaultBankAccount: (id: number) =>
     requestJson<{ data: BankAccountRecord[] }>(`/api/bank-accounts/${id}/default`, { method: 'POST' }),
-  deleteBankAccount: (id: number) =>
-    requestJson<{ ok: boolean }>(`/api/bank-accounts/${id}`, { method: 'DELETE' }),
+  deleteBankAccount: (id: number, deleteTransactions = false) =>
+    requestJson<{ ok: boolean; data?: { ok: boolean; deleted_transactions: number } }>(
+      `/api/bank-accounts/${id}${deleteTransactions ? '?delete_transactions=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 
   getSettings: () => requestJson<{ data: AppSettingsWithOtter }>('/api/settings'),
 
@@ -887,6 +962,32 @@ export const api = {
   deleteDebtPayment: (debtId: number, paymentId: number) =>
     requestJson<DebtRecord>(`/api/debts/${debtId}/payments/${paymentId}`, {
       method: 'DELETE',
+    }),
+
+  exportBackup: (includeSecrets = true) =>
+    requestJson<{ data: FullBackupPayload }>(`/api/backup?include_secrets=${includeSecrets ? '1' : '0'}`),
+
+  listS3Backups: () => requestJson<{ data: S3BackupItem[] }>('/api/backup/s3/list'),
+
+  uploadS3Backup: (includeSecrets = true, password?: string) =>
+    requestJson<{
+      ok: boolean;
+      data: { key: string; size: number; encrypted?: boolean; exported_at: string; counts: Record<string, number> };
+    }>('/api/backup/s3/upload', {
+      method: 'POST',
+      body: JSON.stringify({ include_secrets: includeSecrets, password: password || undefined }),
+    }),
+
+  restoreS3Backup: (key: string, password?: string) =>
+    requestJson<{ ok: boolean; data: RestoreBackupResult }>('/api/backup/s3/restore', {
+      method: 'POST',
+      body: JSON.stringify({ key, password: password || undefined }),
+    }),
+
+  restoreBackup: (backup: FullBackupPayload | Record<string, unknown>, password?: string) =>
+    requestJson<{ ok: boolean; data: RestoreBackupResult }>('/api/restore', {
+      method: 'POST',
+      body: JSON.stringify({ backup, password: password || undefined }),
     }),
 
   verifyTransferReceipt: (payload: {

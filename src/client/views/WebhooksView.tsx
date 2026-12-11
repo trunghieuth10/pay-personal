@@ -105,7 +105,7 @@ function AuthPill({ auth }: { auth: WebhookRule['auth_type'] }) {
   }
 }
 
-export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
+export function WebhooksView({ refreshTrigger = 0, onOpenTelegramSettings }: { refreshTrigger?: number; onOpenTelegramSettings?: () => void }) {
   const [subTab, setSubTab] = useState<'endpoints' | 'openapi' | 'deliveries'>('endpoints');
   const [rules, setRules] = useState<WebhookRule[]>([]);
   const [deliveries, setDeliveries] = useState<WebhookDeliveryRecord[]>([]);
@@ -527,7 +527,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
         <div>
           <h1>Báo đơn tự động sang Web &amp; Nhóm chat</h1>
           <p>
-            Tự động báo giao dịch mới sang Website bán hàng (WordPress / WooCommerce), Google Sheets hoặc kênh chat Telegram / Discord / Lark.
+            Đẩy giao dịch sang Website bán hàng (WordPress / WooCommerce), Google Sheets, Web Push & API Mở Realtime. Cấu hình Telegram Bot nằm tập trung tại Cài đặt → Telegram Bot.
           </p>
         </div>
         <div className="header-actions">
@@ -578,217 +578,26 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
           <section className="panel" style={{ marginBottom: 16 }}>
             <div className="panel-header">
               <div>
-                <h2>Báo đơn qua Telegram (Cá nhân &amp; Nhóm chat)</h2>
+                <h2>Telegram Bot</h2>
                 <p className="panel-sub">
-                  Gửi thông báo biến động kèm thời gian giao dịch &amp; thời gian lưu sổ trực tiếp tới Telegram.
+                  Cấu hình Telegram Bot (Token, Chat ID, Nhóm ẩn, phân quyền lệnh &amp; Test gửi tin) đã được gom về 1 chỗ duy nhất trong Cài đặt.
+                  {teleChatId.trim() ? ` Chat ID hiện tại: ${teleChatId.trim()}` : ''}
                 </p>
               </div>
-              <span className={teleEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
-                {teleEnabled ? 'Đang bật' : 'Đang tắt'}
-              </span>
-            </div>
-            <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <label className="switch-row" style={{ cursor: 'pointer' }}>
-                <div className="switch-copy">
-                  <strong>Bật gửi tin nhắn báo biến động qua Telegram</strong>
-                  <span>Tự động bắn tin ngay khi có giao dịch mới vào sổ.</span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={teleEnabled}
-                  onChange={(e) => setTeleEnabled(e.target.checked)}
-                />
-              </label>
-
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="wh-tele-token" className="field-label">
-                    Bot Token (@BotFather)
-                  </label>
-                  <div className="input-with-action">
-                    <input
-                      id="wh-tele-token"
-                      type={showTeleToken ? 'text' : 'password'}
-                      className="input mono"
-                      value={teleToken}
-                      onChange={(e) => setTeleToken(e.target.value)}
-                      placeholder="123456789:AA..."
-                      autoComplete="off"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => setShowTeleToken((v) => !v)}
-                      aria-label={showTeleToken ? 'Ẩn Bot Token' : 'Hiện Bot Token'}
-                    >
-                      {showTeleToken ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                  </div>
-                </div>
-                <div className="field">
-                  <label htmlFor="wh-tele-chatid" className="field-label">
-                    Danh sách Chat ID nhận báo đơn (Cá nhân &amp; Nhóm)
-                  </label>
-                  <input
-                    id="wh-tele-chatid"
-                    type="text"
-                    className="input mono"
-                    value={teleChatId}
-                    onChange={(e) => setTeleChatId(e.target.value)}
-                    placeholder="-1001234567890, 123456789 (ngăn cách bằng dấu phẩy)"
-                  />
-                  <span className="field-hint">
-                    Nhập nhiều ID cá nhân hoặc ID nhóm (bắt đầu bằng -100...) cách nhau bởi dấu phẩy hoặc khoảng trắng để báo đơn đồng thời.
-                  </span>
-                </div>
-              </div>
-
-              <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div>
-                  <strong style={{ fontSize: '13.5px' }}>Định tuyến riêng cho giao dịch ẩn khỏi báo cáo</strong>
-                  <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-                    Khi giao dịch được đánh dấu <strong>Ẩn khỏi báo cáo</strong> (thủ công hoặc tự động khớp quy tắc), bạn có thể đẩy tin sang kênh/cá nhân khác thay vì làm trôi nhóm chính.
-                  </div>
-                </div>
-                <div className="form-grid">
-                  <div className="field">
-                    <label htmlFor="wh-tele-hidden-chatid" className="field-label">
-                      Channel / Chat ID nhận giao dịch ẩn báo cáo
-                    </label>
-                    <input
-                      id="wh-tele-hidden-chatid"
-                      type="text"
-                      className="input mono"
-                      value={teleHiddenChatId}
-                      onChange={(e) => setTeleHiddenChatId(e.target.value)}
-                      placeholder="VD: -1001234567890, @kenh_rieng, 123456789"
-                    />
-                    <span className="field-hint">
-                      Để trống nếu không cần tách kênh riêng. Hỗ trợ nhiều ID hoặc @channel cách nhau bằng dấu phẩy.
-                    </span>
-                  </div>
-                  <div className="field">
-                    <span className="field-label">Chế độ gửi khi giao dịch bị ẩn báo cáo</span>
-                    <div className="segmented" role="group" aria-label="Chế độ gửi giao dịch ẩn báo cáo">
-                      <button
-                        type="button"
-                        aria-pressed={teleHiddenMode === 'same'}
-                        className={teleHiddenMode === 'same' ? 'is-active' : ''}
-                        onClick={() => setTeleHiddenMode('same')}
-                      >
-                        Kênh chính
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={teleHiddenMode === 'parallel'}
-                        className={teleHiddenMode === 'parallel' ? 'is-active' : ''}
-                        onClick={() => setTeleHiddenMode('parallel')}
-                      >
-                        Gửi song song
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={teleHiddenMode === 'only_hidden'}
-                        className={teleHiddenMode === 'only_hidden' ? 'is-active' : ''}
-                        onClick={() => setTeleHiddenMode('only_hidden')}
-                      >
-                        Chỉ gửi kênh ẩn giao dịch
-                      </button>
-                    </div>
-                    <span className="field-hint">
-                      {teleHiddenMode === 'only_hidden'
-                        ? 'Chỉ gửi vào Channel / Chat ID ẩn báo cáo đã nhập, không gửi vào Chat ID chính.'
-                        : teleHiddenMode === 'parallel'
-                          ? 'Gửi đồng thời vào cả Chat ID chính và Channel / Chat ID ẩn báo cáo.'
-                          : 'Gửi như bình thường vào Chat ID chính.'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="field">
-                <label htmlFor="wh-tele-qr-ttl" className="field-label">
-                  Thời gian chờ tự xóa mã VietQR trên Telegram (phút)
-                </label>
-                <input
-                  id="wh-tele-qr-ttl"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  className="input mono"
-                  value={teleQrTtl}
-                  onChange={(e) => setTeleQrTtl(e.target.value)}
-                  style={{ maxWidth: 160 }}
-                />
-                <span className="field-hint">
-                  Mặc định 10 phút. Bot tự xóa ảnh QR và báo kết quả khi có thanh toán khớp hoặc hết thời gian chờ.
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className={teleEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
+                  {teleEnabled ? 'Đang bật' : 'Đang tắt'}
                 </span>
+                {onOpenTelegramSettings && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={onOpenTelegramSettings}
+                  >
+                    Cấu hình Telegram Bot →
+                  </button>
+                )}
               </div>
-
-              <div className="field">
-                <label htmlFor="wh-tele-allowed" className="field-label">
-                  User ID được phép điều khiển Bot (Ghi GD, lọc, xem báo cáo)
-                </label>
-                <input
-                  id="wh-tele-allowed"
-                  type="text"
-                  className="input mono"
-                  value={teleAllowedUsers}
-                  onChange={(e) => setTeleAllowedUsers(e.target.value)}
-                  placeholder="123456789, 987654321 (bỏ trống sẽ dùng các ID ở ô trên)"
-                />
-                <span className="field-hint">
-                  Thành viên nhắn <code>/id</code> cho Bot để lấy User ID, sau đó dán vào đây để cấp quyền dùng phím tắt &amp; lệnh.
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => void handleSaveTelegram()}
-                  disabled={savingTele}
-                >
-                  <Check size={14} aria-hidden="true" />
-                  <span>{savingTele ? 'Đang lưu...' : 'Lưu cấu hình Telegram'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void handleTestTelegram()}
-                  disabled={testingTele || !teleToken.trim() || !teleChatId.trim()}
-                >
-                  <Send size={13} aria-hidden="true" />
-                  <span>{testingTele ? 'Đang gửi thử...' : 'Lưu & Gửi thử Telegram'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => void handleSetupTelegramBot()}
-                  disabled={settingUpBot || !teleToken.trim()}
-                >
-                  <Zap size={13} aria-hidden="true" />
-                  <span>{settingUpBot ? 'Đang kích hoạt...' : 'Kích hoạt Bot & Menu lệnh'}</span>
-                </button>
-              </div>
-
-              {teleWebhookInfo ? (
-                <div className="flat-well" style={{ fontSize: '12.5px', lineHeight: 1.5 }}>
-                  <div>
-                    <strong>Webhook Bot:</strong>{' '}
-                    <code className="mono">{teleWebhookInfo.url || '(Chưa gắn)'}</code> · Chờ xử lý:{' '}
-                    <strong>{teleWebhookInfo.pending_update_count}</strong>
-                  </div>
-                  {teleWebhookInfo.last_error_message ? (
-                    <div style={{ color: 'var(--danger, #dc2626)', marginTop: 4 }}>
-                      <strong>Lỗi từ Telegram:</strong> {teleWebhookInfo.last_error_message}
-                      {/403/.test(teleWebhookInfo.last_error_message)
-                        ? ' — Do Cloudflare WAF/Bot Fight Mode đang chặn đường dẫn /api/telegram/webhook. Hãy tạo WAF Skip rule cho URI Path chứa /api/telegram/webhook.'
-                        : ''}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
             </div>
           </section>
 

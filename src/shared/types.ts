@@ -144,6 +144,8 @@ export interface WebhookDeliveryRecord {
   created_at: string;
 }
 
+export type BankAccountType = 'bank' | 'credit_card' | 'ewallet';
+
 export interface BankAccountRecord {
   id: number;
   bank_code: string;
@@ -153,8 +155,56 @@ export interface BankAccountRecord {
   account_holder: string;
   default_prefix: string;
   aliases?: string[];
+  account_type?: BankAccountType;
+  credit_limit?: number;
+  statement_day?: number | null;
+  payment_due_day?: number | null;
+  cashback_rate_pct?: number;
+  cashback_cap_monthly?: number;
+  due_reminder_enabled?: boolean;
+  due_reminder_days_before?: number;
   is_default: boolean;
   created_at: string;
+}
+
+export interface CreditCardInstallmentRecord {
+  id: number;
+  card_id: number;
+  title: string;
+  total_amount: number;
+  total_months: number;
+  monthly_amount: number;
+  paid_months: number;
+  start_date: string;
+  note: string;
+  status: 'active' | 'completed';
+  created_at: string;
+}
+
+export interface CreditCardSummary {
+  card: BankAccountRecord;
+  credit_limit: number;
+  statement_day: number;
+  payment_due_day: number | null;
+  cashback_rate_pct: number;
+  cashback_cap_monthly: number;
+  estimated_cashback: number;
+  billed_amount: number;
+  unbilled_amount: number;
+  total_debt: number;
+  available_credit: number;
+  utilization_pct: number;
+  installment_monthly_due: number;
+  installment_remaining_total: number;
+  installments: CreditCardInstallmentRecord[];
+  statement_date: string;
+  next_statement_date: string;
+  due_date: string;
+  days_until_due: number;
+  due_reminder_enabled: boolean;
+  due_reminder_days_before: number;
+  cycle_key: string;
+  recent_transactions: TransactionRecord[];
 }
 
 export type PaymentLinkStatus = 'pending' | 'underpaid' | 'paid' | 'overpaid' | 'expired' | 'cancelled';
@@ -389,6 +439,17 @@ export interface AppSettings {
   ai_custom_vision_model: string;
   ai_workers_fallback: boolean;
   ai_fallback_telegram_notify?: boolean;
+  credit_card_reminder_time?: string;
+  auto_create_credit_cards?: boolean;
+  search_debounce_ms?: number;
+  chart_image_scale?: number;
+  backup_s3_endpoint?: string;
+  backup_s3_region?: string;
+  backup_s3_bucket?: string;
+  backup_s3_prefix?: string;
+  backup_s3_access_key?: string;
+  backup_s3_secret_key?: string;
+  backup_s3_has_secret?: boolean;
   staff_viewer_enabled: boolean;
   staff_viewer_token: string;
   staff_allowed_banks: string[];
@@ -824,6 +885,7 @@ export interface KnownAccountOption {
   account_number: string;
   account_holder: string | null;
   aliases?: string[];
+  account_type?: BankAccountType;
   is_saved: boolean;
   is_default: boolean;
 }
@@ -908,4 +970,24 @@ export interface AiGeneratedRuleOutcome {
   prompt_used: string;
   raw_reply: string;
   error?: string;
+}
+
+export interface FullBackupPayload {
+  format: 'pay-personal-backup';
+  version: 1;
+  exported_at: string;
+  include_secrets: boolean;
+  counts: Record<string, number>;
+  tables: Record<string, Array<Record<string, unknown>>>;
+}
+
+export interface S3BackupItem {
+  key: string;
+  lastModified: string;
+  size: number;
+}
+
+export interface RestoreBackupResult {
+  restored_at: string;
+  counts: Record<string, number>;
 }

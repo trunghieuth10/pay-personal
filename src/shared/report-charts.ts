@@ -1,6 +1,6 @@
 import type { TransactionRecord } from './types';
 
-export type ReportChartPeriod = 'today' | '7d' | 'month';
+export type ReportChartPeriod = 'today' | '7d' | 'month' | 'year';
 export type ReportPieMode = 'pie_debit_tag' | 'pie_credit_tag' | 'pie_bank' | 'pie_inout';
 export type ReportChartMode = ReportPieMode | 'bar';
 
@@ -201,4 +201,94 @@ export function buildDailyBarSeries(
 
   const bars = Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
   return { creditTotal, debitTotal, count, excludedCount, bars };
+}
+
+export function buildMonthlyBarSeries(
+  transactions: TransactionRecord[],
+  year: string,
+): DailyBarSeriesResult {
+  const map = new Map<string, DailyBarBucket>();
+  for (let m = 1; m <= 12; m++) {
+    const mm = String(m).padStart(2, '0');
+    const key = `${year}-${mm}`;
+    map.set(key, {
+      date: key,
+      label: `T${m}`,
+      credit: 0,
+      debit: 0,
+      count: 0,
+    });
+  }
+
+  let creditTotal = 0;
+  let debitTotal = 0;
+  let count = 0;
+  let excludedCount = 0;
+
+  for (const tx of transactions) {
+    if (tx.exclude_from_report) {
+      excludedCount++;
+      continue;
+    }
+    const dayKey = toVnDateKey(tx.transaction_date);
+    if (!dayKey || !dayKey.startsWith(`${year}-`)) continue;
+    const monthKey = dayKey.slice(0, 7);
+    const bucket = map.get(monthKey);
+    if (!bucket) continue;
+    if (tx.transaction_type === 'debit') {
+      bucket.debit += tx.amount;
+      debitTotal += tx.amount;
+    } else {
+      bucket.credit += tx.amount;
+      creditTotal += tx.amount;
+    }
+    bucket.count += 1;
+    count += 1;
+  }
+
+  const bars = Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
+  return { creditTotal, debitTotal, count, excludedCount, bars };
+}
+export const CHART_BASE_WIDTH = 640;
+export const CHART_BASE_HEIGHT = 360;
+export const DEFAULT_CHART_IMAGE_SCALE = 2;
+
+export const CHART_IMAGE_PRESETS = [
+  { scale: 1, label: '1× Tiêu chuẩn', shortLabel: '1× (640p)' },
+  { scale: 1.5, label: '1.5× Rõ nét', shortLabel: '1.5× (960p)' },
+  { scale: 2, label: '2× HD (Khuyên dùng)', shortLabel: '2× HD' },
+  { scale: 3, label: '3× Full HD', shortLabel: '3× FHD' },
+  { scale: 4, label: '4× Siêu nét', shortLabel: '4× 2K' },
+] as const;
+
+export function normalizeChartImageScale(raw: unknown, fallback = DEFAULT_CHART_IMAGE_SCALE): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  const clamped = Math.min(4, Math.max(1, num));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function getChartImageDimensions(scale: unknown): { scale: number; width: number; height: number } {
+  const s = normalizeChartImageScale(scale);
+  return {
+    scale: s,
+    width: Math.round(CHART_BASE_WIDTH * s),
+    height: Math.round(CHART_BASE_HEIGHT * s),
+  };
+}
+
+export function parseChartImageQualityInput(raw: string): number | null {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/,/g, '.')
+    .replace(/(?:px|x|×)$/i, '')
+    .trim();
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  // Values >= 320 are treated as pixel width (e.g., 1280 -> 2x, 1920 -> 3x)
+  const scale = num >= 320 ? num / CHART_BASE_WIDTH : num;
+  if (scale < 1 || scale > 4) return null;
+  return Math.round(scale * 100) / 100;
 }

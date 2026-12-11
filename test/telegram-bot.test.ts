@@ -1,3 +1,5 @@
+import { renderBarChartPng, renderPieChartPng } from '../src/worker/chart-png';
+import { getChartImageDimensions, parseChartImageQualityInput } from '../src/shared/report-charts';
 import { describe, expect, it } from 'vitest';
 import {
   buildTransactionInlineKeyboard,
@@ -10,6 +12,7 @@ import {
   extractNaturalVnDateTime,
   parseQuickNaturalExpense,
   buildTxQuickSelectRows,
+  QUICK_MENU_LABELS,
   QUICK_REPLY_KEYBOARD,
   buildExportCsvMenu,
   buildReportMessage,
@@ -32,13 +35,20 @@ describe('Telegram multi-recipient & bot commands', () => {
 
   it('defines slash commands and quick reply keyboard', () => {
     const cmds = TELEGRAM_BOT_COMMANDS.map((c) => c.command);
+    expect(new Set(cmds).size).toBe(cmds.length);
+    expect(cmds).toContain('start');
     expect(cmds).toContain('menu');
     expect(cmds).toContain('homnay');
     expect(cmds).toContain('thang');
+    expect(cmds).toContain('nam');
     expect(cmds).toContain('ganday');
     expect(cmds).toContain('tim');
     expect(cmds).toContain('the');
+    expect(cmds).toContain('tag');
     expect(QUICK_REPLY_KEYBOARD.keyboard.length).toBe(4);
+    for (const btn of QUICK_REPLY_KEYBOARD.keyboard.flat()) {
+      expect(QUICK_MENU_LABELS.has(btn.text)).toBe(true);
+    }
   });
 
   it('parses natural Vietnamese time expressions like "185k ăn tối lúc 8h tối" accurately', () => {
@@ -1317,5 +1327,48 @@ describe('parseQuickNaturalExpense with account aliases', () => {
     expect(parsed?.is_transaction).toBe(true);
     expect(parsed?.bank_code).toBe('CAKE');
     expect(parsed?.account_number).toBe('123456789');
+  });
+});
+function readPngDimensions(png: Uint8Array): { width: number; height: number } {
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  return {
+    width: view.getUint32(16, false),
+    height: view.getUint32(20, false),
+  };
+}
+
+describe('Chart image quality settings & PNG scaling', () => {
+  it('parses both scale multipliers and pixel widths within valid bounds', () => {
+    expect(parseChartImageQualityInput('1')).toBe(1);
+    expect(parseChartImageQualityInput('1.5')).toBe(1.5);
+    expect(parseChartImageQualityInput('2.5x')).toBe(2.5);
+    expect(parseChartImageQualityInput('1280')).toBe(2);
+    expect(parseChartImageQualityInput('1920px')).toBe(3);
+    expect(parseChartImageQualityInput('0.5')).toBeNull();
+    expect(parseChartImageQualityInput('5')).toBeNull();
+    expect(parseChartImageQualityInput('3000')).toBeNull();
+    expect(parseChartImageQualityInput('abc')).toBeNull();
+    expect(getChartImageDimensions(2)).toEqual({ scale: 2, width: 1280, height: 720 });
+  });
+
+  it('renders pie and bar PNG charts at custom resolutions', () => {
+    const pieHd = renderPieChartPng({
+      title: 'CHI THEO THE',
+      subtitle: '10 giao dich',
+      totalLabel: '5M',
+      slices: [{ label: 'An uong', value: 5000000, percent: 100, count: 10, color: '#2563eb' }],
+      scale: 2,
+    });
+    expect(readPngDimensions(pieHd)).toEqual({ width: 1280, height: 720 });
+
+    const barCustom = renderBarChartPng({
+      title: 'THU CHI',
+      subtitle: '7 ngay',
+      creditTotal: 1000000,
+      debitTotal: 500000,
+      bars: [{ date: '2026-12-10', label: '10/12', credit: 1000000, debit: 500000, count: 2 }],
+      scale: 2.5,
+    });
+    expect(readPngDimensions(barCustom)).toEqual({ width: 1600, height: 900 });
   });
 });

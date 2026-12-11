@@ -25,7 +25,7 @@ interface TransactionsViewProps {
   refreshTrigger: number;
 }
 
-type QuickPeriod = 'all' | 'today' | '7d' | '30d' | 'custom';
+type QuickPeriod = 'all' | 'today' | '7d' | '30d' | 'year' | 'custom';
 
 function isoDateOffset(daysOffset: number): string {
   const d = new Date(Date.now() + daysOffset * 86400 * 1000 + 7 * 3600 * 1000);
@@ -41,6 +41,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
 
   const [period, setPeriod] = useState<QuickPeriod>('all');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchDebounceMs, setSearchDebounceMs] = useState<number>(250);
   const [bankCode, setBankCode] = useState('');
   const [txType, setTxType] = useState('');
   const [source, setSource] = useState('');
@@ -79,7 +81,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
       const res = await api.listTransactions({
         page,
         limit: 30,
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         bank_code: bankCode || undefined,
         type: txType || undefined,
         source: source || undefined,
@@ -96,7 +98,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } finally {
       setLoading(false);
     }
-  }, [page, search, bankCode, txType, source, whStatus, dateFrom, dateTo, selectedTagId, reportVisibility, notify]);
+  }, [page, debouncedSearch, bankCode, txType, source, whStatus, dateFrom, dateTo, selectedTagId, reportVisibility, notify]);
 
   const loadTags = useCallback(async () => {
     try {
@@ -108,13 +110,37 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   }, []);
 
   useEffect(() => {
+    if (search === debouncedSearch) return;
+    if (searchDebounceMs <= 0) {
+      setDebouncedSearch(search);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, searchDebounceMs);
+    return () => window.clearTimeout(timer);
+  }, [search, debouncedSearch, searchDebounceMs]);
+
+  useEffect(() => {
     void load();
+  }, [load, refreshTrigger]);
+
+  useEffect(() => {
     void loadTags();
     void api
       .listKnownAccounts()
       .then((res) => setSavedAccounts(res.data))
       .catch(() => {});
-  }, [load, loadTags, refreshTrigger]);
+    void api
+      .getSettings()
+      .then((res) => {
+        const val = res.data?.search_debounce_ms;
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          setSearchDebounceMs(Math.min(5000, Math.max(0, Math.round(val))));
+        }
+      })
+      .catch(() => {});
+  }, [loadTags, refreshTrigger]);
 
   const openManualModal = () => {
     const nowVn = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 16);
@@ -236,11 +262,16 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } else if (next === '30d') {
       setDateFrom(isoDateOffset(-29));
       setDateTo(isoDateOffset(0));
+    } else if (next === 'year') {
+      const t = isoDateOffset(0);
+      setDateFrom(`${t.slice(0, 4)}-01-01`);
+      setDateTo(t);
     }
   };
 
   const resetFilters = () => {
     setSearch('');
+    setDebouncedSearch('');
     setBankCode('');
     setTxType('');
     setSource('');
@@ -335,6 +366,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     { key: 'today', label: 'Hôm nay' },
     { key: '7d', label: '7 ngày' },
     { key: '30d', label: '30 ngày' },
+    { key: 'year', label: 'Năm nay' },
   ];
 
   return (
@@ -392,6 +424,13 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 onChange={(e) => {
                   setSearch(e.target.value);
                   setPage(1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setDebouncedSearch(search);
+                    setPage(1);
+                  }
                 }}
               />
             </div>

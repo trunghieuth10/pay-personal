@@ -327,7 +327,7 @@ export function VoiceAnnouncerView({
             </span>
           </span>
           {onOpenSettings && (
-            <button type="button" className="btn btn-sm" onClick={() => onOpenSettings('alerts')}>
+            <button type="button" className="btn btn-sm" onClick={() => onOpenSettings('voice')}>
               <Settings size={13} aria-hidden="true" />
               <span>Cài đặt nâng cao →</span>
             </button>

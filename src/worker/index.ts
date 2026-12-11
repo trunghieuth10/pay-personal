@@ -35,7 +35,10 @@ import {
 import { inspectCatalogPayload } from '../shared/catalog';
 import { fetchRemoteCatalogPayload, loadMergedCatalog, readResponseBytesBounded } from './catalog-fetcher';
 import { renderVietQrPng } from './qr-png';
-import { generateVietQRPayload, normalizeAccountNumber, parseAccountAliases } from '../shared/vietqr';
+import { s3GetBackupObject, s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
+import { decryptBackupPayload, encryptBackupPayload, isEncryptedBackupEnvelope } from '../shared/backup-crypto';
+import { formatVND, generateVietQRPayload, normalizeAccountNumber, parseAccountAliases } from '../shared/vietqr';
+import { formatCreditCardReminderMessage, isWithinReminderWindow, selectDueReminderCards } from '../shared/credit-cards';
 import {
   buildParserAiStatus,
   classifyWithWorkersAi,
@@ -96,6 +99,13 @@ import {
   isFtsAvailable,
   listActiveAdminSessions,
   listBankAccounts,
+  listCreditCardSummaries,
+  advanceCreditCardInstallment,
+  createCreditCardInstallment,
+  deleteCreditCardInstallment,
+  repayCreditCard,
+  convertTransactionToCreditCardRepayment,
+  deleteBankAccountWithOptions,
   listKnownAccounts,
   listDeliveries,
   listInboundEvents,
@@ -127,6 +137,8 @@ import {
   setTransactionTags,
   TX_SUMMARY_COLUMNS,
   updateCustomAdminPassword,
+  exportFullBackup,
+  restoreFullBackup,
   updateSettings,
   createManualTransaction,
   updateTransaction,
@@ -144,6 +156,8 @@ import {
   recomputeTransactionWebhookStatus,
   retryDueDeliveries,
   retryTransactionDeliveries,
+  parseTelegramChatIds,
+  sendTelegramMessage,
   sendTelegramTransactionAlert,
   sendTestWebhook,
 } from './dispatcher';
@@ -2708,33 +2722,78 @@ async function handleVisionVerifyReceipt(params: {
     if (method === 'POST') {
       const body = await readJsonBody<{
         bank_code?: string;
+        bank_name?: string;
+        bank_bin?: string;
         account_number?: string;
         account_holder?: string;
         default_prefix?: string;
         aliases?: string[] | string;
+        account_type?: string;
+        credit_limit?: number;
+        statement_day?: number | null;
+        payment_due_day?: number | null;
+        cashback_rate_pct?: number;
+        cashback_cap_monthly?: number;
+        due_reminder_enabled?: boolean;
+        due_reminder_days_before?: number;
         is_default?: boolean;
       }>(request);
-      const bank = findBank(body.bank_code);
+      const matchedBank = findBank(body.bank_code);
+      const customCode = String(body.bank_code || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '');
+      const bank = matchedBank || (customCode ? {
+        code: customCode,
+        bin: String(body.bank_bin || '').trim(),
+        shortName: String(body.bank_name || '').trim() || customCode,
+      } : null);
       const accNum = normalizeAccountNumber(body.account_number);
       if (!bank || !accNum || !body.account_holder?.trim()) {
-        return json({ error: 'Vui lòng chọn ngân hàng, số tài khoản và tên chủ tài khoản' }, 400);
+        return json({ error: 'Vui lòng nhập ngân hàng/tổ chức phát hành, số tài khoản và tên chủ tài khoản' }, 400);
       }
+      const accType =
+        body.account_type === 'credit_card' || body.account_type === 'ewallet' ? body.account_type : 'bank';
+      const creditLimit =
+        accType === 'credit_card' ? Math.max(0, Math.round(Number(body.credit_limit || 0))) : 0;
+      const clampDay = (val: unknown): number | null => {
+        if (val === null || val === undefined || val === '') return null;
+        const n = Math.trunc(Number(val));
+        return Number.isFinite(n) && n >= 1 && n <= 31 ? n : null;
+      };
+      const stmtDay = accType === 'credit_card' ? clampDay(body.statement_day) ?? 25 : null;
+      const dueDay = accType === 'credit_card' ? clampDay(body.payment_due_day) ?? 10 : null;
+      const cashbackRate = accType === 'credit_card' ? Math.max(0, Math.min(100, Number(body.cashback_rate_pct || 0))) : 0;
+      const cashbackCap = accType === 'credit_card' ? Math.max(0, Math.round(Number(body.cashback_cap_monthly || 0))) : 0;
+      const dueRemEnabled = accType === 'credit_card' && Boolean(body.due_reminder_enabled) ? 1 : 0;
+      const dueRemDays = accType === 'credit_card' && body.due_reminder_days_before !== undefined
+        ? Math.max(0, Math.min(30, Math.round(Number(body.due_reminder_days_before))))
+        : 3;
       const aliases = parseAccountAliases(body.aliases);
       const nowIso = new Date().toISOString();
       const insertStmt = env.DB
         .prepare(
           `INSERT INTO bank_accounts (
-            bank_code, bank_bin, bank_name, account_number, account_holder, default_prefix, aliases_json, is_default, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            bank_code, bank_bin, bank_name, account_number, account_holder, default_prefix,
+            aliases_json, account_type, credit_limit, statement_day, payment_due_day, cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before, is_default, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           bank.code,
           bank.bin,
-          bank.shortName,
+          body.bank_name?.trim() || bank.shortName,
           accNum,
           body.account_holder.trim().toUpperCase(),
           (body.default_prefix || 'DH').trim().toUpperCase(),
           JSON.stringify(aliases),
+          accType,
+          creditLimit,
+          stmtDay,
+          dueDay,
+          cashbackRate,
+          cashbackCap,
+          dueRemEnabled,
+          dueRemDays,
           body.is_default ? 1 : 0,
           nowIso,
         );
@@ -2766,14 +2825,37 @@ async function handleVisionVerifyReceipt(params: {
   if (method === 'PUT' && bankAccMatch && !bankAccMatch[2]) {
     const id = Number(bankAccMatch[1]);
     const existing = await env.DB
-      .prepare('SELECT id, account_holder, default_prefix, aliases_json FROM bank_accounts WHERE id = ?')
+      .prepare(
+        'SELECT id, account_holder, default_prefix, aliases_json, account_type, credit_limit, statement_day, payment_due_day, cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before FROM bank_accounts WHERE id = ?',
+      )
       .bind(id)
-      .first<{ id: number; account_holder: string; default_prefix: string; aliases_json?: string }>();
+      .first<{
+        id: number;
+        account_holder: string;
+        default_prefix: string;
+        aliases_json?: string;
+        account_type?: string;
+        credit_limit?: number;
+        statement_day?: number | null;
+        payment_due_day?: number | null;
+        cashback_rate_pct?: number;
+        cashback_cap_monthly?: number;
+        due_reminder_enabled?: number;
+        due_reminder_days_before?: number;
+      }>();
     if (!existing) return json({ error: 'Không tìm thấy tài khoản ngân hàng' }, 404);
     const body = await readJsonBody<{
       aliases?: string[] | string;
       account_holder?: string;
       default_prefix?: string;
+      account_type?: string;
+      credit_limit?: number;
+      statement_day?: number | null;
+      payment_due_day?: number | null;
+      cashback_rate_pct?: number;
+      cashback_cap_monthly?: number;
+      due_reminder_enabled?: boolean;
+      due_reminder_days_before?: number;
     }>(request);
     const nextHolder =
       body.account_holder !== undefined && body.account_holder.trim()
@@ -2785,16 +2867,168 @@ async function handleVisionVerifyReceipt(params: {
         : existing.default_prefix;
     const nextAliases =
       body.aliases !== undefined ? JSON.stringify(parseAccountAliases(body.aliases)) : existing.aliases_json || '[]';
+    const nextType =
+      body.account_type !== undefined
+        ? body.account_type === 'credit_card' || body.account_type === 'ewallet'
+          ? body.account_type
+          : 'bank'
+        : existing.account_type || 'bank';
+    const clampDay = (val: unknown): number | null => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = Math.trunc(Number(val));
+      return Number.isFinite(n) && n >= 1 && n <= 31 ? n : null;
+    };
+    const nextLimit =
+      nextType === 'credit_card'
+        ? body.credit_limit !== undefined
+          ? Math.max(0, Math.round(Number(body.credit_limit || 0)))
+          : Math.max(0, Number(existing.credit_limit || 0))
+        : 0;
+    const nextStmtDay =
+      nextType === 'credit_card'
+        ? body.statement_day !== undefined
+          ? clampDay(body.statement_day)
+          : existing.statement_day ?? 25
+        : null;
+    const nextDueDay =
+      nextType === 'credit_card'
+        ? body.payment_due_day !== undefined
+          ? clampDay(body.payment_due_day)
+          : existing.payment_due_day ?? 10
+        : null;
+    const nextCashbackRate =
+      nextType === 'credit_card'
+        ? body.cashback_rate_pct !== undefined
+          ? Math.max(0, Math.min(100, Number(body.cashback_rate_pct || 0)))
+          : Math.max(0, Number(existing.cashback_rate_pct || 0))
+        : 0;
+    const nextCashbackCap =
+      nextType === 'credit_card'
+        ? body.cashback_cap_monthly !== undefined
+          ? Math.max(0, Math.round(Number(body.cashback_cap_monthly || 0)))
+          : Math.max(0, Number(existing.cashback_cap_monthly || 0))
+        : 0;
+    const nextDueRemEnabled =
+      nextType === 'credit_card'
+        ? body.due_reminder_enabled !== undefined
+          ? body.due_reminder_enabled ? 1 : 0
+          : Number(existing.due_reminder_enabled || 0)
+        : 0;
+    const nextDueRemDays =
+      nextType === 'credit_card'
+        ? body.due_reminder_days_before !== undefined
+          ? Math.max(0, Math.min(30, Math.round(Number(body.due_reminder_days_before))))
+          : Number(existing.due_reminder_days_before ?? 3)
+        : 3;
     await env.DB
-      .prepare('UPDATE bank_accounts SET account_holder = ?, default_prefix = ?, aliases_json = ? WHERE id = ?')
-      .bind(nextHolder, nextPrefix, nextAliases, id)
+      .prepare(
+        'UPDATE bank_accounts SET account_holder = ?, default_prefix = ?, aliases_json = ?, account_type = ?, credit_limit = ?, statement_day = ?, payment_due_day = ?, cashback_rate_pct = ?, cashback_cap_monthly = ?, due_reminder_enabled = ?, due_reminder_days_before = ? WHERE id = ?',
+      )
+      .bind(nextHolder, nextPrefix, nextAliases, nextType, nextLimit, nextStmtDay, nextDueDay, nextCashbackRate, nextCashbackCap, nextDueRemEnabled, nextDueRemDays, id)
       .run();
     invalidateBankAccountsCache(env.DB);
     return json({ data: await listBankAccounts(env.DB) });
   }
   if (method === 'DELETE' && bankAccMatch && !bankAccMatch[2]) {
-    await env.DB.prepare('DELETE FROM bank_accounts WHERE id = ?').bind(Number(bankAccMatch[1])).run();
-    invalidateBankAccountsCache(env.DB);
+    const qDelTx = url.searchParams.get('delete_transactions');
+    let deleteTransactions = qDelTx === '1' || qDelTx === 'true';
+    if (!deleteTransactions) {
+      const body = await readJsonBody<{ delete_transactions?: boolean }>(request).catch(() => ({}));
+      if (body && typeof body === 'object' && 'delete_transactions' in body && body.delete_transactions) {
+        deleteTransactions = true;
+      }
+    }
+    const out = await deleteBankAccountWithOptions(env.DB, Number(bankAccMatch[1]), {
+      deleteTransactions,
+    });
+    return json({ ok: true, data: out });
+  }
+
+
+  const txCcRepayMatch = path.match(/^\/api\/transactions\/(\d+)\/credit-card-repay$/);
+  if (txCcRepayMatch && method === 'POST') {
+    const transactionId = Number(txCcRepayMatch[1]);
+    const body = await readJsonBody<{ card_id?: number; note?: string }>(request);
+    try {
+      const out = await convertTransactionToCreditCardRepayment(env.DB, {
+        transactionId,
+        cardId: Number(body.card_id || 0),
+        note: body.note,
+      });
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : 'Lỗi chuyển giao dịch thành thanh toán thẻ' },
+        400,
+      );
+    }
+  }
+
+  if (method === 'GET' && path === '/api/credit-cards') {
+    return json({ data: await listCreditCardSummaries(env.DB) });
+  }
+  const ccRepayMatch = path.match(/^\/api\/credit-cards\/(\d+)\/repay$/);
+  if (ccRepayMatch && method === 'POST') {
+    const cardId = Number(ccRepayMatch[1]);
+    const body = await readJsonBody<{
+      amount?: number;
+      from_account_id?: number | null;
+      note?: string;
+      paid_at?: string;
+    }>(request);
+    try {
+      const out = await repayCreditCard(env.DB, {
+        cardId,
+        amount: Number(body.amount || 0),
+        fromAccountId: body.from_account_id ? Number(body.from_account_id) : null,
+        note: body.note,
+        paidAt: body.paid_at,
+      });
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi thanh toán thẻ tín dụng' }, 400);
+    }
+  }
+
+  const ccInstCreateMatch = path.match(/^\/api\/credit-cards\/(\d+)\/installments$/);
+  if (ccInstCreateMatch && method === 'POST') {
+    const cardId = Number(ccInstCreateMatch[1]);
+    const body = await readJsonBody<{
+      title?: string;
+      total_amount?: number;
+      total_months?: number;
+      paid_months?: number;
+      start_date?: string;
+      note?: string;
+    }>(request);
+    try {
+      const created = await createCreditCardInstallment(env.DB, {
+        cardId,
+        title: String(body.title || ''),
+        totalAmount: Number(body.total_amount || 0),
+        totalMonths: Number(body.total_months || 0),
+        paidMonths: body.paid_months !== undefined ? Number(body.paid_months) : 0,
+        startDate: body.start_date,
+        note: body.note,
+      });
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi tạo kế hoạch trả góp' }, 400);
+    }
+  }
+  const ccInstActionMatch = path.match(/^\/api\/credit-cards\/installments\/(\d+)(?:\/(advance))?$/);
+  if (ccInstActionMatch && ccInstActionMatch[2] === 'advance' && method === 'POST') {
+    const planId = Number(ccInstActionMatch[1]);
+    const body = await readJsonBody<{ record_transaction?: boolean }>(request);
+    try {
+      const out = await advanceCreditCardInstallment(env.DB, planId, Boolean(body.record_transaction));
+      return json({ data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật kỳ trả góp' }, 400);
+    }
+  }
+  if (ccInstActionMatch && !ccInstActionMatch[2] && method === 'DELETE') {
+    await deleteCreditCardInstallment(env.DB, Number(ccInstActionMatch[1]));
     return json({ ok: true });
   }
 
@@ -2921,6 +3155,132 @@ async function handleVisionVerifyReceipt(params: {
       } catch (err) {
         return json({ error: err instanceof Error ? err.message : 'Cập nhật cài đặt không hợp lệ' }, 400);
       }
+    }
+  }
+
+  if (method === 'GET' && path === '/api/backup') {
+    const includeSecrets = url.searchParams.get('include_secrets') !== '0';
+    const backup = await exportFullBackup(env.DB, { includeSecrets });
+    if (url.searchParams.get('download') === '1') {
+      const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      return new Response(JSON.stringify(backup, null, 2), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="pay-personal-backup-${dateStr}.json"`,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+    return json({ data: backup });
+  }
+
+  if (method === 'GET' && path === '/api/backup/s3/list') {
+    try {
+      const settings = await getSettings(env.DB, env);
+      const items = await s3ListBackupObjects({
+        endpoint: settings.backup_s3_endpoint,
+        region: settings.backup_s3_region,
+        bucket: settings.backup_s3_bucket,
+        prefix: settings.backup_s3_prefix,
+        accessKeyId: settings.backup_s3_access_key,
+        secretAccessKey: settings.backup_s3_secret_key,
+      });
+      return json({ data: items });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không tải được danh sách sao lưu từ S3/R2' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/s3/upload') {
+    if (!isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+    }
+    try {
+      const body = await readJsonBody<{ include_secrets?: boolean; password?: string }>(request).catch(
+        () => ({} as { include_secrets?: boolean; password?: string }),
+      );
+      const includeSecrets = body.include_secrets !== false;
+      const password = typeof body.password === 'string' ? body.password.trim() : '';
+      const settings = await getSettings(env.DB, env);
+      const backup = await exportFullBackup(env.DB, { includeSecrets });
+      const ts = new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const fileName = password ? `pay-personal-backup-${ts}.enc.json` : `pay-personal-backup-${ts}.json`;
+      const payloadToStore = password ? await encryptBackupPayload(backup, password) : backup;
+      const uploaded = await s3PutBackupObject(
+        {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+        },
+        fileName,
+        JSON.stringify(payloadToStore, null, 2),
+      );
+      return json({
+        ok: true,
+        data: {
+          key: uploaded.key,
+          size: uploaded.size,
+          encrypted: Boolean(password),
+          exported_at: backup.exported_at,
+          counts: backup.counts,
+        },
+      });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể tải bản sao lưu lên S3/R2' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/s3/restore') {
+    if (!isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+    }
+    try {
+      const body = await readJsonBody<{ key?: string; password?: string }>(request);
+      const key = String(body.key || '').trim();
+      const password = typeof body.password === 'string' ? body.password.trim() : '';
+      if (!key) return json({ error: 'Thiếu key file sao lưu trên S3/R2' }, 400);
+      const settings = await getSettings(env.DB, env);
+      const rawJson = await s3GetBackupObject(
+        {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+        },
+        key,
+      );
+      const parsed = JSON.parse(rawJson);
+      const plainBackup = isEncryptedBackupEnvelope(parsed)
+        ? await decryptBackupPayload(parsed, password)
+        : parsed;
+      const result = await restoreFullBackup(env.DB, plainBackup);
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Khôi phục dữ liệu từ S3/R2 thất bại' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/restore') {
+    if (!isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+    }
+    try {
+      const body = await readJsonBody<{ backup?: unknown; password?: string }>(request);
+      const raw = body && typeof body === 'object' && 'backup' in body ? body.backup : body;
+      const password = typeof body?.password === 'string' ? body.password.trim() : '';
+      const plainBackup = isEncryptedBackupEnvelope(raw)
+        ? await decryptBackupPayload(raw, password)
+        : raw;
+      const result = await restoreFullBackup(env.DB, plainBackup);
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Khôi phục dữ liệu thất bại' }, 400);
     }
   }
 
@@ -4160,6 +4520,47 @@ async function handleVisionVerifyReceipt(params: {
   return json({ error: 'API endpoint không tồn tại' }, 404);
 }
 
+
+async function sendCreditCardDueReminders(env: Env, now: Date): Promise<void> {
+  const settings = await getSettings(env.DB, env);
+  if (!settings.telegram_enabled || !settings.telegram_bot_token?.trim()) return;
+  if (!isWithinReminderWindow(now, settings.credit_card_reminder_time, 5)) return;
+  const chatIds = parseTelegramChatIds(settings.telegram_chat_id || '');
+  if (chatIds.length === 0) return;
+
+  const { cards } = await listCreditCardSummaries(env.DB, now);
+  const candidates = selectDueReminderCards(cards);
+  if (candidates.length === 0) return;
+
+  const dueCards: typeof candidates = [];
+  for (const item of candidates) {
+    const tag = `${item.cycle_key}:${item.days_until_due}`;
+    const row = await env.DB
+      .prepare('SELECT last_due_notified_cycle FROM bank_accounts WHERE id = ?')
+      .bind(item.card.id)
+      .first<{ last_due_notified_cycle?: string | null }>();
+    if (row?.last_due_notified_cycle !== tag) {
+      dueCards.push(item);
+    }
+  }
+  if (dueCards.length === 0) return;
+
+  const msg = formatCreditCardReminderMessage(dueCards);
+  if (!msg) return;
+
+  try {
+    await sendTelegramMessage(settings.telegram_bot_token, chatIds[0], msg);
+    const stmts = dueCards.map((item) =>
+      env.DB
+        .prepare('UPDATE bank_accounts SET last_due_notified_cycle = ? WHERE id = ?')
+        .bind(`${item.cycle_key}:${item.days_until_due}`, item.card.id),
+    );
+    await env.DB.batch(stmts);
+  } catch (err) {
+    console.warn('[pay-personal] Credit card reminder failed:', err);
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -4329,8 +4730,9 @@ export default {
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
-    const scheduledMinute = new Date(controller?.scheduledTime || Date.now()).getUTCMinutes();
-    const shouldPruneAuth = scheduledMinute < 5;
+    const schedDate = new Date(controller?.scheduledTime || Date.now());
+    const scheduledMinute = schedDate.getUTCMinutes();
+    const shouldPruneAuth = !controller?.scheduledTime || scheduledMinute < 5;
     const work = Promise.all([
       retryDueDeliveries(env.DB, allowLocal, async (txId) => {
         const row = await env.DB
@@ -4347,6 +4749,7 @@ export default {
         }
       }),
       shouldPruneAuth ? pruneExpiredAuthArtifacts(env.DB) : Promise.resolve(),
+      sendCreditCardDueReminders(env, schedDate),
       expireDueTelegramQrSessions(env.DB, env),
     ]).then(() => syncRealtimeAlarmFromDb(env));
     if (ctx?.waitUntil) ctx.waitUntil(work);

@@ -1,4 +1,6 @@
+import { computeCreditCardSummary, isCreditCardRepaymentText } from '../shared/credit-cards';
 import { normalizeReportExcludeRules, shouldAutoExcludeFromReport } from '../shared/report-exclude';
+import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
 import type {
   AccountBalanceSummary,
   AdminAuthMethod,
@@ -13,12 +15,15 @@ import type {
   CatalogItem,
   CreateDebtInput,
   CreateDebtPaymentInput,
+  CreditCardInstallmentRecord,
   DashboardSummary,
   DebtDirection,
   DebtPaymentRecord,
   DebtRecord,
   DebtStatus,
   DebtSummary,
+  FullBackupPayload,
+  RestoreBackupResult,
   UpdateDebtInput,
   HalftonePreset,
   InboundEventRecord,
@@ -77,6 +82,8 @@ export function redactSettingsForClient(settings: AppSettings): AppSettings {
     telegram_bot_token: maskSecretPreview(settings.telegram_bot_token),
     telegram_webhook_has_secret: Boolean(settings.telegram_webhook_secret),
     telegram_webhook_secret: '',
+    backup_s3_has_secret: Boolean(settings.backup_s3_secret_key),
+    backup_s3_secret_key: maskSecretPreview(settings.backup_s3_secret_key),
   };
 }
 
@@ -222,6 +229,15 @@ const BOOTSTRAP_STATEMENTS = [
     account_holder TEXT NOT NULL,
     default_prefix TEXT NOT NULL DEFAULT 'DH',
     aliases_json TEXT NOT NULL DEFAULT '[]',
+    account_type TEXT NOT NULL DEFAULT 'bank',
+    credit_limit INTEGER NOT NULL DEFAULT 0,
+    statement_day INTEGER,
+    payment_due_day INTEGER,
+    last_due_notified_cycle TEXT,
+    cashback_rate_pct REAL NOT NULL DEFAULT 0,
+    cashback_cap_monthly INTEGER NOT NULL DEFAULT 0,
+    due_reminder_enabled INTEGER NOT NULL DEFAULT 0,
+    due_reminder_days_before INTEGER NOT NULL DEFAULT 3,
     is_default INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   )`,
@@ -608,6 +624,53 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (bankAccInfo.results.length > 0 && !bankAccInfo.results.some((r) => String(r.name) === 'aliases_json')) {
     await db.prepare("ALTER TABLE bank_accounts ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'").run();
   }
+  if (bankAccInfo.results.length > 0) {
+    const baCols = new Set(bankAccInfo.results.map((r) => String(r.name)));
+    if (!baCols.has('account_type')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN account_type TEXT NOT NULL DEFAULT 'bank'").run();
+    }
+    if (!baCols.has('credit_limit')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN credit_limit INTEGER NOT NULL DEFAULT 0").run();
+    }
+    if (!baCols.has('statement_day')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN statement_day INTEGER").run();
+    }
+    if (!baCols.has('payment_due_day')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN payment_due_day INTEGER").run();
+    }
+    if (!baCols.has('last_due_notified_cycle')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN last_due_notified_cycle TEXT").run();
+    }
+    if (!baCols.has('cashback_rate_pct')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN cashback_rate_pct REAL NOT NULL DEFAULT 0").run();
+    }
+    if (!baCols.has('cashback_cap_monthly')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN cashback_cap_monthly INTEGER NOT NULL DEFAULT 0").run();
+    }
+    if (!baCols.has('due_reminder_enabled')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN due_reminder_enabled INTEGER NOT NULL DEFAULT 0").run();
+    }
+    if (!baCols.has('due_reminder_days_before')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN due_reminder_days_before INTEGER NOT NULL DEFAULT 3").run();
+    }
+  }
+
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS credit_card_installments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      total_amount INTEGER NOT NULL,
+      total_months INTEGER NOT NULL,
+      monthly_amount INTEGER NOT NULL,
+      paid_months INTEGER NOT NULL DEFAULT 0,
+      start_date TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_cc_installments_card ON credit_card_installments(card_id, status)'),
+  ]);
 
   // Migrate older databases that created transactions without exclude_from_report
   const txInfo = await db.prepare('PRAGMA table_info(transactions)').all<{ name: string }>();
@@ -1213,6 +1276,23 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
       ? map.get('ai_workers_fallback') === 'true'
       : true,
     ai_fallback_telegram_notify: map.get('ai_fallback_telegram_notify') === 'true',
+    credit_card_reminder_time: map.get('credit_card_reminder_time') || '08:00',
+    auto_create_credit_cards: map.get('auto_create_credit_cards') === 'true',
+    search_debounce_ms: (() => {
+      const raw = map.has('search_debounce_ms') ? Number(map.get('search_debounce_ms')) : 250;
+      return Number.isFinite(raw) ? Math.min(5000, Math.max(0, Math.round(raw))) : 250;
+    })(),
+    chart_image_scale: (() => {
+      const raw = map.has('chart_image_scale') ? map.get('chart_image_scale') : DEFAULT_CHART_IMAGE_SCALE;
+      return normalizeChartImageScale(raw, DEFAULT_CHART_IMAGE_SCALE);
+    })(),
+    backup_s3_endpoint: map.get('backup_s3_endpoint') ?? '',
+    backup_s3_region: map.get('backup_s3_region') || 'auto',
+    backup_s3_bucket: map.get('backup_s3_bucket') ?? '',
+    backup_s3_prefix: map.get('backup_s3_prefix') ?? '',
+    backup_s3_access_key: map.get('backup_s3_access_key') ?? '',
+    backup_s3_secret_key: map.get('backup_s3_secret_key') ?? '',
+    backup_s3_has_secret: Boolean(map.get('backup_s3_secret_key')),
     staff_viewer_enabled: map.get('staff_viewer_enabled') === 'true',
     staff_viewer_token: staffToken,
     staff_allowed_banks: staffAllowedBanks,
@@ -1375,7 +1455,8 @@ export async function updateSettings(
     patch.ai_custom_text_model !== undefined ||
     patch.ai_custom_vision_model !== undefined ||
     patch.ai_workers_fallback !== undefined ||
-    patch.ai_fallback_telegram_notify !== undefined;
+    patch.ai_fallback_telegram_notify !== undefined ||
+    patch.credit_card_reminder_time !== undefined;
   if (hasCustomAiPatch) {
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
     const currentAiSettings = await getSettings(db, env);
@@ -1444,6 +1525,15 @@ export async function updateSettings(
     if (patch.ai_fallback_telegram_notify !== undefined) {
       entries.push(['ai_fallback_telegram_notify', patch.ai_fallback_telegram_notify ? 'true' : 'false']);
     }
+    if (patch.credit_card_reminder_time !== undefined) {
+      const m = String(patch.credit_card_reminder_time || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+      const hh = m ? Math.min(23, Math.max(0, Number(m[1]))) : 8;
+      const mm = m ? Math.min(59, Math.max(0, Number(m[2]))) : 0;
+      entries.push(['credit_card_reminder_time', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`]);
+    }
+    if (patch.auto_create_credit_cards !== undefined) {
+      entries.push(['auto_create_credit_cards', patch.auto_create_credit_cards ? 'true' : 'false']);
+    }
 
     if (
       nextProvider === 'openai_compatible' &&
@@ -1451,6 +1541,47 @@ export async function updateSettings(
       (!nextBaseUrl || !nextTextModel)
     ) {
       throw new Error('Vui lòng nhập Base URL và Tên Model trước khi lưu chế độ API AI riêng');
+    }
+  }
+  if (patch.search_debounce_ms !== undefined) {
+    const n = Number(patch.search_debounce_ms);
+    if (!Number.isFinite(n) || n < 0 || n > 5000) {
+      throw new Error('Độ trễ tìm kiếm tự động phải từ 0 đến 5000 ms');
+    }
+    entries.push(['search_debounce_ms', String(Math.round(n))]);
+  }
+  if (patch.chart_image_scale !== undefined) {
+    const n = Number(patch.chart_image_scale);
+    if (!Number.isFinite(n) || n < 1 || n > 4) {
+      throw new Error('Chất lượng ảnh biểu đồ phải từ 1x (640px) đến 4x (2560px)');
+    }
+    entries.push(['chart_image_scale', String(normalizeChartImageScale(n))]);
+  }
+  if (patch.backup_s3_endpoint !== undefined) {
+    const ep = String(patch.backup_s3_endpoint || '').trim().replace(/\/+$/, '').slice(0, 300);
+    if (ep && !/^https?:\/\//i.test(ep)) {
+      throw new Error('Endpoint S3 / R2 phải bắt đầu bằng https://');
+    }
+    entries.push(['backup_s3_endpoint', ep]);
+  }
+  if (patch.backup_s3_region !== undefined) {
+    entries.push(['backup_s3_region', (String(patch.backup_s3_region || '').trim() || 'auto').slice(0, 60)]);
+  }
+  if (patch.backup_s3_bucket !== undefined) {
+    entries.push(['backup_s3_bucket', String(patch.backup_s3_bucket || '').trim().slice(0, 120)]);
+  }
+  if (patch.backup_s3_prefix !== undefined) {
+    entries.push(['backup_s3_prefix', String(patch.backup_s3_prefix || '').trim().replace(/^\/+/, '').slice(0, 120)]);
+  }
+  if (patch.backup_s3_access_key !== undefined) {
+    entries.push(['backup_s3_access_key', String(patch.backup_s3_access_key || '').trim().slice(0, 200)]);
+  }
+  if (patch.backup_s3_secret_key !== undefined) {
+    const rawSecret = String(patch.backup_s3_secret_key || '').trim();
+    if (rawSecret && !isMaskedSecretPlaceholder(rawSecret)) {
+      entries.push(['backup_s3_secret_key', rawSecret.slice(0, 300)]);
+    } else if (rawSecret === '') {
+      entries.push(['backup_s3_secret_key', '']);
     }
   }
   if (patch.staff_viewer_enabled !== undefined) {
@@ -1860,7 +1991,7 @@ export async function listTransactions(
 ): Promise<{ data: TransactionRecord[]; total: number; page: number; limit: number }> {
   await ensureSchema(db);
   const page = Math.max(1, Number(filters.page || 1));
-  const limit = Math.min(200, Math.max(1, Number(filters.limit || 30)));
+  const limit = Math.min(500, Math.max(1, Number(filters.limit || 30)));
   const offset = (page - 1) * limit;
   const { whereSql, params } = buildTransactionWhere(filters, ftsAvailableDbs.has(db as unknown as object));
 
@@ -2514,6 +2645,16 @@ function mapBankAccountRow(r: Record<string, unknown>): BankAccountRecord {
     account_holder: String(r.account_holder),
     default_prefix: String(r.default_prefix || 'DH'),
     aliases: parseAliasesColumn(r.aliases_json),
+    account_type: (r.account_type === 'credit_card' || r.account_type === 'ewallet' ? r.account_type : 'bank'),
+    credit_limit: Math.max(0, Number(r.credit_limit || 0)),
+    statement_day: r.statement_day !== null && r.statement_day !== undefined ? Number(r.statement_day) : null,
+    payment_due_day: r.payment_due_day !== null && r.payment_due_day !== undefined ? Number(r.payment_due_day) : null,
+    cashback_rate_pct: Math.max(0, Number(r.cashback_rate_pct || 0)),
+    cashback_cap_monthly: Math.max(0, Number(r.cashback_cap_monthly || 0)),
+    due_reminder_enabled: Boolean(Number(r.due_reminder_enabled || 0)),
+    due_reminder_days_before: r.due_reminder_days_before !== null && r.due_reminder_days_before !== undefined
+      ? Math.max(0, Math.min(30, Number(r.due_reminder_days_before)))
+      : 3,
     is_default: Boolean(Number(r.is_default)),
     created_at: String(r.created_at || ''),
   };
@@ -3218,6 +3359,7 @@ export async function listKnownAccounts(db: D1Database): Promise<KnownAccountOpt
       account_number: num,
       account_holder: acc.account_holder || null,
       aliases: acc.aliases || [],
+      account_type: acc.account_type || 'bank',
       is_saved: true,
       is_default: acc.is_default,
     });
@@ -4700,3 +4842,592 @@ export async function exportDebtsCsv(
 }
 
 export { mapDeliveryRow, mapTransactionRow, mapWebhookRow };
+
+export async function deleteBankAccountWithOptions(
+  db: D1Database,
+  id: number,
+  options?: { deleteTransactions?: boolean },
+): Promise<{ ok: boolean; deleted_transactions: number }> {
+  await ensureSchema(db);
+  const accounts = await listBankAccounts(db);
+  const target = accounts.find((a) => a.id === id);
+  let deletedTransactions = 0;
+
+  if (target && options?.deleteTransactions) {
+    const allTx = await db
+      .prepare('SELECT id, bank_code, account_number FROM transactions')
+      .all<{ id: number; bank_code: string; account_number: string | null }>();
+    const matchingIds = (allTx.results || [])
+      .filter((tx) => Boolean(matchSavedBankAccount(tx.bank_code, tx.account_number, [target])))
+      .map((tx) => tx.id);
+
+    for (let i = 0; i < matchingIds.length; i += 100) {
+      const chunk = matchingIds.slice(i, i + 100);
+      const placeholders = chunk.map(() => '?').join(', ');
+      await db.prepare(`DELETE FROM transactions WHERE id IN (${placeholders})`).bind(...chunk).run();
+      deletedTransactions += chunk.length;
+    }
+  }
+
+  await db.batch([
+    db.prepare('DELETE FROM credit_card_installments WHERE card_id = ?').bind(id),
+    db.prepare('DELETE FROM bank_accounts WHERE id = ?').bind(id),
+  ]);
+  invalidateBankAccountsCache(db);
+  if (deletedTransactions > 0) {
+    invalidateTransactionCaches(db);
+  }
+  return { ok: true, deleted_transactions: deletedTransactions };
+}
+
+export async function listCreditCardSummaries(db: D1Database, now: Date = new Date()) {
+  await ensureSchema(db);
+  const accounts = await listBankAccounts(db);
+  const cards = accounts.filter((a) => a.account_type === 'credit_card');
+  if (cards.length === 0) {
+    return { cards: [], payment_accounts: accounts.filter((a) => a.account_type !== 'credit_card') };
+  }
+  const sinceIso = new Date(now.getTime() - 95 * 86_400_000).toISOString();
+  const { results } = await db
+    .prepare(
+      `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE COALESCE(transaction_date, created_at) >= ? ORDER BY COALESCE(transaction_date, created_at) DESC, id DESC LIMIT 1000`,
+    )
+    .bind(sinceIso)
+    .all<Record<string, unknown>>();
+  const txs = results.map(mapTransactionRow);
+  const { results: instRows } = await db
+    .prepare('SELECT * FROM credit_card_installments ORDER BY status ASC, id DESC LIMIT 200')
+    .all<Record<string, unknown>>();
+  const instByCard = new Map<number, CreditCardInstallmentRecord[]>();
+  for (const r of instRows) {
+    const item: CreditCardInstallmentRecord = {
+      id: Number(r.id),
+      card_id: Number(r.card_id),
+      title: String(r.title || ''),
+      total_amount: Math.max(0, Number(r.total_amount || 0)),
+      total_months: Math.max(1, Number(r.total_months || 1)),
+      monthly_amount: Math.max(0, Number(r.monthly_amount || 0)),
+      paid_months: Math.max(0, Number(r.paid_months || 0)),
+      start_date: String(r.start_date || ''),
+      note: String(r.note || ''),
+      status: r.status === 'completed' ? 'completed' : 'active',
+      created_at: String(r.created_at || ''),
+    };
+    const arr = instByCard.get(item.card_id) || [];
+    arr.push(item);
+    instByCard.set(item.card_id, arr);
+  }
+  return {
+    cards: cards.map((card) => computeCreditCardSummary(card, txs, now, instByCard.get(card.id) || [])),
+    payment_accounts: accounts.filter((a) => a.account_type !== 'credit_card'),
+  };
+}
+
+export async function repayCreditCard(
+  db: D1Database,
+  params: {
+    cardId: number;
+    amount: number;
+    fromAccountId?: number | null;
+    note?: string;
+    paidAt?: string;
+  },
+): Promise<{ ok: boolean; card_id: number; amount: number }> {
+  await ensureSchema(db);
+  const amount = Math.round(Number(params.amount || 0));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Số tiền thanh toán thẻ phải lớn hơn 0');
+  }
+  const accounts = await listBankAccounts(db);
+  const card = accounts.find((a) => a.id === params.cardId && a.account_type === 'credit_card');
+  if (!card) {
+    throw new Error('Không tìm thấy thẻ tín dụng');
+  }
+  const paidIso = (() => {
+    if (params.paidAt) {
+      const d = new Date(params.paidAt);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+    return new Date().toISOString();
+  })();
+  const nowIso = new Date().toISOString();
+  const noteSuffix = params.note?.trim() ? ` - ${params.note.trim()}` : '';
+  const tail = card.account_number.slice(-4);
+
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO transactions (
+          order_id, reference_code, amount, bank_code, bank_name, account_number,
+          sender_name, transaction_type, transaction_date, description, balance_after,
+          source, webhook_status, exclude_from_report, raw_data, created_at
+        ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'credit', ?, ?, NULL, 'manual', 'sent', 1, '', ?)`,
+      )
+      .bind(
+        amount,
+        card.bank_code,
+        card.bank_name,
+        card.account_number,
+        paidIso,
+        `Thanh toán dư nợ thẻ ${card.bank_name} (${tail})${noteSuffix}`,
+        nowIso,
+      ),
+  ];
+
+  if (params.fromAccountId) {
+    const srcAcc = accounts.find((a) => a.id === params.fromAccountId && a.account_type !== 'credit_card');
+    if (srcAcc) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO transactions (
+              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              sender_name, transaction_type, transaction_date, description, balance_after,
+              source, webhook_status, exclude_from_report, raw_data, created_at
+            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'sent', 1, '', ?)`,
+          )
+          .bind(
+            amount,
+            srcAcc.bank_code,
+            srcAcc.bank_name,
+            srcAcc.account_number,
+            paidIso,
+            `Trả nợ thẻ tín dụng ${card.bank_name} (${tail})${noteSuffix}`,
+            nowIso,
+          ),
+      );
+    }
+  }
+
+  await db.batch(stmts);
+  invalidateTransactionCaches(db);
+  return { ok: true, card_id: card.id, amount };
+}
+
+export async function convertTransactionToCreditCardRepayment(
+  db: D1Database,
+  params: {
+    transactionId: number;
+    cardId: number;
+    note?: string;
+  },
+): Promise<{ ok: boolean; card_id: number; source_transaction_id: number; amount: number }> {
+  await ensureSchema(db);
+  const tx = await db
+    .prepare(
+      `SELECT id, amount, bank_code, bank_name, account_number, reference_code,
+              transaction_type, transaction_date, description, created_at
+       FROM transactions WHERE id = ? LIMIT 1`,
+    )
+    .bind(params.transactionId)
+    .first<{
+      id: number;
+      amount: number;
+      bank_code: string;
+      bank_name: string;
+      account_number: string | null;
+      reference_code: string | null;
+      transaction_type: 'credit' | 'debit';
+      transaction_date: string;
+      description: string | null;
+      created_at: string;
+    }>();
+
+  if (!tx) {
+    throw new Error('Không tìm thấy giao dịch nguồn');
+  }
+  const amount = Math.round(Number(tx.amount || 0));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Số tiền giao dịch không hợp lệ');
+  }
+
+  const accounts = await listBankAccounts(db);
+  const card = accounts.find((a) => a.id === params.cardId && a.account_type === 'credit_card');
+  if (!card) {
+    throw new Error('Không tìm thấy thẻ tín dụng');
+  }
+
+  const existing = await db
+    .prepare(`SELECT id FROM transactions WHERE description LIKE ? LIMIT 1`)
+    .bind(`%(từ GD #${tx.id})%`)
+    .first<{ id: number }>();
+  if (existing) {
+    throw new Error(`Giao dịch #${tx.id} đã được chuyển thành thanh toán thẻ trước đó`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const paidIso = tx.transaction_date || tx.created_at || nowIso;
+  const tail = card.account_number.slice(-4);
+  const noteSuffix = params.note?.trim() ? ` - ${params.note.trim()}` : '';
+
+  await db.batch([
+    db.prepare(`UPDATE transactions SET exclude_from_report = 1 WHERE id = ?`).bind(tx.id),
+    db
+      .prepare(
+        `INSERT INTO transactions (
+          order_id, reference_code, amount, bank_code, bank_name, account_number,
+          sender_name, transaction_type, transaction_date, description, balance_after,
+          source, webhook_status, exclude_from_report, raw_data, created_at
+        ) VALUES (NULL, ?, ?, ?, ?, ?, NULL, 'credit', ?, ?, NULL, 'manual', 'sent', 1, '', ?)`,
+      )
+      .bind(
+        tx.reference_code,
+        amount,
+        card.bank_code,
+        card.bank_name,
+        card.account_number,
+        paidIso,
+        `Thanh toán dư nợ thẻ ${card.bank_name} (${tail}) (từ GD #${tx.id})${noteSuffix}`,
+        nowIso,
+      ),
+  ]);
+  invalidateTransactionCaches(db);
+  return { ok: true, card_id: card.id, source_transaction_id: tx.id, amount };
+}
+
+export async function createCreditCardInstallment(
+  db: D1Database,
+  params: {
+    cardId: number;
+    title: string;
+    totalAmount: number;
+    totalMonths: number;
+    paidMonths?: number;
+    startDate?: string;
+    note?: string;
+  },
+): Promise<CreditCardInstallmentRecord> {
+  await ensureSchema(db);
+  const title = (params.title || '').trim();
+  const totalAmount = Math.round(Number(params.totalAmount || 0));
+  const totalMonths = Math.max(1, Math.min(60, Math.trunc(Number(params.totalMonths || 0))));
+  const paidMonths = Math.max(0, Math.min(totalMonths, Math.trunc(Number(params.paidMonths || 0))));
+  if (!title || totalAmount <= 0) {
+    throw new Error('Vui lòng nhập tên khoản trả góp và tổng số tiền hợp lệ');
+  }
+  const accounts = await listBankAccounts(db);
+  const card = accounts.find((a) => a.id === params.cardId && a.account_type === 'credit_card');
+  if (!card) {
+    throw new Error('Không tìm thấy thẻ tín dụng');
+  }
+  const monthlyAmount = Math.round(totalAmount / totalMonths);
+  const startDate = (params.startDate || '').trim() || new Date().toISOString().slice(0, 10);
+  const status: 'active' | 'completed' = paidMonths >= totalMonths ? 'completed' : 'active';
+  const nowIso = new Date().toISOString();
+  const res = await db
+    .prepare(
+      `INSERT INTO credit_card_installments (
+        card_id, title, total_amount, total_months, monthly_amount, paid_months, start_date, note, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(card.id, title, totalAmount, totalMonths, monthlyAmount, paidMonths, startDate, (params.note || '').trim(), status, nowIso)
+    .run();
+  return {
+    id: Number(res.meta.last_row_id),
+    card_id: card.id,
+    title,
+    total_amount: totalAmount,
+    total_months: totalMonths,
+    monthly_amount: monthlyAmount,
+    paid_months: paidMonths,
+    start_date: startDate,
+    note: (params.note || '').trim(),
+    status,
+    created_at: nowIso,
+  };
+}
+
+export async function advanceCreditCardInstallment(
+  db: D1Database,
+  planId: number,
+  recordTransaction: boolean = false,
+): Promise<{ ok: boolean; paid_months: number; status: 'active' | 'completed' }> {
+  await ensureSchema(db);
+  const row = await db
+    .prepare('SELECT * FROM credit_card_installments WHERE id = ?')
+    .bind(planId)
+    .first<Record<string, unknown>>();
+  if (!row) {
+    throw new Error('Không tìm thấy kế hoạch trả góp');
+  }
+  const totalMonths = Math.max(1, Number(row.total_months || 1));
+  const currentPaid = Math.max(0, Number(row.paid_months || 0));
+  if (currentPaid >= totalMonths) {
+    return { ok: true, paid_months: currentPaid, status: 'completed' };
+  }
+  const nextPaid = currentPaid + 1;
+  const nextStatus: 'active' | 'completed' = nextPaid >= totalMonths ? 'completed' : 'active';
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ?')
+      .bind(nextPaid, nextStatus, planId),
+  ];
+
+  if (recordTransaction) {
+    const accounts = await listBankAccounts(db);
+    const card = accounts.find((a) => a.id === Number(row.card_id));
+    if (card) {
+      const nowIso = new Date().toISOString();
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO transactions (
+              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              sender_name, transaction_type, transaction_date, description, balance_after,
+              source, webhook_status, exclude_from_report, raw_data, created_at
+            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'sent', 0, '', ?)`,
+          )
+          .bind(
+            Math.max(0, Number(row.monthly_amount || 0)),
+            card.bank_code,
+            card.bank_name,
+            card.account_number,
+            nowIso,
+            `Trả góp kỳ ${nextPaid}/${totalMonths}: ${String(row.title || '')}`,
+            nowIso,
+          ),
+      );
+    }
+  }
+
+  await db.batch(stmts);
+  if (recordTransaction) invalidateTransactionCaches(db);
+  return { ok: true, paid_months: nextPaid, status: nextStatus };
+}
+
+export async function deleteCreditCardInstallment(db: D1Database, planId: number): Promise<void> {
+  await ensureSchema(db);
+  await db.prepare('DELETE FROM credit_card_installments WHERE id = ?').bind(planId).run();
+}
+
+const BACKUP_TABLES_RESTORE_ORDER = [
+  'settings',
+  'bank_accounts',
+  'credit_card_installments',
+  'transaction_tags',
+  'transactions',
+  'transaction_tag_links',
+  'debts',
+  'debt_payments',
+  'payment_links',
+  'webhooks',
+  'webhook_deliveries',
+  'api_keys',
+  'inbound_events',
+] as const;
+
+const SECRET_SETTING_KEYS = new Set([
+  'admin_password_hash',
+  'ingest_api_key',
+  'ingest_hmac_secret',
+  'telegram_bot_token',
+  'telegram_webhook_secret',
+  'ai_custom_api_key',
+  'catalog_api_key',
+  'staff_viewer_token',
+  'mcp_api_key',
+  'backup_s3_access_key',
+  'backup_s3_secret_key',
+]);
+
+export async function exportFullBackup(
+  db: D1Database,
+  opts?: { includeSecrets?: boolean },
+): Promise<FullBackupPayload> {
+  await ensureSchema(db);
+  const includeSecrets = opts?.includeSecrets !== false;
+  const tables: Record<string, Array<Record<string, unknown>>> = {};
+  const counts: Record<string, number> = {};
+
+  for (const table of BACKUP_TABLES_RESTORE_ORDER) {
+    if (!includeSecrets && table === 'api_keys') {
+      tables[table] = [];
+      counts[table] = 0;
+      continue;
+    }
+    const res = await db.prepare(`SELECT * FROM ${table}`).all<Record<string, unknown>>();
+    let rows = res.results || [];
+    if (!includeSecrets && table === 'settings') {
+      rows = rows.filter((r) => !SECRET_SETTING_KEYS.has(String(r.key || '')));
+    } else if (!includeSecrets && table === 'webhooks') {
+      rows = rows.map((r) => ({ ...r, secret_key: null, api_key: null }));
+    }
+    tables[table] = rows;
+    counts[table] = rows.length;
+  }
+
+  return {
+    format: 'pay-personal-backup',
+    version: 1,
+    exported_at: new Date().toISOString(),
+    include_secrets: includeSecrets,
+    counts,
+    tables,
+  };
+}
+
+export async function restoreFullBackup(
+  db: D1Database,
+  rawPayload: unknown,
+): Promise<RestoreBackupResult> {
+  await ensureSchema(db);
+  if (!rawPayload || typeof rawPayload !== 'object') {
+    throw new Error('Dữ liệu sao lưu không hợp lệ');
+  }
+  const payload = rawPayload as Partial<FullBackupPayload>;
+  if (payload.format !== 'pay-personal-backup' || payload.version !== 1 || !payload.tables || typeof payload.tables !== 'object') {
+    throw new Error('File sao lưu không đúng định dạng pay-personal-backup v1');
+  }
+
+  const incomingTables = payload.tables as Record<string, unknown>;
+  const deleteOrder = [...BACKUP_TABLES_RESTORE_ORDER].reverse();
+  const deleteStmts: D1PreparedStatement[] = [];
+
+  for (const table of deleteOrder) {
+    if (table === 'settings') {
+      const incomingSettings = Array.isArray(incomingTables.settings) ? incomingTables.settings : [];
+      const hasAdminHash = incomingSettings.some(
+        (r) => r && typeof r === 'object' && String((r as Record<string, unknown>).key || '') === 'admin_password_hash',
+      );
+      if (hasAdminHash) {
+        deleteStmts.push(db.prepare('DELETE FROM settings'));
+      } else {
+        deleteStmts.push(
+          db.prepare(
+            "DELETE FROM settings WHERE key NOT IN ('admin_password_hash','ingest_api_key','ingest_hmac_secret','telegram_bot_token','telegram_webhook_secret','ai_custom_api_key','catalog_api_key','staff_viewer_token','mcp_api_key')",
+          ),
+        );
+      }
+    } else if (table === 'api_keys' && payload.include_secrets === false) {
+      continue;
+    } else {
+      deleteStmts.push(db.prepare(`DELETE FROM ${table}`));
+    }
+  }
+
+  await db.batch(deleteStmts);
+
+  const restoredCounts: Record<string, number> = {};
+  for (const table of BACKUP_TABLES_RESTORE_ORDER) {
+    const rawRows = incomingTables[table];
+    if (!Array.isArray(rawRows) || rawRows.length === 0) {
+      restoredCounts[table] = 0;
+      continue;
+    }
+    const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+    const validCols = new Set((info.results || []).map((c) => String(c.name)));
+    const stmts: D1PreparedStatement[] = [];
+
+    for (const row of rawRows) {
+      if (!row || typeof row !== 'object') continue;
+      const rec = row as Record<string, unknown>;
+      const cols = Object.keys(rec).filter((k) => validCols.has(k));
+      if (cols.length === 0) continue;
+      const placeholders = cols.map(() => '?').join(', ');
+      const colSql = cols.map((c) => `"${c}"`).join(', ');
+      const vals = cols.map((c) => (rec[c] === undefined ? null : rec[c]));
+      stmts.push(db.prepare(`INSERT OR REPLACE INTO ${table} (${colSql}) VALUES (${placeholders})`).bind(...vals));
+    }
+
+    for (let i = 0; i < stmts.length; i += 50) {
+      await db.batch(stmts.slice(i, i + 50));
+    }
+    restoredCounts[table] = stmts.length;
+  }
+
+  await db.batch([
+    db.prepare('DELETE FROM tx_global_stats'),
+    db.prepare(
+      `INSERT INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count)
+       SELECT 1,
+         COUNT(*),
+         SUM(CASE WHEN webhook_status = 'success' THEN 1 ELSE 0 END),
+         SUM(CASE WHEN webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END)
+       FROM transactions`,
+    ),
+  ]);
+
+  invalidateTransactionCaches(db);
+  return {
+    restored_at: new Date().toISOString(),
+    counts: restoredCounts,
+  };
+}
+
+const CREDIT_CARD_TX_CUE_RE =
+  /(?:th[eẻ]\s*(?:t[ií]n\s+d[uụ]ng|td|qt|qu[oố]c\s+t[eế])|credit\s*card|h[aạ]n\s+m[uứ]c\s+kh[aả]\s+d[uụ]ng|d[uư]\s+n[oợ]\s+(?:hi[eệ]n\s+t[aạ]i\s+tr[eê]n\s+)?th[eẻ]|th[eẻ]\s*[:#]?\s*(?:[0-9]{4}[\s.-]*[xX*]{2,}|[xX*]{1,12}[\s.-]*[0-9]{4}|(?:\.{2,}|…|[dđ]u[oô]i|s[oố]\s+cu[oố]i)\s*[0-9]{4}))/i;
+
+function parseVndInline(raw: string | undefined): number {
+  if (!raw) return 0;
+  const digits = raw.replace(/[^0-9]/g, '');
+  const val = Number(digits);
+  return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+}
+
+export async function maybeAutoCreateCreditCard(
+  db: D1Database,
+  params: {
+    bank_code: string;
+    bank_name: string;
+    account_number: string | null;
+    subject?: string | null;
+    rawData: string;
+    description?: string | null;
+  },
+): Promise<BankAccountRecord | null> {
+  const bankCode = String(params.bank_code || '').trim().toUpperCase();
+  if (!bankCode || bankCode === 'OTHER' || bankCode === 'CASH') return null;
+
+  const cleanAcc = normalizeAccountNumber(params.account_number).toUpperCase();
+  if (!cleanAcc || !/\d{4}$/.test(cleanAcc)) return null;
+
+  const combinedText = [params.subject || '', params.description || '', params.rawData || ''].join(' ');
+  if (!CREDIT_CARD_TX_CUE_RE.test(combinedText)) return null;
+  if (isCreditCardRepaymentText(combinedText)) return null;
+
+  const existing = await listBankAccounts(db);
+  const already = matchSavedBankAccount(bankCode, cleanAcc, existing);
+  if (already) return null;
+
+  const exactDup = existing.find(
+    (a) =>
+      String(a.bank_code || '').toUpperCase() === bankCode &&
+      normalizeAccountNumber(a.account_number).toUpperCase() === cleanAcc,
+  );
+  if (exactDup) return null;
+
+  const debtMatch = combinedText.match(/d[uư]\s+n[oợ]\s+(?:hi[eệ]n\s+t[aạ]i\s+(?:tr[eê]n\s+th[eẻ]\s+)?)?(?:l[aà]\s*)?(?:VND|vn[dđ]|đ|₫)?\s*([0-9][0-9.,]{3,})/i);
+  const availMatch = combinedText.match(/h[aạ]n\s+m[uứ]c\s+kh[aả]\s+d[uụ]ng\s*(?:l[aà]\s*)?(?:VND|vn[dđ]|đ|₫)?\s*([0-9][0-9.,]{3,})/i);
+  const debtAmt = parseVndInline(debtMatch?.[1]);
+  const availAmt = parseVndInline(availMatch?.[1]);
+  const inferredLimit = debtAmt > 0 && availAmt > 0 ? debtAmt + availAmt : 0;
+
+  const bankMeta = findBank(bankCode);
+  const nowIso = new Date().toISOString();
+  const ins = await db
+    .prepare(
+      `INSERT INTO bank_accounts (
+        bank_code, bank_bin, bank_name, account_number, account_holder, default_prefix,
+        aliases_json, account_type, credit_limit, statement_day, payment_due_day,
+        cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before,
+        is_default, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, '[]', 'credit_card', ?, 25, 10, 0, 0, 0, 3, 0, ?)`,
+    )
+    .bind(
+      bankMeta?.code || bankCode,
+      bankMeta?.bin || '',
+      params.bank_name || bankMeta?.shortName || bankCode,
+      cleanAcc,
+      'CHU THE',
+      'DH',
+      inferredLimit,
+      nowIso,
+    )
+    .run();
+  invalidateBankAccountsCache(db);
+  const row = await db
+    .prepare('SELECT * FROM bank_accounts WHERE id = ? LIMIT 1')
+    .bind(Number(ins.meta.last_row_id))
+    .first<Record<string, unknown>>();
+  return row ? mapBankAccountRow(row) : null;
+}

@@ -24,6 +24,7 @@ import {
   validateUniversalOutput,
 } from '../shared/universal-parser';
 import { findBank } from '../shared/banks';
+import { isCreditCardRepaymentText } from '../shared/credit-cards';
 import { shouldAutoExcludeFromReport } from '../shared/report-exclude';
 import { matchSavedBankAccount, normalizeAccountNumber } from '../shared/vietqr';
 import {
@@ -39,8 +40,10 @@ import {
   getTransactionDetail,
   getInboundEvent,
   getUniversalParserConfig,
+  invalidateTransactionCaches,
   listBankAccounts,
   mapTransactionRow,
+  maybeAutoCreateCreditCard,
   reconcilePaymentLinkForTransaction,
   TX_SUMMARY_COLUMNS,
 } from './db';
@@ -386,7 +389,11 @@ async function commitParsedTransaction(params: {
     parsed.account_number = resolvedAccountNumber;
   }
 
-  const autoExclude = shouldAutoExcludeFromReport(parsed, settings.report_exclude_rules) ? 1 : 0;
+  const autoExclude =
+    shouldAutoExcludeFromReport(parsed, settings.report_exclude_rules) ||
+    isCreditCardRepaymentText(parsed.description, matchedSavedAcc, parsed.transaction_type)
+      ? 1
+      : 0;
 
   // Layer 2 Dedupe:
   //   (a) strong reference_code match across channels (bank_code, transaction_type, amount, reference_code)
@@ -565,6 +572,20 @@ async function commitParsedTransaction(params: {
   const createdTx = createdRow ? mapTransactionRow(createdRow) : null;
 
   if (createdTx) {
+    if (settings.auto_create_credit_cards) {
+      try {
+        await maybeAutoCreateCreditCard(db, {
+          bank_code: parsed.bank_code,
+          bank_name: parsed.bank_name,
+          account_number: parsed.account_number,
+          subject,
+          rawData,
+          description: parsed.description,
+        });
+      } catch (err) {
+        console.warn('[pay-personal] Auto-create credit card failed:', err);
+      }
+    }
     const matchedLink = await reconcilePaymentLinkForTransaction(db, createdTx).catch((err) => {
       console.error('[pay-personal] Payment link reconcile error:', err);
       return null;
@@ -817,6 +838,7 @@ export async function ingestRawMimeEmail(params: {
         nowIso,
       )
       .run();
+    invalidateTransactionCaches(db);
     return {
       status: 'forward_confirmation',
       message: 'Đã lưu email xác nhận chuyển tiếp Gmail',
@@ -969,6 +991,7 @@ export async function ingestJsonEmail(params: {
       )
       .bind(key, fromAddr, toAddr, subject, `Mã xác nhận: ${confirmation.confirmationCode || ''}`, payloadJson, nowIso, nowIso)
       .run();
+    invalidateTransactionCaches(db);
     return {
       status: 'forward_confirmation',
       message: 'Đã lưu email xác nhận chuyển tiếp',
