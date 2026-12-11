@@ -475,6 +475,9 @@ export function SettingsView({
   const [aiFallbackTelegramNotify, setAiFallbackTelegramNotify] = useState(false);
   const [showCustomAiKey, setShowCustomAiKey] = useState(false);
   const [revealingAiKey, setRevealingAiKey] = useState(false);
+  const [revealedAiKeyValue, setRevealedAiKeyValue] = useState<string | null>(null);
+  const [revealingCatalogKey, setRevealingCatalogKey] = useState(false);
+  const [revealedCatalogKeyValue, setRevealedCatalogKeyValue] = useState<string | null>(null);
   const [fetchedAiModels, setFetchedAiModels] = useState<string[]>([]);
   const [loadingAiModels, setLoadingAiModels] = useState(false);
   const [savingAiConfig, setSavingAiConfig] = useState(false);
@@ -632,6 +635,9 @@ export function SettingsView({
     setAiWorkersFallback(s.ai_workers_fallback !== false);
     setAiFallbackTelegramNotify(Boolean(s.ai_fallback_telegram_notify));
     setShowCustomAiKey(false);
+    setRevealedAiKeyValue(null);
+    setShowCatalogKey(false);
+    setRevealedCatalogKeyValue(null);
     setStaffViewerEnabled(s.staff_viewer_enabled);
     setStaffAllowedBanks(s.staff_allowed_banks || []);
     setReceiptStyle(s.receipt_style || DEFAULT_RECEIPT_STYLE);
@@ -733,6 +739,15 @@ export function SettingsView({
       shopRefundPolicy.trim() !== (settings.shop_refund_policy || '') ||
       checkoutTaxNote.trim() !== (settings.checkout_tax_note || '') ||
       publicMaskCustomerName !== (settings.public_mask_customer_name !== false) ||
+      (() => {
+        const parsed = Number(searchDebounceMs);
+        const cur = Number.isFinite(parsed) ? Math.min(5000, Math.max(0, Math.round(parsed))) : 250;
+        const saved =
+          typeof settings.search_debounce_ms === 'number' && Number.isFinite(settings.search_debounce_ms)
+            ? Math.min(5000, Math.max(0, Math.round(settings.search_debounce_ms)))
+            : 250;
+        return cur !== saved;
+      })() ||
       receiptFooter.trim() !== (settings.receipt_footer || '') ||
       qrSubtitle.trim() !== (settings.qr_subtitle || '') ||
       qrPresetTags.join(',') !== (settings.qr_preset_tags || []).join(',') ||
@@ -740,7 +755,7 @@ export function SettingsView({
       billSeqMode !== (settings.bill_seq_mode || 'date_random') ||
       billNextSeq !== (settings.bill_next_seq || 1) ||
       catalogApiUrl.trim() !== (settings.catalog_api_url || '') ||
-      catalogApiKey.trim() !== (settings.catalog_api_key || '') ||
+      (catalogApiKey.trim() !== (settings.catalog_api_key || '') && (revealedCatalogKeyValue === null || catalogApiKey.trim() !== revealedCatalogKeyValue.trim())) ||
       JSON.stringify(sanitizeCatalogMapping(catalogMapping)) !==
         JSON.stringify(sanitizeCatalogMapping(settings.catalog_mapping || DEFAULT_CATALOG_MAPPING)) ||
       JSON.stringify(catalogPresetItems) !== JSON.stringify(settings.catalog_preset_items || []) ||
@@ -777,7 +792,7 @@ export function SettingsView({
       aiModel.trim() !== settings.ai_model ||
       aiProvider !== (settings.ai_provider || 'workers_ai') ||
       aiCustomBaseUrl.trim() !== (settings.ai_custom_base_url || '') ||
-      aiCustomApiKey.trim() !== (settings.ai_custom_api_key || '') ||
+      (aiCustomApiKey.trim() !== (settings.ai_custom_api_key || '') && (revealedAiKeyValue === null || aiCustomApiKey.trim() !== revealedAiKeyValue.trim())) ||
       aiCustomTextModel.trim() !== (settings.ai_custom_text_model || '') ||
       aiCustomVisionModel.trim() !== (settings.ai_custom_vision_model || '') ||
       aiWorkersFallback !== (settings.ai_workers_fallback !== false) ||
@@ -787,6 +802,12 @@ export function SettingsView({
       receiptLogo !== (settings.receipt_logo || '') ||
       JSON.stringify(receiptStyle) !== JSON.stringify(settings.receipt_style || DEFAULT_RECEIPT_STYLE) ||
       googleAuthEnabled !== Boolean(settings.google_auth_enabled) ||
+      s3Endpoint.trim() !== (settings.backup_s3_endpoint || '') ||
+      (s3Region.trim() || 'auto') !== (settings.backup_s3_region || 'auto') ||
+      s3Bucket.trim() !== (settings.backup_s3_bucket || '') ||
+      s3Prefix !== (settings.backup_s3_prefix ?? 'pay-personal/') ||
+      s3AccessKey.trim() !== (settings.backup_s3_access_key || '') ||
+      s3SecretKey.trim() !== (settings.backup_s3_secret_key || '') ||
       googleClientId.trim() !== (settings.google_client_id || '') ||
       parsedAdminAllowedEmails.join('\n') !== (settings.admin_allowed_emails || []).join('\n')
     );
@@ -795,6 +816,12 @@ export function SettingsView({
     shopName,
     shopPhone,
     shopAddress,
+    shopEmail,
+    shopTaxId,
+    shopRefundPolicy,
+    checkoutTaxNote,
+    publicMaskCustomerName,
+    searchDebounceMs,
     receiptFooter,
     qrSubtitle,
     qrPresetTags,
@@ -803,12 +830,24 @@ export function SettingsView({
     billNextSeq,
     catalogApiUrl,
     catalogApiKey,
+    revealedCatalogKeyValue,
     catalogMapping,
     catalogPresetItems,
     prefixes,
     strictWhitelist,
     dedupeWindowValue,
     dedupeWindowUnit,
+    preciousCronMinutes,
+    preciousTgEnabled,
+    preciousTgMode,
+    preciousTgStartHour,
+    preciousTgEndHour,
+    preciousTgIntervalMins,
+    preciousTgMinute,
+    preciousTgHour,
+    preciousTgWeekday,
+    preciousTgMonthday,
+    preciousTgMinPct,
     reportExcludeRules,
     parsedSenders,
     teleEnabled,
@@ -824,13 +863,21 @@ export function SettingsView({
     aiProvider,
     aiCustomBaseUrl,
     aiCustomApiKey,
+    revealedAiKeyValue,
     aiCustomTextModel,
     aiCustomVisionModel,
     aiWorkersFallback,
+    aiFallbackTelegramNotify,
     staffViewerEnabled,
     staffAllowedBanks,
     receiptLogo,
     receiptStyle,
+    s3Endpoint,
+    s3Region,
+    s3Bucket,
+    s3Prefix,
+    s3AccessKey,
+    s3SecretKey,
     googleAuthEnabled,
     googleClientId,
     parsedAdminAllowedEmails,
@@ -2442,10 +2489,21 @@ export function SettingsView({
                         <button
                           type="button"
                           className="input-trailing-btn"
-                          onClick={() => {
+                          disabled={revealingCatalogKey}
+                          onClick={async () => {
                             if (catalogApiKey.includes('••••')) {
-                              setCatalogApiKey('');
-                              setShowCatalogKey(true);
+                              setRevealingCatalogKey(true);
+                              try {
+                                const res = await api.revealAiKey();
+                                const raw = res.data.catalog_api_key || '';
+                                setRevealedCatalogKeyValue(raw);
+                                setCatalogApiKey(raw);
+                                setShowCatalogKey(true);
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Không lấy được mã khoá đã lưu', 'error');
+                              } finally {
+                                setRevealingCatalogKey(false);
+                              }
                             } else {
                               setShowCatalogKey((v) => !v);
                             }
@@ -4308,7 +4366,9 @@ export function SettingsView({
                                 setRevealingAiKey(true);
                                 try {
                                   const res = await api.revealAiKey();
-                                  setAiCustomApiKey(res.data.ai_custom_api_key || '');
+                                  const raw = res.data.ai_custom_api_key || '';
+                                  setRevealedAiKeyValue(raw);
+                                  setAiCustomApiKey(raw);
                                   setShowCustomAiKey(true);
                                 } catch (err) {
                                   notify(err instanceof Error ? err.message : 'Không lấy được API Key đã lưu', 'error');
