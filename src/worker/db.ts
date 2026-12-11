@@ -2,6 +2,11 @@ import { parseCsvNumber, parseCsvTable } from '../shared/csv';
 import { computeCreditCardSummary, isCreditCardRepaymentText } from '../shared/credit-cards';
 import { normalizeReportExcludeRules, shouldAutoExcludeFromReport } from '../shared/report-exclude';
 import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
+import {
+  RESET_SCOPE_DEFINITIONS,
+  resolveResetScopesWithDependencies,
+  type ResetScopeId,
+} from '../shared/reset-data';
 import type {
   AccountBalanceSummary,
   AdminAuthMethod,
@@ -5585,6 +5590,112 @@ export async function restoreFullBackup(
   return {
     restored_at: new Date().toISOString(),
     counts: restoredCounts,
+  };
+}
+
+
+export interface ResetSelectedDataResult {
+  cleared_scopes: ResetScopeId[];
+  cleared_tables: string[];
+  reset_sequence: boolean;
+}
+
+export async function resetSelectedData(
+  db: D1Database,
+  params: { scopes: readonly string[]; resetSequence?: boolean },
+): Promise<ResetSelectedDataResult> {
+  await ensureSchema(db);
+  const resolved = resolveResetScopesWithDependencies(params.scopes);
+  if (resolved.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất một mục dữ liệu cần reset');
+  }
+  const set = new Set<ResetScopeId>(resolved);
+  const stmts: D1PreparedStatement[] = [];
+  const clearedTables: string[] = [];
+
+  if (set.has('transactions') || set.has('transaction_tags')) {
+    stmts.push(db.prepare('DELETE FROM transaction_tag_links'));
+    clearedTables.push('transaction_tag_links');
+  }
+  if (set.has('webhook_deliveries')) {
+    stmts.push(db.prepare('DELETE FROM webhook_deliveries'));
+    clearedTables.push('webhook_deliveries');
+  }
+  if (set.has('inbound_events')) {
+    stmts.push(db.prepare('DELETE FROM inbound_events'));
+    clearedTables.push('inbound_events');
+  }
+  if (set.has('debt_payments')) {
+    stmts.push(db.prepare('DELETE FROM debt_payments'));
+    clearedTables.push('debt_payments');
+  }
+  if (set.has('debts')) {
+    stmts.push(db.prepare('DELETE FROM debts'));
+    clearedTables.push('debts');
+  }
+  if (set.has('credit_card_installments')) {
+    stmts.push(db.prepare('DELETE FROM credit_card_installments'));
+    clearedTables.push('credit_card_installments');
+  }
+  if (set.has('payment_links')) {
+    stmts.push(db.prepare('DELETE FROM payment_links'));
+    clearedTables.push('payment_links');
+  }
+  if (set.has('precious_holdings')) {
+    stmts.push(db.prepare('DELETE FROM precious_holdings'));
+    clearedTables.push('precious_holdings');
+  }
+  if (set.has('transactions')) {
+    stmts.push(db.prepare('DELETE FROM transactions'));
+    stmts.push(db.prepare('DELETE FROM tx_global_stats'));
+    stmts.push(
+      db.prepare('INSERT INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count) VALUES (1, 0, 0, 0)'),
+    );
+    clearedTables.push('transactions', 'tx_global_stats');
+  }
+  if (set.has('transaction_tags')) {
+    stmts.push(db.prepare('DELETE FROM transaction_tags'));
+    clearedTables.push('transaction_tags');
+  }
+  if (set.has('precious_quotes')) {
+    stmts.push(db.prepare('DELETE FROM precious_quotes'));
+    clearedTables.push('precious_quotes');
+  }
+  if (set.has('bank_accounts')) {
+    stmts.push(db.prepare('DELETE FROM bank_accounts'));
+    clearedTables.push('bank_accounts');
+  }
+
+  if (stmts.length > 0) {
+    await db.batch(stmts);
+  }
+
+  const resetSeq = params.resetSequence !== false;
+  if (resetSeq) {
+    const seqTables = Array.from(
+      new Set(
+        RESET_SCOPE_DEFINITIONS.filter((d) => set.has(d.id)).flatMap((d) => [...d.autoSequenceTables]),
+      ),
+    );
+    if (seqTables.length > 0) {
+      const hasSeqTable = await db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
+        .first<{ name: string }>();
+      if (hasSeqTable) {
+        const placeholders = seqTables.map(() => '?').join(', ');
+        await db
+          .prepare(`DELETE FROM sqlite_sequence WHERE name IN (${placeholders})`)
+          .bind(...seqTables)
+          .run();
+      }
+    }
+  }
+
+  invalidateTransactionCaches(db);
+  return {
+    cleared_scopes: resolved,
+    cleared_tables: clearedTables,
+    reset_sequence: resetSeq,
   };
 }
 

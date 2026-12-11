@@ -159,6 +159,7 @@ import {
   updateCustomAdminPassword,
   exportFullBackup,
   restoreFullBackup,
+  resetSelectedData,
   updateSettings,
   createManualTransaction,
   updateTransaction,
@@ -3511,6 +3512,44 @@ async function handleVisionVerifyReceipt(params: {
         catalog_api_key: settings.catalog_api_key || '',
       },
     });
+  }
+
+  if (method === 'POST' && path === '/api/settings/reset-data') {
+    const body = await readJsonBody<{
+      scopes?: string[];
+      reset_sequence?: boolean;
+      password?: string;
+    }>(request);
+    const suppliedPassword = String(body?.password || '');
+    if (!suppliedPassword) {
+      return json({ error: 'Vui lòng nhập mật khẩu quản trị để xác nhận reset dữ liệu' }, 400);
+    }
+    const clientIp = getClientIp(request);
+    const rateKey = `reset:${clientIp}`;
+    const rateCheck = await checkLoginRateLimit(env.DB, rateKey);
+    if (!rateCheck.allowed) {
+      return json(
+        { error: `Nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau ${rateCheck.retryAfterSec} giây.` },
+        429,
+      );
+    }
+    const adminSecrets = await resolveRuntimeSecrets(env.DB, env);
+    if (!(await verifyAdminPasswordInput(suppliedPassword, adminSecrets))) {
+      await recordLoginFailure(env.DB, rateKey);
+      return json({ error: 'Mật khẩu quản trị không chính xác' }, 401);
+    }
+    await clearLoginFailures(env.DB, rateKey);
+
+    const scopes = Array.isArray(body?.scopes) ? body.scopes : [];
+    try {
+      const result = await resetSelectedData(env.DB, {
+        scopes,
+        resetSequence: body?.reset_sequence !== false,
+      });
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Reset dữ liệu thất bại' }, 400);
+    }
   }
 
   if (method === 'GET' && path === '/api/settings/reveal-telegram-webhook-secret') {

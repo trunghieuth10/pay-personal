@@ -777,6 +777,14 @@ export const api = {
     requestJson<{ ok: boolean; data: { ai_custom_api_key: string; catalog_api_key?: string } }>('/api/settings/reveal-ai-key'),
   revealTelegramWebhookSecret: () =>
     requestJson<{ ok: boolean; data: { telegram_webhook_secret: string } }>('/api/settings/reveal-telegram-webhook-secret'),
+  resetSelectedData: (payload: { scopes: string[]; reset_sequence: boolean; password: string }) =>
+    requestJson<{
+      ok: boolean;
+      data: { cleared_scopes: string[]; cleared_tables: string[]; reset_sequence: boolean };
+    }>('/api/settings/reset-data', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   updateSettings: (patch: Partial<AppSettingsWithOtter>) =>
     requestJson<{ data: AppSettingsWithOtter }>('/api/settings', {
