@@ -160,7 +160,7 @@ const OPENAI_PROVIDER_PRESETS: readonly OpenAiProviderPreset[] = [
     textModel: 'gemini-2.5-flash',
     visionModel: '',
     models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'],
-    keyHint: 'Dùng API Key từ Google AI Studio (aistudio.google.com) — đọc tiếng Việt và soi ảnh bill rất chuẩn.',
+    keyHint: 'Dùng API Key từ Google AI Studio (aistudio.google.com). Lưu ý: Cloudflare Worker chạy từ node châu Á/Hong Kong có thể bị Google chặn vùng (400 User location is not supported) — nếu gặp lỗi này hãy dùng OpenRouter, Groq hoặc Proxy.',
   },
   {
     id: 'openai',
@@ -474,6 +474,7 @@ export function SettingsView({
   const [aiWorkersFallback, setAiWorkersFallback] = useState(true);
   const [aiFallbackTelegramNotify, setAiFallbackTelegramNotify] = useState(false);
   const [showCustomAiKey, setShowCustomAiKey] = useState(false);
+  const [revealingAiKey, setRevealingAiKey] = useState(false);
   const [fetchedAiModels, setFetchedAiModels] = useState<string[]>([]);
   const [loadingAiModels, setLoadingAiModels] = useState(false);
   const [savingAiConfig, setSavingAiConfig] = useState(false);
@@ -4301,15 +4302,24 @@ export function SettingsView({
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() => {
+                            disabled={revealingAiKey}
+                            onClick={async () => {
                               if (aiCustomApiKey.includes('••••')) {
-                                setAiCustomApiKey('');
-                                setShowCustomAiKey(true);
+                                setRevealingAiKey(true);
+                                try {
+                                  const res = await api.revealAiKey();
+                                  setAiCustomApiKey(res.data.ai_custom_api_key || '');
+                                  setShowCustomAiKey(true);
+                                } catch (err) {
+                                  notify(err instanceof Error ? err.message : 'Không lấy được API Key đã lưu', 'error');
+                                } finally {
+                                  setRevealingAiKey(false);
+                                }
                               } else {
                                 setShowCustomAiKey((prev) => !prev);
                               }
                             }}
-                            title={aiCustomApiKey.includes('••••') ? 'Nhập khoá mới' : showCustomAiKey ? 'Ẩn khoá' : 'Hiện khoá'}
+                            title={showCustomAiKey ? 'Ẩn khoá' : 'Hiện khoá'}
                             aria-label={showCustomAiKey ? 'Ẩn API Key' : 'Hiện API Key'}
                           >
                             {showCustomAiKey ? <EyeOff size={14} /> : <Eye size={14} />}

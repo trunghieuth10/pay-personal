@@ -224,6 +224,11 @@ function buildUpstreamHttpError(status: number, bodyText: string, apiKey?: strin
           : bodyText;
   const cleanDetail = redactKeyFromText(String(rawErrMsg || '').replace(/\s+/g, ' ').trim(), apiKey).slice(0, 160);
 
+  if (/user location is not supported/i.test(cleanDetail)) {
+    return new Error(
+      'Google Gemini từ chối vùng IP máy chủ Cloudflare hiện tại (User location is not supported). Hãy bật dự phòng Workers AI, hoặc dùng OpenRouter / Groq / Proxy ở vùng được hỗ trợ.',
+    );
+  }
   if (status === 401 || status === 403) {
     return new Error(`API Key không hợp lệ hoặc bị từ chối (${status})${cleanDetail ? `: ${cleanDetail}` : ''}`);
   }

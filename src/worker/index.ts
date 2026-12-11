@@ -3502,6 +3502,11 @@ async function handleVisionVerifyReceipt(params: {
     }
   }
 
+  if (method === 'GET' && path === '/api/settings/reveal-ai-key') {
+    const settings = await getSettings(env.DB, env);
+    return json({ ok: true, data: { ai_custom_api_key: settings.ai_custom_api_key || '' } });
+  }
+
   if (method === 'POST' && path === '/api/settings/rotate-keys') {
     const body = await readJsonBody<{ target?: 'api_key' | 'hmac' | 'both' | 'staff_token' | 'mcp_key' }>(request);
     const target = body.target || 'both';

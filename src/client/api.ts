@@ -773,6 +773,8 @@ export const api = {
     ),
 
   getSettings: () => requestJson<{ data: AppSettingsWithOtter }>('/api/settings'),
+  revealAiKey: () =>
+    requestJson<{ ok: boolean; data: { ai_custom_api_key: string } }>('/api/settings/reveal-ai-key'),
 
   updateSettings: (patch: Partial<AppSettingsWithOtter>) =>
     requestJson<{ data: AppSettingsWithOtter }>('/api/settings', {
