@@ -569,6 +569,199 @@ export function TransactionDetailDrawer({
     return parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }, [draft]);
 
+  const renderTagPicker = (inEditMode = false) => {
+    if (!tx) return null;
+    return (
+    <div className={inEditMode ? undefined : 'ledger-cell span-2'}>
+      <span className="ledger-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+        <Tag size={12} aria-hidden="true" />
+        <span>Thẻ phân loại (bấm để gắn/bỏ)</span>
+      </span>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6, alignItems: 'center' }}>
+        {allTags.length <= 5 ? (
+          allTags.map((tg) => {
+            const active = Boolean(tx.tags?.some((x) => x.id === tg.id));
+            return (
+              <button
+                key={tg.id}
+                type="button"
+                disabled={tagBusy}
+                onClick={() => void handleToggleTag(tg.id)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontSize: '12px',
+                  fontWeight: active ? 600 : 500,
+                  cursor: 'pointer',
+                  border: active ? `1.5px solid ${tg.color}` : '1px solid var(--border-subtle)',
+                  background: active ? `${tg.color}18` : 'var(--bg-subtle)',
+                  color: active ? tg.color : 'var(--ink-secondary)',
+                }}
+              >
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: tg.color,
+                  }}
+                />
+                <span>{tg.name}</span>
+              </button>
+            );
+          })
+        ) : (
+          <>
+            {(tx.tags || []).map((tg) => (
+              <button
+                key={tg.id}
+                type="button"
+                disabled={tagBusy}
+                onClick={() => void handleToggleTag(tg.id)}
+                title="Bấm để bỏ thẻ"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  border: `1.5px solid ${tg.color}`,
+                  background: `${tg.color}18`,
+                  color: tg.color,
+                }}
+              >
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: tg.color }} />
+                <span>{tg.name}</span>
+                <X size={11} aria-hidden="true" />
+              </button>
+            ))}
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setDrawerTagOpen((v) => !v)}
+                style={{ height: 28, padding: '2px 10px', gap: 5 }}
+              >
+                <Plus size={12} aria-hidden="true" />
+                <span>Gắn / Tìm thẻ ({allTags.length})</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+              {drawerTagOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    marginTop: 6,
+                    width: 260,
+                    maxWidth: '80vw',
+                    zIndex: 50,
+                    background: 'var(--bg-surface, #fff)',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 12,
+                    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.16)',
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <input
+                    type="search"
+                    className="input"
+                    style={{ height: 32, fontSize: '12.5px' }}
+                    placeholder="Tìm thẻ..."
+                    value={drawerTagSearch}
+                    onChange={(e) => setDrawerTagSearch(e.target.value)}
+                    autoFocus
+                  />
+                  <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {allTags
+                      .filter(
+                        (tg) =>
+                          !drawerTagSearch.trim() ||
+                          tg.name.toLowerCase().includes(drawerTagSearch.trim().toLowerCase()),
+                      )
+                      .map((tg) => {
+                        const active = Boolean(tx.tags?.some((x) => x.id === tg.id));
+                        return (
+                          <button
+                            key={tg.id}
+                            type="button"
+                            disabled={tagBusy}
+                            onClick={() => void handleToggleTag(tg.id)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '6px 8px',
+                              borderRadius: 8,
+                              border: 'none',
+                              cursor: 'pointer',
+                              fontSize: '12.5px',
+                              background: active ? `${tg.color}18` : 'transparent',
+                              color: active ? tg.color : 'var(--ink-primary)',
+                              fontWeight: active ? 600 : 500,
+                              textAlign: 'left',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                              <span style={{ width: 8, height: 8, borderRadius: '50%', background: tg.color }} />
+                              <span>{tg.name}</span>
+                            </span>
+                            {active && <Check size={13} aria-hidden="true" />}
+                          </button>
+                        );
+                      })}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border-subtle)', paddingTop: 6 }}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDrawerTagOpen(false)}>
+                      Xong
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <input
+            type="text"
+            className="input"
+            value={newTagName}
+            onChange={(e) => setNewTagName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleCreateAndAttachTag();
+              }
+            }}
+            placeholder="Thêm thẻ mới..."
+            style={{ height: 28, fontSize: '12px', padding: '2px 8px', width: 124 }}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={tagBusy || !newTagName.trim()}
+            onClick={() => void handleCreateAndAttachTag()}
+            style={{ height: 28, padding: '0 8px' }}
+          >
+            <Plus size={12} aria-hidden="true" />
+            <span>Gắn</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    );
+  };
+
   return (
     <dialog
       ref={dialogRef}
@@ -937,6 +1130,10 @@ export function TransactionDetailDrawer({
                           onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                         />
                       </div>
+
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        {renderTagPicker(true)}
+                      </div>
                     </div>
 
                     <label
@@ -1028,193 +1225,7 @@ export function TransactionDetailDrawer({
                       </div>
                     </div>
 
-                    <div className="ledger-cell span-2">
-                      <span className="ledger-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Tag size={12} aria-hidden="true" />
-                        <span>Thẻ phân loại (bấm để gắn/bỏ)</span>
-                      </span>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6, alignItems: 'center' }}>
-                        {allTags.length <= 5 ? (
-                          allTags.map((tg) => {
-                            const active = Boolean(tx.tags?.some((x) => x.id === tg.id));
-                            return (
-                              <button
-                                key={tg.id}
-                                type="button"
-                                disabled={tagBusy}
-                                onClick={() => void handleToggleTag(tg.id)}
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 5,
-                                  padding: '4px 10px',
-                                  borderRadius: 999,
-                                  fontSize: '12px',
-                                  fontWeight: active ? 600 : 500,
-                                  cursor: 'pointer',
-                                  border: active ? `1.5px solid ${tg.color}` : '1px solid var(--border-subtle)',
-                                  background: active ? `${tg.color}18` : 'var(--bg-subtle)',
-                                  color: active ? tg.color : 'var(--ink-secondary)',
-                                }}
-                              >
-                                <span
-                                  style={{
-                                    width: 7,
-                                    height: 7,
-                                    borderRadius: '50%',
-                                    background: tg.color,
-                                  }}
-                                />
-                                <span>{tg.name}</span>
-                              </button>
-                            );
-                          })
-                        ) : (
-                          <>
-                            {(tx.tags || []).map((tg) => (
-                              <button
-                                key={tg.id}
-                                type="button"
-                                disabled={tagBusy}
-                                onClick={() => void handleToggleTag(tg.id)}
-                                title="Bấm để bỏ thẻ"
-                                style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 5,
-                                  padding: '4px 10px',
-                                  borderRadius: 999,
-                                  fontSize: '12px',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  border: `1.5px solid ${tg.color}`,
-                                  background: `${tg.color}18`,
-                                  color: tg.color,
-                                }}
-                              >
-                                <span style={{ width: 7, height: 7, borderRadius: '50%', background: tg.color }} />
-                                <span>{tg.name}</span>
-                                <X size={11} aria-hidden="true" />
-                              </button>
-                            ))}
-                            <div style={{ position: 'relative' }}>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => setDrawerTagOpen((v) => !v)}
-                                style={{ height: 28, padding: '2px 10px', gap: 5 }}
-                              >
-                                <Plus size={12} aria-hidden="true" />
-                                <span>Gắn / Tìm thẻ ({allTags.length})</span>
-                                <ChevronDown size={13} aria-hidden="true" />
-                              </button>
-                              {drawerTagOpen && (
-                                <div
-                                  style={{
-                                    position: 'absolute',
-                                    top: '100%',
-                                    left: 0,
-                                    marginTop: 6,
-                                    width: 260,
-                                    maxWidth: '80vw',
-                                    zIndex: 50,
-                                    background: 'var(--bg-surface, #fff)',
-                                    border: '1px solid var(--border-strong)',
-                                    borderRadius: 12,
-                                    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.16)',
-                                    padding: 10,
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 8,
-                                  }}
-                                >
-                                  <input
-                                    type="search"
-                                    className="input"
-                                    style={{ height: 32, fontSize: '12.5px' }}
-                                    placeholder="Tìm thẻ..."
-                                    value={drawerTagSearch}
-                                    onChange={(e) => setDrawerTagSearch(e.target.value)}
-                                    autoFocus
-                                  />
-                                  <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                                    {allTags
-                                      .filter(
-                                        (tg) =>
-                                          !drawerTagSearch.trim() ||
-                                          tg.name.toLowerCase().includes(drawerTagSearch.trim().toLowerCase()),
-                                      )
-                                      .map((tg) => {
-                                        const active = Boolean(tx.tags?.some((x) => x.id === tg.id));
-                                        return (
-                                          <button
-                                            key={tg.id}
-                                            type="button"
-                                            disabled={tagBusy}
-                                            onClick={() => void handleToggleTag(tg.id)}
-                                            style={{
-                                              display: 'flex',
-                                              alignItems: 'center',
-                                              justifyContent: 'space-between',
-                                              gap: 8,
-                                              padding: '6px 8px',
-                                              borderRadius: 8,
-                                              border: 'none',
-                                              cursor: 'pointer',
-                                              fontSize: '12.5px',
-                                              background: active ? `${tg.color}18` : 'transparent',
-                                              color: active ? tg.color : 'var(--ink-primary)',
-                                              fontWeight: active ? 600 : 500,
-                                              textAlign: 'left',
-                                            }}
-                                          >
-                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                                              <span style={{ width: 8, height: 8, borderRadius: '50%', background: tg.color }} />
-                                              <span>{tg.name}</span>
-                                            </span>
-                                            {active && <Check size={13} aria-hidden="true" />}
-                                          </button>
-                                        );
-                                      })}
-                                  </div>
-                                  <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border-subtle)', paddingTop: 6 }}>
-                                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDrawerTagOpen(false)}>
-                                      Xong
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </>
-                        )}
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <input
-                            type="text"
-                            className="input"
-                            value={newTagName}
-                            onChange={(e) => setNewTagName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void handleCreateAndAttachTag();
-                              }
-                            }}
-                            placeholder="Thêm thẻ mới..."
-                            style={{ height: 28, fontSize: '12px', padding: '2px 8px', width: 124 }}
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={tagBusy || !newTagName.trim()}
-                            onClick={() => void handleCreateAndAttachTag()}
-                            style={{ height: 28, padding: '0 8px' }}
-                          >
-                            <Plus size={12} aria-hidden="true" />
-                            <span>Gắn</span>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
+                    {renderTagPicker()}
 
                     <div className="ledger-cell span-2">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
