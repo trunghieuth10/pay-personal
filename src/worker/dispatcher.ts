@@ -852,6 +852,40 @@ export function parseTelegramChatIds(raw: string | null | undefined): string[] {
   );
 }
 
+/**
+ * Telegram Bot API forbids `web_app` buttons inside `inline_keyboard` (and reply keyboards)
+ * in group/supergroup/channel chats (`400 Bad Request: BUTTON_TYPE_INVALID`).
+ * For non-private chats (`chatId` starting with `-` or `@`), convert `web_app: { url }` to `url`.
+ */
+export function sanitizeTelegramReplyMarkupForChat(
+  chatId: unknown,
+  replyMarkup: unknown,
+): unknown {
+  if (!replyMarkup || typeof replyMarkup !== 'object') return replyMarkup;
+  const chatStr = String(chatId ?? '').trim();
+  const isGroupOrChannel = chatStr.startsWith('-') || chatStr.startsWith('@');
+  if (!isGroupOrChannel) return replyMarkup;
+
+  const rm = replyMarkup as Record<string, unknown>;
+  if (Array.isArray(rm.inline_keyboard)) {
+    const nextInline = rm.inline_keyboard.map((row) => {
+      if (!Array.isArray(row)) return row;
+      return row.map((btn) => {
+        if (!btn || typeof btn !== 'object') return btn;
+        const b = btn as Record<string, unknown>;
+        const webApp = b.web_app as { url?: unknown } | undefined;
+        if (webApp && typeof webApp === 'object' && typeof webApp.url === 'string' && webApp.url.trim()) {
+          const { web_app: _removed, ...rest } = b;
+          return { ...rest, url: webApp.url.trim() };
+        }
+        return btn;
+      });
+    });
+    return { ...rm, inline_keyboard: nextInline };
+  }
+  return replyMarkup;
+}
+
 export async function telegramApiCall<T = unknown>(
   botToken: string,
   method: string,
@@ -861,10 +895,14 @@ export async function telegramApiCall<T = unknown>(
   if (!token || !/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token)) {
     return { ok: false, description: 'Telegram Bot Token không đúng định dạng' };
   }
+  const safePayload =
+    payload.reply_markup !== undefined
+      ? { ...payload, reply_markup: sanitizeTelegramReplyMarkupForChat(payload.chat_id, payload.reply_markup) }
+      : payload;
   const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(safePayload),
     signal: AbortSignal.timeout(7000),
   });
   const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string; result?: T };
@@ -886,7 +924,7 @@ export async function sendTelegramPhoto(
   form.append('caption', caption.slice(0, 1024));
   form.append('parse_mode', 'HTML');
   if (extra?.reply_markup) {
-    form.append('reply_markup', JSON.stringify(extra.reply_markup));
+    form.append('reply_markup', JSON.stringify(sanitizeTelegramReplyMarkupForChat(chat, extra.reply_markup)));
   }
   const ab = pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength) as ArrayBuffer;
   form.append('photo', new Blob([ab], { type: 'image/png' }), 'vietqr.png');

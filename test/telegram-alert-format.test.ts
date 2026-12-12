@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BankAccountRecord, TransactionRecord } from '../src/shared/types';
 import { formatTransactionAlertHtml, type TransactionChannelContext } from '../src/worker/dispatcher';
+import { sanitizeTelegramReplyMarkupForChat } from '../src/worker/dispatcher';
 
 function makeTx(partial: Partial<TransactionRecord>): TransactionRecord {
   return {
@@ -107,5 +108,33 @@ describe('formatTransactionAlertHtml channel labels', () => {
       sampleCtx,
     );
     expect(savingsHtml).toContain('🐷 Sổ tiết kiệm');
+  });
+});
+
+describe('sanitizeTelegramReplyMarkupForChat', () => {
+  it('converts web_app inline buttons to url buttons in group/supergroup chats while keeping web_app in private DMs', () => {
+    const markup = {
+      inline_keyboard: [
+        [
+          { text: '🔄 Làm mới', callback_data: 'fin:portfolio' },
+          { text: '🌐 Mở Web', web_app: { url: 'https://example.com/#dashboard' } },
+        ],
+      ],
+    };
+
+    const groupMarkup = sanitizeTelegramReplyMarkupForChat('-100999888777', markup) as {
+      inline_keyboard: Array<Array<Record<string, unknown>>>;
+    };
+    expect(groupMarkup.inline_keyboard[0][0]).toEqual({ text: '🔄 Làm mới', callback_data: 'fin:portfolio' });
+    expect(groupMarkup.inline_keyboard[0][1]).toEqual({ text: '🌐 Mở Web', url: 'https://example.com/#dashboard' });
+    expect(groupMarkup.inline_keyboard[0][1]).not.toHaveProperty('web_app');
+
+    const dmMarkup = sanitizeTelegramReplyMarkupForChat('123456789', markup) as {
+      inline_keyboard: Array<Array<Record<string, unknown>>>;
+    };
+    expect(dmMarkup.inline_keyboard[0][1]).toEqual({
+      text: '🌐 Mở Web',
+      web_app: { url: 'https://example.com/#dashboard' },
+    });
   });
 });

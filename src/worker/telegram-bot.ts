@@ -238,14 +238,19 @@ async function sendMenuAndReplaceOld(
   const key = `tg_menu:${chatId}:${category}`;
   const oldRaw = await getSettingValue(db, key);
   const oldMsgId = oldRaw ? Number(oldRaw) : 0;
-  if (Number.isInteger(oldMsgId) && oldMsgId > 0) {
-    await telegramApiCall(token, 'deleteMessage', {
-      chat_id: chatId,
-      message_id: oldMsgId,
-    }).catch(() => {});
+
+  let sent = await sendTelegramMessage(token, chatId, htmlText, extra);
+  if (!sent.ok && extra?.reply_markup) {
+    console.warn('[pay-personal] sendMenuAndReplaceOld with reply_markup failed, retrying plain:', sent.description);
+    sent = await sendTelegramMessage(token, chatId, htmlText);
   }
-  const sent = await sendTelegramMessage(token, chatId, htmlText, extra);
   if (sent.ok && sent.message_id) {
+    if (Number.isInteger(oldMsgId) && oldMsgId > 0 && oldMsgId !== sent.message_id) {
+      await telegramApiCall(token, 'deleteMessage', {
+        chat_id: chatId,
+        message_id: oldMsgId,
+      }).catch(() => {});
+    }
     await setSettingValue(db, key, String(sent.message_id));
   }
   return sent;
