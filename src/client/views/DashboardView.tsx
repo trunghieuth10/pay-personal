@@ -65,7 +65,7 @@ interface DashboardViewProps {
   onNavigate: (tab: string) => void;
   onInspectTransaction: (id: number) => void;
   refreshTrigger?: number;
-  openGuideTrigger?: number;
+  guideAction?: { mode: 'open' | 'toggle'; seq: number };
 }
 
 export function StatusBadge({
@@ -206,7 +206,7 @@ export function DashboardView({
   onNavigate,
   onInspectTransaction,
   refreshTrigger = 0,
-  openGuideTrigger = 0,
+  guideAction,
 }: DashboardViewProps) {
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
@@ -228,7 +228,22 @@ export function DashboardView({
   const [showGuideWhenConfigured, setShowGuideWhenConfigured] = useState(false);
 
   useEffect(() => {
-    if (!openGuideTrigger) return;
+    if (!guideAction || guideAction.seq === 0) return;
+    if (guideAction.mode === 'toggle') {
+      const currentlyVisible = accounts.length === 0 ? !hideGuide : showGuideWhenConfigured;
+      if (currentlyVisible) {
+        if (accounts.length > 0) setShowGuideWhenConfigured(false);
+        else {
+          setHideGuide(true);
+          try {
+            window.localStorage.setItem('pp_hide_onboarding', '1');
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return;
+      }
+    }
     setShowGuideWhenConfigured(true);
     setHideGuide(false);
     try {
@@ -236,7 +251,7 @@ export function DashboardView({
     } catch {
       // ignore storage errors
     }
-  }, [openGuideTrigger]);
+  }, [guideAction]);
   const [dashboardLayout, setDashboardLayout] = useState<DashboardLayoutConfig>(() => {
     try {
       const raw = window.localStorage.getItem('pp_dashboard_layout');
@@ -694,20 +709,35 @@ export function DashboardView({
             </section>
           );
         }
-        const creditCardAccKeys = new Set(
-          accounts
-            .filter((a) => a.account_type === 'credit_card')
-            .map((a) => `${a.bank_code.toUpperCase()}::${a.account_number}`),
+        const creditCardAccKeys = new Set<string>();
+        const addCardKey = (bankCode?: string, accNum?: string) => {
+          const b = (bankCode || '').toUpperCase();
+          const n = (accNum || '').trim();
+          if (!n) return;
+          creditCardAccKeys.add(`${b}::${n}`);
+          if (n.length >= 4) creditCardAccKeys.add(`${b}::${n.slice(-4)}`);
+        };
+        for (const a of accounts) {
+          if (a.account_type === 'credit_card') addCardKey(a.bank_code, a.account_number);
+        }
+        for (const c of creditCards) {
+          addCardKey(c.card.bank_code, c.card.account_number);
+        }
+        const isCreditCardSummary = (s: { bank_code?: string; account_number?: string }) => {
+          const b = (s.bank_code || '').toUpperCase();
+          const n = (s.account_number || '').trim();
+          if (!n) return false;
+          return creditCardAccKeys.has(`${b}::${n}`) || (n.length >= 4 && creditCardAccKeys.has(`${b}::${n.slice(-4)}`));
+        };
+        const nonCardAccounts = accounts.filter((a) => a.account_type !== 'credit_card');
+        const nonCardAccountSummaries = (data?.account_summaries || []).filter((s) => !isCreditCardSummary(s));
+        const bankTotalBalance = nonCardAccountSummaries.reduce(
+          (acc, s) => acc + (s.latest_balance !== null && Number.isFinite(s.latest_balance) ? s.latest_balance : 0),
+          0,
         );
-        const bankTotalBalance = (data?.account_summaries || []).reduce((acc, s) => {
-          const key = `${(s.bank_code || '').toUpperCase()}::${s.account_number || ''}`;
-          if (creditCardAccKeys.has(key)) return acc;
-          return acc + (s.latest_balance !== null && Number.isFinite(s.latest_balance) ? s.latest_balance : 0);
-        }, 0);
-        const bankKnownCount = (data?.account_summaries || []).filter((s) => {
-          const key = `${(s.bank_code || '').toUpperCase()}::${s.account_number || ''}`;
-          return !creditCardAccKeys.has(key) && s.latest_balance !== null && Number.isFinite(s.latest_balance);
-        }).length;
+        const bankKnownCount = nonCardAccountSummaries.filter(
+          (s) => s.latest_balance !== null && Number.isFinite(s.latest_balance),
+        ).length;
         const walletsTotal = walletsOverview?.summary?.total_balance ?? 0;
         const walletsActiveCount = walletsOverview?.summary?.active_count ?? 0;
         const savingsPrincipal = savingsOverview?.summary?.total_principal ?? 0;
@@ -935,7 +965,7 @@ export function DashboardView({
                 {bankKnownCount > 0 ? formatVND(bankTotalBalance) : '—'}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                {accounts.length} tài khoản · {bankKnownCount} có số dư
+                {nonCardAccounts.length} tài khoản · {bankKnownCount} có số dư
               </div>
             </button>
 
@@ -1084,7 +1114,7 @@ export function DashboardView({
           accounts: (
             <>
               {/* Per-Account Balance & Cashflow Summary (SePay style) */}
-      {(data?.account_summaries?.length || 0) > 0 && (
+      {nonCardAccountSummaries.length > 0 && (
         <section style={{ marginBottom: 20 }} aria-label="Số dư theo tài khoản ngân hàng">
           <div
             style={{
@@ -1097,7 +1127,7 @@ export function DashboardView({
           >
             {renderSectionToggle(
               'accounts',
-              `Tài khoản ngân hàng (${data!.account_summaries.length})`,
+              `Tài khoản ngân hàng (${nonCardAccountSummaries.length})`,
               <Landmark size={15} style={{ color: 'var(--brand)', flexShrink: 0 }} aria-hidden="true" />,
             )}
             <button
@@ -1112,7 +1142,7 @@ export function DashboardView({
           </div>
           {!collapsedSet.has('accounts') && (
           <div className="account-summary-grid">
-            {data!.account_summaries.map((acc) => (
+            {nonCardAccountSummaries.map((acc) => (
               <div key={`${acc.bank_code}-${acc.account_number}`} className="account-summary-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <BankBadge code={acc.bank_code} name={acc.bank_name} />

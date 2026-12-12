@@ -193,11 +193,13 @@
 html {
   font-size: 16px;
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
   margin: 0;
   padding: 0;
+  overflow-x: clip;
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
@@ -751,6 +753,16 @@ a {
 }
 
 @media (max-width: 540px) {
+  .workspace-topbar {
+    gap: 6px;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;
+  }
+  .topbar-right {
+    gap: 5px;
+  }
+  .topbar-right .btn-sm {
+    padding: 0 8px;
+  }
   .runtime-pill span:nth-child(2),
   .btn.mobile-menu-trigger span,
   .topbar-refresh-btn span {
@@ -2768,13 +2780,18 @@ dialog.modal-dialog {
     left: 0;
     right: 0;
     bottom: 0;
+    width: 100%;
+    max-width: 100vw;
+    box-sizing: border-box;
     z-index: 34;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     background: var(--bg-surface);
     border-top: 1px solid var(--border-subtle);
-    padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
     box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.08);
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
   }
 
   .mobile-tab-btn {
@@ -2782,9 +2799,11 @@ dialog.modal-dialog {
     background: transparent;
     color: var(--ink-muted);
     font-family: inherit;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
-    min-height: 48px;
+    min-width: 0;
+    overflow: hidden;
+    min-height: 46px;
     padding: 4px 2px;
     border-radius: var(--radius-sm);
     display: flex;
@@ -2795,6 +2814,14 @@ dialog.modal-dialog {
     cursor: pointer;
     white-space: nowrap;
     transition: color 140ms ease, background-color 140ms ease;
+  }
+
+  .mobile-tab-btn span {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
   }
 
   .mobile-tab-btn.is-active {

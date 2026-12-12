@@ -269,7 +269,7 @@ function WorkspaceShell() {
     }
   });
   const [showQuickNavModal, setShowQuickNavModal] = useState(false);
-  const [guideOpenTick, setGuideOpenTick] = useState(0);
+  const [guideAction, setGuideAction] = useState<{ mode: 'open' | 'toggle'; seq: number }>({ mode: 'open', seq: 0 });
   const [inspectTxId, setInspectTxId] = useState<number | null>(null);
   const [printTx, setPrintTx] = useState<TransactionRecord | null>(null);
   const [counterDraft, setCounterDraft] = useState<CounterOrderDraft | null>(null);
@@ -584,8 +584,10 @@ function WorkspaceShell() {
     setSidebarOpen(false);
     if (tab !== 'dashboard') {
       navigate('dashboard');
+      setGuideAction((prev) => ({ mode: 'open', seq: prev.seq + 1 }));
+      return;
     }
-    setGuideOpenTick((n) => n + 1);
+    setGuideAction((prev) => ({ mode: 'toggle', seq: prev.seq + 1 }));
   };
 
   const openPrintForTransaction = (tx: TransactionRecord) => {
@@ -937,7 +939,7 @@ function WorkspaceShell() {
             {tab === 'dashboard' && (
               <DashboardView
                 refreshTrigger={refreshTick}
-                openGuideTrigger={guideOpenTick}
+                guideAction={guideAction}
                 onNavigate={navigate}
                 onInspectTransaction={(id) => setInspectTxId(id)}
               />

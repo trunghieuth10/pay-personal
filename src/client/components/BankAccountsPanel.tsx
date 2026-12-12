@@ -23,7 +23,7 @@ interface BankAccountsPanelProps {
   onChanged?: () => void;
 }
 
-type AccountTypeFilter = 'all' | 'bank' | 'credit_card' | 'ewallet';
+type AccountTypeFilter = 'all' | 'bank' | 'ewallet';
 
 function formatShortTxTime(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -118,31 +118,30 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
     [balanceByKey, accountBalances],
   );
 
+  const bankAccounts = useMemo(
+    () => accounts.filter((a) => a.account_type !== 'credit_card'),
+    [accounts],
+  );
+
   const overview = useMemo(() => {
     let bankCount = 0;
-    let cardCount = 0;
     let ewalletCount = 0;
     let totalBalance = 0;
     let knownBalanceCount = 0;
-    let nonCardCount = 0;
     let todayCredit = 0;
     let todayDebit = 0;
     let todayCount = 0;
     let defaultAcc: BankAccountRecord | null = null;
 
-    for (const a of accounts) {
+    for (const a of bankAccounts) {
       if (a.is_default) defaultAcc = a;
-      if (a.account_type === 'credit_card') cardCount += 1;
-      else if (a.account_type === 'ewallet') ewalletCount += 1;
+      if (a.account_type === 'ewallet') ewalletCount += 1;
       else bankCount += 1;
 
       const bal = getBalanceForAccount(a);
-      if (a.account_type !== 'credit_card') {
-        nonCardCount += 1;
-        if (bal && bal.latest_balance !== null && Number.isFinite(bal.latest_balance)) {
-          totalBalance += bal.latest_balance;
-          knownBalanceCount += 1;
-        }
+      if (bal && bal.latest_balance !== null && Number.isFinite(bal.latest_balance)) {
+        totalBalance += bal.latest_balance;
+        knownBalanceCount += 1;
       }
       if (bal) {
         todayCredit += bal.today_credit || 0;
@@ -151,27 +150,26 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
       }
     }
 
-    if (!defaultAcc && accounts.length > 0) {
-      defaultAcc = accounts[0];
+    if (!defaultAcc && bankAccounts.length > 0) {
+      defaultAcc = bankAccounts[0];
     }
 
     return {
       bankCount,
-      cardCount,
       ewalletCount,
       totalBalance,
       knownBalanceCount,
-      nonCardCount,
+      nonCardCount: bankAccounts.length,
       todayCredit,
       todayDebit,
       todayCount,
       defaultAcc,
     };
-  }, [accounts, getBalanceForAccount]);
+  }, [bankAccounts, getBalanceForAccount]);
 
   const filteredAccounts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return accounts.filter((a) => {
+    return bankAccounts.filter((a) => {
       const normalizedType = a.account_type || 'bank';
       if (filterType !== 'all' && normalizedType !== filterType) return false;
       if (!q) return true;
@@ -187,7 +185,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [accounts, filterType, search]);
+  }, [bankAccounts, filterType, search]);
 
   const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -313,7 +311,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
               className="btn btn-primary btn-sm"
               onClick={() => setShowAddForm((v) => !v)}
             >
-              {isAddFormVisible && accounts.length > 0 ? (
+              {isAddFormVisible && bankAccounts.length > 0 ? (
                 <>
                   <X size={14} aria-hidden="true" />
                   <span>Đóng form</span>
@@ -348,10 +346,9 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
                 <span>Số tài khoản</span>
                 <Landmark size={15} style={{ color: 'var(--ink-secondary)' }} aria-hidden="true" />
               </div>
-              <div className="metric-value">{accounts.length}</div>
+              <div className="metric-value">{bankAccounts.length}</div>
               <div className="metric-foot">
                 {overview.bankCount} NH
-                {overview.cardCount > 0 ? ` · ${overview.cardCount} thẻ` : ''}
                 {overview.ewalletCount > 0 ? ` · ${overview.ewalletCount} ví` : ''}
               </div>
             </div>
@@ -384,7 +381,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
             </div>
           </div>
 
-          {accounts.length > 0 && (
+          {bankAccounts.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
               <div className="segmented" role="tablist" aria-label="Lọc loại tài khoản">
                 <button
@@ -392,7 +389,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
                   className={filterType === 'all' ? 'is-active' : ''}
                   onClick={() => setFilterType('all')}
                 >
-                  Tất cả ({accounts.length})
+                  Tất cả ({bankAccounts.length})
                 </button>
                 <button
                   type="button"
@@ -401,15 +398,6 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
                 >
                   Ngân hàng ({overview.bankCount})
                 </button>
-                {overview.cardCount > 0 && (
-                  <button
-                    type="button"
-                    className={filterType === 'credit_card' ? 'is-active' : ''}
-                    onClick={() => setFilterType('credit_card')}
-                  >
-                    Thẻ TD ({overview.cardCount})
-                  </button>
-                )}
                 {overview.ewalletCount > 0 && (
                   <button
                     type="button"
@@ -536,12 +524,11 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
                   <span className="field-label">Loại tài khoản</span>
                   <select
                     className="select"
-                    value={newAccType}
-                    onChange={(e) => setNewAccType(e.target.value as 'bank' | 'credit_card' | 'ewallet')}
+                    value="bank"
+                    disabled
+                    aria-label="Loại tài khoản ngân hàng"
                   >
                     <option value="bank">Tài khoản ngân hàng</option>
-                    <option value="credit_card">Thẻ tín dụng</option>
-                    <option value="ewallet">Ví điện tử</option>
                   </select>
                 </label>
               </div>

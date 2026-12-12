@@ -3181,8 +3181,29 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     seriesMap.set(d, { date: d, credit: 0, debit: 0, count: 0 });
   }
 
-  const accSummaryMap = new Map<string, AccountBalanceSummary>();
+  const creditCardKeys = new Set<string>();
+  const registerCreditCardKey = (bankCode?: string | null, accNum?: string | null) => {
+    const b = String(bankCode || '').trim().toUpperCase();
+    const n = normalizeAccountNumber(accNum || '');
+    if (!n) return;
+    creditCardKeys.add(`${b}::${n}`);
+    if (n.length >= 4) creditCardKeys.add(`${b}::${n.slice(-4)}`);
+  };
   for (const acc of savedAccounts) {
+    if (acc.account_type === 'credit_card') {
+      registerCreditCardKey(acc.bank_code, acc.account_number);
+    }
+  }
+  const isCreditCardTxAccount = (bankCode?: string | null, accNum?: string | null): boolean => {
+    const b = String(bankCode || '').trim().toUpperCase();
+    const n = normalizeAccountNumber(accNum || '');
+    if (!n) return false;
+    return creditCardKeys.has(`${b}::${n}`) || (n.length >= 4 && creditCardKeys.has(`${b}::${n.slice(-4)}`));
+  };
+
+  const nonCardSavedAccounts = savedAccounts.filter((acc) => acc.account_type !== 'credit_card');
+  const accSummaryMap = new Map<string, AccountBalanceSummary>();
+  for (const acc of nonCardSavedAccounts) {
     const cleanAcc = normalizeAccountNumber(acc.account_number);
     const key = `${acc.bank_code.toUpperCase()}::${cleanAcc}`;
     accSummaryMap.set(key, {
@@ -3209,12 +3230,13 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
 
   for (const r of lastTxRes.results as Array<{ bank_code: string; account_number: string | null; last_tx_at: string }>) {
     const code = String(r.bank_code || 'OTHER').toUpperCase();
+    if (isCreditCardTxAccount(code, r.account_number)) continue;
     const { entry } = resolveAccountSummaryEntry(
       accSummaryMap,
       code,
       r.account_number,
       recentBankNameByCode.get(code),
-      savedAccounts,
+      nonCardSavedAccounts,
     );
     if (!entry.last_tx_at || (r.last_tx_at && r.last_tx_at > entry.last_tx_at)) {
       entry.last_tx_at = r.last_tx_at;
@@ -3230,7 +3252,8 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     transaction_date: string;
   }>) {
     if (r.balance_after === null || r.balance_after === undefined) continue;
-    const { key, entry } = resolveAccountSummaryEntry(accSummaryMap, r.bank_code, r.account_number, r.bank_name, savedAccounts);
+    if (isCreditCardTxAccount(r.bank_code, r.account_number)) continue;
+    const { key, entry } = resolveAccountSummaryEntry(accSummaryMap, r.bank_code, r.account_number, r.bank_name, nonCardSavedAccounts);
     const prevBalDate = latestBalanceDates.get(key);
     if (!prevBalDate || r.transaction_date > prevBalDate) {
       latestBalanceDates.set(key, r.transaction_date);
@@ -3264,16 +3287,18 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
       todayCount += cnt;
 
       const code = String(r.bank_code || 'OTHER').toUpperCase();
-      const { entry } = resolveAccountSummaryEntry(
-        accSummaryMap,
-        code,
-        r.acc_num,
-        recentBankNameByCode.get(code),
-        savedAccounts,
-      );
-      if (r.transaction_type === 'debit') entry.today_debit += amt;
-      else entry.today_credit += amt;
-      entry.today_count += cnt;
+      if (!isCreditCardTxAccount(code, r.acc_num)) {
+        const { entry } = resolveAccountSummaryEntry(
+          accSummaryMap,
+          code,
+          r.acc_num,
+          recentBankNameByCode.get(code),
+          nonCardSavedAccounts,
+        );
+        if (r.transaction_type === 'debit') entry.today_debit += amt;
+        else entry.today_credit += amt;
+        entry.today_count += cnt;
+      }
     }
   }
 
@@ -4841,7 +4866,7 @@ async function insertDebtLinkedTransaction(
         order_id, reference_code, amount, bank_code, bank_name, account_number,
         sender_name, transaction_type, transaction_date, description, balance_after,
         source, webhook_status, exclude_from_report, raw_data, created_at
-      ) VALUES (NULL, ?, ?, 'CASH', 'Sổ Vay/Nợ', NULL, ?, ?, ?, ?, NULL, 'debt', 'no_endpoint', 0, ?, ?)`,
+      ) VALUES (NULL, ?, ?, 'CASH', 'Sổ Vay/Nợ', NULL, ?, ?, ?, ?, NULL, 'debt', 'no_endpoint', 1, ?, ?)`,
     )
     .bind(
       ref,
@@ -5346,7 +5371,7 @@ export async function repayCreditCard(
           order_id, reference_code, amount, bank_code, bank_name, account_number,
           sender_name, transaction_type, transaction_date, description, balance_after,
           source, webhook_status, exclude_from_report, raw_data, created_at
-        ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'credit', ?, ?, NULL, 'manual', 'sent', 1, '', ?)`,
+        ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'credit', ?, ?, NULL, 'manual', 'no_endpoint', 1, '', ?)`,
       )
       .bind(
         amount,
@@ -5369,7 +5394,7 @@ export async function repayCreditCard(
               order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
               source, webhook_status, exclude_from_report, raw_data, created_at
-            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'sent', 1, '', ?)`,
+            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'no_endpoint', 1, '', ?)`,
           )
           .bind(
             amount,
@@ -5453,7 +5478,7 @@ export async function convertTransactionToCreditCardRepayment(
           order_id, reference_code, amount, bank_code, bank_name, account_number,
           sender_name, transaction_type, transaction_date, description, balance_after,
           source, webhook_status, exclude_from_report, raw_data, created_at
-        ) VALUES (NULL, ?, ?, ?, ?, ?, NULL, 'credit', ?, ?, NULL, 'manual', 'sent', 1, '', ?)`,
+        ) VALUES (NULL, ?, ?, ?, ?, ?, NULL, 'credit', ?, ?, NULL, 'manual', 'no_endpoint', 1, '', ?)`,
       )
       .bind(
         tx.reference_code,
@@ -5560,7 +5585,7 @@ export async function advanceCreditCardInstallment(
               order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
               source, webhook_status, exclude_from_report, raw_data, created_at
-            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'sent', 0, '', ?)`,
+            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'no_endpoint', 1, '', ?)`,
           )
           .bind(
             Math.max(0, Number(row.monthly_amount || 0)),
