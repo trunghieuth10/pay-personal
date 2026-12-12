@@ -21,6 +21,14 @@ import {
   SlidersHorizontal,
   X,
   Coins,
+  LayoutDashboard,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Wallet,
+  CreditCard,
+  PiggyBank,
+  HandCoins,
+  TrendingUp,
 } from 'lucide-react';
 import {
   DASHBOARD_WIDGET_DEFINITIONS,
@@ -31,7 +39,17 @@ import {
   type DashboardLayoutConfig,
   type DashboardWidgetId,
 } from '../../shared/dashboard-layout';
-import type { AppSettings, BankAccountRecord, DashboardSummary, PreciousOverviewResponse, TransactionRecord } from '../../shared/types';
+import type {
+  AppSettings,
+  BankAccountRecord,
+  CreditCardSummary,
+  DashboardSummary,
+  DebtSummary,
+  PreciousOverviewResponse,
+  SavingsOverviewResponse,
+  TransactionRecord,
+  WalletsOverviewResponse,
+} from '../../shared/types';
 import { findBank } from '../../shared/banks';
 import {
   buildPieBreakdown,
@@ -191,6 +209,10 @@ export function DashboardView({
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [precious, setPrecious] = useState<PreciousOverviewResponse | null>(null);
+  const [walletsOverview, setWalletsOverview] = useState<WalletsOverviewResponse | null>(null);
+  const [savingsOverview, setSavingsOverview] = useState<SavingsOverviewResponse | null>(null);
+  const [creditCards, setCreditCards] = useState<CreditCardSummary[]>([]);
+  const [debtSummary, setDebtSummary] = useState<DebtSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [hideGuide, setHideGuide] = useState<boolean>(() => {
@@ -218,11 +240,15 @@ export function DashboardView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [dashRes, accRes, setRes, precRes] = await Promise.all([
+      const [dashRes, accRes, setRes, precRes, walletRes, savingsRes, cardsRes, debtsRes] = await Promise.all([
         api.dashboard(),
         api.listBankAccounts().catch(() => ({ data: [] as BankAccountRecord[] })),
         api.getSettings().catch(() => ({ data: null as unknown as AppSettings })),
         api.getPreciousOverview().catch(() => null),
+        api.listWallets().catch(() => null),
+        api.listSavingsBooks().catch(() => null),
+        api.listCreditCards().catch(() => null),
+        api.listDebts({ status: 'active' }).catch(() => null),
       ]);
       setData(dashRes.data);
       setAccounts(Array.isArray(accRes?.data) ? accRes.data : []);
@@ -239,6 +265,10 @@ export function DashboardView({
         }
       }
       if (precRes?.data) setPrecious(precRes.data);
+      if (walletRes?.data) setWalletsOverview(walletRes.data);
+      if (savingsRes?.data) setSavingsOverview(savingsRes.data);
+      if (cardsRes?.data?.cards) setCreditCards(cardsRes.data.cards);
+      if (debtsRes?.summary) setDebtSummary(debtsRes.summary);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi tải dữ liệu tổng quan', 'error');
     } finally {
@@ -385,55 +415,60 @@ export function DashboardView({
 
   return (
     <div>
-      <header className="page-header">
-        <div>
-          <h1>Tổng quan dòng tiền</h1>
-          <p>
-            Theo dõi nhanh các khoản tiền vào, tiền ra trong ngày và trạng thái báo đơn tự động của bạn.
-          </p>
-        </div>
-        <div className="header-actions">
-          {!loading && !isGuideVisible && (
+      <section className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h1 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '18px' }}>
+              <LayoutDashboard size={18} aria-hidden="true" />
+              <span>Tổng quan dòng tiền &amp; Tài sản</span>
+            </h1>
+            <p className="panel-subtitle" style={{ margin: '3px 0 0' }}>
+              Theo dõi thu chi trong ngày, số dư toàn bộ tài khoản, ví tiền, tiết kiệm, thẻ tín dụng và công nợ.
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            {!loading && !isGuideVisible && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  if (accounts.length > 0) setShowGuideWhenConfigured(true);
+                  else toggleGuideVisibility(false);
+                }}
+              >
+                <HelpCircle size={14} aria-hidden="true" />
+                <span>Hướng dẫn</span>
+              </button>
+            )}
+            {!loading && accounts.length === 0 && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('accounts')}>
+                <Landmark size={14} aria-hidden="true" />
+                <span>Thêm tài khoản</span>
+              </button>
+            )}
+            <button type="button" className="btn btn-sm" onClick={openLayoutModal} title="Ẩn/hiện và sắp xếp các mục trên trang Tổng quan">
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              <span>Tuỳ chỉnh</span>
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onNavigate('orders')}>
+              <Link2 size={14} aria-hidden="true" />
+              <span>Link thu tiền</span>
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onNavigate('billing')}>
+              <Printer size={14} aria-hidden="true" />
+              <span>In hoá đơn</span>
+            </button>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                if (accounts.length > 0) setShowGuideWhenConfigured(true);
-                else toggleGuideVisibility(false);
-              }}
+              className={`btn btn-sm${accounts.length > 0 ? ' btn-primary' : ''}`}
+              onClick={() => onNavigate('qrdisplay')}
             >
-              <HelpCircle size={14} aria-hidden="true" />
-              <span>Hướng dẫn 3 bước</span>
+              <Monitor size={14} aria-hidden="true" />
+              <span>QR tại quầy</span>
             </button>
-          )}
-          {!loading && accounts.length === 0 && (
-            <button type="button" className="btn btn-primary" onClick={() => onNavigate('settings')}>
-              <Landmark size={15} aria-hidden="true" />
-              <span>Cài đặt tài khoản</span>
-            </button>
-          )}
-          <button type="button" className="btn" onClick={openLayoutModal} title="Ẩn/hiện và sắp xếp các mục trên trang Tổng quan">
-            <SlidersHorizontal size={15} aria-hidden="true" />
-            <span>Tuỳ chỉnh</span>
-          </button>
-          <button type="button" className="btn" onClick={() => onNavigate('orders')}>
-            <Link2 size={15} aria-hidden="true" />
-            <span>Tạo Link thu tiền</span>
-          </button>
-          <button type="button" className="btn" onClick={() => onNavigate('billing')}>
-            <Printer size={15} aria-hidden="true" />
-            <span>In hoá đơn</span>
-          </button>
-          <button
-            type="button"
-            className={`btn${accounts.length > 0 ? ' btn-primary' : ''}`}
-            onClick={() => onNavigate('qrdisplay')}
-          >
-            <Monitor size={15} aria-hidden="true" />
-            <span>QR tại quầy</span>
-          </button>
+          </div>
         </div>
-      </header>
+      </section>
 
       {/* Gmail Auto-Forward Confirmation Banner */}
       {data?.pending_confirmations.map((ev) => {
@@ -594,11 +629,44 @@ export function DashboardView({
             </section>
           );
         }
+        const creditCardAccKeys = new Set(
+          accounts
+            .filter((a) => a.account_type === 'credit_card')
+            .map((a) => `${a.bank_code.toUpperCase()}::${a.account_number}`),
+        );
+        const bankTotalBalance = (data?.account_summaries || []).reduce((acc, s) => {
+          const key = `${(s.bank_code || '').toUpperCase()}::${s.account_number || ''}`;
+          if (creditCardAccKeys.has(key)) return acc;
+          return acc + (s.latest_balance !== null && Number.isFinite(s.latest_balance) ? s.latest_balance : 0);
+        }, 0);
+        const bankKnownCount = (data?.account_summaries || []).filter((s) => {
+          const key = `${(s.bank_code || '').toUpperCase()}::${s.account_number || ''}`;
+          return !creditCardAccKeys.has(key) && s.latest_balance !== null && Number.isFinite(s.latest_balance);
+        }).length;
+        const walletsTotal = walletsOverview?.summary?.total_balance ?? 0;
+        const walletsActiveCount = walletsOverview?.summary?.active_count ?? 0;
+        const savingsPrincipal = savingsOverview?.summary?.total_principal ?? 0;
+        const savingsExpectedInterest = savingsOverview?.summary?.total_expected_interest ?? 0;
+        const savingsActiveCount = savingsOverview?.summary?.active_count ?? 0;
+        const cardsDebtTotal = creditCards.reduce((sum, c) => sum + (c.total_debt || 0), 0);
+        const cardsDueSoon = creditCards.filter((c) => c.total_debt > 0 && c.days_until_due <= 5).length;
+        const debtNet = debtSummary?.net_balance ?? 0;
+        const debtLend = debtSummary?.total_lend_remaining ?? 0;
+        const debtBorrow = debtSummary?.total_borrow_remaining ?? 0;
+        const preciousSummaryList = precious?.summaries ? Object.values(precious.summaries) : [];
+        const preciousValue = preciousSummaryList.reduce((sum, s) => sum + (s.current_value || 0), 0);
+        const preciousPnl = preciousSummaryList.reduce((sum, s) => sum + (s.pnl_amount || 0), 0);
+        const estimatedNetWorth =
+          bankTotalBalance + walletsTotal + savingsPrincipal + preciousValue + debtNet - cardsDebtTotal;
+
         const widgetNodes: Record<DashboardWidgetId, React.ReactNode> = {
           metrics: (
       <section className="metric-strip" aria-label="Tổng hợp thu chi hôm nay">
         <div className="metric-cell">
-          <div className="metric-label">Tiền vào hôm nay</div>
+          <div className="metric-label">
+            <span>Tiền vào hôm nay</span>
+            <ArrowDownLeft size={15} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
+          </div>
           <div className="metric-value amount-credit">
             {loading && !data ? (
               <div className="skeleton" style={{ height: 28, width: 136 }} />
@@ -612,7 +680,10 @@ export function DashboardView({
         </div>
 
         <div className="metric-cell">
-          <div className="metric-label">Tiền ra hôm nay</div>
+          <div className="metric-label">
+            <span>Tiền ra hôm nay</span>
+            <ArrowUpRight size={15} style={{ color: 'var(--danger)' }} aria-hidden="true" />
+          </div>
           <div
             className="metric-value"
             style={{ color: (data?.today_debit || 0) > 0 ? 'var(--danger)' : 'var(--ink-primary)' }}
@@ -627,7 +698,10 @@ export function DashboardView({
         </div>
 
         <div className="metric-cell">
-          <div className="metric-label">Chênh lệch hôm nay</div>
+          <div className="metric-label">
+            <span>Chênh lệch hôm nay</span>
+            <TrendingUp size={15} style={{ color: todayNet >= 0 ? 'var(--emerald-ink)' : 'var(--danger)' }} aria-hidden="true" />
+          </div>
           <div
             className="metric-value tabular"
             style={{ color: todayNet >= 0 ? 'var(--emerald-ink)' : 'var(--danger)' }}
@@ -644,7 +718,10 @@ export function DashboardView({
         </div>
 
         <div className="metric-cell">
-          <div className="metric-label">Báo đơn tự động</div>
+          <div className="metric-label">
+            <span>Báo đơn tự động</span>
+            <Bell size={15} style={{ color: activeHooks > 0 ? 'var(--brand)' : 'var(--ink-muted)' }} aria-hidden="true" />
+          </div>
           <div className="metric-value tabular">
             {loading && !data ? (
               <div className="skeleton" style={{ height: 28, width: 84 }} />
@@ -666,6 +743,200 @@ export function DashboardView({
                 <ArrowRight size={13} aria-hidden="true" />
               </button>
             )}
+          </div>
+        </div>
+      </section>
+          ),
+          portfolio: (
+      <section className="panel" style={{ marginBottom: 18 }} aria-label="Tổng quan các hạng mục tài chính">
+        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h2 className="panel-title">Tổng quan tài sản &amp; Công nợ</h2>
+            <p className="panel-subtitle" style={{ margin: '2px 0 0' }}>
+              Tài sản ròng ước tính:{' '}
+              <strong
+                className="mono"
+                style={{ color: estimatedNetWorth >= 0 ? 'var(--brand-ink)' : 'var(--danger)' }}
+              >
+                {estimatedNetWorth >= 0 ? '' : '-'}
+                {formatVND(Math.abs(estimatedNetWorth))}
+              </strong>
+            </p>
+          </div>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('finance')}>
+            <span>Mở Tài chính &amp; Ví</span>
+            <ArrowRight size={13} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="panel-body">
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(158px, 1fr))',
+              gap: 10,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => onNavigate('accounts')}
+              className="flat-well"
+              style={{
+                textAlign: 'left',
+                padding: '12px 13px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div className="metric-label">
+                <span>Tài khoản NH</span>
+                <Landmark size={14} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+              </div>
+              <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: 'var(--brand-ink)' }}>
+                {bankKnownCount > 0 ? formatVND(bankTotalBalance) : '—'}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {accounts.length} tài khoản · {bankKnownCount} có số dư
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('wallets')}
+              className="flat-well"
+              style={{
+                textAlign: 'left',
+                padding: '12px 13px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div className="metric-label">
+                <span>Ví tiền &amp; Ví ĐT</span>
+                <Wallet size={14} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
+              </div>
+              <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: 'var(--emerald-ink)' }}>
+                {formatVND(walletsTotal)}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {walletsActiveCount} ví đang dùng
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('savings')}
+              className="flat-well"
+              style={{
+                textAlign: 'left',
+                padding: '12px 13px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div className="metric-label">
+                <span>Sổ tiết kiệm</span>
+                <PiggyBank size={14} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+              </div>
+              <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                {formatVND(savingsPrincipal)}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {savingsActiveCount} sổ · lãi +{formatVND(savingsExpectedInterest)}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('credit-cards')}
+              className="flat-well"
+              style={{
+                textAlign: 'left',
+                padding: '12px 13px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div className="metric-label">
+                <span>Thẻ tín dụng</span>
+                <CreditCard size={14} style={{ color: cardsDebtTotal > 0 ? 'var(--danger)' : 'var(--ink-secondary)' }} aria-hidden="true" />
+              </div>
+              <div
+                className="mono"
+                style={{ fontSize: 16, fontWeight: 700, color: cardsDebtTotal > 0 ? 'var(--danger)' : 'var(--ink-primary)' }}
+              >
+                {formatVND(cardsDebtTotal)}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {creditCards.length} thẻ{cardsDueSoon > 0 ? ` · ${cardsDueSoon} sắp hạn` : ''}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('debts')}
+              className="flat-well"
+              style={{
+                textAlign: 'left',
+                padding: '12px 13px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div className="metric-label">
+                <span>Vay / Nợ ròng</span>
+                <HandCoins size={14} style={{ color: debtNet >= 0 ? 'var(--emerald-ink)' : 'var(--danger)' }} aria-hidden="true" />
+              </div>
+              <div
+                className="mono"
+                style={{ fontSize: 16, fontWeight: 700, color: debtNet >= 0 ? 'var(--emerald-ink)' : 'var(--danger)' }}
+              >
+                {debtNet >= 0 ? '+' : ''}
+                {formatVND(debtNet)}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Thu {formatVND(debtLend)} · Trả {formatVND(debtBorrow)}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('precious')}
+              className="flat-well"
+              style={{
+                textAlign: 'left',
+                padding: '12px 13px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div className="metric-label">
+                <span>Vàng / Bạc / NT</span>
+                <Coins size={14} style={{ color: 'var(--warning)' }} aria-hidden="true" />
+              </div>
+              <div className="mono" style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                {formatVND(preciousValue)}
+              </div>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: preciousPnl > 0 ? 'var(--emerald-ink)' : preciousPnl < 0 ? 'var(--danger)' : 'var(--ink-muted)',
+                }}
+              >
+                {preciousValue > 0 ? `Lời/lỗ: ${preciousPnl >= 0 ? '+' : ''}${formatVND(preciousPnl)}` : 'Chưa có danh mục'}
+              </div>
+            </button>
           </div>
         </div>
       </section>

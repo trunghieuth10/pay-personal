@@ -523,10 +523,20 @@ function WorkspaceShell() {
       openMailbox(null);
       return;
     }
-    if (next === 'debts' || next === 'credit-cards' || next === 'finance') {
+    if (
+      next === 'debts' ||
+      next === 'credit-cards' ||
+      next === 'wallets' ||
+      next === 'savings' ||
+      next === 'accounts' ||
+      next === 'finance'
+    ) {
       if (next === 'debts') setFinanceSection('debts');
       else if (next === 'credit-cards') setFinanceSection('credit-cards');
-      window.location.hash = next;
+      else if (next === 'wallets') setFinanceSection('wallets');
+      else if (next === 'savings') setFinanceSection('savings');
+      else if (next === 'accounts') setFinanceSection('accounts');
+      window.location.hash = next === 'accounts' || next === 'wallets' || next === 'savings' ? 'finance' : next;
       setTab('finance');
       setOpenMailId(null);
       setSidebarOpen(false);

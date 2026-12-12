@@ -1,5 +1,6 @@
 export type DashboardWidgetId =
   | 'metrics'
+  | 'portfolio'
   | 'accounts'
   | 'cashflow_7d'
   | 'pie_breakdown'
@@ -22,6 +23,11 @@ export const DASHBOARD_WIDGET_DEFINITIONS: readonly DashboardWidgetDefinition[] 
     id: 'metrics',
     label: 'Tổng hợp thu chi hôm nay',
     description: 'Các thẻ chỉ số tiền vào, tiền ra, dòng tiền ròng và số giao dịch trong ngày.',
+  },
+  {
+    id: 'portfolio',
+    label: 'Tổng quan tài sản & Hạng mục tài chính',
+    description: 'Tổng hợp nhanh số dư Tài khoản, Ví tiền, Sổ tiết kiệm, Thẻ tín dụng, Vay/Nợ và Vàng/Bạc.',
   },
   {
     id: 'accounts',

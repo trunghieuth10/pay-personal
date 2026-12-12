@@ -24,7 +24,8 @@ describe('dashboard-layout', () => {
   });
 
   it('moves widgets cleanly and toggles hidden status', () => {
-    const moved = moveDashboardWidget(DEFAULT_DASHBOARD_LAYOUT.order, 4, 0);
+    const preciousIdx = DEFAULT_DASHBOARD_LAYOUT.order.indexOf('precious');
+    const moved = moveDashboardWidget(DEFAULT_DASHBOARD_LAYOUT.order, preciousIdx, 0);
     expect(moved[0]).toBe('precious');
     expect(moved[1]).toBe('metrics');
 

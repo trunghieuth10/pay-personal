@@ -12,6 +12,7 @@ import {
   HandCoins,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   Trash2,
   Users,
@@ -385,184 +386,200 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* KPI Overview (native metric-strip) */}
-      <div className="metric-strip">
-        <div className="metric-cell">
-          <div className="metric-label">
-            <span>Đang cho vay (Phải thu)</span>
-            <ArrowUpRight size={15} style={{ color: 'var(--success)' }} aria-hidden="true" />
-          </div>
-          <div className="metric-value" style={{ color: 'var(--success)' }}>
-            {formatVND(summary.total_lend_remaining)}
-          </div>
-          <div className="metric-foot">{summary.open_lend_count} khoản đang chờ thu</div>
-        </div>
-
-        <div className="metric-cell">
-          <div className="metric-label">
-            <span>Đang đi vay (Phải trả)</span>
-            <ArrowDownLeft size={15} style={{ color: 'var(--danger)' }} aria-hidden="true" />
-          </div>
-          <div className="metric-value" style={{ color: 'var(--danger)' }}>
-            {formatVND(summary.total_borrow_remaining)}
-          </div>
-          <div className="metric-foot">{summary.open_borrow_count} khoản đang cần trả</div>
-        </div>
-
-        <div className="metric-cell">
-          <div className="metric-label">
-            <span>Cân đối công nợ ròng</span>
-            <HandCoins size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
-          </div>
-          <div
-            className="metric-value"
-            style={{ color: summary.net_balance >= 0 ? 'var(--success)' : 'var(--danger)' }}
-          >
-            {summary.net_balance >= 0 ? '+' : ''}
-            {formatVND(summary.net_balance)}
-          </div>
-          <div className="metric-foot">
-            {summary.net_balance >= 0 ? 'Phải thu lớn hơn phải trả' : 'Phải trả lớn hơn phải thu'}
-          </div>
-        </div>
-
-        <div className="metric-cell">
-          <div className="metric-label">
-            <span>Theo dõi hạn trả</span>
-            <Clock size={15} style={{ color: summary.overdue_count > 0 ? 'var(--danger)' : 'var(--warning)' }} aria-hidden="true" />
-          </div>
-          <div className="metric-value">
-            {summary.overdue_count > 0 ? (
-              <span style={{ color: 'var(--danger)' }}>{summary.overdue_count} quá hạn</span>
-            ) : (
-              <span>{summary.due_soon_count} sắp hạn</span>
-            )}
-          </div>
-          <div className="metric-foot">
-            {summary.due_soon_count} sắp hạn (7 ngày) · {summary.settled_count} tất toán
-          </div>
-        </div>
-      </div>
-
-      {/* Filter & Action Toolbar */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Unified Header + 2x2/4-col Metric Strip + Filters */}
       <section className="panel">
-        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <div className="segmented" role="group" aria-label="Chế độ xem" style={{ flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={viewMode === 'list' ? 'is-active' : ''}
-                  onClick={() => setViewMode('list')}
-                >
-                  Danh sách khoản
-                </button>
-                <button
-                  type="button"
-                  className={viewMode === 'people' ? 'is-active' : ''}
-                  onClick={() => setViewMode('people')}
-                >
-                  <Users size={14} aria-hidden="true" />
-                  <span>Theo người ({groupedByPerson.length})</span>
-                </button>
-                <button
-                  type="button"
-                  className={viewMode === 'report' ? 'is-active' : ''}
-                  onClick={() => setViewMode('report')}
-                >
-                  <BarChart3 size={14} aria-hidden="true" />
-                  <span>Biểu đồ</span>
-                </button>
-              </div>
+        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h2 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <HandCoins size={17} aria-hidden="true" />
+              <span>Quản lý Vay / Nợ &amp; Công nợ</span>
+            </h2>
+            <p className="panel-subtitle" style={{ margin: '3px 0 0' }}>
+              Theo dõi khoản cho vay, đi vay, trả góp nhiều đợt, tạo VietQR thu nợ và tự động đồng bộ sổ thu chi.
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <input
+              ref={debtCsvInputRef}
+              type="file"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setImportingCsv(true);
+                try {
+                  const text = file.name.toLowerCase().endsWith('.xlsx')
+                    ? sheetToGenericCsv((await parseXlsxSheets(await file.arrayBuffer()))[0] || { name: 'Sheet1', rows: [] })
+                    : await file.text();
+                  const res = await api.importDebtsCsv(text);
+                  notify(`Đã nhập ${res.data.imported} khoản vay/nợ từ CSV${res.data.skipped ? ` (bỏ qua ${res.data.skipped})` : ''}`);
+                  await loadDebts();
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Lỗi nhập CSV vay nợ', 'error');
+                } finally {
+                  setImportingCsv(false);
+                }
+              }}
+            />
+            <button type="button" className="btn btn-sm" onClick={() => void loadDebts()} disabled={loading}>
+              <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
+              <span>Làm mới</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={importingCsv}
+              onClick={() => debtCsvInputRef.current?.click()}
+            >
+              <Upload size={14} aria-hidden="true" />
+              <span>{importingCsv ? 'Đang nhập...' : 'Nhập CSV'}</span>
+            </button>
+            <a href={csvUrl} className="btn btn-sm" download style={{ textDecoration: 'none' }}>
+              <Download size={14} aria-hidden="true" />
+              <span>Xuất CSV</span>
+            </a>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreateModal('lend')}>
+              <Plus size={14} aria-hidden="true" />
+              <span>Thêm vay / nợ</span>
+            </button>
+          </div>
+        </div>
 
-              <div className="segmented" role="group" aria-label="Phân loại vay nợ">
-                <button
-                  type="button"
-                  className={directionFilter === 'all' ? 'is-active' : ''}
-                  onClick={() => setDirectionFilter('all')}
-                >
-                  Tất cả
-                </button>
-                <button
-                  type="button"
-                  className={directionFilter === 'lend' ? 'is-active' : ''}
-                  onClick={() => setDirectionFilter('lend')}
-                >
-                  Cho vay
-                </button>
-                <button
-                  type="button"
-                  className={directionFilter === 'borrow' ? 'is-active' : ''}
-                  onClick={() => setDirectionFilter('borrow')}
-                >
-                  Đi vay
-                </button>
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="metric-strip" style={{ marginBottom: 0 }}>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Đang cho vay</span>
+                <ArrowUpRight size={15} style={{ color: 'var(--success)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: 'var(--success)' }}>
+                {formatVND(summary.total_lend_remaining)}
+              </div>
+              <div className="metric-foot">{summary.open_lend_count} khoản đang chờ thu</div>
+            </div>
+
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Đang đi vay</span>
+                <ArrowDownLeft size={15} style={{ color: 'var(--danger)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: 'var(--danger)' }}>
+                {formatVND(summary.total_borrow_remaining)}
+              </div>
+              <div className="metric-foot">{summary.open_borrow_count} khoản đang cần trả</div>
+            </div>
+
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Công nợ ròng</span>
+                <HandCoins size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+              </div>
+              <div
+                className="metric-value"
+                style={{ color: summary.net_balance >= 0 ? 'var(--success)' : 'var(--danger)' }}
+              >
+                {summary.net_balance >= 0 ? '+' : ''}
+                {formatVND(summary.net_balance)}
+              </div>
+              <div className="metric-foot">
+                {summary.net_balance >= 0 ? 'Phải thu lớn hơn phải trả' : 'Phải trả lớn hơn phải thu'}
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <input
-                ref={debtCsvInputRef}
-                type="file"
-                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                style={{ display: 'none' }}
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file) return;
-                  setImportingCsv(true);
-                  try {
-                    const text = file.name.toLowerCase().endsWith('.xlsx') ? sheetToGenericCsv((await parseXlsxSheets(await file.arrayBuffer()))[0] || { name: 'Sheet1', rows: [] }) : await file.text();
-                    const res = await api.importDebtsCsv(text);
-                    notify(`Đã nhập ${res.data.imported} khoản vay/nợ từ CSV${res.data.skipped ? ` (bỏ qua ${res.data.skipped})` : ''}`);
-                    await loadDebts();
-                  } catch (err) {
-                    notify(err instanceof Error ? err.message : 'Lỗi nhập CSV vay nợ', 'error');
-                  } finally {
-                    setImportingCsv(false);
-                  }
-                }}
-              />
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Theo dõi hạn trả</span>
+                <Clock size={15} style={{ color: summary.overdue_count > 0 ? 'var(--danger)' : 'var(--warning)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">
+                {summary.overdue_count > 0 ? (
+                  <span style={{ color: 'var(--danger)' }}>{summary.overdue_count} quá hạn</span>
+                ) : (
+                  <span>{summary.due_soon_count} sắp hạn</span>
+                )}
+              </div>
+              <div className="metric-foot">
+                {summary.due_soon_count} sắp hạn (7 ngày) · {summary.settled_count} tất toán
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+            <div className="segmented" role="group" aria-label="Chế độ xem">
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={importingCsv}
-                onClick={() => debtCsvInputRef.current?.click()}
+                className={viewMode === 'list' ? 'is-active' : ''}
+                onClick={() => setViewMode('list')}
               >
-                <Upload size={14} aria-hidden="true" />
-                <span>{importingCsv ? 'Đang nhập...' : 'Nhập CSV'}</span>
+                Danh sách
               </button>
-              <a href={csvUrl} className="btn btn-secondary btn-sm" download>
-                <Download size={14} aria-hidden="true" />
-                <span>Xuất CSV</span>
-              </a>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreateModal('lend')}>
-                <Plus size={14} aria-hidden="true" />
-                <span>Thêm khoản vay / nợ</span>
+              <button
+                type="button"
+                className={viewMode === 'people' ? 'is-active' : ''}
+                onClick={() => setViewMode('people')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <Users size={13} aria-hidden="true" />
+                <span>Theo người ({groupedByPerson.length})</span>
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'report' ? 'is-active' : ''}
+                onClick={() => setViewMode('report')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <BarChart3 size={13} aria-hidden="true" />
+                <span>Biểu đồ</span>
+              </button>
+            </div>
+
+            <div className="segmented" role="group" aria-label="Phân loại vay nợ">
+              <button
+                type="button"
+                className={directionFilter === 'all' ? 'is-active' : ''}
+                onClick={() => setDirectionFilter('all')}
+              >
+                Tất cả
+              </button>
+              <button
+                type="button"
+                className={directionFilter === 'lend' ? 'is-active' : ''}
+                onClick={() => setDirectionFilter('lend')}
+              >
+                Cho vay
+              </button>
+              <button
+                type="button"
+                className={directionFilter === 'borrow' ? 'is-active' : ''}
+                onClick={() => setDirectionFilter('borrow')}
+              >
+                Đi vay
               </button>
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-            <div style={{ position: 'relative', flex: '1 1 240px', minWidth: 200 }}>
+          <div className="compact-filter-grid">
+            <div style={{ position: 'relative' }}>
               <Search
-                size={15}
+                size={14}
                 aria-hidden="true"
-                style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-muted)' }}
+                style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-muted)' }}
               />
               <input
-                type="text"
+                type="search"
                 className="input"
-                style={{ paddingLeft: 34 }}
-                placeholder="Tìm tên người, SĐT, nội dung khoản vay..."
+                style={{ paddingLeft: 30, height: 34 }}
+                placeholder="Tìm tên người, SĐT, nội dung..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
             <select
               className="input"
-              style={{ width: 'auto', minWidth: 185 }}
+              style={{ height: 34, fontSize: 13 }}
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
               aria-label="Lọc trạng thái khoản vay"
