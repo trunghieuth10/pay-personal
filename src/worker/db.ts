@@ -1,3 +1,4 @@
+import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
 import { normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
 import { normalizeDashboardLayout } from '../shared/dashboard-layout';
@@ -1415,6 +1416,8 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     telegram_chat_id: map.get('telegram_chat_id') || '',
     telegram_enabled: map.get('telegram_enabled') === 'true',
     telegram_allowed_users: parseJsonArray(map.get('telegram_allowed_users')),
+    telegram_menu_buttons: normalizeTelegramMenuButtons(map.has('telegram_menu_buttons') ? map.get('telegram_menu_buttons') : null),
+    telegram_menu_columns: normalizeTelegramMenuColumns(map.get('telegram_menu_columns')),
     telegram_webhook_secret: map.get('telegram_webhook_secret') || '',
     telegram_webhook_has_secret: Boolean(map.get('telegram_webhook_secret')),
     telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(map.get('telegram_qr_ttl_minutes') || 10) || 10)),
@@ -1672,6 +1675,13 @@ export async function updateSettings(
       new Set(rawList.map((u) => String(u).trim()).filter((u) => /^-?\d{4,20}$/.test(u))),
     );
     entries.push(['telegram_allowed_users', JSON.stringify(cleanUsers)]);
+  }
+  if (patch.telegram_menu_buttons !== undefined) {
+    const cleanBtns = normalizeTelegramMenuButtons(patch.telegram_menu_buttons);
+    entries.push(['telegram_menu_buttons', JSON.stringify(cleanBtns)]);
+  }
+  if (patch.telegram_menu_columns !== undefined) {
+    entries.push(['telegram_menu_columns', String(normalizeTelegramMenuColumns(patch.telegram_menu_columns))]);
   }
   if (patch.telegram_webhook_secret !== undefined) {
     const cleanSec = String(patch.telegram_webhook_secret || '').trim();
@@ -2492,7 +2502,7 @@ export async function listTransactionTags(db: D1Database): Promise<TransactionTa
        FROM transaction_tags tg
        LEFT JOIN transaction_tag_links tl ON tl.tag_id = tg.id
        GROUP BY tg.id
-       ORDER BY tg.name ASC`,
+       ORDER BY tx_count DESC, LOWER(tg.name) ASC, tg.name ASC`,
     )
     .all<Record<string, unknown>>();
   return results.map((r) => ({

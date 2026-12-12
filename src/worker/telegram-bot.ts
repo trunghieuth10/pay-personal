@@ -1,3 +1,13 @@
+import {
+  ALL_TELEGRAM_MENU_LABELS,
+  buildTelegramQuickReplyMarkup,
+  DEFAULT_TELEGRAM_MENU_BUTTONS,
+  normalizeTelegramMenuButtons,
+  normalizeTelegramMenuColumns,
+  TELEGRAM_MENU_ITEMS,
+  TELEGRAM_MENU_PRESETS,
+  type TelegramMenuButtonId,
+} from '../shared/telegram-menu';
 import { findBank } from '../shared/banks';
 import type { AppSettings, ParsedTransactionResult, PaymentLinkRecord, TransactionRecord, TransactionTagRecord } from '../shared/types';
 import {
@@ -108,24 +118,16 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'help', description: 'Hướng dẫn ghi thu chi & lệnh bot' },
 ];
 
-export const QUICK_REPLY_KEYBOARD = {
-  keyboard: [
-    [{ text: '💼 Tài sản ròng' }, { text: '👛 Ví tiền' }, { text: '🐷 Sổ tiết kiệm' }],
-    [{ text: '➕ Ghi thu / chi' }, { text: '📒 Vay / Nợ' }, { text: '🧾 GD gần nhất' }],
-    [{ text: '📊 Báo cáo hôm nay' }, { text: '📅 Báo cáo tháng' }, { text: '🏷️ Lọc theo thẻ' }],
-    [{ text: '📱 Tạo VietQR' }, { text: '💳 Thẻ tín dụng' }, { text: '📥 Hộp thư & Spam' }],
-    [{ text: '🪙 Vàng & Bạc' }, { text: '📤 Xuất CSV' }, { text: '⚙️ Cài đặt' }],
-  ],
-  resize_keyboard: true,
-  is_persistent: true,
-};
+export const QUICK_REPLY_KEYBOARD = buildTelegramQuickReplyMarkup(DEFAULT_TELEGRAM_MENU_BUTTONS, 3);
 
-export const QUICK_MENU_LABELS = new Set<string>([
-  ...QUICK_REPLY_KEYBOARD.keyboard.flat().map((btn) => btn.text),
-  '📤 Xuất Excel',
-  '🔍 Tìm giao dịch',
-  '❓ Hướng dẫn',
-]);
+export function getQuickReplyKeyboard(settings?: Pick<AppSettings, 'telegram_menu_buttons' | 'telegram_menu_columns'> | null) {
+  return buildTelegramQuickReplyMarkup(
+    normalizeTelegramMenuButtons(settings?.telegram_menu_buttons),
+    normalizeTelegramMenuColumns(settings?.telegram_menu_columns),
+  );
+}
+
+export const QUICK_MENU_LABELS = ALL_TELEGRAM_MENU_LABELS;
 
 interface PendingBotAction {
   action: 'edit_tx' | 'add_tag' | 'add_bank' | 'add_user' | 'lookup_user' | 'create_qr' | 'search_tx' | 'create_tag' | 'view_tx' | 'edit_tx_cmd' | 'create_debt' | 'pay_debt' | 'create_tx' | 'cc_repay' | 'cc_create' | 'cc_new_inst' | 'precious_add' | 'chart_scale';
@@ -1372,7 +1374,10 @@ export async function buildReportMessage(
           { text: '📤 CSV Chi', callback_data: `exp:${period}:debit:0` },
           { text: '📤 CSV Tất cả', callback_data: `exp:${period}:all:0` },
         ],
-        [{ text: '🧾 GD gần nhất', callback_data: 'txs:all:1' }],
+        [
+          { text: '🏷️ Lọc theo thẻ', callback_data: 'tagmenu:1' },
+          { text: '🧾 Danh sách giao dịch', callback_data: 'txs:all:1' },
+        ],
         [{ text: '❌ Đóng', callback_data: 'ui:close' }],
       ],
     },
@@ -2264,7 +2269,7 @@ async function buildUserLookupMessage(
   };
 }
 
-type TelegramSettingsSection = 'home' | 'banks' | 'ai' | 'tele' | 'prefs' | 'users' | 'backup';
+type TelegramSettingsSection = 'home' | 'banks' | 'ai' | 'tele' | 'prefs' | 'users' | 'backup' | 'menu';
 
 async function buildQuickSettingsMessage(
   db: D1Database,
@@ -2516,6 +2521,51 @@ async function buildQuickSettingsMessage(
     };
   }
 
+  if (section === 'menu') {
+    const activeIds = normalizeTelegramMenuButtons(settings.telegram_menu_buttons);
+    const activeSet = new Set<TelegramMenuButtonId>(activeIds);
+    const cols = normalizeTelegramMenuColumns(settings.telegram_menu_columns);
+    const lines = [
+      '🎛️ <b>TÙY CHỈNH BÀN PHÍM MENU NHANH</b>',
+      '',
+      `• Đang bật: <b>${activeIds.length}/${TELEGRAM_MENU_ITEMS.length}</b> nút · Bố cục: <b>${cols} cột/hàng</b>`,
+      '• Bấm vào từng nút bên dưới để bật/tắt, sau đó bấm <b>💾 Áp dụng menu</b>.',
+      '<i>Mẹo: Để kéo-thả đổi vị trí thứ tự từng nút, chỉnh trực tiếp trong Web → Cài đặt → Telegram Bot.</i>',
+    ];
+    const toggleRows: Array<Array<{ text: string; callback_data: string }>> = [];
+    for (let i = 0; i < TELEGRAM_MENU_ITEMS.length; i += 2) {
+      toggleRows.push(
+        TELEGRAM_MENU_ITEMS.slice(i, i + 2).map((item) => ({
+          text: `${activeSet.has(item.id) ? '✅ ' : '⬜ '}${item.shortLabel}`,
+          callback_data: `cfg:menu:toggle:${item.id}`,
+        })),
+      );
+    }
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          ...toggleRows,
+          [
+            { text: '✨ Gọn (6 nút)', callback_data: 'cfg:menu:preset:compact' },
+            { text: '🏪 Thu ngân', callback_data: 'cfg:menu:preset:cashier' },
+            { text: '📋 Đầy đủ', callback_data: 'cfg:menu:preset:full' },
+            { text: '🙈 Ẩn menu', callback_data: 'cfg:menu:preset:empty' },
+          ],
+          [
+            { text: `${cols === 2 ? '✅ ' : ''}2 cột`, callback_data: 'cfg:menu:cols:2' },
+            { text: `${cols === 3 ? '✅ ' : ''}3 cột`, callback_data: 'cfg:menu:cols:3' },
+            { text: '💾 Áp dụng menu', callback_data: 'cfg:menu:apply' },
+          ],
+          [
+            { text: '⬅️ Quay lại', callback_data: 'cfg:home' },
+            { text: '❌ Đóng', callback_data: 'ui:close' },
+          ],
+        ],
+      },
+    };
+  }
+
   const lines = [
     '⚙️ <b>CÀI ĐẶT HỆ THỐNG</b>',
     '',
@@ -2542,7 +2592,10 @@ async function buildQuickSettingsMessage(
           { text: '👥 Quyền Bot', callback_data: 'cfg:sec:users' },
           { text: '💾 Sao lưu dữ liệu', callback_data: 'cfg:sec:backup' },
         ],
-        [{ text: '🪙 Vàng, Bạc & Ngoại tệ', callback_data: 'precious:view:schedule' }],
+        [
+          { text: '🎛️ Tùy chỉnh Menu', callback_data: 'cfg:sec:menu' },
+          { text: '🪙 Vàng, Bạc & Ngoại tệ', callback_data: 'precious:view:schedule' },
+        ],
         [{ text: '❌ Đóng', callback_data: 'ui:close' }],
       ],
     },
@@ -3609,7 +3662,7 @@ export async function handleTelegramWebhookUpdate(
           '• Gõ /empty để xóa trắng nội dung',
           '• Gõ /cancel để hủy',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'edit_tx',
@@ -3631,7 +3684,7 @@ export async function handleTelegramWebhookUpdate(
           `➕ <b>Nhập tên thẻ mới để tạo & gắn cho GD #${txId}:</b>`,
           '• Gõ /cancel để hủy',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'add_tag',
@@ -3791,7 +3844,7 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
-    if (data === 'cfg:home' || /^cfg:sec:(home|banks|ai|tele|prefs|users|backup)$/.test(data)) {
+    if (data === 'cfg:home' || /^cfg:sec:(home|banks|ai|tele|prefs|users|backup|menu)$/.test(data)) {
       const sec = (data === 'cfg:home' ? 'home' : data.split(':')[2]) as TelegramSettingsSection;
       const msg = await buildQuickSettingsMessage(env.DB, env, sec);
       await telegramApiCall(token, 'editMessageText', {
@@ -3801,6 +3854,71 @@ export async function handleTelegramWebhookUpdate(
         parse_mode: 'HTML',
         reply_markup: msg.reply_markup,
       });
+      return;
+    }
+
+    const menuToggleMatch = data.match(/^cfg:menu:toggle:([a-z_]+)$/);
+    if (menuToggleMatch) {
+      const btnId = menuToggleMatch[1] as TelegramMenuButtonId;
+      const current = normalizeTelegramMenuButtons(settings.telegram_menu_buttons);
+      const next = current.includes(btnId)
+        ? current.filter((x) => x !== btnId)
+        : [...current, btnId];
+      await updateSettings(env.DB, { telegram_menu_buttons: next }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'menu');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    const menuPresetMatch = data.match(/^cfg:menu:preset:(compact|cashier|full|empty)$/);
+    if (menuPresetMatch) {
+      const presetKey = menuPresetMatch[1] as 'compact' | 'cashier' | 'full' | 'empty';
+      const nextBtns: TelegramMenuButtonId[] =
+        presetKey === 'empty' ? [] : [...TELEGRAM_MENU_PRESETS[presetKey].buttons];
+      const nextCols: 2 | 3 = presetKey === 'empty' ? 3 : TELEGRAM_MENU_PRESETS[presetKey].columns;
+      await updateSettings(env.DB, { telegram_menu_buttons: nextBtns, telegram_menu_columns: nextCols }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'menu');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    const menuColsMatch = data.match(/^cfg:menu:cols:(2|3)$/);
+    if (menuColsMatch) {
+      await updateSettings(env.DB, { telegram_menu_columns: Number(menuColsMatch[1]) === 2 ? 2 : 3 }, env);
+      const msg = await buildQuickSettingsMessage(env.DB, env, 'menu');
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'cfg:menu:apply') {
+      const freshSettings = await getSettings(env.DB, env);
+      const activeBtns = normalizeTelegramMenuButtons(freshSettings.telegram_menu_buttons);
+      await sendTelegramMessage(
+        token,
+        chatId,
+        activeBtns.length > 0
+          ? `✅ Đã cập nhật bàn phím nhanh Telegram (${activeBtns.length} nút).`
+          : '✅ Đã ẩn bàn phím nhanh Telegram (gõ /menu hoặc /caidat bất cứ lúc nào để mở lại).',
+        { reply_markup: getQuickReplyKeyboard(freshSettings) },
+      );
       return;
     }
 
@@ -4087,7 +4205,7 @@ export async function handleTelegramWebhookUpdate(
           '• Gõ /empty để bỏ qua tên chủ TK (hoặc <code>MãNH | STK</code>)',
           '• Gõ /cancel để hủy',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'add_bank',
@@ -4119,7 +4237,7 @@ export async function handleTelegramWebhookUpdate(
           '• Hoặc reply tin nhắn của thành viên đó với lệnh <code>/user</code>',
           '• Gõ /cancel để hủy',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'lookup_user',
@@ -4172,7 +4290,7 @@ export async function handleTelegramWebhookUpdate(
           '👤 <b>Nhập Telegram User ID muốn cấp quyền điều khiển Bot</b> (gõ /id để xem ID):',
           '• Gõ /cancel để hủy',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'add_user',
@@ -4436,7 +4554,7 @@ export async function handleTelegramWebhookUpdate(
           '• Hoặc gõ nhanh: <code>mua | 1.5</code> (tự lấy giá thị trường)',
           '• Gõ /cancel để huỷ',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'precious_add',
@@ -4536,7 +4654,7 @@ export async function handleTelegramWebhookUpdate(
           '• Có thể nhập ngắn gọn: <code>HSBC | X9999 | HSBC | 50000000</code>',
           '• Gõ /cancel để huỷ',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'cc_create',
@@ -4618,7 +4736,7 @@ export async function handleTelegramWebhookUpdate(
         token,
         chatId,
         '💵 <b>Nhập số tiền thanh toán thẻ</b> (VD: <code>5000000</code> hoặc <code>5tr | Trả nợ tháng 12</code>):\n• Gõ /cancel để huỷ',
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'cc_repay',
@@ -4643,7 +4761,7 @@ export async function handleTelegramWebhookUpdate(
           '• Ví dụ: <code>iPhone 16 | 24tr | 12</code> hoặc <code>Laptop | 18000000 | 6 | 1</code>',
           '• Gõ /cancel để huỷ',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'cc_new_inst',
@@ -5020,7 +5138,7 @@ export async function handleTelegramWebhookUpdate(
           token,
           chatId,
           '⚠️ User ID không hợp lệ (phải là dãy số, VD: <code>123456789</code>). Gõ /cancel để hủy.',
-          { reply_markup: QUICK_REPLY_KEYBOARD },
+          { reply_markup: getQuickReplyKeyboard(settings) },
         );
         return;
       }
@@ -5410,7 +5528,7 @@ export async function handleTelegramWebhookUpdate(
 
     if (cmd === '/start' || cmd === '/menu' || cmd === '/help' || rawText === '❓ Hướng dẫn') {
     await sendTelegramMessage(token, chatId, buildMainMenuText(), {
-      reply_markup: QUICK_REPLY_KEYBOARD,
+      reply_markup: getQuickReplyKeyboard(settings),
     });
     if (origin) {
       await sendTelegramMessage(token, chatId, '🌐 <b>Truy cập nhanh giao diện Web quản trị:</b>', {
@@ -5434,7 +5552,7 @@ export async function handleTelegramWebhookUpdate(
     cmd === '/assets' ||
     cmd === '/balance' ||
     cmd === '/networth' ||
-    rawText === '💼 Tài sản ròng'
+    (rawText === '💼 Tài sản' || rawText === '💼 Tài sản ròng')
   ) {
     const msg = await buildPortfolioOverviewMessage(env.DB, origin);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'portfolio', msg.text, { reply_markup: msg.reply_markup });
@@ -5494,7 +5612,7 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/homnay' || cmd === '/baocao' || cmd === '/today' || cmd === '/report' || rawText === '📊 Báo cáo hôm nay') {
+  if (cmd === '/homnay' || cmd === '/baocao' || cmd === '/today' || cmd === '/report' || (rawText === '📊 Báo cáo' || rawText === '📊 Báo cáo hôm nay')) {
     const msg = await buildReportMessage(env.DB, 'today');
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'report', msg.text, { reply_markup: msg.reply_markup });
     return;
@@ -5523,7 +5641,7 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/ganday' || cmd === '/recent' || cmd === '/txs' || rawText === '🧾 GD gần nhất') {
+  if (cmd === '/ganday' || cmd === '/recent' || cmd === '/txs' || (rawText === '🧾 Danh sách giao dịch' || rawText === '🧾 GD gần nhất')) {
     const msg = await buildRecentTxMessage(env.DB, 'all', 1);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'txlist', msg.text, { reply_markup: msg.reply_markup });
     return;
@@ -5536,7 +5654,7 @@ export async function handleTelegramWebhookUpdate(
         token,
         chatId,
         ['🧾 <b>Nhập ID giao dịch cần xem</b> (VD: 12):', '• Gõ /cancel để hủy'].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'view_tx',
@@ -5570,7 +5688,7 @@ export async function handleTelegramWebhookUpdate(
           '✏️ <b>Nhập ID & nội dung sửa giao dịch</b> (<code>ID số_tiền | nội_dung</code>, VD: <code>12 250k | Nội dung mới</code>):',
           '• Gõ /cancel để hủy',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'edit_tx_cmd',
@@ -5630,7 +5748,7 @@ export async function handleTelegramWebhookUpdate(
         token,
         chatId,
         ['🏷️ <b>Nhập tên thẻ mới cần tạo</b> (VD: Ăn uống):', '• Gõ /cancel để hủy'].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'create_tag',
@@ -5675,7 +5793,7 @@ export async function handleTelegramWebhookUpdate(
         token,
         chatId,
         ['🔍 <b>Nhập từ khóa cần tìm giao dịch</b> (VD: Cafe hoặc DH1024):', '• Gõ /cancel để hủy'].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'search_tx',
@@ -5700,7 +5818,7 @@ export async function handleTelegramWebhookUpdate(
           '• Gõ /empty để tạo QR không cố định số tiền',
           '• Gõ /cancel để hủy',
         ].join('\n'),
-        { reply_markup: QUICK_REPLY_KEYBOARD },
+        { reply_markup: getQuickReplyKeyboard(settings) },
       );
       await setPendingAction(env.DB, chatId, fromId, token, {
         action: 'create_qr',

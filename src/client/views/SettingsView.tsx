@@ -1,3 +1,10 @@
+import { TelegramMenuCustomizer } from '../components/TelegramMenuCustomizer';
+import {
+  DEFAULT_TELEGRAM_MENU_BUTTONS,
+  normalizeTelegramMenuButtons,
+  normalizeTelegramMenuColumns,
+  type TelegramMenuButtonId,
+} from '../../shared/telegram-menu';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -454,6 +461,8 @@ export function SettingsView({
   const [teleHiddenMode, setTeleHiddenMode] = useState<TelegramHiddenRoutingMode>('same');
   const [teleAllowedUsers, setTeleAllowedUsers] = useState('');
   const [teleQrTtl, setTeleQrTtl] = useState('10');
+  const [teleMenuButtons, setTeleMenuButtons] = useState<TelegramMenuButtonId[]>(() => [...DEFAULT_TELEGRAM_MENU_BUTTONS]);
+  const [teleMenuColumns, setTeleMenuColumns] = useState<2 | 3>(3);
   const [chartImageScale, setChartImageScale] = useState(String(DEFAULT_CHART_IMAGE_SCALE));
   const [settingUpBot, setSettingUpBot] = useState(false);
   const [teleWebhookSecret, setTeleWebhookSecret] = useState('');
@@ -645,6 +654,8 @@ export function SettingsView({
     setTeleHiddenMode(s.telegram_hidden_mode || 'same');
     setTeleAllowedUsers((s.telegram_allowed_users || []).join(', '));
     setTeleQrTtl(String(s.telegram_qr_ttl_minutes || 10));
+    setTeleMenuButtons(normalizeTelegramMenuButtons(s.telegram_menu_buttons));
+    setTeleMenuColumns(normalizeTelegramMenuColumns(s.telegram_menu_columns));
     setChartImageScale(String(normalizeChartImageScale(s.chart_image_scale)));
     setAiFallbackEnabled(s.ai_fallback_enabled);
     setAiModel(s.ai_model && !['@cf/meta/llama-3.1-8b-instruct-fp8', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/google/gemma-3-12b-it'].includes(s.ai_model) ? s.ai_model : '@cf/meta/llama-3.2-3b-instruct');
@@ -827,6 +838,8 @@ export function SettingsView({
         .filter((v) => /^-?\d{4,20}$/.test(v))
         .join(',') !== (settings.telegram_allowed_users || []).join(',') ||
       Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)) !== (settings.telegram_qr_ttl_minutes || 10) ||
+      JSON.stringify(teleMenuButtons) !== JSON.stringify(normalizeTelegramMenuButtons(settings.telegram_menu_buttons)) ||
+      teleMenuColumns !== normalizeTelegramMenuColumns(settings.telegram_menu_columns) ||
       (parseChartImageQualityInput(chartImageScale) ?? normalizeChartImageScale(settings.chart_image_scale)) !== normalizeChartImageScale(settings.chart_image_scale) ||
       aiFallbackEnabled !== settings.ai_fallback_enabled ||
       aiModel.trim() !== settings.ai_model ||
@@ -1483,6 +1496,8 @@ export function SettingsView({
           .map((v) => v.trim())
           .filter((v) => /^-?\d{4,20}$/.test(v)),
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
         ai_fallback_enabled: aiFallbackEnabled,
         ai_model: aiModel.trim(),
@@ -1830,6 +1845,8 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
       });
       applyLoaded(saved.data);
@@ -1856,6 +1873,8 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
       });
       applyLoaded(saved.data);
@@ -1884,6 +1903,8 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
       });
       applyLoaded(saved.data);
@@ -3638,6 +3659,13 @@ export function SettingsView({
                     Mặc định 10 phút. Bot tự xóa ảnh QR và báo kết quả khi có thanh toán khớp hoặc hết thời gian chờ.
                   </span>
                 </div>
+
+                <TelegramMenuCustomizer
+                  buttons={teleMenuButtons}
+                  columns={teleMenuColumns}
+                  onChangeButtons={setTeleMenuButtons}
+                  onChangeColumns={setTeleMenuColumns}
+                />
 
                 <div className="field">
                   <label htmlFor="tele-chart-scale-input" className="field-label">
