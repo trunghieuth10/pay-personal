@@ -399,7 +399,17 @@ export function DashboardView({
     };
   }, [piePeriod, refreshTrigger]);
 
-  const pieBreakdown = useMemo(() => buildPieBreakdown(pieTxs, pieMode, 6), [pieTxs, pieMode]);
+  const walletLookup = useMemo(() => {
+    const map = new Map<number, { name: string; color?: string }>();
+    for (const item of walletsOverview?.wallets || []) {
+      map.set(item.wallet.id, { name: item.wallet.name, color: item.wallet.color });
+    }
+    return map;
+  }, [walletsOverview]);
+  const pieBreakdown = useMemo(
+    () => buildPieBreakdown(pieTxs, pieMode, 6, walletLookup),
+    [pieTxs, pieMode, walletLookup],
+  );
   const activeSlice =
     activeSliceIdx !== null && pieBreakdown.slices[activeSliceIdx]
       ? pieBreakdown.slices[activeSliceIdx]
@@ -416,40 +426,59 @@ export function DashboardView({
   return (
     <div>
       <section className="panel" style={{ marginBottom: 16 }}>
-        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <h1 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '18px' }}>
-              <LayoutDashboard size={18} aria-hidden="true" />
-              <span>Tổng quan dòng tiền &amp; Tài sản</span>
-            </h1>
-            <p className="panel-subtitle" style={{ margin: '3px 0 0' }}>
-              Theo dõi thu chi trong ngày, số dư toàn bộ tài khoản, ví tiền, tiết kiệm, thẻ tín dụng và công nợ.
-            </p>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            {!loading && !isGuideVisible && (
+        <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <h1 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '17.5px' }}>
+                <LayoutDashboard size={17} aria-hidden="true" />
+                <span>Tổng quan dòng tiền &amp; Tài sản</span>
+              </h1>
+              <p className="panel-subtitle" style={{ margin: '3px 0 0' }}>
+                Thu chi trong ngày, tài khoản ngân hàng, ví tiền, thẻ tín dụng, sổ tiết kiệm và công nợ.
+              </p>
+            </div>
+            <div style={{ display: 'inline-flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
+              {!loading && !isGuideVisible && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '0 9px' }}
+                  title="Mở hướng dẫn thiết lập 3 bước"
+                  onClick={() => {
+                    if (accounts.length > 0) setShowGuideWhenConfigured(true);
+                    else toggleGuideVisibility(false);
+                  }}
+                >
+                  <HelpCircle size={14} aria-hidden="true" />
+                  <span>Hướng dẫn</span>
+                </button>
+              )}
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  if (accounts.length > 0) setShowGuideWhenConfigured(true);
-                  else toggleGuideVisibility(false);
-                }}
+                className="btn btn-sm"
+                style={{ padding: '0 10px' }}
+                onClick={openLayoutModal}
+                title="Ẩn/hiện và sắp xếp các mục trên trang Tổng quan"
               >
-                <HelpCircle size={14} aria-hidden="true" />
-                <span>Hướng dẫn</span>
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>Tuỳ chỉnh</span>
               </button>
-            )}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: !loading && accounts.length === 0 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
+              gap: 8,
+            }}
+          >
             {!loading && accounts.length === 0 && (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('accounts')}>
                 <Landmark size={14} aria-hidden="true" />
                 <span>Thêm tài khoản</span>
               </button>
             )}
-            <button type="button" className="btn btn-sm" onClick={openLayoutModal} title="Ẩn/hiện và sắp xếp các mục trên trang Tổng quan">
-              <SlidersHorizontal size={14} aria-hidden="true" />
-              <span>Tuỳ chỉnh</span>
-            </button>
             <button type="button" className="btn btn-sm" onClick={() => onNavigate('orders')}>
               <Link2 size={14} aria-hidden="true" />
               <span>Link thu tiền</span>
@@ -950,7 +979,7 @@ export function DashboardView({
             <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>
               Số dư &amp; Dòng tiền theo tài khoản ({data!.account_summaries.length})
             </h2>
-            <button type="button" className="link-btn" onClick={() => onNavigate('settings')}>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('accounts')}>
               <span>Quản lý tài khoản</span>
               <ArrowRight size={13} aria-hidden="true" />
             </button>
@@ -994,6 +1023,238 @@ export function DashboardView({
       )}
             </>
           ),
+          wallets: (() => {
+            const activeWallets = (walletsOverview?.wallets || []).filter((w) => !w.wallet.is_archived);
+            return (
+              <section style={{ marginBottom: 20 }} aria-label="Chi tiết Ví tiền và Ví điện tử">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Wallet size={15} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
+                    <span>Ví tiền &amp; Ví điện tử ({activeWallets.length})</span>
+                  </h2>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('wallets')}>
+                    <span>Quản lý ví</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                {activeWallets.length === 0 ? (
+                  <div className="panel" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                      Chưa có ví tiền mặt hoặc ví điện tử (MoMo, ZaloPay...).
+                    </span>
+                    <button type="button" className="btn btn-sm" onClick={() => onNavigate('wallets')}>
+                      <span>+ Tạo ví ngay</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="account-summary-grid">
+                    {activeWallets.map((item) => {
+                      const w = item.wallet;
+                      return (
+                        <div
+                          key={w.id}
+                          className="account-summary-card"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => onNavigate('wallets')}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13.5, minWidth: 0 }}>
+                              <span style={{ width: 9, height: 9, borderRadius: '50%', background: w.color || 'var(--brand)', flexShrink: 0 }} />
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</span>
+                            </span>
+                            <span className="badge badge-neutral mono" style={{ fontSize: 11 }}>{w.provider_code}</span>
+                          </div>
+                          <div style={{ marginTop: 10 }}>
+                            <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>Số dư hiện tại</div>
+                            <div className="mono" style={{ fontSize: '18px', fontWeight: 800, marginTop: 2, color: 'var(--brand-ink)' }}>
+                              {formatVND(item.current_balance)}
+                            </div>
+                          </div>
+                          <div
+                            style={{
+                              marginTop: 10,
+                              paddingTop: 8,
+                              borderTop: '1px dashed var(--border-subtle)',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              fontSize: '12px',
+                            }}
+                          >
+                            <span className="amount-credit mono">+{formatVND(item.total_in)}</span>
+                            {item.total_out > 0 ? (
+                              <span className="amount-debit mono">-{formatVND(item.total_out)}</span>
+                            ) : (
+                              <span style={{ color: 'var(--ink-muted)' }}>{item.tx_count} GD</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })(),
+          credit_cards: (
+            <section style={{ marginBottom: 20 }} aria-label="Chi tiết Thẻ tín dụng">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <CreditCard size={15} style={{ color: 'var(--danger)' }} aria-hidden="true" />
+                  <span>Thẻ tín dụng ({creditCards.length})</span>
+                </h2>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('credit-cards')}>
+                  <span>Quản lý thẻ</span>
+                  <ArrowRight size={13} aria-hidden="true" />
+                </button>
+              </div>
+              {creditCards.length === 0 ? (
+                <div className="panel" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                    Chưa có thẻ tín dụng nào được theo dõi.
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={() => onNavigate('credit-cards')}>
+                    <span>+ Thêm thẻ tín dụng</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="account-summary-grid">
+                  {creditCards.map((c) => {
+                    const last4 = c.card.account_number.slice(-4);
+                    const pct = Math.min(100, Math.max(0, Math.round(c.utilization_pct || 0)));
+                    return (
+                      <div
+                        key={c.card.id}
+                        className="account-summary-card"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => onNavigate('credit-cards')}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <BankBadge code={c.card.bank_code} name={c.card.bank_name} />
+                          <span className="mono" style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>*{last4}</span>
+                        </div>
+                        <div style={{ marginTop: 10 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+                            <span>Dư nợ hiện tại</span>
+                            {c.credit_limit > 0 && <span className="mono">{pct}% / {formatVND(c.credit_limit)}</span>}
+                          </div>
+                          <div
+                            className="mono"
+                            style={{
+                              fontSize: '18px',
+                              fontWeight: 800,
+                              marginTop: 2,
+                              color: c.total_debt > 0 ? 'var(--danger)' : 'var(--ink-primary)',
+                            }}
+                          >
+                            {formatVND(c.total_debt)}
+                          </div>
+                          {c.credit_limit > 0 && (
+                            <div style={{ height: 5, borderRadius: 99, background: 'var(--bg-well)', overflow: 'hidden', marginTop: 6 }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${pct}%`,
+                                  background: pct >= 80 ? 'var(--danger)' : pct >= 50 ? 'var(--warning)' : 'var(--brand)',
+                                  borderRadius: 99,
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div
+                          style={{
+                            marginTop: 10,
+                            paddingTop: 8,
+                            borderTop: '1px dashed var(--border-subtle)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: '12px',
+                            color: 'var(--ink-muted)',
+                          }}
+                        >
+                          <span>Đã chốt: <strong className="mono" style={{ color: 'var(--ink-primary)' }}>{formatVND(c.billed_amount)}</strong></span>
+                          <span>Hạn: <strong className="mono">{c.due_date ? c.due_date.slice(5).split('-').reverse().join('/') : '—'}</strong></span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ),
+          savings: (() => {
+            const activeBooks = (savingsOverview?.items || []).filter((s) => s.book.status === 'active');
+            return (
+              <section style={{ marginBottom: 20 }} aria-label="Chi tiết Sổ tiết kiệm">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <PiggyBank size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+                    <span>Sổ tiết kiệm ({activeBooks.length})</span>
+                  </h2>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('savings')}>
+                    <span>Quản lý sổ</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                {activeBooks.length === 0 ? (
+                  <div className="panel" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                      Chưa có sổ tiết kiệm nào đang gửi.
+                    </span>
+                    <button type="button" className="btn btn-sm" onClick={() => onNavigate('savings')}>
+                      <span>+ Mở sổ tiết kiệm</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="account-summary-grid">
+                    {activeBooks.map((item) => {
+                      const b = item.book;
+                      return (
+                        <div
+                          key={b.id}
+                          className="account-summary-card"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => onNavigate('savings')}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <BankBadge code={b.bank_code} name={b.bank_name} />
+                            <span className="badge badge-brand mono" style={{ fontSize: 11 }}>
+                              {b.interest_rate_pct}%/năm
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 13, fontWeight: 600, marginTop: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {b.book_name}
+                          </div>
+                          <div style={{ marginTop: 4 }}>
+                            <div className="mono" style={{ fontSize: '18px', fontWeight: 800, color: 'var(--brand-ink)' }}>
+                              {formatVND(b.principal)}
+                            </div>
+                          </div>
+                          <div
+                            style={{
+                              marginTop: 10,
+                              paddingTop: 8,
+                              borderTop: '1px dashed var(--border-subtle)',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              fontSize: '12px',
+                            }}
+                          >
+                            <span className="amount-credit mono">+{formatVND(item.expected_interest)}</span>
+                            <span style={{ color: item.is_due_soon || item.is_matured ? 'var(--warning)' : 'var(--ink-muted)', fontWeight: item.is_due_soon || item.is_matured ? 600 : 400 }}>
+                              {b.term_months > 0 && b.maturity_date
+                                ? `ĐH: ${b.maturity_date.slice(5).split('-').reverse().join('/')}`
+                                : 'Không kỳ hạn'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })(),
           cashflow_7d: (
       <section className="panel" style={{ marginBottom: 20 }}>
         <div className="panel-header">
@@ -1189,12 +1450,14 @@ export function DashboardView({
 
         <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <div className="segmented" role="tablist" aria-label="Góc nhìn biểu đồ tròn">
+            <div className="segmented segmented-scroll" role="tablist" aria-label="Góc nhìn biểu đồ tròn">
               {(
                 [
                   ['pie_debit_tag', 'Chi theo thẻ'],
                   ['pie_credit_tag', 'Thu theo thẻ'],
-                  ['pie_bank', 'Theo ngân hàng'],
+                  ['pie_bank', 'Ngân hàng'],
+                  ['pie_wallet', 'Theo ví'],
+                  ['pie_source', 'Nguồn nhận'],
                   ['pie_inout', 'Thu vs Chi'],
                 ] as const
               ).map(([m, label]) => (
@@ -1379,7 +1642,7 @@ export function DashboardView({
                 </p>
               </div>
             </div>
-            <button type="button" className="link-btn" onClick={() => onNavigate('precious')}>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('precious')}>
               <span>Xem chi tiết</span>
               <ArrowRight size={13} aria-hidden="true" />
             </button>
@@ -1428,13 +1691,18 @@ export function DashboardView({
               })}
             </div>
 
-            {precious.quotes.length > 0 && (
+            {precious.quotes.length > 0 && (() => {
+              const configuredCodes =
+                settings?.precious_pinned_quote_codes && settings.precious_pinned_quote_codes.length > 0
+                  ? settings.precious_pinned_quote_codes.slice(0, 5)
+                  : ['GOLD:SJL1L10', 'GOLD:SJ9999', 'SILVER:WORLD_LUONG', 'FX:USD'];
+              const displayQuotes = configuredCodes
+                .map((c) => precious.quotes.find((q) => q.code === c))
+                .filter((q): q is NonNullable<typeof q> => Boolean(q));
+              if (displayQuotes.length === 0) return null;
+              return (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {(['GOLD:SJL1L10', 'GOLD:SJ9999', 'SILVER:WORLD_LUONG', 'FX:USD']
-                  .map((c) => precious.quotes.find((q) => q.code === c))
-                  .filter((q): q is NonNullable<typeof q> => Boolean(q))
-                  .slice(0, 4)
-                ).map((q) => (
+                {displayQuotes.map((q) => (
                   <div
                     key={q.code}
                     style={{
@@ -1461,7 +1729,8 @@ export function DashboardView({
                   </div>
                 ))}
               </div>
-            )}
+              );
+            })()}
           </div>
         </section>
       )}
@@ -1474,7 +1743,7 @@ export function DashboardView({
             <h2>Giao dịch gần đây</h2>
             <p className="panel-sub">Chạm vào một giao dịch bất kỳ để xem đầy đủ chi tiết số dư và mã tham chiếu.</p>
           </div>
-          <button type="button" className="btn btn-sm" onClick={() => onNavigate('transactions')}>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('transactions')}>
             <span>Xem tất cả</span>
             <ArrowRight size={13} aria-hidden="true" />
           </button>

@@ -1,9 +1,12 @@
 export type DashboardWidgetId =
   | 'metrics'
+  | 'pie_breakdown'
+  | 'cashflow_7d'
   | 'portfolio'
   | 'accounts'
-  | 'cashflow_7d'
-  | 'pie_breakdown'
+  | 'wallets'
+  | 'credit_cards'
+  | 'savings'
   | 'precious'
   | 'recent_tx';
 
@@ -25,6 +28,16 @@ export const DASHBOARD_WIDGET_DEFINITIONS: readonly DashboardWidgetDefinition[] 
     description: 'Các thẻ chỉ số tiền vào, tiền ra, dòng tiền ròng và số giao dịch trong ngày.',
   },
   {
+    id: 'pie_breakdown',
+    label: 'Biểu đồ cơ cấu thu chi (Pie / Donut)',
+    description: 'Phân bổ thu/chi theo thẻ phân loại, ngân hàng hoặc tỉ lệ thu vs chi.',
+  },
+  {
+    id: 'cashflow_7d',
+    label: 'Biểu đồ thu chi 7 ngày qua',
+    description: 'Biểu đồ cột so sánh thu – chi từng ngày trong tuần gần nhất.',
+  },
+  {
     id: 'portfolio',
     label: 'Tổng quan tài sản & Hạng mục tài chính',
     description: 'Tổng hợp nhanh số dư Tài khoản, Ví tiền, Sổ tiết kiệm, Thẻ tín dụng, Vay/Nợ và Vàng/Bạc.',
@@ -35,14 +48,19 @@ export const DASHBOARD_WIDGET_DEFINITIONS: readonly DashboardWidgetDefinition[] 
     description: 'Thẻ tóm tắt số dư và biến động từng tài khoản ngân hàng đang theo dõi.',
   },
   {
-    id: 'cashflow_7d',
-    label: 'Biểu đồ thu chi 7 ngày qua',
-    description: 'Biểu đồ cột so sánh thu – chi từng ngày trong tuần gần nhất.',
+    id: 'wallets',
+    label: 'Chi tiết Ví tiền & Ví điện tử',
+    description: 'Thẻ số dư theo thời gian thực của từng ví tiền mặt, MoMo, ZaloPay và quỹ riêng.',
   },
   {
-    id: 'pie_breakdown',
-    label: 'Biểu đồ cơ cấu thu chi (Pie / Donut)',
-    description: 'Phân bổ thu/chi theo thẻ phân loại, ngân hàng hoặc tỉ lệ thu vs chi.',
+    id: 'credit_cards',
+    label: 'Chi tiết Thẻ tín dụng',
+    description: 'Thẻ theo dõi dư nợ, hạn mức sử dụng, sao kê đã chốt và ngày hạn thanh toán.',
+  },
+  {
+    id: 'savings',
+    label: 'Chi tiết Sổ tiết kiệm',
+    description: 'Thẻ theo dõi tiền gốc, lãi suất, lãi dự kiến và ngày đáo hạn từng sổ tiết kiệm.',
   },
   {
     id: 'precious',

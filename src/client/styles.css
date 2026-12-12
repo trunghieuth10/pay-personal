@@ -2179,14 +2179,33 @@ dialog.modal-dialog {
 
 .cashflow-svg-wrap {
   width: 100%;
-  overflow-x: auto;
+  overflow: hidden;
 }
 
 .cashflow-svg {
   width: 100%;
-  min-width: 520px;
-  height: 196px;
+  min-width: 0;
+  height: auto;
+  max-height: 210px;
   display: block;
+}
+
+.segmented-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+
+.segmented-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.segmented-scroll button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .cashflow-day-strip {

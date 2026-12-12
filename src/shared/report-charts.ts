@@ -1,7 +1,7 @@
 import type { TransactionRecord } from './types';
 
 export type ReportChartPeriod = 'today' | '7d' | 'month' | 'year';
-export type ReportPieMode = 'pie_debit_tag' | 'pie_credit_tag' | 'pie_bank' | 'pie_inout';
+export type ReportPieMode = 'pie_debit_tag' | 'pie_credit_tag' | 'pie_bank' | 'pie_wallet' | 'pie_source' | 'pie_inout';
 export type ReportChartMode = ReportPieMode | 'bar';
 
 export interface PieSlice {
@@ -63,6 +63,7 @@ export function buildPieBreakdown(
   transactions: TransactionRecord[],
   mode: ReportPieMode,
   maxSlices = 6,
+  walletMap?: Map<number, { name: string; color?: string }>,
 ): PieBreakdownResult {
   let excludedCount = 0;
   const buckets = new Map<string, { value: number; count: number; color?: string }>();
@@ -99,6 +100,33 @@ export function buildPieBreakdown(
       buckets.set(key, cur);
     } else if (mode === 'pie_bank') {
       const key = (tx.bank_name || tx.bank_code || 'Khác').trim();
+      const cur = buckets.get(key) || { value: 0, count: 0 };
+      cur.value += tx.amount;
+      cur.count += 1;
+      buckets.set(key, cur);
+    } else if (mode === 'pie_wallet') {
+      const wInfo = tx.wallet_id ? walletMap?.get(tx.wallet_id) : undefined;
+      const key = wInfo ? wInfo.name : tx.wallet_id ? `Ví #${tx.wallet_id}` : 'Chưa gắn ví';
+      const cur = buckets.get(key) || {
+        value: 0,
+        count: 0,
+        color: wInfo?.color || (tx.wallet_id ? undefined : '#94a3b8'),
+      };
+      cur.value += tx.amount;
+      cur.count += 1;
+      buckets.set(key, cur);
+    } else if (mode === 'pie_source') {
+      const src = (tx.source || '').toLowerCase();
+      const key =
+        src === 'webhook'
+          ? 'Điện thoại'
+          : src === 'email'
+            ? 'Email ngân hàng'
+            : src === 'manual'
+              ? 'Ghi thủ công'
+              : src === 'csv'
+                ? 'Nhập CSV'
+                : 'Nguồn khác';
       const cur = buckets.get(key) || { value: 0, count: 0 };
       cur.value += tx.amount;
       cur.count += 1;
