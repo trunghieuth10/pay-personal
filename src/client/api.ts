@@ -246,6 +246,7 @@ export const api = {
     description?: string;
     transaction_date?: string;
     sender_name?: string | null;
+    wallet_id?: number | null;
     exclude_from_report?: boolean;
   }) =>
     requestJson<{ ok: boolean; data: TransactionRecord }>('/api/transactions', {

@@ -182,10 +182,10 @@ const VALID_TABS: readonly ActiveTab[] = [
 const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   dashboard: { label: 'Tổng quan', shortDesc: 'Thu chi hôm nay & tình hình cửa hàng' },
   transactions: { label: 'Lịch sử giao dịch', shortDesc: 'Tra cứu tiền vào, tiền ra & xuất file CSV' },
-  finance: { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
+  finance: { label: 'Tài chính & Ví', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   precious: { label: 'Sổ Vàng, Bạc & Ngoại tệ', shortDesc: 'Theo dõi tích lũy, bảng giá vàng bạc, tỷ giá & lời lãi theo thời gian thực' },
-  debts: { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
-  'credit-cards': { label: 'Tài khoản, Thẻ & Vay nợ', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
+  debts: { label: 'Tài chính & Ví', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
+  'credit-cards': { label: 'Tài chính & Ví', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   orders: { label: 'Link thu tiền', shortDesc: 'Gửi link cho khách & tự kiểm tra đủ, thiếu, dư tiền' },
   vietqr: { label: 'Tạo mã QR nhận tiền', shortDesc: 'Tạo ảnh mã QR kèm số tiền và mã đơn hàng' },
   qrdisplay: { label: 'Màn hình QR tại quầy', shortDesc: 'Hiện mã QR cỡ lớn cho khách quét & báo tiền về ngay' },
@@ -644,7 +644,7 @@ function WorkspaceShell() {
       label: 'Sổ giao dịch & Tự động',
       items: [
         { key: 'transactions', label: 'Lịch sử giao dịch', icon: <ListOrdered size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'finance', label: 'Tài khoản, Thẻ & Vay nợ', icon: <Wallet size={16} strokeWidth={1.85} aria-hidden="true" /> },
+        { key: 'finance', label: 'Tài chính & Ví', icon: <Wallet size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'precious', label: 'Sổ Vàng & Bạc', icon: <Coins size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'inbound', label: 'Kết nối nhận tin', icon: <Inbox size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'parser', label: 'Universal Parser', icon: <FlaskConical size={16} strokeWidth={1.85} aria-hidden="true" /> },

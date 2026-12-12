@@ -100,3 +100,64 @@ export function computeWalletsOverviewTotals(items: WalletSummary[]): {
     archived_count: archivedCount,
   };
 }
+
+export interface WalletMatchCandidateTx {
+  bank_code?: string | null;
+  bank_name?: string | null;
+  account_number?: string | null;
+  description?: string | null;
+}
+
+function normRefDigits(raw: string): string {
+  return String(raw || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+}
+
+/**
+ * Automatically matches an incoming or manual transaction to an active wallet:
+ * 1) Exact provider_code + account_ref match (e.g. MOMO + phone number)
+ * 2) Exact provider_code match when there is only 1 active wallet for that provider
+ * 3) Exact provider_code match with is_default = true
+ */
+export function matchWalletForTransaction(
+  tx: WalletMatchCandidateTx,
+  wallets: readonly WalletRecord[],
+): WalletRecord | null {
+  const active = wallets.filter((w) => !w.is_archived);
+  if (active.length === 0) return null;
+
+  const txCode = String(tx.bank_code || '').trim().toUpperCase();
+  const txBankUpper = String(tx.bank_name || '').trim().toUpperCase();
+  const txAccNorm = normRefDigits(tx.account_number || '');
+  const txDescNorm = normRefDigits(tx.description || '');
+
+  const sameProvider = active.filter((w) => {
+    const pCode = String(w.provider_code || '').trim().toUpperCase();
+    if (!pCode) return false;
+    if (txCode && pCode === txCode) return true;
+    if (pCode !== 'OTHER' && pCode !== 'CASH' && txBankUpper.includes(pCode)) return true;
+    return false;
+  });
+
+  if (sameProvider.length === 0) return null;
+
+  // Priority 1: account_ref match (phone / wallet ID)
+  if (txAccNorm.length >= 4 || txDescNorm.length >= 4) {
+    const byRef = sameProvider.find((w) => {
+      const ref = normRefDigits(w.account_ref);
+      if (ref.length < 4) return false;
+      const tail = ref.slice(-4);
+      return (
+        (txAccNorm && (txAccNorm.includes(ref) || ref.includes(txAccNorm) || txAccNorm.endsWith(tail))) ||
+        (txDescNorm && txDescNorm.includes(ref))
+      );
+    });
+    if (byRef) return byRef;
+  }
+
+  // Priority 2: single active wallet for this provider
+  if (sameProvider.length === 1) return sameProvider[0];
+
+  // Priority 3: default wallet for this provider
+  const def = sameProvider.find((w) => w.is_default);
+  return def || null;
+}

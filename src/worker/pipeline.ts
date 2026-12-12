@@ -26,6 +26,7 @@ import {
 import { findBank } from '../shared/banks';
 import { isCreditCardRepaymentText } from '../shared/credit-cards';
 import { shouldAutoExcludeFromReport } from '../shared/report-exclude';
+import { matchWalletForTransaction } from '../shared/wallets';
 import { matchSavedBankAccount, normalizeAccountNumber } from '../shared/vietqr';
 import {
   buildAiClassifierPrompts,
@@ -41,6 +42,7 @@ import {
   getInboundEvent,
   getUniversalParserConfig,
   invalidateTransactionCaches,
+  listActiveWallets,
   listBankAccounts,
   mapTransactionRow,
   maybeAutoCreateCreditCard,
@@ -487,6 +489,10 @@ async function commitParsedTransaction(params: {
       ? 1
       : 0;
 
+  const activeWallets = await listActiveWallets(db);
+  const matchedWallet = matchWalletForTransaction(parsed, activeWallets);
+  const autoWalletId = matchedWallet ? matchedWallet.id : null;
+
   // Layer 2 Dedupe:
   //   (a) strong reference_code match across channels (bank_code, transaction_type, amount, reference_code)
   //   (b) configurable time window on order_id, balance_after, or cross-channel (e.g. app notification + email)
@@ -709,9 +715,9 @@ async function commitParsedTransaction(params: {
             `INSERT INTO transactions (
               order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, raw_data, created_at
+              source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?
             WHERE ${notExistsClauses.join(' AND ')}`,
           )
           .bind(
@@ -728,6 +734,7 @@ async function commitParsedTransaction(params: {
             parsed.balance_after,
             channel,
             autoExclude,
+            autoWalletId,
             rawData.slice(0, STORED_PAYLOAD_LIMIT),
             nowIso,
             ...notExistsBinds,
@@ -738,8 +745,8 @@ async function commitParsedTransaction(params: {
             `INSERT INTO transactions (
               order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, raw_data, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+              source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
           )
           .bind(
             parsed.order_id,
@@ -755,6 +762,7 @@ async function commitParsedTransaction(params: {
             parsed.balance_after,
             channel,
             autoExclude,
+            autoWalletId,
             rawData.slice(0, STORED_PAYLOAD_LIMIT),
             nowIso,
           )

@@ -2,13 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
-  ArrowUpDown,
   Bell,
   Calendar,
   CheckCircle2,
   Edit3,
   ExternalLink,
-  Filter,
   Link2,
   PiggyBank,
   Plus,
@@ -666,157 +664,140 @@ export default function SavingsBooksView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* KPI Overview */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
-          gap: 12,
-        }}
-      >
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Tổng tiền gốc đang gửi</div>
-          <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--brand-ink)' }}>
-            {formatVND(summary?.total_principal || 0)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            {summary?.active_count || 0} sổ đang hoạt động
-          </div>
-        </div>
-
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Lãi tạm tính đến nay</div>
-          <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--emerald-ink)' }}>
-            +{formatVND(summary?.total_accrued_interest || 0)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            Tính theo số ngày đã gửi
-          </div>
-        </div>
-
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Lãi dự kiến khi đáo hạn</div>
-          <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--ink-primary)' }}>
-            +{formatVND(summary?.total_expected_interest || 0)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            Tổng nhận: {formatVND((summary?.total_principal || 0) + (summary?.total_expected_interest || 0))}
-          </div>
-        </div>
-
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Sắp đáo hạn / Đã tất toán</div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-            <span
-              className="mono"
-              style={{
-                fontSize: 20,
-                fontWeight: 700,
-                color: (summary?.due_soon_count || 0) > 0 ? 'var(--warning)' : 'var(--ink-primary)',
-              }}
-            >
-              {summary?.due_soon_count || 0} sắp hạn
-            </span>
-            <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-              · {summary?.settled_count || 0} đã tất toán
-            </span>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            Nhắc tự động qua Telegram
-          </div>
-        </div>
-      </div>
-
-      {/* Toolbar & Filters */}
+      {/* Unified Header + 2x2/4-col Metric Strip + Compact Filter Grid */}
       <div className="panel">
-        <div
-          className="panel-body"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 10,
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <div className="segmented" role="tablist" aria-label="Lọc trạng thái sổ tiết kiệm">
-                <button
-                  type="button"
-                  className={filterStatus === 'active' ? 'is-active' : ''}
-                  onClick={() => setFilterStatus('active')}
-                >
-                  Đang gửi ({summary?.active_count || 0})
-                </button>
-                <button
-                  type="button"
-                  className={filterStatus === 'settled' ? 'is-active' : ''}
-                  onClick={() => setFilterStatus('settled')}
-                >
-                  Đã tất toán ({summary?.settled_count || 0})
-                </button>
-                <button
-                  type="button"
-                  className={filterStatus === 'all' ? 'is-active' : ''}
-                  onClick={() => setFilterStatus('all')}
-                >
-                  Tất cả ({data?.items.length || 0})
-                </button>
-              </div>
+        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h2 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <PiggyBank size={17} aria-hidden="true" />
+              <span>Quản lý sổ tiết kiệm &amp; Đáo hạn</span>
+            </h2>
+            <p className="panel-subtitle" style={{ margin: '3px 0 0' }}>
+              Theo dõi gốc, lãi tạm tính, ngày đáo hạn, liên kết giao dịch mở/tất toán và nhắc lịch tự động.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
+              <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
+              <span>Làm mới</span>
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
+              <Plus size={14} aria-hidden="true" />
+              <span>Mở sổ mới</span>
+            </button>
+          </div>
+        </div>
 
-              <div style={{ position: 'relative', minWidth: 200 }}>
-                <Search
-                  size={14}
-                  aria-hidden="true"
-                  style={{
-                    position: 'absolute',
-                    left: 10,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    color: 'var(--ink-muted)',
-                  }}
-                />
-                <input
-                  type="search"
-                  className="input"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm tên sổ, ngân hàng, #GD..."
-                  style={{ paddingLeft: 30, height: 34 }}
-                />
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="metric-strip" style={{ marginBottom: 0 }}>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Tổng tiền gốc</span>
+                <PiggyBank size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: 'var(--brand-ink)' }}>
+                {formatVND(summary?.total_principal || 0)}
+              </div>
+              <div className="metric-foot">{summary?.active_count || 0} sổ đang gửi</div>
+            </div>
+
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Lãi tạm tính</span>
+                <CheckCircle2 size={15} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: 'var(--emerald-ink)' }}>
+                +{formatVND(summary?.total_accrued_interest || 0)}
+              </div>
+              <div className="metric-foot">Theo số ngày đã gửi</div>
+            </div>
+
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Lãi đáo hạn</span>
+                <Calendar size={15} style={{ color: 'var(--ink-secondary)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">+{formatVND(summary?.total_expected_interest || 0)}</div>
+              <div className="metric-foot">
+                Tổng: {formatVND((summary?.total_principal || 0) + (summary?.total_expected_interest || 0))}
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
-                <RefreshCw size={14} aria-hidden="true" />
-                <span>Làm mới</span>
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
-                <Plus size={14} aria-hidden="true" />
-                <span>Mở sổ tiết kiệm</span>
-              </button>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Sắp đáo hạn</span>
+                <Bell
+                  size={15}
+                  style={{ color: (summary?.due_soon_count || 0) > 0 ? 'var(--warning)' : 'var(--ink-secondary)' }}
+                  aria-hidden="true"
+                />
+              </div>
+              <div
+                className="metric-value"
+                style={{ color: (summary?.due_soon_count || 0) > 0 ? 'var(--warning)' : undefined }}
+              >
+                {summary?.due_soon_count || 0} sổ
+              </div>
+              <div className="metric-foot">{summary?.settled_count || 0} sổ đã tất toán</div>
             </div>
           </div>
 
-          {/* Secondary filter row: Bank, Term/Alert/Link, Sort */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--ink-muted)' }}>
-              <Filter size={12} /> Lọc:
-            </span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+            <div className="segmented" role="tablist" aria-label="Lọc trạng thái sổ tiết kiệm">
+              <button
+                type="button"
+                className={filterStatus === 'active' ? 'is-active' : ''}
+                onClick={() => setFilterStatus('active')}
+              >
+                Đang gửi ({summary?.active_count || 0})
+              </button>
+              <button
+                type="button"
+                className={filterStatus === 'settled' ? 'is-active' : ''}
+                onClick={() => setFilterStatus('settled')}
+              >
+                Đã tất toán ({summary?.settled_count || 0})
+              </button>
+              <button
+                type="button"
+                className={filterStatus === 'all' ? 'is-active' : ''}
+                onClick={() => setFilterStatus('all')}
+              >
+                Tất cả ({data?.items.length || 0})
+              </button>
+            </div>
+
+            <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: 280 }}>
+              <Search
+                size={14}
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: 10,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--ink-muted)',
+                }}
+              />
+              <input
+                type="search"
+                className="input"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Tìm tên sổ, ngân hàng, #GD..."
+                style={{ paddingLeft: 30, height: 34 }}
+              />
+            </div>
+          </div>
+
+          {/* Secondary filter grid: Bank, Term/Alert/Link, Sort */}
+          <div className="compact-filter-grid">
             <select
               className="input"
               aria-label="Lọc theo ngân hàng"
               value={filterBank}
               onChange={(e) => setFilterBank(e.target.value)}
-              style={{ height: 32, fontSize: 12.5, width: 'auto', minWidth: 140 }}
+              style={{ height: 32, fontSize: 12.5 }}
             >
               <option value="all">Tất cả ngân hàng</option>
               {bankOptions.map(([code, name]) => (
@@ -831,30 +812,27 @@ export default function SavingsBooksView({
               aria-label="Lọc theo kỳ hạn và trạng thái"
               value={filterType}
               onChange={(e) => setFilterType(e.target.value as TermFilter)}
-              style={{ height: 32, fontSize: 12.5, width: 'auto', minWidth: 155 }}
+              style={{ height: 32, fontSize: 12.5 }}
             >
               <option value="all">Tất cả kỳ hạn</option>
               <option value="term">Có kỳ hạn</option>
               <option value="demand">Không kỳ hạn</option>
               <option value="due_soon">Sắp / Đã đáo hạn</option>
-              <option value="linked">Đã liên kết giao dịch</option>
-              <option value="unlinked">Chưa liên kết giao dịch</option>
+              <option value="linked">Đã liên kết GD</option>
+              <option value="unlinked">Chưa liên kết GD</option>
             </select>
 
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--ink-muted)', marginLeft: 4 }}>
-              <ArrowUpDown size={12} /> Sắp xếp:
-            </span>
             <select
               className="input"
               aria-label="Sắp xếp sổ tiết kiệm"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              style={{ height: 32, fontSize: 12.5, width: 'auto', minWidth: 155 }}
+              style={{ height: 32, fontSize: 12.5 }}
             >
-              <option value="maturity_asc">Đáo hạn gần nhất</option>
-              <option value="principal_desc">Tiền gốc cao nhất</option>
-              <option value="rate_desc">Lãi suất cao nhất</option>
-              <option value="newest">Mới mở gần đây</option>
+              <option value="maturity_asc">Sắp xếp: Đáo hạn gần nhất</option>
+              <option value="principal_desc">Sắp xếp: Tiền gốc cao nhất</option>
+              <option value="rate_desc">Sắp xếp: Lãi suất cao nhất</option>
+              <option value="newest">Sắp xếp: Mới mở gần đây</option>
             </select>
 
             {hasSecondaryFilters && (
@@ -862,17 +840,17 @@ export default function SavingsBooksView({
                 <X size={12} /> Xóa bộ lọc
               </button>
             )}
-
-            {hasSecondaryFilters && filteredItems.length > 0 && (
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginLeft: 'auto' }}>
-                Đang hiện <strong>{filteredItems.length}</strong> sổ · Gốc{' '}
-                <strong className="mono">{formatVND(filteredTotals.principal)}</strong> · Lãi dự kiến{' '}
-                <strong className="mono" style={{ color: 'var(--emerald-ink)' }}>
-                  +{formatVND(filteredTotals.expectedInterest)}
-                </strong>
-              </span>
-            )}
           </div>
+
+          {hasSecondaryFilters && filteredItems.length > 0 && (
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+              Đang hiện <strong>{filteredItems.length}</strong> sổ · Gốc{' '}
+              <strong className="mono">{formatVND(filteredTotals.principal)}</strong> · Lãi dự kiến{' '}
+              <strong className="mono" style={{ color: 'var(--emerald-ink)' }}>
+                +{formatVND(filteredTotals.expectedInterest)}
+              </strong>
+            </div>
+          )}
         </div>
       </div>
 
@@ -905,13 +883,7 @@ export default function SavingsBooksView({
           )}
         </div>
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))',
-            gap: 14,
-          }}
-        >
+        <div className="card-grid-responsive">
           {filteredItems.map((item) => {
             const b = item.book;
             const d = item.days_until_maturity;

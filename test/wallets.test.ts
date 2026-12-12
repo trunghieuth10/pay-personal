@@ -3,6 +3,7 @@ import {
   computeWalletSummary,
   computeWalletsOverviewTotals,
   findWalletProvider,
+  matchWalletForTransaction,
 } from '../src/shared/wallets';
 import type { WalletRecord } from '../src/shared/types';
 
@@ -70,5 +71,62 @@ describe('Multi-Wallet balance & overview calculations', () => {
     expect(totals.ewallet_balance).toBe(1_200_000);
     expect(totals.active_count).toBe(2);
     expect(totals.archived_count).toBe(1);
+  });
+
+  it('auto-matches incoming and manual transactions to active wallets consistently', () => {
+    const momo2: WalletRecord = {
+      ...momoWallet,
+      id: 4,
+      name: 'MoMo cửa hàng',
+      account_ref: '0988777666',
+      is_default: true,
+    };
+    const archivedMomo: WalletRecord = {
+      ...momoWallet,
+      id: 5,
+      name: 'MoMo cũ',
+      account_ref: '0911222333',
+      is_archived: true,
+    };
+
+    // 1. Exact provider + account_ref match (even with spaces/punctuation)
+    expect(
+      matchWalletForTransaction(
+        { bank_code: 'MOMO', account_number: '0901 234 567' },
+        [cashWallet, momoWallet, momo2, archivedMomo],
+      )?.id,
+    ).toBe(momoWallet.id);
+
+    // 2. Single active wallet for provider matches even without account_number
+    expect(
+      matchWalletForTransaction(
+        { bank_code: 'CASH', account_number: null },
+        [cashWallet, momoWallet, momo2],
+      )?.id,
+    ).toBe(cashWallet.id);
+
+    // 3. Multiple active wallets for same provider -> falls back to provider default wallet
+    expect(
+      matchWalletForTransaction(
+        { bank_code: 'MOMO', account_number: null },
+        [cashWallet, momoWallet, momo2],
+      )?.id,
+    ).toBe(momo2.id);
+
+    // 4. Archived wallet is never auto-matched
+    expect(
+      matchWalletForTransaction(
+        { bank_code: 'MOMO', account_number: '0911222333' },
+        [archivedMomo],
+      ),
+    ).toBeNull();
+
+    // 5. Unrelated bank code does not falsely match a wallet
+    expect(
+      matchWalletForTransaction(
+        { bank_code: 'VCB', account_number: '123456789' },
+        [cashWallet, momoWallet, momo2],
+      ),
+    ).toBeNull();
   });
 });

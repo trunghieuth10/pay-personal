@@ -15,8 +15,9 @@ import {
   Upload,
   Check,
   ChevronDown,
+  Wallet,
 } from 'lucide-react';
-import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord } from '../../shared/types';
+import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
 import { doesTransactionMatchCard } from '../../shared/credit-cards';
 import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
@@ -49,6 +50,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [searchDebounceMs, setSearchDebounceMs] = useState<number>(250);
   const [bankCode, setBankCode] = useState('');
+  const [walletId, setWalletId] = useState('');
+  const [wallets, setWallets] = useState<WalletSummary[]>([]);
   const [txType, setTxType] = useState('');
   const [source, setSource] = useState('');
   const [whStatus, setWhStatus] = useState('');
@@ -97,6 +100,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         limit: 30,
         search: debouncedSearch || undefined,
         bank_code: bankCode || undefined,
+        wallet_id: walletId ? Number(walletId) : undefined,
         type: txType || undefined,
         source: source || undefined,
         webhook_status: whStatus || undefined,
@@ -112,7 +116,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, bankCode, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
+  }, [page, debouncedSearch, bankCode, walletId, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
 
   const isCreditCardTx = useCallback(
     (tx: TransactionRecord): boolean => {
@@ -161,6 +165,10 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     void api
       .listBankAccounts()
       .then((res) => setCreditCards(res.data.filter((a) => a.account_type === 'credit_card')))
+      .catch(() => {});
+    void api
+      .listWallets()
+      .then((res) => setWallets(res.data?.wallets || []))
       .catch(() => {});
     void api
       .getSettings()
@@ -304,6 +312,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     setSearch('');
     setDebouncedSearch('');
     setBankCode('');
+    setWalletId('');
     setTxType('');
     setSource('');
     setWhStatus('');
@@ -338,6 +347,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
       await api.exportTransactionsCsv({
         search: search || undefined,
         bank_code: bankCode || undefined,
+        wallet_id: walletId || undefined,
         type: txType || undefined,
         source: source || undefined,
         webhook_status: whStatus || undefined,
@@ -402,10 +412,18 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     return { credit, debit };
   }, [items]);
 
-  const advancedFilterCount = [bankCode, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
+  const walletMap = useMemo(() => {
+    const map = new Map<number, WalletSummary['wallet']>();
+    for (const item of wallets) {
+      map.set(item.wallet.id, item.wallet);
+    }
+    return map;
+  }, [wallets]);
+
+  const advancedFilterCount = [bankCode, walletId, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
     Boolean,
   ).length;
-  const hasFilters = Boolean(search || bankCode || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
+  const hasFilters = Boolean(search || bankCode || walletId || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
   const totalPages = Math.max(1, Math.ceil(total / 30));
   const allChecked = items.length > 0 && items.every((t) => selectedIds.includes(t.id));
 
@@ -655,6 +673,27 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 ))}
               </select>
             </label>
+
+            {wallets.length > 0 && (
+              <label className="filter-item" style={{ minWidth: 146 }}>
+                <span>Ví tiền</span>
+                <select
+                  className="select"
+                  value={walletId}
+                  onChange={(e) => {
+                    setWalletId(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">Tất cả ví</option>
+                  {wallets.map((w) => (
+                    <option key={w.wallet.id} value={String(w.wallet.id)}>
+                      {w.wallet.name} ({w.wallet.provider_code})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <label className="filter-item" style={{ minWidth: 136 }}>
               <span>Nguồn nhận</span>
@@ -1223,6 +1262,22 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                     <div className="mobile-tx-left">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                         <BankBadge code={tx.bank_code} name={tx.bank_name} />
+                        {tx.wallet_id && walletMap.get(tx.wallet_id) && (
+                          <span
+                            className="badge badge-neutral"
+                            style={{
+                              fontSize: '10.5px',
+                              padding: '1px 6px',
+                              borderColor: `${walletMap.get(tx.wallet_id)!.color}55`,
+                              color: walletMap.get(tx.wallet_id)!.color,
+                              background: `${walletMap.get(tx.wallet_id)!.color}14`,
+                            }}
+                            title={`Ví: ${walletMap.get(tx.wallet_id)!.name}`}
+                          >
+                            <Wallet size={10} aria-hidden="true" />
+                            <span>{walletMap.get(tx.wallet_id)!.name}</span>
+                          </span>
+                        )}
                         {isCreditCardTx(tx) && (
                           <span
                             className="badge badge-info"
@@ -1367,6 +1422,22 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                         </td>
                         <td style={{ maxWidth: 360 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                            {tx.wallet_id && walletMap.get(tx.wallet_id) && (
+                              <span
+                                className="badge badge-neutral"
+                                style={{
+                                  fontSize: '10.5px',
+                                  padding: '1px 6px',
+                                  borderColor: `${walletMap.get(tx.wallet_id)!.color}55`,
+                                  color: walletMap.get(tx.wallet_id)!.color,
+                                  background: `${walletMap.get(tx.wallet_id)!.color}14`,
+                                }}
+                                title={`Ví: ${walletMap.get(tx.wallet_id)!.name}`}
+                              >
+                                <Wallet size={10} aria-hidden="true" />
+                                <span>{walletMap.get(tx.wallet_id)!.name}</span>
+                              </span>
+                            )}
                             {isCreditCardTx(tx) && (
                               <span
                                 className="badge badge-info"

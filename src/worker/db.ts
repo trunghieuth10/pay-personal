@@ -4,6 +4,8 @@ import { normalizeDashboardLayout } from '../shared/dashboard-layout';
 import { parseCsvNumber, parseCsvTable } from '../shared/csv';
 import { computeCreditCardSummary, isCreditCardRepaymentText } from '../shared/credit-cards';
 import { normalizeReportExcludeRules, shouldAutoExcludeFromReport } from '../shared/report-exclude';
+import { matchWalletForTransaction } from '../shared/wallets';
+import { listActiveWallets } from './wallets-db';
 import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
 import type {
   AccountBalanceSummary,
@@ -2237,6 +2239,7 @@ export interface TransactionQueryFilters {
   tag_ids?: number[];
   exclude_hidden?: boolean;
   report_visibility?: 'all' | 'visible' | 'hidden';
+  wallet_id?: number;
 }
 
 function vnDateStartUtcIso(ymd: string): string | null {
@@ -2280,6 +2283,10 @@ export function buildTransactionWhere(
   if (filters.bank_code) {
     clauses.push('bank_code = ?');
     params.push(filters.bank_code.toUpperCase());
+  }
+  if (filters.wallet_id && Number.isInteger(Number(filters.wallet_id)) && Number(filters.wallet_id) > 0) {
+    clauses.push('wallet_id = ?');
+    params.push(Math.trunc(Number(filters.wallet_id)));
   }
   if (filters.type === 'credit' || filters.type === 'debit') {
     clauses.push('transaction_type = ?');
@@ -2680,10 +2687,18 @@ export async function createManualTransaction(
   const description = String(input.description || '').trim().slice(0, 300) || (direction === 'credit' ? 'Thu tiền thủ công' : 'Chi tiền thủ công');
   const senderName = input.sender_name ? String(input.sender_name).trim().slice(0, 120) : null;
   const excludeFlag = input.exclude_from_report ? 1 : 0;
-  const walletId =
+  let walletId =
     input.wallet_id !== null && input.wallet_id !== undefined && Number(input.wallet_id) > 0
       ? Math.trunc(Number(input.wallet_id))
       : null;
+  if (input.wallet_id === undefined) {
+    const activeWallets = await listActiveWallets(db);
+    const autoWallet = matchWalletForTransaction(
+      { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, description },
+      activeWallets,
+    );
+    if (autoWallet) walletId = autoWallet.id;
+  }
 
   const ins = await db
     .prepare(

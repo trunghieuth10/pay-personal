@@ -41,64 +41,57 @@ export function FinanceHubView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div>
-        <div className="segmented" role="tablist" aria-label="Tài chính, Ví, Thẻ & Vay nợ">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'accounts'}
-            className={subTab === 'accounts' ? 'is-active' : ''}
-            onClick={() => selectTab('accounts')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Landmark size={14} aria-hidden="true" />
-            <span>Tài khoản ngân hàng</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'wallets'}
-            className={subTab === 'wallets' ? 'is-active' : ''}
-            onClick={() => selectTab('wallets')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Wallet size={14} aria-hidden="true" />
-            <span>Ví tiền &amp; Ví điện tử</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'credit-cards'}
-            className={subTab === 'credit-cards' ? 'is-active' : ''}
-            onClick={() => selectTab('credit-cards')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <CreditCard size={14} aria-hidden="true" />
-            <span>Thẻ tín dụng</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'savings'}
-            className={subTab === 'savings' ? 'is-active' : ''}
-            onClick={() => selectTab('savings')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <PiggyBank size={14} aria-hidden="true" />
-            <span>Sổ tiết kiệm</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'debts'}
-            className={subTab === 'debts' ? 'is-active' : ''}
-            onClick={() => selectTab('debts')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <HandCoins size={14} aria-hidden="true" />
-            <span>Quản lý vay / nợ</span>
-          </button>
-        </div>
+      <div className="finance-hub-tabs" role="tablist" aria-label="Tài chính, Ví, Thẻ & Vay nợ">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'accounts'}
+          className={subTab === 'accounts' ? 'is-active' : ''}
+          onClick={() => selectTab('accounts')}
+        >
+          <Landmark size={14} aria-hidden="true" />
+          <span>Tài khoản</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'wallets'}
+          className={subTab === 'wallets' ? 'is-active' : ''}
+          onClick={() => selectTab('wallets')}
+        >
+          <Wallet size={14} aria-hidden="true" />
+          <span>Ví tiền</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'credit-cards'}
+          className={subTab === 'credit-cards' ? 'is-active' : ''}
+          onClick={() => selectTab('credit-cards')}
+        >
+          <CreditCard size={14} aria-hidden="true" />
+          <span>Thẻ tín dụng</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'savings'}
+          className={subTab === 'savings' ? 'is-active' : ''}
+          onClick={() => selectTab('savings')}
+        >
+          <PiggyBank size={14} aria-hidden="true" />
+          <span>Sổ tiết kiệm</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'debts'}
+          className={subTab === 'debts' ? 'is-active' : ''}
+          onClick={() => selectTab('debts')}
+        >
+          <HandCoins size={14} aria-hidden="true" />
+          <span>Vay / Nợ</span>
+        </button>
       </div>
 
       {subTab === 'accounts' && (

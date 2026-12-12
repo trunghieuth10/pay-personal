@@ -73,6 +73,14 @@ export function mapWalletTransferRow(r: Record<string, unknown>): WalletTransfer
   };
 }
 
+export async function listActiveWallets(db: D1Database): Promise<WalletRecord[]> {
+  await ensureSchema(db);
+  const { results } = await db
+    .prepare('SELECT * FROM wallets WHERE is_archived = 0 ORDER BY is_default DESC, id ASC')
+    .all<Record<string, unknown>>();
+  return (results || []).map(mapWalletRow);
+}
+
 export async function listWalletsOverview(db: D1Database): Promise<WalletsOverviewResponse> {
   await ensureSchema(db);
   const [walletsRes, aggRes, transfersRes] = await db.batch([

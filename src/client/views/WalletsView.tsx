@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   ArrowLeftRight,
   ArrowRight,
+  Banknote,
+  Smartphone,
   Edit3,
   ExternalLink,
   Link2,
@@ -435,68 +437,88 @@ export default function WalletsView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* KPI Overview */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
-          gap: 12,
-        }}
-      >
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Tổng số dư các ví</div>
-          <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--brand-ink)' }}>
-            {formatVND(summary?.total_balance || 0)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            {summary?.active_count || 0} ví đang sử dụng
-          </div>
-        </div>
-
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Tiền mặt</div>
-          <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--emerald-ink)' }}>
-            {formatVND(summary?.cash_balance || 0)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            Ví tiền mặt, két, tiền lẻ
-          </div>
-        </div>
-
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Ví điện tử</div>
-          <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--ink-primary)' }}>
-            {formatVND(summary?.ewallet_balance || 0)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            MoMo, ZaloPay, ShopeePay...
-          </div>
-        </div>
-
-        <div className="panel" style={{ padding: '14px 16px' }}>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 4 }}>Quỹ riêng / Điều chuyển</div>
-          <div className="mono" style={{ fontSize: 20, fontWeight: 700, color: 'var(--ink-primary)' }}>
-            {formatVND(summary?.fund_balance || 0)}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>
-            {summary?.transfer_count || 0} lệnh điều chuyển gần đây
-          </div>
-        </div>
-      </div>
-
-      {/* Toolbar */}
+      {/* Unified Header + 2x2/4-col Metric Strip */}
       <div className="panel">
-        <div
-          className="panel-body"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 10,
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h2 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Wallet size={17} aria-hidden="true" />
+              <span>Quản lý ví tiền &amp; Ví điện tử</span>
+            </h2>
+            <p className="panel-subtitle" style={{ margin: '3px 0 0' }}>
+              Theo dõi số dư tiền mặt, MoMo, ZaloPay, quỹ riêng, tự khớp giao dịch và điều chuyển nội bộ không tính trùng.
+            </p>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
+              <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
+              <span>Làm mới</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => openTransferModal()}
+              disabled={totalEndpointsCount < 2}
+              title={
+                totalEndpointsCount < 2
+                  ? 'Cần ít nhất 2 nguồn tiền (ví hoặc tài khoản ngân hàng) để điều chuyển'
+                  : 'Điều chuyển giữa các ví và tài khoản ngân hàng'
+              }
+            >
+              <ArrowLeftRight size={14} aria-hidden="true" />
+              <span>Điều chuyển</span>
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={openCreateWallet}>
+              <Plus size={14} aria-hidden="true" />
+              <span>Thêm ví</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="metric-strip" style={{ marginBottom: 0 }}>
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Tổng số dư ví</span>
+                <Wallet size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: 'var(--brand-ink)' }}>
+                {formatVND(summary?.total_balance || 0)}
+              </div>
+              <div className="metric-foot">{summary?.active_count || 0} ví đang sử dụng</div>
+            </div>
+
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Tiền mặt</span>
+                <Banknote size={15} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value" style={{ color: 'var(--emerald-ink)' }}>
+                {formatVND(summary?.cash_balance || 0)}
+              </div>
+              <div className="metric-foot">Tiền mặt, két, tiền lẻ</div>
+            </div>
+
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Ví điện tử</span>
+                <Smartphone size={15} style={{ color: 'var(--ink-secondary)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">{formatVND(summary?.ewallet_balance || 0)}</div>
+              <div className="metric-foot">MoMo, ZaloPay, ShopeePay</div>
+            </div>
+
+            <div className="metric-cell">
+              <div className="metric-label">
+                <span>Quỹ riêng</span>
+                <ArrowLeftRight size={15} style={{ color: 'var(--ink-secondary)' }} aria-hidden="true" />
+              </div>
+              <div className="metric-value">{formatVND(summary?.fund_balance || 0)}</div>
+              <div className="metric-foot">{summary?.transfer_count || 0} lệnh điều chuyển</div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
             <div className="segmented" role="tablist" aria-label="Lọc loại ví">
               <button
                 type="button"
@@ -537,7 +559,7 @@ export default function WalletsView({
               )}
             </div>
 
-            <div style={{ position: 'relative', minWidth: 190 }}>
+            <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: 280 }}>
               <Search
                 size={14}
                 aria-hidden="true"
@@ -558,31 +580,6 @@ export default function WalletsView({
                 style={{ paddingLeft: 30, height: 34 }}
               />
             </div>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
-              <RefreshCw size={14} aria-hidden="true" />
-              <span>Làm mới</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => openTransferModal()}
-              disabled={totalEndpointsCount < 2}
-              title={
-                totalEndpointsCount < 2
-                  ? 'Cần ít nhất 2 nguồn tiền (ví hoặc tài khoản ngân hàng) để điều chuyển'
-                  : 'Điều chuyển giữa các ví và tài khoản ngân hàng'
-              }
-            >
-              <ArrowLeftRight size={14} aria-hidden="true" />
-              <span>Điều chuyển tiền</span>
-            </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={openCreateWallet}>
-              <Plus size={14} aria-hidden="true" />
-              <span>Thêm ví mới</span>
-            </button>
           </div>
         </div>
       </div>
@@ -605,13 +602,7 @@ export default function WalletsView({
           </button>
         </div>
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
-            gap: 14,
-          }}
-        >
+        <div className="card-grid-responsive">
           {filteredWallets.map((item) => {
             const w = item.wallet;
             return (

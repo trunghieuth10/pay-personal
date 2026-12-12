@@ -165,7 +165,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
         {loading && accounts.length === 0 ? (
           <div style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>Đang tải danh sách tài khoản...</div>
         ) : accounts.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="card-grid-responsive">
             {accounts.map((a) => {
               const isDefault = Boolean(a.is_default) || (accounts.every((x) => !x.is_default) && accounts[0]?.id === a.id);
               return (
