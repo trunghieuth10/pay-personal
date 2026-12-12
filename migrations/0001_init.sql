@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   balance_after INTEGER,
   source TEXT NOT NULL DEFAULT 'email',
   webhook_status TEXT NOT NULL DEFAULT 'pending',
+  exclude_from_report INTEGER NOT NULL DEFAULT 0,
   raw_data TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
@@ -107,6 +108,7 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
   account_number TEXT NOT NULL,
   account_holder TEXT NOT NULL,
   default_prefix TEXT NOT NULL DEFAULT 'DH',
+  aliases_json TEXT NOT NULL DEFAULT '[]',
   is_default INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

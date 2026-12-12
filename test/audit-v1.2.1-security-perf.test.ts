@@ -187,7 +187,7 @@ describe('Security & Optimization Audit Remediations (v1.2.1 — F-001 .. F-005)
     expect(yaml).toContain('pnpm run build');
 
     const testIdx = yaml.indexOf('pnpm test');
-    const pushIdx = yaml.lastIndexOf('git push origin HEAD:main');
+    const pushIdx = yaml.lastIndexOf('git push origin HEAD:prod');
     expect(testIdx).toBeGreaterThan(-1);
     expect(pushIdx).toBeGreaterThan(testIdx);
   });

@@ -1,6 +1,7 @@
 import { expireDueTelegramQrSessions, getTelegramWebhookInfo, handleTelegramWebhookUpdate, setupTelegramBotWebhook } from './telegram-bot';
 import QRCode from 'qrcode';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
+import { isRequestHostAllowed, parseAllowedDomains, validateDomainLockConfig } from '../shared/allowed-domains';
 import { shouldRunPreciousCron } from '../shared/precious-assets';
 import {
   createCustomPreciousSource,
@@ -3348,6 +3349,25 @@ async function handleVisionVerifyReceipt(params: {
     if (method === 'PUT') {
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {
+        if (body.domain_lock_enabled !== undefined || body.allowed_domains !== undefined) {
+          const current = await getSettings(env.DB, env);
+          const nextEnabled =
+            body.domain_lock_enabled !== undefined
+              ? Boolean(body.domain_lock_enabled)
+              : current.domain_lock_enabled;
+          const nextDomains =
+            body.allowed_domains !== undefined
+              ? parseAllowedDomains(body.allowed_domains)
+              : current.allowed_domains;
+          const check = validateDomainLockConfig({
+            enabled: nextEnabled,
+            allowedDomains: nextDomains,
+            currentHost: url.hostname,
+          });
+          if (!check.ok) {
+            return json({ error: check.error }, 400);
+          }
+        }
         const updated = await updateSettings(env.DB, body, env);
         if (
           body.staff_viewer_enabled === false ||
@@ -4851,6 +4871,21 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const waitUntil = ctx ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined;
+    try {
+      const domainSettings = await getSettings(env.DB, env);
+      if (!isRequestHostAllowed(url.hostname, domainSettings.allowed_domains, domainSettings.domain_lock_enabled)) {
+        return new Response('Forbidden: Host not allowed', {
+          status: 403,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Robots-Tag': 'noindex, nofollow',
+          },
+        });
+      }
+    } catch {
+      // Allow request to proceed if D1 is temporarily unavailable during bootstrap
+    }
     if (url.pathname === '/openapi.json') {
       const reqMethod = request.method.toUpperCase();
       const openApiCorsHeaders = {
@@ -5015,6 +5050,7 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await ensureSchema(env.DB);
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
     const schedDate = new Date(controller?.scheduledTime || Date.now());
     const scheduledMinute = schedDate.getUTCMinutes();

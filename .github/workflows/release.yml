@@ -2,7 +2,7 @@ name: Auto Release
 
 on:
   push:
-    branches: [main]
+    branches: [prod]
     paths:
       - package.json
       - src/shared/version.ts
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'ptn1411/pay-personal'
+    if: github.repository == 'trunghieuth10/pay-personal'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

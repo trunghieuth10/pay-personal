@@ -1,3 +1,4 @@
+import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
 import { normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
 import { normalizeDashboardLayout } from '../shared/dashboard-layout';
 import { parseCsvNumber, parseCsvTable } from '../shared/csv';
@@ -716,6 +717,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       trade_date TEXT NOT NULL,
       note TEXT,
       image_data_url TEXT,
+      linked_transaction_id INTEGER,
       is_hidden INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -1495,6 +1497,8 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     admin_allowed_emails: adminAllowedEmails,
     inbound_email_address: map.get('inbound_email_address') ?? '',
     email_backup_forward_to: map.get('email_backup_forward_to') ?? '',
+    domain_lock_enabled: map.get('domain_lock_enabled') === 'true',
+    allowed_domains: parseAllowedDomains(map.get('allowed_domains') ?? ''),
   };
 
   let mapForDb = cachedByEnv;
@@ -2067,6 +2071,18 @@ export async function updateSettings(
         }
       }
     }
+  }
+
+  if (patch.allowed_domains !== undefined) {
+    const invalidDomains = findInvalidDomainTokens(patch.allowed_domains);
+    if (invalidDomains.length > 0) {
+      throw new Error(`Tên miền không hợp lệ: ${invalidDomains.slice(0, 3).join(', ')}`);
+    }
+    const cleanDomains = parseAllowedDomains(patch.allowed_domains);
+    entries.push(['allowed_domains', JSON.stringify(cleanDomains)]);
+  }
+  if (patch.domain_lock_enabled !== undefined) {
+    entries.push(['domain_lock_enabled', patch.domain_lock_enabled ? 'true' : 'false']);
   }
 
   if (entries.length > 0) {

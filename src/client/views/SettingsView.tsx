@@ -37,6 +37,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { findInvalidDomainTokens, isLocalDevHost, normalizeDomainHost, parseAllowedDomains, validateDomainLockConfig } from '../../shared/allowed-domains';
 import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/backup-crypto';
 import type {
   AiProviderMode,
@@ -559,6 +560,12 @@ export function SettingsView({
   const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
   const [googleClientId, setGoogleClientId] = useState('');
   const [adminAllowedEmailsText, setAdminAllowedEmailsText] = useState('');
+  const [domainLockEnabled, setDomainLockEnabled] = useState(false);
+  const [allowedDomainsText, setAllowedDomainsText] = useState('');
+  const currentBrowserHost = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return normalizeDomainHost(window.location.hostname) || '';
+  }, []);
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
@@ -648,6 +655,17 @@ export function SettingsView({
     setGoogleAuthEnabled(Boolean(s.google_auth_enabled));
     setGoogleClientId(s.google_client_id || '');
     setAdminAllowedEmailsText(Array.isArray(s.admin_allowed_emails) ? s.admin_allowed_emails.join('\n') : '');
+    setDomainLockEnabled(Boolean(s.domain_lock_enabled));
+    const loadedDomains = Array.isArray(s.allowed_domains) ? s.allowed_domains : [];
+    if (loadedDomains.length > 0) {
+      setAllowedDomainsText(loadedDomains.join('\n'));
+    } else {
+      const autoHost =
+        typeof window !== 'undefined' && !isLocalDevHost(window.location.hostname)
+          ? normalizeDomainHost(window.location.hostname) || ''
+          : '';
+      setAllowedDomainsText(autoHost);
+    }
   };
 
   const load = useCallback(async () => {
@@ -719,6 +737,24 @@ export function SettingsView({
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean),
     [allowedSendersText],
+  );
+
+  const parsedAllowedDomains = useMemo(
+    () => parseAllowedDomains(allowedDomainsText),
+    [allowedDomainsText],
+  );
+  const invalidDomainTokens = useMemo(
+    () => findInvalidDomainTokens(allowedDomainsText),
+    [allowedDomainsText],
+  );
+  const domainLockValidation = useMemo(
+    () =>
+      validateDomainLockConfig({
+        enabled: domainLockEnabled,
+        allowedDomains: parsedAllowedDomains,
+        currentHost: typeof window !== 'undefined' ? window.location.hostname : '',
+      }),
+    [domainLockEnabled, parsedAllowedDomains],
   );
 
   const parsedAdminAllowedEmails = useMemo(
@@ -801,7 +837,11 @@ export function SettingsView({
       s3AccessKey.trim() !== (settings.backup_s3_access_key || '') ||
       s3SecretKey.trim() !== (settings.backup_s3_secret_key || '') ||
       googleClientId.trim() !== (settings.google_client_id || '') ||
-      parsedAdminAllowedEmails.join('\n') !== (settings.admin_allowed_emails || []).join('\n')
+      parsedAdminAllowedEmails.join('\n') !== (settings.admin_allowed_emails || []).join('\n') ||
+      domainLockEnabled !== Boolean(settings.domain_lock_enabled) ||
+      ((settings.allowed_domains || []).length > 0 || domainLockEnabled
+        ? parsedAllowedDomains.join('\n') !== (settings.allowed_domains || []).join('\n')
+        : parsedAllowedDomains.join('\n') !== (currentBrowserHost || ''))
     );
   }, [
     settings,
@@ -863,6 +903,9 @@ export function SettingsView({
     googleAuthEnabled,
     googleClientId,
     parsedAdminAllowedEmails,
+    domainLockEnabled,
+    parsedAllowedDomains,
+    currentBrowserHost,
   ]);
 
   const addQrTag = () => {
@@ -1396,6 +1439,13 @@ export function SettingsView({
         google_auth_enabled: googleAuthEnabled,
         google_client_id: googleClientId.trim(),
         admin_allowed_emails: parsedAdminAllowedEmails,
+        domain_lock_enabled: domainLockEnabled,
+        allowed_domains:
+          domainLockEnabled || (settings?.allowed_domains || []).length > 0
+            ? parsedAllowedDomains
+            : parsedAllowedDomains.join('\n') !== (currentBrowserHost || '')
+              ? parsedAllowedDomains
+              : [],
       });
       applyLoaded(res.data);
       onSettingsSaved?.();
@@ -5288,6 +5338,80 @@ export function SettingsView({
 
         {subTab === 'security' && (
           <>
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2>Khoá tên miền truy cập</h2>
+                  <p className="panel-sub">
+                    Chỉ cho phép truy cập từ các tên miền đã cấu hình và chặn toàn bộ tên miền khác (kể cả <code className="mono">*.workers.dev</code>).
+                  </p>
+                </div>
+                <span className={domainLockEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
+                  {domainLockEnabled ? `Đang khoá (${parsedAllowedDomains.length})` : 'Đang mở mọi domain'}
+                </span>
+              </div>
+
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <label className="checkbox-row" style={{ cursor: 'pointer', alignItems: 'flex-start' }}>
+                  <input
+                    type="checkbox"
+                    checked={domainLockEnabled}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setDomainLockEnabled(next);
+                      if (next && !allowedDomainsText.trim() && currentBrowserHost) {
+                        setAllowedDomainsText(currentBrowserHost);
+                      }
+                    }}
+                  />
+                  <span>
+                    <strong>Bật khoá tên miền (trả về 403 cho domain ngoài danh sách)</strong>
+                    <span className="field-hint" style={{ display: 'block', marginTop: 2 }}>
+                      Khi bật, chỉ các tên miền liệt kê bên dưới mới truy cập được Web Admin, API và Webhook. Máy chủ local (<code className="mono">localhost</code> / <code className="mono">127.0.0.1</code>) luôn được bỏ qua.
+                    </span>
+                  </span>
+                </label>
+
+                <div className="field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="field-label">Danh sách tên miền được phép (mỗi dòng 1 tên miền)</span>
+                    {currentBrowserHost && !parsedAllowedDomains.includes(currentBrowserHost) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => {
+                          const next = [...parsedAllowedDomains, currentBrowserHost];
+                          setAllowedDomainsText(next.join('\n'));
+                        }}
+                      >
+                        + Điền tên miền đang mở ({currentBrowserHost})
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    className="input mono"
+                    rows={3}
+                    placeholder="pay.tenmien-cua-ban.com"
+                    value={allowedDomainsText}
+                    onChange={(e) => setAllowedDomainsText(e.target.value)}
+                  />
+                  {invalidDomainTokens.length > 0 && (
+                    <span className="field-hint" style={{ color: 'var(--danger-ink)' }}>
+                      Tên miền chưa hợp lệ: {invalidDomainTokens.slice(0, 3).join(', ')}
+                    </span>
+                  )}
+                  {!domainLockValidation.ok && (
+                    <span className="field-hint" style={{ color: 'var(--danger-ink)' }}>
+                      {domainLockValidation.error}
+                    </span>
+                  )}
+                  <span className="field-hint">
+                    Lưu ý: Nếu Telegram Webhook hoặc MacroDroid / iPhone Shortcut đang trỏ về link <code className="mono">*.workers.dev</code>, hãy cập nhật sang tên miền mới trước khi bật khoá. Nếu tên miền gặp sự cố DNS sau này, chạy <code className="mono">DELETE FROM settings WHERE key = &apos;domain_lock_enabled&apos;;</code> trong Cloudflare D1 Console để mở khoá khẩn cấp.
+                  </span>
+                </div>
+              </div>
+            </section>
+
             <section className="panel">
               <div className="panel-header">
                 <div>

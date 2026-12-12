@@ -504,6 +504,8 @@ export interface AppSettings {
   admin_allowed_emails: string[];
   inbound_email_address: string;
   email_backup_forward_to: string;
+  domain_lock_enabled: boolean;
+  allowed_domains: string[];
 }
 
 export interface EdgeCapabilities {

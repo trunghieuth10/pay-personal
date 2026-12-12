@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "pay-personal",
   "main": "src/worker/index.ts",
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "compatibility_date": "2026-04-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -54,6 +54,7 @@
   },
   "vars": {
     "APP_TITLE": "Pay Personal",
-    "ALLOW_LOCAL_WEBHOOKS": "false"
+    "ALLOW_LOCAL_WEBHOOKS": "false",
+    "UPSTREAM_REPO": "trunghieuth10/pay-personal"
   }
 }

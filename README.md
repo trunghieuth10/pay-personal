@@ -25,7 +25,7 @@
 - **Phát Webhook đích (Outbound) & Tự động thử lại qua Cron (`scheduled()`)**
   - Tương thích **1:1 chuẩn SePay 12 trường** (kèm chữ ký `X-SePay-Signature` + `X-SePay-Timestamp`), JSON chuẩn, hoặc **Custom JSON Template** (Discord, Slack, Lark, n8n...).
   - Bộ lọc linh hoạt theo chiều tiền (`credit`/`debit`/`both`), ngân hàng, số tài khoản (hỗ trợ cả STK che dạng `xxxx4567890`), số tiền tối thiểu và tiền tố mã đơn (`DH`, `ORD`, `PAY`, `TT`...).
-  - Tự động thử lại tối đa 8 lần theo dãy Fibonacci qua Cron Trigger `*/2 * * * *`.
+  - Tự động thử lại tối đa 8 lần theo dãy Fibonacci qua Cron Trigger `*/5 * * * *`.
   - Tích hợp gửi thông báo biến động tức thì qua **Telegram Bot**.
 - **Nhận diện thông minh bằng Cloudflare Workers AI (Fallback)**
   - Tự động dùng model trên Cloudflare Workers AI (có bật/tắt & chọn model trong **Cài đặt**) để lọc bỏ tin nhắc hoá đơn, quảng cáo hoặc giải mã thông báo từ app mới mà bộ lọc Regex không chắc chắn.
@@ -105,14 +105,14 @@ pnpm test
 2. Cloudflare sẽ tự động:
    - Clone kho mã nguồn này về GitHub cá nhân của bạn.
    - Tự khởi tạo cơ sở dữ liệu **Cloudflare D1** (`pay-personal-db`) và gắn vào binding `DB`.
-   - Build giao diện React Admin UI và deploy Worker kèm Cron Trigger `*/2 * * * *`.
+   - Build giao diện React Admin UI và deploy Worker kèm Cron Trigger `*/5 * * * *`.
 3. Lần mở trang đầu tiên, nếu chưa có secret **`ADMIN_PASSWORD`**, Worker tự tạo mật khẩu quản trị và khóa phiên rồi lưu vào D1. Mật khẩu hiện trên màn đăng nhập để bạn vào được ngay. Khóa nhận webhook (`ingest_api_key`) cũng được tạo trong D1 khi chưa có `INGEST_SECRET`. Khi muốn mật khẩu riêng, vào **Cloudflare Dashboard → Workers & Pages → `pay-personal` → Settings → Variables and Secrets** và thêm **`ADMIN_PASSWORD`**.
 
 ---
 
 ### Cách cập nhật phiên bản mới 1 chạm (Dành cho người dùng Fork / Deploy GitHub)
 
-Khi kho gốc `ptn1411/pay-personal` phát hành phiên bản mới (GitHub Release), giao diện Web Admin của bạn sẽ tự kiểm tra qua Worker (cache 30 phút) và hiển thị nút **`Có bản mới vX.Y.Z`** trên thanh trên cùng (hoặc bấm **Phiên bản v...** ở cuối menu trái để kiểm tra thủ công).
+Khi kho gốc `trunghieuth10/pay-personal` phát hành phiên bản mới (GitHub Release), giao diện Web Admin của bạn sẽ tự kiểm tra qua Worker (cache 30 phút) và hiển thị nút **`Có bản mới vX.Y.Z`** trên thanh trên cùng (hoặc bấm **Phiên bản v...** ở cuối menu trái để kiểm tra thủ công).
 
 > **An toàn dữ liệu 100%:** Toàn bộ giao dịch, tài khoản ngân hàng, link thanh toán, cấu hình, mật khẩu và khoá MCP nằm trên **Cloudflare D1 (`pay-personal-db`)**. Khi cập nhật code mới, hàm `ensureSchema()` tự nâng cấp các bảng/cột còn thiếu mà **không làm mất dữ liệu cũ**.
 
@@ -120,8 +120,8 @@ Khi kho gốc `ptn1411/pay-personal` phát hành phiên bản mới (GitHub Rele
 
 Nếu muốn mỗi lần có bản mới chỉ cần **1 bấm trên GitHub** là Cloudflare tự động cập nhật:
 
-1. Ở góc phải trên cùng của trang GitHub repo gốc [ptn1411/pay-personal](https://github.com/ptn1411/pay-personal), bấm nút **Fork** → **Create fork** để đưa repo về GitHub của bạn (`https://github.com/<ten-cua-ban>/pay-personal`).
-2. Vào **Cloudflare Dashboard → Workers & Pages → Create application → Import a repository** → chọn kho `pay-personal` vừa Fork (nhánh `main`).
+1. Ở góc phải trên cùng của trang GitHub repo gốc [trunghieuth10/pay-personal](https://github.com/trunghieuth10/pay-personal), bấm nút **Fork** → **Create fork** để đưa repo về GitHub của bạn (`https://github.com/<ten-cua-ban>/pay-personal`).
+2. Vào **Cloudflare Dashboard → Workers & Pages → Create application → Import a repository** → chọn kho `pay-personal` vừa Fork (nhánh `prod`).
 3. Trong mục **Bindings**, đảm bảo đã gắn D1 database `pay-personal-db` vào biến **`DB`** (Cloudflare đọc sẵn từ [wrangler.jsonc](wrangler.jsonc)) → bấm **Deploy**.
 
 **Mỗi khi Web báo `Có bản mới vX.Y.Z`:**
@@ -134,20 +134,20 @@ Nếu muốn mỗi lần có bản mới chỉ cần **1 bấm trên GitHub** l�
 Nút *Deploy to Cloudflare* mặc định tạo repo rời (Clone) nên GitHub không hiện nút *Sync fork*. Project đã kèm sẵn workflow **Sync Upstream** để bạn cập nhật chỉ bằng **1 lần bấm**:
 
 1. Mở kho `pay-personal` trên GitHub của bạn → chọn tab **Actions** → chọn workflow **Sync Upstream (Cập nhật bản mới)** ở cột trái.
-2. Bấm **Run workflow** → giữ nguyên `ptn1411/pay-personal` → bấm **Run workflow**.
-3. Workflow tự kéo code mới nhất từ `ptn1411/pay-personal` gộp vào nhánh `main` của bạn, kích hoạt Cloudflare tự build & lên bản mới. *(Lưu ý: nếu bạn đã chỉnh trực tiếp file cốt lõi, hãy ưu tiên Fork mới hoặc chọn giữ file tuỳ chỉnh trước khi merge.)*
+2. Bấm **Run workflow** → giữ nguyên `trunghieuth10/pay-personal` → bấm **Run workflow**.
+3. Workflow tự kéo code mới nhất từ `trunghieuth10/pay-personal` gộp vào nhánh `prod` của bạn, kích hoạt Cloudflare tự build & lên bản mới. *(Lưu ý: nếu bạn đã chỉnh trực tiếp file cốt lõi, hãy ưu tiên Fork mới hoặc chọn giữ file tuỳ chỉnh trước khi merge.)*
 
 #### C. Nếu bạn cập nhật bằng máy tính (Git + Wrangler CLI)
 
 ```bash
-git pull https://github.com/ptn1411/pay-personal.git main
+git pull https://github.com/trunghieuth10/pay-personal.git prod
 pnpm install
 pnpm run deploy
 ```
 
 #### D. Dành cho chủ dự án khi phát hành bản mới
 
-- Tăng `"version"` trong [package.json](package.json) và `APP_VERSION` trong [src/shared/version.ts](src/shared/version.ts) rồi `git push` lên nhánh `main`.
+- Tăng `"version"` trong [package.json](package.json) và `APP_VERSION` trong [src/shared/version.ts](src/shared/version.ts) rồi `git push` lên nhánh `prod`.
 - GitHub Action [`.github/workflows/release.yml`](.github/workflows/release.yml) sẽ tự chạy `typecheck`, `pnpm test`, `pnpm run build` và tạo **GitHub Release (`vX.Y.Z`)** kèm Release Notes tự động để mọi website đang chạy nhận thông báo **Có bản mới**.
 
 ---

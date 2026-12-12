@@ -132,6 +132,8 @@ export async function restoreFullBackup(
     for (const row of rawRows) {
       if (!row || typeof row !== 'object') continue;
       const rec = row as Record<string, unknown>;
+      // Never lock out a freshly deployed target domain immediately after restoring a backup
+      if (table === 'settings' && String(rec.key || '') === 'domain_lock_enabled') continue;
       const cols = Object.keys(rec).filter((k) => validCols.has(k));
       if (cols.length === 0) continue;
       const placeholders = cols.map(() => '?').join(', ');
