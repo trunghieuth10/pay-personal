@@ -9,6 +9,8 @@ export type ResetScopeId =
   | 'precious_holdings'
   | 'transaction_tags'
   | 'precious_quotes'
+  | 'savings_books'
+  | 'wallets'
   | 'bank_accounts';
 
 export interface ResetScopeDefinition {
@@ -111,6 +113,24 @@ export const RESET_SCOPE_DEFINITIONS: readonly ResetScopeDefinition[] = [
     description: 'Xoá cache bảng giá hiện tại (sau đó bấm Cập nhật giá ngay để tải lại).',
     requires: [],
     autoSequenceTables: [],
+  },
+  {
+    id: 'savings_books',
+    group: 'optional',
+    defaultChecked: false,
+    label: 'Sổ tiết kiệm',
+    description: 'Xoá toàn bộ danh sách sổ tiết kiệm đang gửi và đã tất toán.',
+    requires: [],
+    autoSequenceTables: ['savings_books'],
+  },
+  {
+    id: 'wallets',
+    group: 'optional',
+    defaultChecked: false,
+    label: 'Ví tiền mặt, Ví điện tử & Lịch sử điều chuyển',
+    description: 'Xoá danh sách ví tiền mặt/MoMo/ZaloPay và lịch sử điều chuyển nội bộ (gỡ liên kết ví khỏi giao dịch).',
+    requires: [],
+    autoSequenceTables: ['wallets', 'wallet_transfers'],
   },
   {
     id: 'bank_accounts',

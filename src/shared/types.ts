@@ -54,6 +54,7 @@ export interface TransactionRecord {
   source: string;
   webhook_status: string;
   exclude_from_report?: boolean;
+  wallet_id?: number | null;
   raw_data: string | null;
   created_at: string;
   deliveries?: WebhookDeliveryRecord[];
@@ -1099,4 +1100,182 @@ export interface PreciousOverviewResponse {
   summaries: Record<'gold' | 'silver' | 'fx', PreciousAssetSummary>;
   cron_minutes: number;
   last_sync_at: string | null;
+}
+
+
+export type SavingsRolloverMode = 'none' | 'principal_only' | 'principal_and_interest';
+export type SavingsBookStatus = 'active' | 'settled';
+
+export interface SavingsLinkedTxPreview {
+  id: number;
+  amount: number;
+  transaction_type: 'credit' | 'debit';
+  bank_code: string;
+  description: string;
+  transaction_date: string;
+  exclude_from_report: boolean;
+}
+
+export interface SavingsBookRecord {
+  id: number;
+  bank_code: string;
+  bank_name: string;
+  book_name: string;
+  account_number: string;
+  principal: number;
+  interest_rate_pct: number;
+  term_months: number;
+  open_date: string;
+  maturity_date: string | null;
+  rollover_mode: SavingsRolloverMode;
+  status: SavingsBookStatus;
+  settled_at: string | null;
+  settled_amount: number | null;
+  early_withdrawal_rate_pct: number;
+  reminder_enabled: boolean;
+  reminder_days_before: number;
+  last_maturity_notified_date: string | null;
+  linked_open_tx_id: number | null;
+  linked_settle_tx_id: number | null;
+  linked_open_tx?: SavingsLinkedTxPreview | null;
+  linked_settle_tx?: SavingsLinkedTxPreview | null;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavingsBookSummary {
+  book: SavingsBookRecord;
+  days_elapsed: number;
+  total_term_days: number;
+  days_until_maturity: number | null;
+  progress_pct: number;
+  expected_interest: number;
+  expected_maturity_total: number;
+  accrued_interest: number;
+  early_withdrawal_interest: number;
+  is_due_soon: boolean;
+  is_matured: boolean;
+}
+
+export interface SavingsOverviewResponse {
+  items: SavingsBookSummary[];
+  summary: {
+    total_principal: number;
+    total_expected_interest: number;
+    total_accrued_interest: number;
+    active_count: number;
+    settled_count: number;
+    due_soon_count: number;
+  };
+}
+
+export interface CreateSavingsBookInput {
+  bank_code: string;
+  bank_name?: string;
+  book_name: string;
+  account_number?: string;
+  principal: number;
+  interest_rate_pct: number;
+  term_months: number;
+  open_date?: string;
+  maturity_date?: string | null;
+  rollover_mode?: SavingsRolloverMode;
+  early_withdrawal_rate_pct?: number;
+  reminder_enabled?: boolean;
+  reminder_days_before?: number;
+  note?: string;
+  create_transaction?: boolean;
+  linked_open_tx_id?: number | null;
+  exclude_linked_open_from_report?: boolean;
+}
+
+export type UpdateSavingsBookInput = Partial<Omit<CreateSavingsBookInput, 'create_transaction'>> & {
+  linked_settle_tx_id?: number | null;
+};
+
+export type WalletType = 'cash' | 'ewallet' | 'fund';
+export type WalletTransferEndpointKind = 'wallet' | 'bank_account';
+
+export interface WalletRecord {
+  id: number;
+  name: string;
+  wallet_type: WalletType;
+  provider_code: string;
+  account_ref: string;
+  currency: string;
+  initial_balance: number;
+  color: string;
+  is_default: boolean;
+  is_archived: boolean;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WalletSummary {
+  wallet: WalletRecord;
+  total_in: number;
+  total_out: number;
+  current_balance: number;
+  tx_count: number;
+  last_tx_at: string | null;
+}
+
+export interface WalletTransferRecord {
+  id: number;
+  from_kind: WalletTransferEndpointKind;
+  from_id: number;
+  from_label: string;
+  to_kind: WalletTransferEndpointKind;
+  to_id: number;
+  to_label: string;
+  amount: number;
+  fee: number;
+  transfer_date: string;
+  debit_tx_id: number | null;
+  credit_tx_id: number | null;
+  fee_tx_id: number | null;
+  note: string;
+  created_at: string;
+}
+
+export interface WalletsOverviewResponse {
+  wallets: WalletSummary[];
+  transfers: WalletTransferRecord[];
+  summary: {
+    total_balance: number;
+    cash_balance: number;
+    ewallet_balance: number;
+    fund_balance: number;
+    active_count: number;
+    archived_count: number;
+    transfer_count: number;
+  };
+}
+
+export interface CreateWalletInput {
+  name: string;
+  wallet_type?: WalletType;
+  provider_code?: string;
+  account_ref?: string;
+  initial_balance?: number;
+  color?: string;
+  is_default?: boolean;
+  note?: string;
+}
+
+export type UpdateWalletInput = Partial<CreateWalletInput> & {
+  is_archived?: boolean;
+};
+
+export interface CreateWalletTransferInput {
+  from_kind: WalletTransferEndpointKind;
+  from_id: number;
+  to_kind: WalletTransferEndpointKind;
+  to_id: number;
+  amount: number;
+  fee?: number;
+  transfer_date?: string;
+  note?: string;
 }

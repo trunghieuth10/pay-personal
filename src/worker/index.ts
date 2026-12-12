@@ -56,8 +56,10 @@ import { fetchRemoteCatalogPayload, loadMergedCatalog, readResponseBytesBounded 
 import { renderVietQrPng } from './qr-png';
 import { s3GetBackupObject, s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
 import { decryptBackupPayload, encryptBackupPayload, isEncryptedBackupEnvelope } from '../shared/backup-crypto';
+import { parseSqlBackupToPayload, serializeBackupToSql } from '../shared/sql-backup';
 import { formatVND, generateVietQRPayload, normalizeAccountNumber, parseAccountAliases } from '../shared/vietqr';
 import { formatCreditCardReminderMessage, isWithinReminderWindow, selectDueReminderCards } from '../shared/credit-cards';
+import { formatSavingsReminderMessage, selectDueSavingsReminders } from '../shared/savings';
 import {
   buildParserAiStatus,
   classifyWithWorkersAi,
@@ -120,7 +122,23 @@ import {
   isFtsAvailable,
   listActiveAdminSessions,
   listBankAccounts,
+  createSavingsBook,
+  deleteSavingsBook,
   listCreditCardSummaries,
+  listSavingsOverview,
+  listDueSavingsReminderCandidates,
+  rolloverSavingsBook,
+  settleSavingsBook,
+  updateSavingsBook,
+  listWalletsOverview,
+  createWallet,
+  updateWallet,
+  deleteWallet,
+  listWalletTransactions,
+  createWalletTransaction,
+  linkTransactionsToWallet,
+  createWalletTransfer,
+  deleteWalletTransfer,
   advanceCreditCardInstallment,
   createCreditCardInstallment,
   deleteCreditCardInstallment,
@@ -2391,6 +2409,11 @@ async function handleVisionVerifyReceipt(params: {
           env.DB.prepare(
             `UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id IN (${placeholders})`,
           ).bind(...chunk),
+          env.DB.prepare(`UPDATE savings_books SET linked_open_tx_id = NULL WHERE linked_open_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE savings_books SET linked_settle_tx_id = NULL WHERE linked_settle_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE wallet_transfers SET debit_tx_id = NULL WHERE debit_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE wallet_transfers SET credit_tx_id = NULL WHERE credit_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id IN (${placeholders})`).bind(...chunk),
           env.DB.prepare(`DELETE FROM transaction_tag_links WHERE transaction_id IN (${placeholders})`).bind(...chunk),
           env.DB.prepare(`DELETE FROM webhook_deliveries WHERE transaction_id IN (${placeholders})`).bind(...chunk),
           env.DB.prepare(`DELETE FROM transactions WHERE id IN (${placeholders})`).bind(...chunk),
@@ -2467,6 +2490,11 @@ async function handleVisionVerifyReceipt(params: {
         env.DB.prepare(
           "UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id = ?",
         ).bind(txId),
+        env.DB.prepare('UPDATE savings_books SET linked_open_tx_id = NULL WHERE linked_open_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE savings_books SET linked_settle_tx_id = NULL WHERE linked_settle_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE wallet_transfers SET debit_tx_id = NULL WHERE debit_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE wallet_transfers SET credit_tx_id = NULL WHERE credit_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id = ?').bind(txId),
         env.DB.prepare('DELETE FROM transaction_tag_links WHERE transaction_id = ?').bind(txId),
         env.DB.prepare('DELETE FROM webhook_deliveries WHERE transaction_id = ?').bind(txId),
         env.DB.prepare('DELETE FROM transactions WHERE id = ?').bind(txId),
@@ -3186,6 +3214,140 @@ async function handleVisionVerifyReceipt(params: {
     }
   }
 
+
+  // Wallets & Internal Transfers (Quản lý ví & điều chuyển)
+  if (path === '/api/wallets') {
+    if (method === 'GET') {
+      return json({ data: await listWalletsOverview(env.DB) });
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const created = await createWallet(env.DB, body as never);
+        return json({ data: created }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể tạo ví' }, 400);
+      }
+    }
+  }
+  if (path === '/api/wallets/transfers' && method === 'POST') {
+    const body = await readJsonBody<Record<string, unknown>>(request);
+    try {
+      const transfer = await createWalletTransfer(env.DB, body as never);
+      return json({ data: transfer }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Điều chuyển thất bại' }, 400);
+    }
+  }
+  const walletTransferDelMatch = path.match(/^\/api\/wallets\/transfers\/(\d+)$/);
+  if (walletTransferDelMatch && method === 'DELETE') {
+    const transferId = Number(walletTransferDelMatch[1]);
+    const delTx = url.searchParams.get('delete_transactions') !== '0';
+    try {
+      const out = await deleteWalletTransfer(env.DB, transferId, delTx);
+      return json(out);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Xoá lệnh điều chuyển thất bại' }, 400);
+    }
+  }
+  const walletMatch = path.match(/^\/api\/wallets\/(\d+)(?:\/(transactions|link-transactions))?$/);
+  if (walletMatch) {
+    const walletId = Number(walletMatch[1]);
+    const action = walletMatch[2];
+    if (!action && method === 'PUT') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updateWallet(env.DB, walletId, body as never);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật ví' }, 400);
+      }
+    }
+    if (!action && method === 'DELETE') {
+      await deleteWallet(env.DB, walletId);
+      return json({ ok: true });
+    }
+    if (action === 'transactions' && method === 'GET') {
+      const limit = Number(url.searchParams.get('limit') || 40);
+      return json({ data: await listWalletTransactions(env.DB, walletId, limit) });
+    }
+    if (action === 'transactions' && method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const out = await createWalletTransaction(env.DB, walletId, body as never);
+        return json({ data: out }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể ghi giao dịch ví' }, 400);
+      }
+    }
+    if (action === 'link-transactions' && method === 'POST') {
+      const body = await readJsonBody<{ tx_ids?: number[]; action?: 'link' | 'unlink' }>(request);
+      try {
+        const out = await linkTransactionsToWallet(
+          env.DB,
+          walletId,
+          Array.isArray(body?.tx_ids) ? body.tx_ids : [],
+          body?.action === 'unlink' ? 'unlink' : 'link',
+        );
+        return json({ data: out });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Liên kết giao dịch thất bại' }, 400);
+      }
+    }
+  }
+
+  // Savings Books (Sổ tiết kiệm)
+  if (path === '/api/savings') {
+    if (method === 'GET') {
+      return json({ data: await listSavingsOverview(env.DB) });
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const created = await createSavingsBook(env.DB, body as never);
+        return json({ data: created }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể tạo sổ tiết kiệm' }, 400);
+      }
+    }
+  }
+  const savingsMatch = path.match(/^\/api\/savings\/(\d+)(?:\/(settle|rollover))?$/);
+  if (savingsMatch) {
+    const savingsId = Number(savingsMatch[1]);
+    const action = savingsMatch[2];
+    if (!action && method === 'PUT') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updateSavingsBook(env.DB, savingsId, body as never);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật sổ tiết kiệm' }, 400);
+      }
+    }
+    if (!action && method === 'DELETE') {
+      await deleteSavingsBook(env.DB, savingsId);
+      return json({ ok: true });
+    }
+    if (action === 'settle' && method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const settled = await settleSavingsBook(env.DB, savingsId, body as never);
+        return json({ data: settled });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Tất toán sổ tiết kiệm thất bại' }, 400);
+      }
+    }
+    if (action === 'rollover' && method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const out = await rolloverSavingsBook(env.DB, savingsId, body as never);
+        return json({ data: out }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Tái tục sổ tiết kiệm thất bại' }, 400);
+      }
+    }
+  }
+
   if (method === 'GET' && path === '/api/credit-cards') {
     return json({ data: await listCreditCardSummaries(env.DB) });
   }
@@ -3401,9 +3563,21 @@ async function handleVisionVerifyReceipt(params: {
 
   if (method === 'GET' && path === '/api/backup') {
     const includeSecrets = url.searchParams.get('include_secrets') !== '0';
+    const format = (url.searchParams.get('format') || 'json').toLowerCase();
     const backup = await exportFullBackup(env.DB, { includeSecrets });
+    const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    if (format === 'sql') {
+      const sqlDump = serializeBackupToSql(backup);
+      return new Response(sqlDump, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/sql; charset=utf-8',
+          'Content-Disposition': `attachment; filename="pay-personal-backup-${dateStr}.sql"`,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
     if (url.searchParams.get('download') === '1') {
-      const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
       return new Response(JSON.stringify(backup, null, 2), {
         status: 200,
         headers: {
@@ -3512,12 +3686,23 @@ async function handleVisionVerifyReceipt(params: {
       return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
     }
     try {
-      const body = await readJsonBody<{ backup?: unknown; password?: string }>(request);
-      const raw = body && typeof body === 'object' && 'backup' in body ? body.backup : body;
-      const password = typeof body?.password === 'string' ? body.password.trim() : '';
-      const plainBackup = isEncryptedBackupEnvelope(raw)
-        ? await decryptBackupPayload(raw, password)
-        : raw;
+      const contentType = (request.headers.get('content-type') || '').toLowerCase();
+      let plainBackup: unknown;
+      if (contentType.includes('application/sql') || contentType.includes('text/plain')) {
+        const sqlText = await request.text();
+        plainBackup = parseSqlBackupToPayload(sqlText);
+      } else {
+        const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request);
+        if (body && typeof body === 'object' && typeof body.sql === 'string') {
+          plainBackup = parseSqlBackupToPayload(body.sql);
+        } else {
+          const raw = body && typeof body === 'object' && 'backup' in body ? body.backup : body;
+          const password = typeof body?.password === 'string' ? body.password.trim() : '';
+          plainBackup = isEncryptedBackupEnvelope(raw)
+            ? await decryptBackupPayload(raw, password)
+            : raw;
+        }
+      }
       const result = await restoreFullBackup(env.DB, plainBackup);
       return json({ ok: true, data: result });
     } catch (err) {
@@ -4826,8 +5011,50 @@ async function handleVisionVerifyReceipt(params: {
 }
 
 
-async function sendCreditCardDueReminders(env: Env, now: Date): Promise<void> {
-  const settings = await getSettings(env.DB, env);
+async function sendSavingsMaturityReminders(
+  env: Env,
+  now: Date,
+  preloadedSettings?: Awaited<ReturnType<typeof getSettings>>,
+): Promise<void> {
+  const settings = preloadedSettings ?? (await getSettings(env.DB, env));
+  if (!settings.telegram_enabled || !settings.telegram_bot_token?.trim()) return;
+  if (!isWithinReminderWindow(now, settings.credit_card_reminder_time, 5)) return;
+  const chatIds = parseTelegramChatIds(settings.telegram_chat_id || '');
+  if (chatIds.length === 0) return;
+
+  const items = await listDueSavingsReminderCandidates(env.DB, now);
+  const candidates = selectDueSavingsReminders(items);
+  if (candidates.length === 0) return;
+
+  const toNotify = candidates.filter((item) => {
+    const tag = `${item.book.maturity_date || ''}:${item.days_until_maturity}`;
+    return item.book.last_maturity_notified_date !== tag;
+  });
+  if (toNotify.length === 0) return;
+
+  const msg = formatSavingsReminderMessage(toNotify);
+  if (!msg) return;
+
+  try {
+    await sendTelegramMessage(settings.telegram_bot_token, chatIds[0], msg);
+    await env.DB.batch(
+      toNotify.map((item) =>
+        env.DB
+          .prepare('UPDATE savings_books SET last_maturity_notified_date = ? WHERE id = ?')
+          .bind(`${item.book.maturity_date || ''}:${item.days_until_maturity}`, item.book.id),
+      ),
+    );
+  } catch (err) {
+    console.warn('[pay-personal] Savings maturity reminder failed:', err);
+  }
+}
+
+async function sendCreditCardDueReminders(
+  env: Env,
+  now: Date,
+  preloadedSettings?: Awaited<ReturnType<typeof getSettings>>,
+): Promise<void> {
+  const settings = preloadedSettings ?? (await getSettings(env.DB, env));
   if (!settings.telegram_enabled || !settings.telegram_bot_token?.trim()) return;
   if (!isWithinReminderWindow(now, settings.credit_card_reminder_time, 5)) return;
   const chatIds = parseTelegramChatIds(settings.telegram_chat_id || '');
@@ -5054,6 +5281,7 @@ const worker = {
     const schedDate = new Date(controller?.scheduledTime || Date.now());
     const scheduledMinute = schedDate.getUTCMinutes();
     const shouldPruneAuth = !controller?.scheduledTime || scheduledMinute < 5;
+    const sharedSettingsPromise = getSettings(env.DB, env);
     const tasks: Array<{ name: string; run: () => Promise<unknown> }> = [
       {
         name: 'retryDueDeliveries',
@@ -5083,7 +5311,11 @@ const worker = {
       },
       {
         name: 'sendCreditCardDueReminders',
-        run: () => sendCreditCardDueReminders(env, schedDate),
+        run: async () => sendCreditCardDueReminders(env, schedDate, await sharedSettingsPromise),
+      },
+      {
+        name: 'sendSavingsMaturityReminders',
+        run: async () => sendSavingsMaturityReminders(env, schedDate, await sharedSettingsPromise),
       },
       {
         name: 'expireDueTelegramQrSessions',
@@ -5092,7 +5324,7 @@ const worker = {
       {
         name: 'preciousCronSync',
         run: async () => {
-          const s = await getSettings(env.DB, env);
+          const s = await sharedSettingsPromise;
           if (shouldRunPreciousCron(s.precious_cron_minutes, s.precious_last_sync_at, schedDate.getTime())) {
             await syncPreciousMarketPrices(env.DB, env);
           }

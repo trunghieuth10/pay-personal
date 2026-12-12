@@ -21,7 +21,17 @@ import type {
   BankAccountRecord,
   BankAccountType,
   CreditCardInstallmentRecord,
+  CreateSavingsBookInput,
   CreditCardSummary,
+  SavingsBookSummary,
+  SavingsOverviewResponse,
+  UpdateSavingsBookInput,
+  CreateWalletInput,
+  CreateWalletTransferInput,
+  UpdateWalletInput,
+  WalletSummary,
+  WalletTransferRecord,
+  WalletsOverviewResponse,
   KnownAccountOption,
   CatalogFieldMapping,
   CatalogItem,
@@ -479,6 +489,121 @@ export const api = {
         body: JSON.stringify(payload || {}),
       },
     ),
+
+  listWallets: () =>
+    requestJson<{ data: WalletsOverviewResponse }>('/api/wallets'),
+
+  createWallet: (payload: CreateWalletInput) =>
+    requestJson<{ data: WalletSummary }>('/api/wallets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateWallet: (id: number, payload: UpdateWalletInput) =>
+    requestJson<{ data: WalletSummary }>(`/api/wallets/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWallet: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/wallets/${id}`, {
+      method: 'DELETE',
+    }),
+
+  listWalletTransactions: (walletId: number, limit = 40) =>
+    requestJson<{ data: TransactionRecord[] }>(`/api/wallets/${walletId}/transactions?limit=${limit}`),
+
+  createWalletTransaction: (
+    walletId: number,
+    payload: {
+      transaction_type: 'credit' | 'debit';
+      amount: number;
+      description?: string;
+      transaction_date?: string;
+      exclude_from_report?: boolean;
+    },
+  ) =>
+    requestJson<{ data: { transaction: TransactionRecord; wallet: WalletSummary } }>(
+      `/api/wallets/${walletId}/transactions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  linkTransactionsToWallet: (walletId: number, txIds: number[], action: 'link' | 'unlink' = 'link') =>
+    requestJson<{ data: { updated: number; wallet: WalletSummary } }>(
+      `/api/wallets/${walletId}/link-transactions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ tx_ids: txIds, action }),
+      },
+    ),
+
+  createWalletTransfer: (payload: CreateWalletTransferInput) =>
+    requestJson<{ data: WalletTransferRecord }>('/api/wallets/transfers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWalletTransfer: (id: number, deleteTransactions = true) =>
+    requestJson<{ ok: boolean; deleted_tx_count: number }>(
+      `/api/wallets/transfers/${id}?delete_transactions=${deleteTransactions ? '1' : '0'}`,
+      { method: 'DELETE' },
+    ),
+
+  listSavingsBooks: () =>
+    requestJson<{ data: SavingsOverviewResponse }>('/api/savings'),
+
+  createSavingsBook: (payload: CreateSavingsBookInput) =>
+    requestJson<{ data: SavingsBookSummary }>('/api/savings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateSavingsBook: (id: number, payload: UpdateSavingsBookInput) =>
+    requestJson<{ data: SavingsBookSummary }>(`/api/savings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  settleSavingsBook: (
+    id: number,
+    payload: {
+      settled_amount?: number;
+      settled_date?: string;
+      is_early?: boolean;
+      create_transaction?: boolean;
+      linked_settle_tx_id?: number | null;
+      note?: string;
+    },
+  ) =>
+    requestJson<{ data: SavingsBookSummary }>(`/api/savings/${id}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  rolloverSavingsBook: (
+    id: number,
+    payload: {
+      mode?: 'principal_and_interest' | 'principal_only';
+      new_interest_rate_pct?: number;
+      new_term_months?: number;
+      new_open_date?: string;
+    },
+  ) =>
+    requestJson<{ data: { settled: SavingsBookSummary; created: SavingsBookSummary } }>(
+      `/api/savings/${id}/rollover`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteSavingsBook: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/savings/${id}`, {
+      method: 'DELETE',
+    }),
 
   listCreditCards: () =>
     requestJson<{ data: { cards: CreditCardSummary[]; payment_accounts: BankAccountRecord[] } }>('/api/credit-cards'),

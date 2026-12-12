@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { findInvalidDomainTokens, isLocalDevHost, normalizeDomainHost, parseAllowedDomains, validateDomainLockConfig } from '../../shared/allowed-domains';
 import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/backup-crypto';
+import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
 import type {
   AiProviderMode,
   BankAccountRecord,
@@ -1232,12 +1233,57 @@ export function SettingsView({
     }
   };
 
+  const handleDownloadSqlBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const res = await api.exportBackup(backupIncludeSecrets);
+      const payload = res.data;
+      const sqlText = serializeBackupToSql(payload);
+      const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      const blob = new Blob([sqlText], { type: 'application/sql;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pay-personal-backup-${dateStr}.sql`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      const txCount = payload.counts?.transactions ?? 0;
+      const walletCount = payload.counts?.wallets ?? 0;
+      const savingsCount = payload.counts?.savings_books ?? 0;
+      notify(
+        `Đã tải file sao lưu SQL (${txCount} giao dịch, ${walletCount} ví, ${savingsCount} sổ tiết kiệm)`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể tạo file sao lưu SQL', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   const handleSelectRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     try {
       const text = await file.text();
+      const trimmed = text.trimStart();
+      const looksLikeSql =
+        file.name.toLowerCase().endsWith('.sql') ||
+        (!trimmed.startsWith('{') && /^(?:--|\/\*|DELETE|INSERT|BEGIN|PRAGMA)/i.test(trimmed));
+      if (looksLikeSql) {
+        const sqlPayload = parseSqlBackupToPayload(text);
+        setRestorePassword('');
+        setRestorePreview({
+          fileName: file.name,
+          encrypted: false,
+          payload: sqlPayload,
+          exported_at: sqlPayload.exported_at,
+          counts: sqlPayload.counts || {},
+        });
+        return;
+      }
       const parsed = JSON.parse(text) as unknown;
       if (isEncryptedBackupEnvelope(parsed)) {
         setRestorePassword(backupPassword);
@@ -1264,7 +1310,7 @@ export function SettingsView({
       });
     } catch (err) {
       setRestorePreview(null);
-      notify(err instanceof Error ? err.message : 'Không đọc được file sao lưu JSON', 'error');
+      notify(err instanceof Error ? err.message : 'Không đọc được file sao lưu (.json hoặc .sql)', 'error');
     }
   };
 
@@ -5672,10 +5718,21 @@ export function SettingsView({
                     <span>{backupBusy ? 'Đang đóng gói...' : 'Tải file sao lưu (.json)'}</span>
                   </button>
 
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={backupBusy || restoring}
+                    onClick={() => void handleDownloadSqlBackup()}
+                    title="Xuất file .sql chuẩn SQLite / Cloudflare D1 (có thể khôi phục qua web hoặc chạy trực tiếp bằng wrangler d1 execute)"
+                  >
+                    <Download size={15} aria-hidden="true" />
+                    <span>Tải file sao lưu (.sql)</span>
+                  </button>
+
                   <input
                     ref={restoreFileInputRef}
                     type="file"
-                    accept=".json,application/json"
+                    accept=".json,.sql,application/json,application/sql,text/plain"
                     style={{ display: 'none' }}
                     onChange={(e) => void handleSelectRestoreFile(e)}
                   />
@@ -5686,7 +5743,7 @@ export function SettingsView({
                     onClick={() => restoreFileInputRef.current?.click()}
                   >
                     <Upload size={15} aria-hidden="true" />
-                    <span>Chọn file sao lưu để khôi phục...</span>
+                    <span>Chọn file .json / .sql để khôi phục...</span>
                   </button>
                 </div>
 

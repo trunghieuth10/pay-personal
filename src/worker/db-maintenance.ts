@@ -10,9 +10,12 @@ export const BACKUP_TABLES_RESTORE_ORDER = [
   'settings',
   'bank_accounts',
   'credit_card_installments',
+  'wallets',
   'transaction_tags',
   'transactions',
   'transaction_tag_links',
+  'wallet_transfers',
+  'savings_books',
   'debts',
   'debt_payments',
   'payment_links',
@@ -218,6 +221,18 @@ export async function resetSelectedData(
     stmts.push(db.prepare('DELETE FROM precious_holdings'));
     clearedTables.push('precious_holdings');
   }
+  if (set.has('savings_books')) {
+    stmts.push(db.prepare('DELETE FROM savings_books'));
+    clearedTables.push('savings_books');
+  }
+  if (set.has('wallets')) {
+    if (!set.has('transactions')) {
+      stmts.push(db.prepare('UPDATE transactions SET wallet_id = NULL WHERE wallet_id IS NOT NULL'));
+    }
+    stmts.push(db.prepare('DELETE FROM wallet_transfers'));
+    stmts.push(db.prepare('DELETE FROM wallets'));
+    clearedTables.push('wallet_transfers', 'wallets');
+  }
   if (set.has('transactions')) {
     if (!set.has('debts')) {
       stmts.push(db.prepare('UPDATE debts SET linked_transaction_id = NULL WHERE linked_transaction_id IS NOT NULL'));
@@ -230,6 +245,20 @@ export async function resetSelectedData(
     if (!set.has('precious_holdings')) {
       stmts.push(
         db.prepare('UPDATE precious_holdings SET linked_transaction_id = NULL WHERE linked_transaction_id IS NOT NULL'),
+      );
+    }
+    if (!set.has('savings_books')) {
+      stmts.push(
+        db.prepare(
+          'UPDATE savings_books SET linked_open_tx_id = NULL, linked_settle_tx_id = NULL WHERE linked_open_tx_id IS NOT NULL OR linked_settle_tx_id IS NOT NULL',
+        ),
+      );
+    }
+    if (!set.has('wallets')) {
+      stmts.push(
+        db.prepare(
+          'UPDATE wallet_transfers SET debit_tx_id = NULL, credit_tx_id = NULL, fee_tx_id = NULL WHERE debit_tx_id IS NOT NULL OR credit_tx_id IS NOT NULL OR fee_tx_id IS NOT NULL',
+        ),
       );
     }
     stmts.push(db.prepare('DELETE FROM transactions'));

@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, HandCoins, Landmark } from 'lucide-react';
+import { CreditCard, HandCoins, Landmark, PiggyBank, Wallet } from 'lucide-react';
 import { BankAccountsPanel } from '../components/BankAccountsPanel';
 import type { ToastTone } from '../components/Toast';
 import CreditCardsView from './CreditCardsView';
 import DebtsView from './DebtsView';
+import SavingsBooksView from './SavingsBooksView';
+import WalletsView from './WalletsView';
 
-export type FinanceSection = 'accounts' | 'credit-cards' | 'debts';
+export type FinanceSection = 'accounts' | 'wallets' | 'credit-cards' | 'savings' | 'debts';
 
 interface FinanceHubViewProps {
   refreshTrigger: number;
@@ -40,7 +42,7 @@ export function FinanceHubView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div>
-        <div className="segmented" role="tablist" aria-label="Tài chính, Thẻ & Vay nợ">
+        <div className="segmented" role="tablist" aria-label="Tài chính, Ví, Thẻ & Vay nợ">
           <button
             type="button"
             role="tab"
@@ -55,6 +57,17 @@ export function FinanceHubView({
           <button
             type="button"
             role="tab"
+            aria-selected={subTab === 'wallets'}
+            className={subTab === 'wallets' ? 'is-active' : ''}
+            onClick={() => selectTab('wallets')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <Wallet size={14} aria-hidden="true" />
+            <span>Ví tiền &amp; Ví điện tử</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={subTab === 'credit-cards'}
             className={subTab === 'credit-cards' ? 'is-active' : ''}
             onClick={() => selectTab('credit-cards')}
@@ -62,6 +75,17 @@ export function FinanceHubView({
           >
             <CreditCard size={14} aria-hidden="true" />
             <span>Thẻ tín dụng</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'savings'}
+            className={subTab === 'savings' ? 'is-active' : ''}
+            onClick={() => selectTab('savings')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <PiggyBank size={14} aria-hidden="true" />
+            <span>Sổ tiết kiệm</span>
           </button>
           <button
             type="button"
@@ -84,12 +108,30 @@ export function FinanceHubView({
         />
       )}
 
+      {subTab === 'wallets' && (
+        <WalletsView
+          refreshTrigger={refreshTrigger}
+          onTransactionCreated={onTransactionCreated}
+          onInspectTransaction={onInspectTransaction}
+          notify={notify}
+        />
+      )}
+
       {subTab === 'credit-cards' && (
         <CreditCardsView
           refreshTrigger={refreshTrigger}
           onTransactionCreated={onTransactionCreated}
           onInspectTransaction={onInspectTransaction}
           onOpenAccountSettings={() => selectTab('accounts')}
+          notify={notify}
+        />
+      )}
+
+      {subTab === 'savings' && (
+        <SavingsBooksView
+          refreshTrigger={refreshTrigger}
+          onTransactionCreated={onTransactionCreated}
+          onInspectTransaction={onInspectTransaction}
           notify={notify}
         />
       )}

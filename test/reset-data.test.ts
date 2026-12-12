@@ -28,6 +28,7 @@ describe('reset-data dependency rules', () => {
       'credit_card_installments',
       'bank_accounts',
     ]);
+    expect(resolveResetScopesWithDependencies(['savings_books'])).toEqual(['savings_books']);
   });
 
   it('auto-checks dependencies on check and unchecks dependent parents on uncheck', () => {

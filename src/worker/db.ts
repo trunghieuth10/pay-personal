@@ -96,7 +96,7 @@ const inFlightSchemaPromises = new WeakMap<object, Promise<void>>();
 const ftsAvailableDbs = new WeakSet<object>();
 
 export const TX_SUMMARY_COLUMNS =
-  'id, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, balance_after, source, webhook_status, exclude_from_report, created_at';
+  'id, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, balance_after, source, webhook_status, exclude_from_report, wallet_id, created_at';
 
 const CACHE_TTL_MS = 5000;
 const KNOWN_ACCOUNTS_CACHE_TTL_MS = 30_000;
@@ -680,6 +680,66 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       created_at TEXT NOT NULL
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_cc_installments_card ON credit_card_installments(card_id, status)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS savings_books (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      bank_code TEXT NOT NULL,
+      bank_name TEXT NOT NULL,
+      book_name TEXT NOT NULL,
+      account_number TEXT NOT NULL DEFAULT '',
+      principal INTEGER NOT NULL,
+      interest_rate_pct REAL NOT NULL DEFAULT 0,
+      term_months INTEGER NOT NULL DEFAULT 6,
+      open_date TEXT NOT NULL,
+      maturity_date TEXT,
+      rollover_mode TEXT NOT NULL DEFAULT 'principal_and_interest',
+      status TEXT NOT NULL DEFAULT 'active',
+      settled_at TEXT,
+      settled_amount INTEGER,
+      early_withdrawal_rate_pct REAL NOT NULL DEFAULT 0.1,
+      reminder_enabled INTEGER NOT NULL DEFAULT 1,
+      reminder_days_before INTEGER NOT NULL DEFAULT 3,
+      last_maturity_notified_date TEXT,
+      linked_open_tx_id INTEGER,
+      linked_settle_tx_id INTEGER,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_savings_books_status_maturity ON savings_books (status, maturity_date)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS wallets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      wallet_type TEXT NOT NULL DEFAULT 'cash',
+      provider_code TEXT NOT NULL DEFAULT 'CASH',
+      account_ref TEXT NOT NULL DEFAULT '',
+      currency TEXT NOT NULL DEFAULT 'VND',
+      initial_balance INTEGER NOT NULL DEFAULT 0,
+      color TEXT NOT NULL DEFAULT '#10b981',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_wallets_type_archived ON wallets (is_archived, wallet_type)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS wallet_transfers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_kind TEXT NOT NULL,
+      from_id INTEGER NOT NULL,
+      from_label TEXT NOT NULL,
+      to_kind TEXT NOT NULL,
+      to_id INTEGER NOT NULL,
+      to_label TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      fee INTEGER NOT NULL DEFAULT 0,
+      transfer_date TEXT NOT NULL,
+      debit_tx_id INTEGER,
+      credit_tx_id INTEGER,
+      fee_tx_id INTEGER,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_wallet_transfers_date ON wallet_transfers (transfer_date DESC, id DESC)'),
     db.prepare(`CREATE TABLE IF NOT EXISTS precious_price_sources (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       code TEXT NOT NULL UNIQUE,
@@ -730,6 +790,23 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_precious_holdings_type_date ON precious_holdings (asset_type, trade_date DESC, id DESC)'),
   ]);
+
+  const txColsInfo = await db.prepare('PRAGMA table_info(transactions)').all<Record<string, unknown>>();
+  if (txColsInfo.results.length > 0 && !txColsInfo.results.some((r) => String(r.name) === 'wallet_id')) {
+    await db.prepare('ALTER TABLE transactions ADD COLUMN wallet_id INTEGER').run();
+  }
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_wallet_id ON transactions (wallet_id)').run();
+
+  const sbInfo = await db.prepare('PRAGMA table_info(savings_books)').all<Record<string, unknown>>();
+  if (sbInfo.results.length > 0) {
+    const sbCols = new Set(sbInfo.results.map((r) => String(r.name)));
+    if (!sbCols.has('linked_open_tx_id')) {
+      await db.prepare('ALTER TABLE savings_books ADD COLUMN linked_open_tx_id INTEGER').run();
+    }
+    if (!sbCols.has('linked_settle_tx_id')) {
+      await db.prepare('ALTER TABLE savings_books ADD COLUMN linked_settle_tx_id INTEGER').run();
+    }
+  }
 
   const pqInfo = await db.prepare('PRAGMA table_info(precious_quotes)').all<Record<string, unknown>>();
   if (pqInfo.results.length > 0) {
@@ -924,6 +1001,7 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
     source: String(row.source || 'email'),
     webhook_status: String(row.webhook_status || 'pending'),
     exclude_from_report: Boolean(Number(row.exclude_from_report || 0)),
+    wallet_id: row.wallet_id !== null && row.wallet_id !== undefined ? Number(row.wallet_id) : null,
     raw_data: row.raw_data ? String(row.raw_data) : null,
     created_at: String(row.created_at || ''),
   };
@@ -2562,6 +2640,7 @@ export interface CreateManualTransactionInput {
   transaction_date?: string;
   sender_name?: string | null;
   exclude_from_report?: boolean;
+  wallet_id?: number | null;
 }
 
 export async function createManualTransaction(
@@ -2601,14 +2680,18 @@ export async function createManualTransaction(
   const description = String(input.description || '').trim().slice(0, 300) || (direction === 'credit' ? 'Thu tiền thủ công' : 'Chi tiền thủ công');
   const senderName = input.sender_name ? String(input.sender_name).trim().slice(0, 120) : null;
   const excludeFlag = input.exclude_from_report ? 1 : 0;
+  const walletId =
+    input.wallet_id !== null && input.wallet_id !== undefined && Number(input.wallet_id) > 0
+      ? Math.trunc(Number(input.wallet_id))
+      : null;
 
   const ins = await db
     .prepare(
       `INSERT INTO transactions (
         order_id, reference_code, amount, bank_code, bank_name, account_number,
         sender_name, transaction_type, transaction_date, description, balance_after,
-        source, webhook_status, exclude_from_report, raw_data, created_at
-      ) VALUES (NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'manual', 'no_endpoint', ?, ?, ?)`,
+        source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+      ) VALUES (NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'manual', 'no_endpoint', ?, ?, ?, ?)`,
     )
     .bind(
       amount,
@@ -2620,7 +2703,8 @@ export async function createManualTransaction(
       txDateIso,
       description,
       excludeFlag,
-      JSON.stringify({ source: 'manual', bank_code: bankCode, account_number: accountNumber }),
+      walletId,
+      JSON.stringify({ source: 'manual', bank_code: bankCode, account_number: accountNumber, wallet_id: walletId }),
       nowIso,
     )
     .run();
@@ -5733,3 +5817,6 @@ export async function importDebtsCsv(
 
   return { imported, skipped, errors };
 }
+
+export * from './savings-db';
+export * from './wallets-db';
