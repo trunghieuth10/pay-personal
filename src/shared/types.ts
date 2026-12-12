@@ -1,4 +1,5 @@
 import type { LedgerVisibility } from './members';
+import type { TelegramMenuButtonId } from './telegram-menu';
 import type { MobileQuickNavItem } from './mobile-quick-nav';
 import type { DashboardLayoutConfig } from './dashboard-layout';
 export type TransactionDirection = 'credit' | 'debit';
@@ -437,6 +438,8 @@ export interface AppSettings {
   telegram_chat_id: string;
   telegram_enabled: boolean;
   telegram_allowed_users: string[];
+  telegram_menu_buttons?: TelegramMenuButtonId[];
+  telegram_menu_columns?: 2 | 3;
   telegram_webhook_secret?: string;
   telegram_webhook_has_secret?: boolean;
   telegram_qr_ttl_minutes: number;
