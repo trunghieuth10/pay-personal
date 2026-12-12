@@ -80,6 +80,8 @@ import {
 } from '../receipt-templates';
 import { formatVND } from '../../shared/vietqr';
 import { ResetDataPanel } from '../components/ResetDataPanel';
+import { MobileQuickNavModal } from '../components/MobileQuickNavModal';
+import { normalizeMobileQuickNav, resolveMobileQuickNavLabel, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
 import {
   CHART_IMAGE_PRESETS,
   DEFAULT_CHART_IMAGE_SCALE,
@@ -536,6 +538,15 @@ export function SettingsView({
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
+  const [showQuickNavModal, setShowQuickNavModal] = useState(false);
+  const [mobileQuickNav, setMobileQuickNav] = useState<MobileQuickNavItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_mobile_quick_nav');
+      return raw ? normalizeMobileQuickNav(JSON.parse(raw)) : normalizeMobileQuickNav();
+    } catch {
+      return normalizeMobileQuickNav();
+    }
+  });
   const [testingTele, setTestingTele] = useState(false);
 
   const [showApiKey, setShowApiKey] = useState(false);
@@ -564,6 +575,11 @@ export function SettingsView({
 
   const applyLoaded = (s: AppSettingsWithOtter) => {
     setSettings(s);
+    if (s.mobile_quick_nav) {
+      const cleanNav = normalizeMobileQuickNav(s.mobile_quick_nav);
+      setMobileQuickNav(cleanNav);
+      try { window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(cleanNav)); } catch { /* ignore */ }
+    }
     setShopName(s.shop_name || '');
     setShopPhone(s.shop_phone || '');
     setShopAddress(s.shop_address || '');
@@ -2018,10 +2034,7 @@ export function SettingsView({
         <section className="panel" style={{ marginBottom: 18 }}>
           <div className="panel-header">
             <div>
-              <h2>Tài khoản ngân hàng, Thẻ tín dụng &amp; Vay nợ</h2>
-              <p className="panel-sub">
-                Phần quản lý Tài khoản ngân hàng ({accounts.length} tài khoản), Thẻ tín dụng và Vay / Nợ đã được gom chung vào một mục riêng có chia tab để dễ thao tác hơn.
-              </p>
+              <h2>Tài khoản ngân hàng, Thẻ tín dụng &amp; Vay nợ ({accounts.length} tài khoản)</h2>
             </div>
             {onNavigate && (
               <button
@@ -2032,6 +2045,31 @@ export function SettingsView({
                 Mở Tài khoản, Thẻ &amp; Vay nợ →
               </button>
             )}
+          </div>
+        </section>
+      )}
+
+      {subTab === 'store' && (
+        <section className="panel" style={{ marginBottom: 18 }}>
+          <div className="panel-header">
+            <div>
+              <h2>Thanh điều hướng nhanh (Điện thoại)</h2>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {mobileQuickNav.map((item) => (
+                  <span key={item.id} className="badge badge-neutral">
+                    {resolveMobileQuickNavLabel(item)}
+                  </span>
+                ))}
+                <span className="badge badge-neutral">Menu</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setShowQuickNavModal(true)}
+            >
+              <span>Tuỳ chỉnh thanh nhanh</span>
+            </button>
           </div>
         </section>
       )}
@@ -4121,7 +4159,7 @@ export function SettingsView({
                       {settings?.precious_telegram_enabled ? 'Đang bật' : 'Đang tắt'}
                     </strong>
                     <div>
-                      Chế độ gửi, khung giờ, ngưỡng biến động và danh sách mã ưu tiên được quản lý tập trung tại mục <strong>Sổ Vàng &amp; Bạc</strong> để tránh ghi đè cấu hình giữa hai màn hình.
+                      Chế độ gửi, khung giờ, ngưỡng biến động và danh sách mã ưu tiên được quản lý tại mục <strong>Sổ Vàng &amp; Bạc</strong>.
                     </div>
                   </div>
                   {onNavigate && (
@@ -5784,7 +5822,15 @@ export function SettingsView({
         </div>
         )}
       </form>
-
+      <MobileQuickNavModal
+        open={showQuickNavModal}
+        items={mobileQuickNav}
+        onClose={() => setShowQuickNavModal(false)}
+        onSaved={(next) => {
+          setMobileQuickNav(next);
+          onSettingsSaved?.();
+        }}
+      />
     </div>
   );
 }

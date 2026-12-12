@@ -1,3 +1,4 @@
+import { normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
 import { normalizeDashboardLayout } from '../shared/dashboard-layout';
 import { parseCsvNumber, parseCsvTable } from '../shared/csv';
 import { computeCreditCardSummary, isCreditCardRepaymentText } from '../shared/credit-cards';
@@ -1419,6 +1420,15 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
         return normalizeDashboardLayout();
       }
     })(),
+    mobile_quick_nav: (() => {
+      const raw = map.get('mobile_quick_nav');
+      if (!raw) return normalizeMobileQuickNav();
+      try {
+        return normalizeMobileQuickNav(JSON.parse(raw));
+      } catch {
+        return normalizeMobileQuickNav();
+      }
+    })(),
     precious_telegram_schedule_mode: (() => {
       const m = map.get('precious_telegram_schedule_mode');
       return m === 'hourly' || m === 'daily' || m === 'weekly' || m === 'monthly' ? m : 'interval';
@@ -1763,6 +1773,9 @@ export async function updateSettings(
   }
   if (patch.dashboard_layout !== undefined) {
     entries.push(['dashboard_layout', JSON.stringify(normalizeDashboardLayout(patch.dashboard_layout))]);
+  }
+  if (patch.mobile_quick_nav !== undefined) {
+    entries.push(['mobile_quick_nav', JSON.stringify(normalizeMobileQuickNav(patch.mobile_quick_nav))]);
   }
   if (patch.precious_telegram_schedule_mode !== undefined) {
     const m = patch.precious_telegram_schedule_mode;

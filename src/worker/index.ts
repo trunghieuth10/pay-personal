@@ -2145,6 +2145,8 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'GET' && path === '/api/transactions') {
+    const rv = url.searchParams.get('report_visibility');
+    const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
     const result = await listTransactions(env.DB, {
       page: Number(url.searchParams.get('page') || 1),
       limit: Number(url.searchParams.get('limit') || 30),
@@ -2157,6 +2159,7 @@ async function handleVisionVerifyReceipt(params: {
       date_to: url.searchParams.get('date_to') || undefined,
       tag_id: url.searchParams.get('tag_id') ? Number(url.searchParams.get('tag_id')) : undefined,
       tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
+      report_visibility: reportVisibility,
     });
     return json(result);
   }

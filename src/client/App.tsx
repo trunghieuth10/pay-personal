@@ -7,6 +7,7 @@ import {
   Webhook,
   QrCode,
   Settings,
+  SlidersHorizontal,
   LogOut,
   Menu,
   X,
@@ -43,6 +44,13 @@ import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
 import { playTingTingSound, speakVietnamese, unlockAudioEngine } from './audio';
 import { BugReportModal } from './components/BugReportModal';
+import { MobileQuickNavModal } from './components/MobileQuickNavModal';
+import {
+  normalizeMobileQuickNav,
+  resolveMobileQuickNavLabel,
+  type MobileQuickNavItem,
+  type MobileQuickNavTabId,
+} from '../shared/mobile-quick-nav';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './components/Toast';
 import { TransactionDetailDrawer } from './components/TransactionDetailDrawer';
@@ -256,6 +264,15 @@ function WorkspaceShell() {
     return 'accounts';
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mobileQuickNav, setMobileQuickNav] = useState<MobileQuickNavItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_mobile_quick_nav');
+      return raw ? normalizeMobileQuickNav(JSON.parse(raw)) : normalizeMobileQuickNav();
+    } catch {
+      return normalizeMobileQuickNav();
+    }
+  });
+  const [showQuickNavModal, setShowQuickNavModal] = useState(false);
   const [inspectTxId, setInspectTxId] = useState<number | null>(null);
   const [printTx, setPrintTx] = useState<TransactionRecord | null>(null);
   const [counterDraft, setCounterDraft] = useState<CounterOrderDraft | null>(null);
@@ -507,6 +524,29 @@ function WorkspaceShell() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
+  useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    api
+      .getSettings()
+      .then((res) => {
+        if (!active || !res?.data?.mobile_quick_nav) return;
+        const clean = normalizeMobileQuickNav(res.data.mobile_quick_nav);
+        setMobileQuickNav(clean);
+        try {
+          window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(clean));
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {
+        // fallback to localStorage / defaults
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticated, refreshTick]);
+
   const navigate = (next: string) => {
     if (next === 'mailbox') {
       openMailbox(null);
@@ -738,6 +778,17 @@ function WorkspaceShell() {
               <span>{userEmail || accessEmail}</span>
             </div>
           )}
+          <button
+            type="button"
+            className="nav-btn"
+            onClick={() => {
+              setSidebarOpen(false);
+              setShowQuickNavModal(true);
+            }}
+          >
+            <SlidersHorizontal size={16} strokeWidth={1.85} aria-hidden="true" />
+            <span>Tuỳ chỉnh thanh nhanh</span>
+          </button>
           <button
             type="button"
             className="nav-btn"
@@ -1011,60 +1062,67 @@ function WorkspaceShell() {
         </main>
       </div>
 
-      {/* Thumb-friendly Bottom Tab Bar on Mobile / iPhone */}
-      <nav className="mobile-bottom-nav no-print" aria-label="Điều hướng nhanh trên điện thoại">
-        <button
-          type="button"
-          className={`mobile-tab-btn${tab === 'dashboard' ? ' is-active' : ''}`}
-          aria-current={tab === 'dashboard' ? 'page' : undefined}
-          onClick={() => navigate('dashboard')}
-        >
-          <LayoutDashboard size={18} strokeWidth={1.9} aria-hidden="true" />
-          <span>Tổng quan</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab-btn${tab === 'transactions' ? ' is-active' : ''}`}
-          aria-current={tab === 'transactions' ? 'page' : undefined}
-          onClick={() => navigate('transactions')}
-        >
-          <ListOrdered size={18} strokeWidth={1.9} aria-hidden="true" />
-          <span>Sổ GD</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab-btn${tab === 'qrdisplay' ? ' is-active' : ''}`}
-          aria-current={tab === 'qrdisplay' ? 'page' : undefined}
-          onClick={() => navigate('qrdisplay')}
-        >
-          <Monitor size={18} strokeWidth={1.9} aria-hidden="true" />
-          <span>QR Quầy</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab-btn${tab === 'billing' ? ' is-active' : ''}`}
-          aria-current={tab === 'billing' ? 'page' : undefined}
-          onClick={() => navigate('billing')}
-        >
-          <Printer size={18} strokeWidth={1.9} aria-hidden="true" />
-          <span>Hoá đơn</span>
-        </button>
-        <button
-          type="button"
-          className={`mobile-tab-btn${
-            sidebarOpen ||
-            !['dashboard', 'transactions', 'qrdisplay', 'billing'].includes(tab)
-              ? ' is-active'
-              : ''
-          }`}
-          aria-expanded={sidebarOpen}
-          aria-controls="primary-sidebar"
-          onClick={() => setSidebarOpen(true)}
-        >
-          <Menu size={18} strokeWidth={1.9} aria-hidden="true" />
-          <span>Menu</span>
-        </button>
-      </nav>
+      {/* Thumb-friendly Bottom Tab Bar on Mobile / iPhone (Customizable) */}
+      {(() => {
+        const iconMap: Record<MobileQuickNavTabId, React.ReactNode> = {
+          dashboard: <LayoutDashboard size={18} strokeWidth={1.9} aria-hidden="true" />,
+          transactions: <ListOrdered size={18} strokeWidth={1.9} aria-hidden="true" />,
+          finance: <Wallet size={18} strokeWidth={1.9} aria-hidden="true" />,
+          precious: <Coins size={18} strokeWidth={1.9} aria-hidden="true" />,
+          orders: <Link2 size={18} strokeWidth={1.9} aria-hidden="true" />,
+          vietqr: <QrCode size={18} strokeWidth={1.9} aria-hidden="true" />,
+          qrdisplay: <Monitor size={18} strokeWidth={1.9} aria-hidden="true" />,
+          billing: <Printer size={18} strokeWidth={1.9} aria-hidden="true" />,
+          voice: <Volume2 size={18} strokeWidth={1.9} aria-hidden="true" />,
+          inbound: <Inbox size={18} strokeWidth={1.9} aria-hidden="true" />,
+          parser: <FlaskConical size={18} strokeWidth={1.9} aria-hidden="true" />,
+          mailbox: <Mail size={18} strokeWidth={1.9} aria-hidden="true" />,
+          webhooks: <Webhook size={18} strokeWidth={1.9} aria-hidden="true" />,
+          mcp: <Bot size={18} strokeWidth={1.9} aria-hidden="true" />,
+          settings: <Settings size={18} strokeWidth={1.9} aria-hidden="true" />,
+        };
+        const isCurrentInQuickBar = mobileQuickNav.some((item) => item.id === tab);
+        return (
+          <nav
+            className="mobile-bottom-nav no-print"
+            aria-label="Điều hướng nhanh trên điện thoại"
+            style={{ gridTemplateColumns: `repeat(${mobileQuickNav.length + 1}, minmax(0, 1fr))` }}
+          >
+            {mobileQuickNav.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`mobile-tab-btn${active ? ' is-active' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => navigate(item.id)}
+                >
+                  {iconMap[item.id]}
+                  <span>{resolveMobileQuickNavLabel(item)}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={`mobile-tab-btn${sidebarOpen || !isCurrentInQuickBar ? ' is-active' : ''}`}
+              aria-expanded={sidebarOpen}
+              aria-controls="primary-sidebar"
+              onClick={() => setSidebarOpen(true)}
+            >
+              <Menu size={18} strokeWidth={1.9} aria-hidden="true" />
+              <span>Menu</span>
+            </button>
+          </nav>
+        );
+      })()}
+
+      <MobileQuickNavModal
+        open={showQuickNavModal}
+        items={mobileQuickNav}
+        onClose={() => setShowQuickNavModal(false)}
+        onSaved={(next) => setMobileQuickNav(next)}
+      />
 
       <TransactionDetailDrawer
         transactionId={inspectTxId}

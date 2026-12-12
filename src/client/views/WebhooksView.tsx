@@ -579,10 +579,6 @@ export function WebhooksView({ refreshTrigger = 0, onOpenTelegramSettings }: { r
             <div className="panel-header">
               <div>
                 <h2>Telegram Bot</h2>
-                <p className="panel-sub">
-                  Cấu hình Telegram Bot (Token, Chat ID, Nhóm ẩn, phân quyền lệnh &amp; Test gửi tin) đã được gom về 1 chỗ duy nhất trong Cài đặt.
-                  {teleChatId.trim() ? ` Chat ID hiện tại: ${teleChatId.trim()}` : ''}
-                </p>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <span className={teleEnabled ? 'badge badge-success' : 'badge badge-neutral'}>

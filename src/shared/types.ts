@@ -1,3 +1,4 @@
+import type { MobileQuickNavItem } from './mobile-quick-nav';
 import type { DashboardLayoutConfig } from './dashboard-layout';
 export type TransactionDirection = 'credit' | 'debit';
 export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom';
@@ -461,6 +462,7 @@ export interface AppSettings {
   precious_telegram_quote_codes?: string[];
   precious_pinned_quote_codes?: string[];
   dashboard_layout?: DashboardLayoutConfig;
+  mobile_quick_nav?: MobileQuickNavItem[];
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;

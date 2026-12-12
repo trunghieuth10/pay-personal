@@ -405,7 +405,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const advancedFilterCount = [bankCode, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
     Boolean,
   ).length;
-  const hasFilters = Boolean(search || bankCode || txType || source || whStatus || dateFrom || dateTo);
+  const hasFilters = Boolean(search || bankCode || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
   const totalPages = Math.max(1, Math.ceil(total / 30));
   const allChecked = items.length > 0 && items.every((t) => selectedIds.includes(t.id));
 
@@ -427,20 +427,6 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </p>
         </div>
         <div className="header-actions" style={{ flexWrap: 'wrap' }}>
-          <select
-            className="select"
-            aria-label="Lọc trạng thái ẩn báo cáo khi xem & xuất CSV"
-            value={reportVisibility}
-            onChange={(e) => {
-              setReportVisibility(e.target.value as '' | 'visible' | 'hidden');
-              setPage(1);
-            }}
-            style={{ width: 'auto', minWidth: 165 }}
-          >
-            <option value="">Tất cả GD (gồm ẩn BC)</option>
-            <option value="visible">Chỉ GD tính báo cáo</option>
-            <option value="hidden">Chỉ GD đang ẩn BC</option>
-          </select>
           <button type="button" className="btn btn-primary" onClick={openManualModal}>
             <Plus size={15} aria-hidden="true" />
             <span>Ghi tay</span>
@@ -574,6 +560,42 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 }}
               >
                 Tiền ra (-)
+              </button>
+            </div>
+
+            <div className="segmented" role="group" aria-label="Lọc trạng thái báo cáo">
+              <button
+                type="button"
+                aria-pressed={reportVisibility === ''}
+                className={reportVisibility === '' ? 'is-active' : ''}
+                onClick={() => {
+                  setReportVisibility('');
+                  setPage(1);
+                }}
+              >
+                Tất cả BC
+              </button>
+              <button
+                type="button"
+                aria-pressed={reportVisibility === 'visible'}
+                className={reportVisibility === 'visible' ? 'is-active' : ''}
+                onClick={() => {
+                  setReportVisibility('visible');
+                  setPage(1);
+                }}
+              >
+                Tính BC
+              </button>
+              <button
+                type="button"
+                aria-pressed={reportVisibility === 'hidden'}
+                className={reportVisibility === 'hidden' ? 'is-active' : ''}
+                onClick={() => {
+                  setReportVisibility('hidden');
+                  setPage(1);
+                }}
+              >
+                Ẩn BC
               </button>
             </div>
 
