@@ -252,7 +252,6 @@ const MAX_JSON_BYTES = 256 * 1024;
 const MAX_EMAIL_BYTES = 2 * 1024 * 1024;
 
 const SECURITY_HEADERS: Record<string, string> = {
-  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -4867,11 +4866,11 @@ async function sendCreditCardDueReminders(env: Env, now: Date): Promise<void> {
   }
 }
 
-export default {
+const worker = {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const waitUntil = ctx ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined;
-    try {
+    if (env?.DB) try {
       const domainSettings = await getSettings(env.DB, env);
       if (!isRequestHostAllowed(url.hostname, domainSettings.allowed_domains, domainSettings.domain_lock_enabled)) {
         return new Response('Forbidden: Host not allowed', {
@@ -5113,5 +5112,18 @@ export default {
     } catch (err) {
       console.error('[pay-personal] scheduled syncRealtimeAlarmFromDb failed:', err);
     }
+  },
+} satisfies ExportedHandler<Env>;
+
+export default {
+  ...worker,
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    const response = await worker.fetch(request, env, ctx);
+    if (!request.url.startsWith('https://') || response.status === 101 || response.headers.has('Strict-Transport-Security')) {
+      return response;
+    }
+    const secured = new Response(response.body, response);
+    secured.headers.set('Strict-Transport-Security', 'max-age=86400');
+    return secured;
   },
 } satisfies ExportedHandler<Env>;

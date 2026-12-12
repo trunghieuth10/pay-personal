@@ -1,3 +1,4 @@
+import { fetchWithRetry } from './fetch-with-retry';
 import type { StoredMail } from '../shared/mail';
 import type {
   AdminAuthMethod,
@@ -101,62 +102,20 @@ function isTransientNetworkError(err: unknown): boolean {
   );
 }
 
-async function fetchWithRetry(path: string, init?: RequestInit): Promise<Response> {
-  const method = (init?.method || 'GET').toUpperCase();
-  const canRetry = method === 'GET' || method === 'HEAD';
-  const maxAttempts = canRetry ? 3 : 1;
-  let lastErr: unknown;
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (init?.signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
-    }
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    let controller: AbortController | undefined;
-    let signal = init?.signal;
-    if (!signal && typeof AbortController !== 'undefined') {
-      controller = new AbortController();
-      signal = controller.signal;
-      timeoutId = setTimeout(() => controller?.abort(), 15_000);
-    }
-    try {
-      const res = await fetch(path, {
-        credentials: 'same-origin',
-        ...init,
-        signal,
-        headers: {
-          ...(init?.body && !(init.body instanceof ArrayBuffer) && !(init.body instanceof Blob)
-            ? { 'Content-Type': 'application/json' }
-            : {}),
-          ...(init?.headers || {}),
-        },
-      });
-      if (timeoutId) clearTimeout(timeoutId);
-      if (canRetry && res.status >= 502 && res.status <= 504 && attempt < maxAttempts - 1) {
-        await new Promise((r) => setTimeout(r, attempt === 0 ? 300 : 800));
-        continue;
-      }
-      return res;
-    } catch (err) {
-      if (timeoutId) clearTimeout(timeoutId);
-      lastErr = err;
-      const timedOut = controller?.signal.aborted && !init?.signal?.aborted;
-      const retryable = (timedOut || isTransientNetworkError(err)) && attempt < maxAttempts - 1;
-      if (retryable) {
-        await new Promise((r) => setTimeout(r, attempt === 0 ? 300 : 800));
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastErr;
-}
-
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const isDiagnostics = path.startsWith('/api/system/diagnostics');
   let res: Response;
   try {
-    res = await fetchWithRetry(path, init);
+    res = await fetchWithRetry(path, {
+      credentials: 'same-origin',
+      ...init,
+      headers: {
+        ...(init?.body && !(init.body instanceof ArrayBuffer) && !(init.body instanceof Blob)
+          ? { 'Content-Type': 'application/json' }
+          : {}),
+        ...(init?.headers || {}),
+      },
+    });
   } catch (err) {
     const isCallerAbort = err instanceof DOMException && err.name === 'AbortError';
     if (!isCallerAbort && !isDiagnostics) {
@@ -344,7 +303,7 @@ export const api = {
         qs.set(k, v);
       }
     }
-    const res = await fetch(`/api/transactions/export.csv?${qs.toString()}`, {
+    const res = await fetchWithRetry(`/api/transactions/export.csv?${qs.toString()}`, {
       credentials: 'same-origin',
     });
     if (!res.ok) throw new Error('Không thể xuất CSV');
@@ -1315,7 +1274,7 @@ export const api = {
 };
 
 async function staffRequestJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetchWithRetry(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',

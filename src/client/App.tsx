@@ -14,8 +14,6 @@ import {
   ShieldCheck,
   RefreshCw,
   Database,
-  Sun,
-  Moon,
   Monitor,
   Volume2,
   VolumeX,
@@ -68,6 +66,7 @@ import {
   type VoicePrefs,
 } from './realtime';
 import { usePwaStatus } from './pwa';
+import { ThemePicker } from './theme';
 import { LoginView } from './views/LoginView';
 import { DashboardView } from './views/DashboardView';
 import type { SettingsSection } from './views/SettingsView';
@@ -212,16 +211,6 @@ function readLocationHash(): { tab: ActiveTab; mailId: number | null } {
   return { tab, mailId };
 }
 
-function readInitialTheme(): 'light' | 'dark' {
-  try {
-    const saved = window.localStorage.getItem('pp_theme');
-    if (saved === 'dark' || saved === 'light') return saved;
-  } catch {
-    // ignore storage errors
-  }
-  return 'light';
-}
-
 function normalizeDisplayTitle(raw?: string): string {
   return raw?.trim() || 'Pay Personal';
 }
@@ -249,7 +238,6 @@ function WorkspaceShell() {
   const [passwordConfigured, setPasswordConfigured] = useState(true);
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
   const [runtimeOnline, setRuntimeOnline] = useState(true);
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => readInitialTheme());
 
   const [tab, setTab] = useState<ActiveTab>(() => {
     const t = readLocationHash().tab;
@@ -299,19 +287,6 @@ function WorkspaceShell() {
   const { notify } = useToast();
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      window.localStorage.setItem('pp_theme', theme);
-    } catch {
-      // ignore
-    }
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#09101d' : '#ffffff');
-    }
-  }, [theme]);
-
-  useEffect(() => {
     const onPrefs = (e: Event) => {
       const custom = e as CustomEvent<VoicePrefs>;
       if (custom.detail) setVoicePrefs(custom.detail);
@@ -319,10 +294,6 @@ function WorkspaceShell() {
     window.addEventListener(VOICE_PREFS_EVENT, onPrefs);
     return () => window.removeEventListener(VOICE_PREFS_EVENT, onPrefs);
   }, []);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
 
   const toggleQuickSound = async () => {
     await unlockAudioEngine();
@@ -648,8 +619,6 @@ function WorkspaceShell() {
           generatedPassword={generatedPassword}
           googleAuthEnabled={googleAuthEnabled}
           googleClientId={googleClientId}
-          theme={theme}
-          onToggleTheme={toggleTheme}
           onDismissGeneratedPassword={() => setGeneratedPassword(null)}
           onSuccess={() => void checkSession(true)}
         />
@@ -881,15 +850,7 @@ function WorkspaceShell() {
               {soundActive ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
             </button>
 
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
-              title={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
-            >
-              {theme === 'dark' ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
-            </button>
+            <ThemePicker />
 
             <button
               type="button"
@@ -1162,12 +1123,6 @@ export default function App() {
   const staffMatch = pathname.match(/^\/staff\/([a-zA-Z0-9_-]{8,128})\/?$/);
   const docsMatch = pathname.match(/^\/docs\/?$/);
   const privacyMatch = pathname.match(/^\/(?:chinh-sach-bao-mat|privacy)\/?$/);
-
-  useEffect(() => {
-    if (publicPayMatch || staffMatch || docsMatch || privacyMatch) {
-      document.documentElement.dataset.theme = readInitialTheme();
-    }
-  }, [publicPayMatch, staffMatch, docsMatch, privacyMatch]);
 
   if (privacyMatch) {
     return (

@@ -1375,6 +1375,14 @@ export function SettingsView({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (invalidDomainTokens.length > 0) {
+      notify(`Tên miền không hợp lệ: ${invalidDomainTokens.slice(0, 3).join(', ')}`, 'error');
+      return;
+    }
+    if (!domainLockValidation.ok) {
+      notify(domainLockValidation.error, 'error');
+      return;
+    }
     setSaving(true);
     try {
       const res = await api.updateSettings({
