@@ -869,45 +869,44 @@ export function DashboardView({
       </section>
           ),
           portfolio: (
-      <section className="panel" style={{ marginBottom: 18 }} aria-label="Tổng quan các hạng mục tài chính">
+      <section style={{ marginBottom: 20 }} aria-label="Tổng quan các hạng mục tài chính">
         <div
-          className="panel-header"
           style={{
-            flexDirection: 'column',
-            alignItems: 'stretch',
-            gap: 4,
-            borderBottom: collapsedSet.has('portfolio') ? 'none' : undefined,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            marginBottom: collapsedSet.has('portfolio') ? 0 : 10,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            {renderSectionToggle(
-              'portfolio',
-              'Tổng quan tài sản & Công nợ',
-              <Wallet size={15} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />,
-            )}
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
-              onClick={() => onNavigate('finance')}
-            >
-              <span>Tài chính &amp; Ví</span>
-              <ArrowRight size={13} aria-hidden="true" />
-            </button>
-          </div>
-          <p className="panel-subtitle" style={{ margin: 0, paddingLeft: 22 }}>
-            Tài sản ròng ước tính:{' '}
+          {renderSectionToggle(
+            'portfolio',
+            'Tài sản & Công nợ',
+            <Wallet size={15} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />,
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+            onClick={() => onNavigate('finance')}
+          >
+            <span>Quản lý</span>
+            <ArrowRight size={13} aria-hidden="true" />
+          </button>
+        </div>
+        {!collapsedSet.has('portfolio') && (
+        <div className="panel">
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <span style={{ color: 'var(--ink-muted)' }}>Tài sản ròng ước tính</span>
             <strong
               className="mono"
-              style={{ color: estimatedNetWorth >= 0 ? 'var(--brand-ink)' : 'var(--danger)' }}
+              style={{ fontSize: 15, color: estimatedNetWorth >= 0 ? 'var(--brand-ink)' : 'var(--danger)' }}
             >
               {estimatedNetWorth >= 0 ? '' : '-'}
               {formatVND(Math.abs(estimatedNetWorth))}
             </strong>
-          </p>
-        </div>
-        {!collapsedSet.has('portfolio') && (
-        <div className="panel-body">
+          </div>
           <div
             style={{
               display: 'grid',
@@ -1077,6 +1076,7 @@ export function DashboardView({
               </div>
             </button>
           </div>
+        </div>
         </div>
         )}
       </section>
@@ -1426,54 +1426,51 @@ export function DashboardView({
             );
           })(),
           cashflow_7d: (
-      <section className="panel" style={{ marginBottom: 20 }}>
+      <section style={{ marginBottom: 20 }} aria-label="Biểu đồ thu chi 7 ngày qua">
         <div
-          className="panel-header"
           style={{
-            flexDirection: 'column',
-            alignItems: 'stretch',
-            gap: 6,
-            borderBottom: collapsedSet.has('cashflow_7d') ? 'none' : undefined,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            marginBottom: collapsedSet.has('cashflow_7d') ? 0 : 10,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            {renderSectionToggle('cashflow_7d', 'Biểu đồ thu chi 7 ngày qua')}
-          </div>
-          {!collapsedSet.has('cashflow_7d') && (
-            <>
-              <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
-                {activeDayItem ? (
-                  <>
-                    Ngày <strong className="mono">{activeDayItem.date}</strong>:{' '}
-                    <span className="amount-credit">+{formatVND(activeDayItem.credit)}</span> ·{' '}
-                    <span style={{ color: 'var(--ink-secondary)' }} className="mono">
-                      -{formatVND(activeDayItem.debit)}
-                    </span>{' '}
-                    ({activeDayItem.count} giao dịch)
-                  </>
-                ) : (
-                  'Chạm vào từng ngày để xem tổng thu và tổng chi'
-                )}
-              </p>
-              <div className="cashflow-header-stats" style={{ paddingLeft: 22 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span className="legend-dot" style={{ background: 'var(--emerald)' }} />
-                  <span>
-                    Thu 7 ngày: <strong className="amount-credit">+{formatVND(chartStats.weekCredit)}</strong>
-                  </span>
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span className="legend-dot" style={{ background: 'var(--danger)' }} />
-                  <span>
-                    Chi 7 ngày: <strong className="mono">-{formatVND(chartStats.weekDebit)}</strong>
-                  </span>
-                </span>
-              </div>
-            </>
-          )}
+          {renderSectionToggle('cashflow_7d', 'Biểu đồ thu chi 7 ngày qua')}
         </div>
 
         {!collapsedSet.has('cashflow_7d') && (
+        <div className="panel">
+          <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+            <p className="panel-sub" style={{ margin: 0 }}>
+              {activeDayItem ? (
+                <>
+                  Ngày <strong className="mono">{activeDayItem.date}</strong>:{' '}
+                  <span className="amount-credit">+{formatVND(activeDayItem.credit)}</span> ·{' '}
+                  <span style={{ color: 'var(--ink-secondary)' }} className="mono">
+                    -{formatVND(activeDayItem.debit)}
+                  </span>{' '}
+                  ({activeDayItem.count} giao dịch)
+                </>
+              ) : (
+                'Chạm vào từng ngày để xem tổng thu và tổng chi'
+              )}
+            </p>
+            <div className="cashflow-header-stats">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="legend-dot" style={{ background: 'var(--emerald)' }} />
+                <span>
+                  Thu 7 ngày: <strong className="amount-credit">+{formatVND(chartStats.weekCredit)}</strong>
+                </span>
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="legend-dot" style={{ background: 'var(--danger)' }} />
+                <span>
+                  Chi 7 ngày: <strong className="mono">-{formatVND(chartStats.weekDebit)}</strong>
+                </span>
+              </span>
+            </div>
+          </div>
         <div className="panel-body">
           {loading && !data ? (
             <div className="skeleton" style={{ height: 196, width: '100%' }} />
@@ -1594,56 +1591,54 @@ export function DashboardView({
             </>
           )}
         </div>
+        </div>
         )}
       </section>
           ),
           pie_breakdown: (
-      <section className="panel" style={{ marginBottom: 20 }}>
+      <section style={{ marginBottom: 20 }} aria-label="Biểu đồ cơ cấu thu chi">
         <div
-          className="panel-header"
           style={{
-            flexDirection: 'column',
-            alignItems: 'stretch',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
             gap: 8,
-            borderBottom: collapsedSet.has('pie_breakdown') ? 'none' : undefined,
+            marginBottom: collapsedSet.has('pie_breakdown') ? 0 : 10,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            {renderSectionToggle('pie_breakdown', 'Biểu đồ cơ cấu thu chi (Pie / Donut)')}
-          </div>
-          {!collapsedSet.has('pie_breakdown') && (
-            <>
-              <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
-                Phân bổ theo thẻ phân loại, ngân hàng, ví tiền hoặc tỉ lệ thu/chi.
-              </p>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <div className="segmented" role="tablist" aria-label="Khoảng thời gian biểu đồ tròn">
-                  {(
-                    [
-                      ['today', 'Hôm nay'],
-                      ['7d', '7 ngày'],
-                      ['month', 'Tháng này'],
-                      ['year', 'Năm nay'],
-                    ] as const
-                  ).map(([p, label]) => (
-                    <button
-                      key={p}
-                      type="button"
-                      role="tab"
-                      aria-selected={piePeriod === p}
-                      className={piePeriod === p ? 'is-active' : ''}
-                      onClick={() => setPiePeriod(p)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
+          {renderSectionToggle('pie_breakdown', 'Biểu đồ cơ cấu thu chi')}
         </div>
 
         {!collapsedSet.has('pie_breakdown') && (
+        <div className="panel">
+          <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+            <p className="panel-sub" style={{ margin: 0 }}>
+              Phân bổ theo thẻ phân loại, ngân hàng, ví tiền hoặc tỉ lệ thu/chi.
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div className="segmented" role="tablist" aria-label="Khoảng thời gian biểu đồ tròn">
+                {(
+                  [
+                    ['today', 'Hôm nay'],
+                    ['7d', '7 ngày'],
+                    ['month', 'Tháng này'],
+                    ['year', 'Năm nay'],
+                  ] as const
+                ).map(([p, label]) => (
+                  <button
+                    key={p}
+                    type="button"
+                    role="tab"
+                    aria-selected={piePeriod === p}
+                    className={piePeriod === p ? 'is-active' : ''}
+                    onClick={() => setPiePeriod(p)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <div className="segmented segmented-scroll" role="tablist" aria-label="Góc nhìn biểu đồ tròn">
@@ -1821,6 +1816,7 @@ export function DashboardView({
             </div>
           )}
         </div>
+        </div>
         )}
       </section>
           ),
@@ -1828,41 +1824,34 @@ export function DashboardView({
             <>
               {/* Compact Precious Assets & Top Market Quotes Widget */}
       {precious && (
-        <section className="panel" style={{ marginBottom: 20 }}>
+        <section style={{ marginBottom: 20 }} aria-label="Sổ Vàng, Bạc và Ngoại tệ">
           <div
-            className="panel-header"
             style={{
-              flexDirection: 'column',
-              alignItems: 'stretch',
-              gap: 4,
-              borderBottom: collapsedSet.has('precious') ? 'none' : undefined,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: collapsedSet.has('precious') ? 0 : 10,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              {renderSectionToggle(
-                'precious',
-                'Sổ Vàng, Bạc & Ngoại tệ',
-                <Coins size={15} style={{ color: '#d97706', flexShrink: 0 }} aria-hidden="true" />,
-              )}
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
-                onClick={() => onNavigate('precious')}
-              >
-                <span>Xem tất cả</span>
-                <ArrowRight size={13} aria-hidden="true" />
-              </button>
-            </div>
-            {!collapsedSet.has('precious') && (
-              <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
-                Tài sản tích lũy và bảng giá cập nhật tự động
-              </p>
+            {renderSectionToggle(
+              'precious',
+              'Sổ Vàng, Bạc & Ngoại tệ',
+              <Coins size={15} style={{ color: '#d97706', flexShrink: 0 }} aria-hidden="true" />,
             )}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+              onClick={() => onNavigate('precious')}
+            >
+              <span>Quản lý</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
           </div>
 
           {!collapsedSet.has('precious') && (
-          <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="account-summary-grid">
               {(['gold', 'silver', 'fx'] as const).map((t) => {
                 const s = precious.summaries[t];
@@ -1915,6 +1904,7 @@ export function DashboardView({
                 .filter((q): q is NonNullable<typeof q> => Boolean(q));
               if (displayQuotes.length === 0) return null;
               return (
+              <div className="panel" style={{ padding: 12 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {displayQuotes.map((q) => (
                   <div
@@ -1943,6 +1933,7 @@ export function DashboardView({
                   </div>
                 ))}
               </div>
+              </div>
               );
             })()}
           </div>
@@ -1952,40 +1943,35 @@ export function DashboardView({
             </>
           ),
           recent_tx: (
-      <section className="panel">
+      <section style={{ marginBottom: 20 }} aria-label="Giao dịch gần đây">
         <div
-          className="panel-header"
           style={{
-            flexDirection: 'column',
-            alignItems: 'stretch',
-            gap: 4,
-            borderBottom: collapsedSet.has('recent_tx') ? 'none' : undefined,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            marginBottom: collapsedSet.has('recent_tx') ? 0 : 10,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            {renderSectionToggle(
-              'recent_tx',
-              'Giao dịch gần đây',
-              <FileSpreadsheet size={15} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />,
-            )}
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
-              onClick={() => onNavigate('transactions')}
-            >
-              <span>Xem tất cả</span>
-              <ArrowRight size={13} aria-hidden="true" />
-            </button>
-          </div>
-          {!collapsedSet.has('recent_tx') && (
-            <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
-              Chạm vào một giao dịch bất kỳ để xem đầy đủ chi tiết số dư và mã tham chiếu.
-            </p>
+          {renderSectionToggle(
+            'recent_tx',
+            'Giao dịch gần đây',
+            <FileSpreadsheet size={15} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />,
           )}
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+            onClick={() => onNavigate('transactions')}
+          >
+            <span>Xem tất cả</span>
+            <ArrowRight size={13} aria-hidden="true" />
+          </button>
         </div>
 
-        {!collapsedSet.has('recent_tx') && (loading && !data ? (
+        {!collapsedSet.has('recent_tx') && (
+        <div className="panel">
+        {loading && !data ? (
           <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="skeleton" style={{ height: 42 }} />
             <div className="skeleton" style={{ height: 42 }} />
@@ -2130,7 +2116,9 @@ export function DashboardView({
               </table>
             </div>
           </>
-        ))}
+        )}
+        </div>
+        )}
       </section>
           ),
         };
