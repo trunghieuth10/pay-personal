@@ -5741,10 +5741,8 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/ganday' || cmd === '/recent' || cmd === '/txs' || rawText === '🧾 GD gần nhất') {
-    const msg = await buildRecentTxMessage(env.DB, 'all', 1, msgScopeFilter);
   if (cmd === '/ganday' || cmd === '/recent' || cmd === '/txs' || (rawText === '🧾 Danh sách giao dịch' || rawText === '🧾 GD gần nhất')) {
-    const msg = await buildRecentTxMessage(env.DB, 'all', 1);
+    const msg = await buildRecentTxMessage(env.DB, 'all', 1, msgScopeFilter);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'txlist', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
