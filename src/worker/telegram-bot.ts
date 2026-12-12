@@ -25,6 +25,7 @@ import {
   ensureSchema,
   exportFullBackup,
   exportTransactionsCsv,
+  getDashboardSummary,
   getSettings,
   createManualTransaction,
   getTransactionDetail,
@@ -57,6 +58,8 @@ import {
   escapeHtml,
   formatTransactionAlertHtml,
   formatVietnamSqlDateTime,
+  resolveTransactionChannelContext,
+  resolveTransactionChannelPresentation,
   parseTelegramChatIds,
   retryTransactionDeliveries,
   sendTelegramDocument,
@@ -71,29 +74,34 @@ import { renderVietQrPng } from './qr-png';
 import { s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
 import { normalizeViSearchText } from '../shared/precious-assets';
 import { convertTransactionToPreciousHolding, createPreciousHolding, getPreciousHoldingByTransactionId, listPreciousOverview, sendPreciousTelegramAlertIfDue, syncPreciousMarketPrices } from './precious';
+import { listWalletsOverview } from './wallets-db';
+import { listSavingsOverview } from './savings-db';
 
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'start', description: 'Khởi động bot & mở bảng điều khiển' },
   { command: 'menu', description: 'Mở bảng điều khiển & bàn phím tắt' },
-  { command: 'ghinhanh', description: 'Ghi thu / chi chọn tài khoản' },
-  { command: 'ganday', description: 'Xem các giao dịch gần nhất' },
-  { command: 'tim', description: 'Tìm giao dịch (/tim từ khoá)' },
-  { command: 'gd', description: 'Xem / sửa giao dịch (/gd 12)' },
-  { command: 'sua', description: 'Sửa GD (/sua 12 200k | Nội dung)' },
-  { command: 'homnay', description: 'Báo cáo thu chi hôm nay' },
-  { command: 'thang', description: 'Báo cáo thu chi tháng này' },
-  { command: 'nam', description: 'Báo cáo thu chi năm nay' },
-  { command: 'bieudo', description: 'Biểu đồ tròn & cột (/bieudo nam)' },
-  { command: 'the', description: 'Thẻ tín dụng, sao kê & trả nợ' },
-  { command: 'vang', description: 'Sổ Vàng, Bạc, Ngoại tệ & báo giá' },
-  { command: 'tag', description: 'Lọc giao dịch theo thẻ phân loại' },
-  { command: 'taothe', description: 'Tạo thẻ phân loại (/taothe Ăn uống)' },
-  { command: 'no', description: 'Quản lý Vay / Nợ & công nợ' },
+  { command: 'taisan', description: 'Tổng quan tài sản ròng & số dư (/assets, /balance)' },
+  { command: 'vi', description: 'Ví tiền & Ví điện tử (/wallets)' },
+  { command: 'tietkiem', description: 'Sổ tiết kiệm & đáo hạn (/savings)' },
+  { command: 'ghinhanh', description: 'Ghi thu / chi chọn tài khoản (/add)' },
+  { command: 'ganday', description: 'Xem các giao dịch gần nhất (/recent)' },
+  { command: 'tim', description: 'Tìm giao dịch (/tim hoặc /search từ khoá)' },
+  { command: 'gd', description: 'Xem / sửa giao dịch (/gd hoặc /tx 12)' },
+  { command: 'sua', description: 'Sửa GD (/sua hoặc /edit 12 200k | Nội dung)' },
+  { command: 'homnay', description: 'Báo cáo thu chi hôm nay (/today)' },
+  { command: 'thang', description: 'Báo cáo thu chi tháng này (/month)' },
+  { command: 'nam', description: 'Báo cáo thu chi năm nay (/year)' },
+  { command: 'bieudo', description: 'Biểu đồ tròn & cột (/chart)' },
+  { command: 'the', description: 'Thẻ tín dụng, sao kê & trả nợ (/cards)' },
+  { command: 'vang', description: 'Sổ Vàng, Bạc, Ngoại tệ & báo giá (/gold)' },
+  { command: 'tag', description: 'Lọc giao dịch theo thẻ phân loại (/tags)' },
+  { command: 'taothe', description: 'Tạo thẻ phân loại (/newtag Ăn uống)' },
+  { command: 'no', description: 'Quản lý Vay / Nợ & công nợ (/debts)' },
   { command: 'qr', description: 'Tạo ảnh VietQR (/qr 150k Don A)' },
-  { command: 'link', description: 'Tạo hoặc xem link thanh toán' },
-  { command: 'hopthu', description: 'Xem Hộp thư đến & Spam' },
-  { command: 'xuat', description: 'Xuất file CSV (ngày/tháng/năm)' },
-  { command: 'caidat', description: 'Cài đặt hệ thống & sao lưu' },
+  { command: 'link', description: 'Tạo hoặc xem link thanh toán (/paylink)' },
+  { command: 'hopthu', description: 'Xem Hộp thư đến & Spam (/inbox)' },
+  { command: 'xuat', description: 'Xuất file CSV (/export)' },
+  { command: 'caidat', description: 'Cài đặt hệ thống & sao lưu (/settings)' },
   { command: 'members', description: 'Thành viên nhóm & cấp quyền' },
   { command: 'id', description: 'Xem User ID & Chat ID của bạn' },
   { command: 'cancel', description: 'Huỷ thao tác đang nhập' },
@@ -102,6 +110,7 @@ export const TELEGRAM_BOT_COMMANDS = [
 
 export const QUICK_REPLY_KEYBOARD = {
   keyboard: [
+    [{ text: '💼 Tài sản ròng' }, { text: '👛 Ví tiền' }, { text: '🐷 Sổ tiết kiệm' }],
     [{ text: '➕ Ghi thu / chi' }, { text: '📒 Vay / Nợ' }, { text: '🧾 GD gần nhất' }],
     [{ text: '📊 Báo cáo hôm nay' }, { text: '📅 Báo cáo tháng' }, { text: '🏷️ Lọc theo thẻ' }],
     [{ text: '📱 Tạo VietQR' }, { text: '💳 Thẻ tín dụng' }, { text: '📥 Hộp thư & Spam' }],
@@ -935,6 +944,174 @@ async function buildPreciousBotMessage(
   };
 }
 
+async function buildPortfolioOverviewMessage(
+  db: D1Database,
+  origin?: string,
+): Promise<{ text: string; reply_markup: unknown }> {
+  const [dash, accounts, walletsOv, savingsOv, creditCardsRes, debtsRes, preciousOv] = await Promise.all([
+    getDashboardSummary(db),
+    listBankAccounts(db).catch(() => []),
+    listWalletsOverview(db).catch(() => null),
+    listSavingsOverview(db).catch(() => null),
+    listCreditCardSummaries(db).catch(() => ({ cards: [], payment_accounts: [] })),
+    listDebts(db, { status: 'active' }).catch(() => null),
+    listPreciousOverview(db).catch(() => null),
+  ]);
+  const creditCards = creditCardsRes.cards || [];
+
+  const nonCardAccounts = accounts.filter((a) => a.account_type !== 'credit_card');
+  const bankSummaries = dash.account_summaries || [];
+  const bankTotal = bankSummaries.reduce(
+    (sum, s) => sum + (s.latest_balance !== null && Number.isFinite(s.latest_balance) ? s.latest_balance : 0),
+    0,
+  );
+  const bankKnown = bankSummaries.filter((s) => s.latest_balance !== null && Number.isFinite(s.latest_balance)).length;
+  const walletsTotal = walletsOv?.summary?.total_balance ?? 0;
+  const walletsCount = walletsOv?.summary?.active_count ?? 0;
+  const savingsPrincipal = savingsOv?.summary?.total_principal ?? 0;
+  const savingsInterest = savingsOv?.summary?.total_expected_interest ?? 0;
+  const savingsCount = savingsOv?.summary?.active_count ?? 0;
+  const cardsDebt = creditCards.reduce((sum, c) => sum + (c.total_debt || 0), 0);
+  const debtNet = debtsRes?.summary?.net_balance ?? 0;
+  const debtLend = debtsRes?.summary?.total_lend_remaining ?? 0;
+  const debtBorrow = debtsRes?.summary?.total_borrow_remaining ?? 0;
+  const preciousList = preciousOv?.summaries ? Object.values(preciousOv.summaries) : [];
+  const preciousVal = preciousList.reduce((sum, s) => sum + (s.current_value || 0), 0);
+  const preciousPnl = preciousList.reduce((sum, s) => sum + (s.pnl_amount || 0), 0);
+
+  const netWorth = bankTotal + walletsTotal + savingsPrincipal + preciousVal + debtNet - cardsDebt;
+
+  const lines = [
+    '💼 <b>TỔNG QUAN TÀI SẢN &amp; CÔNG NỢ</b>',
+    `💎 Tài sản ròng ước tính: <b>${netWorth >= 0 ? '' : '-'}${formatVND(Math.abs(netWorth))}</b>`,
+    '',
+    `🏦 <b>Tài khoản NH</b> (${nonCardAccounts.length} TK · ${bankKnown} có số dư): <code>${bankKnown > 0 ? formatVND(bankTotal) : '—'}</code>`,
+    `👛 <b>Ví tiền &amp; Ví ĐT</b> (${walletsCount} ví): <code>${formatVND(walletsTotal)}</code>`,
+    `🐷 <b>Sổ tiết kiệm</b> (${savingsCount} sổ): <code>${formatVND(savingsPrincipal)}</code>${savingsInterest > 0 ? ` <i>(lãi +${formatVND(savingsInterest)})</i>` : ''}`,
+    `💳 <b>Dư nợ Thẻ tín dụng</b> (${creditCards.length} thẻ): <code>${cardsDebt > 0 ? `-${formatVND(cardsDebt)}` : formatVND(0)}</code>`,
+    `📒 <b>Vay / Nợ ròng</b>: <code>${debtNet >= 0 ? '+' : ''}${formatVND(debtNet)}</code> <i>(Thu ${formatVND(debtLend)} · Trả ${formatVND(debtBorrow)})</i>`,
+    `🪙 <b>Vàng / Bạc / NT</b>: <code>${formatVND(preciousVal)}</code>${preciousVal > 0 ? ` <i>(${preciousPnl >= 0 ? '+' : ''}${formatVND(preciousPnl)})</i>` : ''}`,
+  ];
+
+  const topBanks = bankSummaries.filter((s) => s.latest_balance !== null).slice(0, 6);
+  if (topBanks.length > 0) {
+    lines.push('', '<b>Số dư gần nhất theo Tài khoản NH:</b>');
+    for (const b of topBanks) {
+      lines.push(`• ${escapeHtml(b.bank_name || b.bank_code)} (<code>${escapeHtml(b.account_number)}</code>): <code>${formatVND(b.latest_balance || 0)}</code>`);
+    }
+  }
+
+  const keyboard: Array<Array<Record<string, unknown>>> = [
+    [
+      { text: '👛 Ví tiền', callback_data: 'fin:wallets' },
+      { text: '🐷 Tiết kiệm', callback_data: 'fin:savings' },
+      { text: '💳 Thẻ TD', callback_data: 'cc:list' },
+    ],
+    [
+      { text: '📒 Vay / Nợ', callback_data: 'debt:list:active' },
+      { text: '🪙 Vàng / Bạc', callback_data: 'precious:view:portfolio' },
+    ],
+    [
+      { text: '🔄 Làm mới', callback_data: 'fin:portfolio' },
+      ...(origin && /^https:\/\//i.test(origin)
+        ? [{ text: '🌐 Mở Web', web_app: { url: `${origin}/#dashboard` } }]
+        : []),
+      { text: '❌ Đóng', callback_data: 'ui:close' },
+    ],
+  ];
+
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: keyboard } };
+}
+
+async function buildWalletsOverviewMessage(
+  db: D1Database,
+  origin?: string,
+): Promise<{ text: string; reply_markup: unknown }> {
+  const ov = await listWalletsOverview(db);
+  const activeWallets = ov.wallets.filter((w) => !w.wallet.is_archived);
+  const lines = [
+    '👛 <b>VÍ TIỀN &amp; VÍ ĐIỆN TỬ</b>',
+    `💰 Tổng số dư (${ov.summary.active_count} ví): <b>${formatVND(ov.summary.total_balance)}</b>`,
+    `• Tiền mặt: <code>${formatVND(ov.summary.cash_balance)}</code> · Ví ĐT: <code>${formatVND(ov.summary.ewallet_balance)}</code> · Quỹ riêng: <code>${formatVND(ov.summary.fund_balance)}</code>`,
+  ];
+
+  if (activeWallets.length === 0) {
+    lines.push('', '<i>Chưa có ví tiền mặt hoặc ví điện tử nào. Mở Web để tạo ví mới.</i>');
+  } else {
+    lines.push('');
+    for (const item of activeWallets.slice(0, 12)) {
+      const w = item.wallet;
+      const icon = w.wallet_type === 'ewallet' ? '📱' : w.wallet_type === 'fund' ? '🎯' : '💵';
+      lines.push(
+        `${icon} <b>${escapeHtml(w.name)}</b> (<code>${escapeHtml(w.provider_code)}</code>): <b>${formatVND(item.current_balance)}</b>`,
+      );
+      lines.push(
+        `   <i>Thu +${formatVND(item.total_in)} · Chi -${formatVND(item.total_out)} (${item.tx_count} GD)</i>`,
+      );
+    }
+  }
+
+  const keyboard: Array<Array<Record<string, unknown>>> = [
+    [
+      { text: '💼 Tài sản ròng', callback_data: 'fin:portfolio' },
+      { text: '🐷 Tiết kiệm', callback_data: 'fin:savings' },
+      { text: '🔄 Làm mới', callback_data: 'fin:wallets' },
+    ],
+    [
+      ...(origin && /^https:\/\//i.test(origin)
+        ? [{ text: '🌐 Mở Quản lý Ví', web_app: { url: `${origin}/#wallets` } }]
+        : []),
+      { text: '❌ Đóng', callback_data: 'ui:close' },
+    ],
+  ];
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: keyboard } };
+}
+
+async function buildSavingsOverviewMessage(
+  db: D1Database,
+  origin?: string,
+): Promise<{ text: string; reply_markup: unknown }> {
+  const ov = await listSavingsOverview(db);
+  const activeBooks = ov.items.filter((s) => s.book.status === 'active');
+  const lines = [
+    '🐷 <b>SỔ TIẾT KIỆM</b>',
+    `💰 Tổng gốc đang gửi (${ov.summary.active_count} sổ): <b>${formatVND(ov.summary.total_principal)}</b>`,
+    `📈 Lãi dự kiến: <b>+${formatVND(ov.summary.total_expected_interest)}</b>${ov.summary.due_soon_count > 0 ? ` · ⚠️ <b>${ov.summary.due_soon_count} sổ sắp đáo hạn</b>` : ''}`,
+  ];
+
+  if (activeBooks.length === 0) {
+    lines.push('', '<i>Chưa có sổ tiết kiệm nào đang gửi. Mở Web để tạo sổ mới.</i>');
+  } else {
+    lines.push('');
+    for (const item of activeBooks.slice(0, 12)) {
+      const b = item.book;
+      const mat = b.term_months > 0 && b.maturity_date ? `ĐH ${b.maturity_date}` : 'Không kỳ hạn';
+      const dueTag = item.is_matured ? ' 🔴 Đã đáo hạn' : item.is_due_soon ? ' 🟡 Sắp ĐH' : '';
+      lines.push(
+        `🏦 <b>${escapeHtml(b.book_name)}</b> (${escapeHtml(b.bank_name || b.bank_code)})${dueTag}`,
+      );
+      lines.push(
+        `   Gốc <code>${formatVND(b.principal)}</code> · ${b.interest_rate_pct}%/năm · Lãi <code>+${formatVND(item.expected_interest)}</code> · ${mat}`,
+      );
+    }
+  }
+
+  const keyboard: Array<Array<Record<string, unknown>>> = [
+    [
+      { text: '💼 Tài sản ròng', callback_data: 'fin:portfolio' },
+      { text: '👛 Ví tiền', callback_data: 'fin:wallets' },
+      { text: '🔄 Làm mới', callback_data: 'fin:savings' },
+    ],
+    [
+      ...(origin && /^https:\/\//i.test(origin)
+        ? [{ text: '🌐 Mở Sổ tiết kiệm', web_app: { url: `${origin}/#savings` } }]
+        : []),
+      { text: '❌ Đóng', callback_data: 'ui:close' },
+    ],
+  ];
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: keyboard } };
+}
+
 async function buildCreditCardsListMessage(db: D1Database, origin: string) {
   const { cards } = await listCreditCardSummaries(db);
   if (cards.length === 0) {
@@ -1557,7 +1734,11 @@ async function buildTxDetailMessage(
 ): Promise<{ text: string; reply_markup: unknown } | null> {
   const tx = await getTransactionDetail(db, txId);
   if (!tx) return null;
-  const tags = await listTransactionTags(db);
+  const [tags, channelCtx] = await Promise.all([
+    listTransactionTags(db),
+    resolveTransactionChannelContext(db),
+  ]);
+  const channel = resolveTransactionChannelPresentation(tx, channelCtx);
   const sign = tx.transaction_type === 'debit' ? '🔻 -' : '💰 +';
   const tagLabels =
     tx.tags && tx.tags.length > 0
@@ -1566,8 +1747,8 @@ async function buildTxDetailMessage(
 
   const lines = [
     `🧾 <b>CHI TIẾT GIAO DỊCH #${tx.id}</b>`,
-    `<b>${sign}${formatVND(tx.amount)}</b> — <b>${escapeHtml(tx.bank_name)}</b>`,
-    tx.account_number ? `🏦 STK: <code>${escapeHtml(tx.account_number)}</code>` : null,
+    `<b>${sign}${formatVND(tx.amount)}</b> — <b>${escapeHtml(tx.bank_name)}</b> · ${channel.badge}`,
+    channel.accountLine,
     tx.order_id ? `📦 Mã đơn: <code>${escapeHtml(tx.order_id)}</code>` : null,
     tx.reference_code ? `🔗 Mã GD NH: <code>${escapeHtml(tx.reference_code)}</code>` : null,
     tx.balance_after !== null && tx.balance_after !== undefined
@@ -2621,6 +2802,24 @@ export async function handleTelegramWebhookUpdate(
     const data = String(cb.data || '');
     await telegramApiCall(token, 'answerCallbackQuery', { callback_query_id: cb.id });
 
+    if (data === 'fin:portfolio' || data === 'fin:wallets' || data === 'fin:savings') {
+      const msg =
+        data === 'fin:wallets'
+          ? await buildWalletsOverviewMessage(env.DB, origin)
+          : data === 'fin:savings'
+            ? await buildSavingsOverviewMessage(env.DB, origin)
+            : await buildPortfolioOverviewMessage(env.DB, origin);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
     if (data === 'ui:close') {
       const delRes = await telegramApiCall(token, 'deleteMessage', {
         chat_id: chatId,
@@ -3276,11 +3475,14 @@ export async function handleTelegramWebhookUpdate(
           });
         }
       } else {
-        const allTags = await listTransactionTags(env.DB);
+        const [allTags, channelCtx] = await Promise.all([
+          listTransactionTags(env.DB),
+          resolveTransactionChannelContext(env.DB),
+        ]);
         await telegramApiCall(token, 'editMessageText', {
           chat_id: chatId,
           message_id: msgId,
-          text: formatTransactionAlertHtml(updated.transaction),
+          text: formatTransactionAlertHtml(updated.transaction, channelCtx),
           parse_mode: 'HTML',
           reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
         });
@@ -3318,11 +3520,14 @@ export async function handleTelegramWebhookUpdate(
         : [...currentIds, tagId];
       const updatedTags = await setTransactionTags(env.DB, txId, nextIds);
       tx.tags = updatedTags;
-      const allTags = await listTransactionTags(env.DB);
+      const [allTags, channelCtx] = await Promise.all([
+        listTransactionTags(env.DB),
+        resolveTransactionChannelContext(env.DB),
+      ]);
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,
-        text: formatTransactionAlertHtml(tx),
+        text: formatTransactionAlertHtml(tx, channelCtx),
         parse_mode: 'HTML',
         reply_markup: buildTransactionInlineKeyboard(tx, allTags, tagPage),
       });
@@ -3372,15 +3577,16 @@ export async function handleTelegramWebhookUpdate(
     const txCardMatch = data.match(/^tx:card:(\d+)$/);
     if (txCardMatch) {
       const txId = Number(txCardMatch[1]);
-      const [tx, allTags] = await Promise.all([
+      const [tx, allTags, channelCtx] = await Promise.all([
         getTransactionDetail(env.DB, txId),
         listTransactionTags(env.DB),
+        resolveTransactionChannelContext(env.DB),
       ]);
       if (!tx) return;
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,
-        text: formatTransactionAlertHtml(tx),
+        text: formatTransactionAlertHtml(tx, channelCtx),
         parse_mode: 'HTML',
         reply_markup: buildTransactionInlineKeyboard(tx, allTags),
       });
@@ -3464,15 +3670,16 @@ export async function handleTelegramWebhookUpdate(
       const txId = Number(txDelTagMatch[1]);
       const tagId = Number(txDelTagMatch[2]);
       await deleteTransactionTag(env.DB, tagId);
-      const [tx, allTags] = await Promise.all([
+      const [tx, allTags, channelCtx] = await Promise.all([
         getTransactionDetail(env.DB, txId),
         listTransactionTags(env.DB),
+        resolveTransactionChannelContext(env.DB),
       ]);
       if (tx) {
         await telegramApiCall(token, 'editMessageText', {
           chat_id: chatId,
           message_id: msgId,
-          text: formatTransactionAlertHtml(tx),
+          text: formatTransactionAlertHtml(tx, channelCtx),
           parse_mode: 'HTML',
           reply_markup: buildTransactionInlineKeyboard(tx, allTags),
         });
@@ -4673,12 +4880,15 @@ export async function handleTelegramWebhookUpdate(
           await sendTelegramMessage(token, chatId, `Không tìm thấy giao dịch <code>#${editTxId}</code>.`);
           return;
         }
-        const allTags = await listTransactionTags(env.DB);
+        const [allTags, channelCtx] = await Promise.all([
+          listTransactionTags(env.DB),
+          resolveTransactionChannelContext(env.DB),
+        ]);
         if (pending?.source_msg_id) {
           await telegramApiCall(token, 'editMessageText', {
             chat_id: chatId,
             message_id: pending.source_msg_id,
-            text: formatTransactionAlertHtml(updated.transaction),
+            text: formatTransactionAlertHtml(updated.transaction, channelCtx),
             parse_mode: 'HTML',
             reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
           }).catch(() => {});
@@ -4687,7 +4897,7 @@ export async function handleTelegramWebhookUpdate(
           await sendTelegramMessage(
             token,
             chatId,
-            `✅ <b>Đã cập nhật GD #${editTxId}</b>\n\n${formatTransactionAlertHtml(updated.transaction)}`,
+            `✅ <b>Đã cập nhật GD #${editTxId}</b>\n\n${formatTransactionAlertHtml(updated.transaction, channelCtx)}`,
             { reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags) },
           );
         }
@@ -4716,12 +4926,15 @@ export async function handleTelegramWebhookUpdate(
         if (tx) {
           const nextIds = Array.from(new Set([...(tx.tags || []).map((t) => t.id), tag.id]));
           tx.tags = await setTransactionTags(env.DB, addTagTxId, nextIds);
-          const allTags = await listTransactionTags(env.DB);
+          const [allTags, channelCtx] = await Promise.all([
+            listTransactionTags(env.DB),
+            resolveTransactionChannelContext(env.DB),
+          ]);
           if (pending?.source_msg_id) {
             await telegramApiCall(token, 'editMessageText', {
               chat_id: chatId,
               message_id: pending.source_msg_id,
-              text: formatTransactionAlertHtml(tx),
+              text: formatTransactionAlertHtml(tx, channelCtx),
               parse_mode: 'HTML',
               reply_markup: buildTransactionInlineKeyboard(tx, allTags),
             }).catch(() => {});
@@ -4734,7 +4947,7 @@ export async function handleTelegramWebhookUpdate(
             await sendTelegramMessage(
               token,
               chatId,
-              `🏷️ <b>Đã tạo & gắn thẻ "${escapeHtml(tag.name)}" cho GD #${addTagTxId}</b>\n\n${formatTransactionAlertHtml(tx)}`,
+              `🏷️ <b>Đã tạo & gắn thẻ "${escapeHtml(tag.name)}" cho GD #${addTagTxId}</b>\n\n${formatTransactionAlertHtml(tx, channelCtx)}`,
               { reply_markup: buildTransactionInlineKeyboard(tx, allTags) },
             );
           }
@@ -5210,7 +5423,32 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/ghinhanh' || cmd === '/ghitay' || rawText === '➕ Ghi thu / chi') {
+  if (
+    cmd === '/taisan' ||
+    cmd === '/sodu' ||
+    cmd === '/assets' ||
+    cmd === '/balance' ||
+    cmd === '/networth' ||
+    rawText === '💼 Tài sản ròng'
+  ) {
+    const msg = await buildPortfolioOverviewMessage(env.DB, origin);
+    await sendMenuAndReplaceOld(env.DB, token, chatId, 'portfolio', msg.text, { reply_markup: msg.reply_markup });
+    return;
+  }
+
+  if (cmd === '/vi' || cmd === '/wallet' || cmd === '/wallets' || rawText === '👛 Ví tiền') {
+    const msg = await buildWalletsOverviewMessage(env.DB, origin);
+    await sendMenuAndReplaceOld(env.DB, token, chatId, 'wallets', msg.text, { reply_markup: msg.reply_markup });
+    return;
+  }
+
+  if (cmd === '/tietkiem' || cmd === '/savings' || cmd === '/saving' || rawText === '🐷 Sổ tiết kiệm') {
+    const msg = await buildSavingsOverviewMessage(env.DB, origin);
+    await sendMenuAndReplaceOld(env.DB, token, chatId, 'savings', msg.text, { reply_markup: msg.reply_markup });
+    return;
+  }
+
+  if (cmd === '/ghinhanh' || cmd === '/ghitay' || cmd === '/add' || cmd === '/log' || rawText === '➕ Ghi thu / chi') {
     await sendMenuAndReplaceOld(
       env.DB,
       token,
@@ -5232,32 +5470,32 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/vang' || cmd === '/giavang' || cmd === '/sovang' || rawText === '🪙 Vàng & Bạc') {
+  if (cmd === '/vang' || cmd === '/giavang' || cmd === '/sovang' || cmd === '/gold' || cmd === '/precious' || rawText === '🪙 Vàng & Bạc') {
     const searchArg = rawText === '🪙 Vàng & Bạc' ? '' : rawText.replace(/^\/[a-z0-9_]+(?:@[a-z0-9_]+)?\s*/i, '').trim();
     const msg = await buildPreciousBotMessage(env.DB, env, origin, 'portfolio', searchArg || undefined);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'precious', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/the' || cmd === '/thetd' || rawText === '💳 Thẻ tín dụng') {
+  if (cmd === '/the' || cmd === '/thetd' || cmd === '/cards' || cmd === '/card' || cmd === '/credit' || rawText === '💳 Thẻ tín dụng') {
     const msg = await buildCreditCardsListMessage(env.DB, origin);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'credit_cards', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/no' || cmd === '/vayno' || rawText === '📒 Vay / Nợ') {
+  if (cmd === '/no' || cmd === '/vayno' || cmd === '/debts' || cmd === '/debt' || rawText === '📒 Vay / Nợ') {
     const msg = await buildDebtListMessage(env.DB, 'active', origin);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'debts', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/homnay' || cmd === '/baocao' || rawText === '📊 Báo cáo hôm nay') {
+  if (cmd === '/homnay' || cmd === '/baocao' || cmd === '/today' || cmd === '/report' || rawText === '📊 Báo cáo hôm nay') {
     const msg = await buildReportMessage(env.DB, 'today');
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'report', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/bieudo' || cmd === '/chart') {
+  if (cmd === '/bieudo' || cmd === '/chart' || cmd === '/charts') {
     const arg = rawText.split(/\s+/)[1]?.toLowerCase() || '';
     const period: ReportChartPeriod = arg.includes('homnay') || arg === 'today' ? 'today' : arg.includes('7') ? '7d' : arg.includes('nam') || arg === 'year' ? 'year' : 'month';
     const mode: ReportChartMode = arg.includes('cot') || arg === 'bar' ? 'bar' : 'pie_debit_tag';
@@ -5268,26 +5506,26 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/thang' || rawText === '📅 Báo cáo tháng') {
+  if (cmd === '/thang' || cmd === '/month' || rawText === '📅 Báo cáo tháng') {
     const msg = await buildReportMessage(env.DB, 'month');
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'report', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/nam' || rawText === '📅 Báo cáo năm') {
+  if (cmd === '/nam' || cmd === '/year' || rawText === '📅 Báo cáo năm') {
     const msg = await buildReportMessage(env.DB, 'year');
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'report', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/ganday' || rawText === '🧾 GD gần nhất') {
+  if (cmd === '/ganday' || cmd === '/recent' || cmd === '/txs' || rawText === '🧾 GD gần nhất') {
     const msg = await buildRecentTxMessage(env.DB, 'all', 1);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'txlist', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/gd') {
-    const arg = rawText.slice(3).trim();
+  if (cmd === '/gd' || cmd === '/tx') {
+    const arg = rawText.replace(/^\/\S+/, '').trim();
     if (!arg) {
       const sent = await sendTelegramMessage(
         token,
@@ -5316,8 +5554,8 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/sua') {
-    const rest = rawText.slice(4).trim();
+  if (cmd === '/sua' || cmd === '/edit') {
+    const rest = rawText.replace(/^\/\S+/, '').trim();
     const match = rest.match(/^#?(\d+)\s+(.+)$/);
     if (!rest) {
       const sent = await sendTelegramMessage(
@@ -5380,8 +5618,8 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/taothe') {
-    const tagName = rawText.slice(7).trim();
+  if (cmd === '/taothe' || cmd === '/newtag' || cmd === '/addtag') {
+    const tagName = rawText.replace(/^\/\S+/, '').trim();
     if (!tagName) {
       const sent = await sendTelegramMessage(
         token,
@@ -5409,8 +5647,8 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/tag' || rawText === '🏷️ Lọc theo thẻ') {
-    const arg = rawText.startsWith('/the') ? rawText.slice(4).trim() : '';
+  if (cmd === '/tag' || cmd === '/tags' || rawText === '🏷️ Lọc theo thẻ') {
+    const arg = cmd.startsWith('/') ? rawText.replace(/^\/\S+/, '').trim() : '';
     if (arg) {
       const tags = await listTransactionTags(env.DB);
       const matched = tags.find((t) => t.name.toLowerCase() === arg.toLowerCase());
@@ -5425,8 +5663,8 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (rawText === '🔍 Tìm giao dịch' || cmd === '/tim') {
-    const q = cmd === '/tim' ? rawText.slice(4).trim() : '';
+  if (rawText === '🔍 Tìm giao dịch' || cmd === '/tim' || cmd === '/search' || cmd === '/find') {
+    const q = cmd.startsWith('/') ? rawText.replace(/^\/\S+/, '').trim() : '';
     if (!q) {
       const sent = await sendTelegramMessage(
         token,
@@ -5446,8 +5684,8 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/qr' || rawText === '📱 Tạo VietQR') {
-    const arg = cmd === '/qr' ? rawText.slice(3).trim() : '';
+  if (cmd === '/qr' || cmd === '/vietqr' || rawText === '📱 Tạo VietQR') {
+    const arg = cmd.startsWith('/') ? rawText.replace(/^\/\S+/, '').trim() : '';
     if (!arg) {
       const sent = await sendTelegramMessage(
         token,
@@ -5470,8 +5708,8 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/link') {
-    const arg = rawText.slice(5).trim();
+  if (cmd === '/link' || cmd === '/paylink') {
+    const arg = rawText.replace(/^\/\S+/, '').trim();
     if (!arg) {
       const links = await listPaymentLinks(env.DB, { limit: 6 });
       if (links.length === 0) {
@@ -5547,14 +5785,14 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/hopthu' || cmd === '/spam' || rawText === '📥 Hộp thư & Spam') {
+  if (cmd === '/hopthu' || cmd === '/spam' || cmd === '/inbox' || cmd === '/mail' || rawText === '📥 Hộp thư & Spam') {
     const msg = await buildInboundBoxMessage(env.DB, cmd === '/spam' ? 'spam' : 'inbox', 1);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'box', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
 
-  if (cmd === '/xuat' || rawText === '📤 Xuất CSV' || rawText === '📤 Xuất Excel') {
-    const arg = cmd === '/xuat' ? rawText.slice(5).trim().toLowerCase() : 'month';
+  if (cmd === '/xuat' || cmd === '/export' || cmd === '/csv' || rawText === '📤 Xuất CSV' || rawText === '📤 Xuất Excel') {
+    const arg = cmd.startsWith('/') ? rawText.replace(/^\/\S+/, '').trim().toLowerCase() : 'month';
     const initialPeriod: 'today' | '7d' | 'month' | 'all' =
       arg === 'homnay' || arg === 'today'
         ? 'today'
@@ -5584,7 +5822,7 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/caidat' || rawText === '⚙️ Cài đặt') {
+  if (cmd === '/caidat' || cmd === '/settings' || rawText === '⚙️ Cài đặt') {
     const msg = await buildQuickSettingsMessage(env.DB, env);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'settings', msg.text, { reply_markup: msg.reply_markup });
     return;
@@ -5619,8 +5857,11 @@ export async function handleTelegramWebhookUpdate(
   }
 
   const tx = outcome.tx;
-  const tags = await listTransactionTags(env.DB);
-  await sendTelegramMessage(token, chatId, formatTransactionAlertHtml(tx), {
+  const [tags, channelCtx] = await Promise.all([
+    listTransactionTags(env.DB),
+    resolveTransactionChannelContext(env.DB),
+  ]);
+  await sendTelegramMessage(token, chatId, formatTransactionAlertHtml(tx, channelCtx), {
     reply_markup: buildTransactionInlineKeyboard(tx, tags),
   });
 }
