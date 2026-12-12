@@ -1,3 +1,4 @@
+import type { CreateLedgerMemberInput, LedgerMemberActivitySummary, LedgerMemberRecord, MemberRole, UpdateLedgerMemberInput } from '../shared/members';
 import { fetchWithRetry } from './fetch-with-retry';
 import type { StoredMail } from '../shared/mail';
 import type {
@@ -1001,8 +1002,40 @@ export const api = {
         allowed_banks: string[];
         bank_accounts: BankAccountRecord[];
         transactions: TransactionRecord[];
+        staff_member?: {
+          id: number;
+          display_name: string;
+          role: MemberRole;
+          can_record_cash: boolean;
+          default_wallet_id: number | null;
+        } | null;
       };
     }>(`/api/staff/feed?staff_token=${encodeURIComponent(staffToken)}`),
+
+  listMembers: () =>
+    requestJson<{ data: LedgerMemberRecord[]; activity: LedgerMemberActivitySummary[] }>('/api/members'),
+
+  createMember: (payload: CreateLedgerMemberInput) =>
+    requestJson<{ data: LedgerMemberRecord }>('/api/members', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateMember: (id: number, patch: UpdateLedgerMemberInput) =>
+    requestJson<{ data: LedgerMemberRecord }>(`/api/members/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  rotateMemberStaffToken: (id: number) =>
+    requestJson<{ data: LedgerMemberRecord }>(`/api/members/${id}/rotate-token`, {
+      method: 'POST',
+    }),
+
+  deleteMember: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/members/${id}`, {
+      method: 'DELETE',
+    }),
 
   getCatalogItems: () =>
     requestJson<{
@@ -1440,6 +1473,20 @@ export const staffApi = {
     },
   ) =>
     staffRequestJson<{ data: ReceiptVerificationResult }>('/api/staff/verify-receipt', token, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  recordCashTransaction: (
+    token: string,
+    payload: {
+      transaction_type: 'credit' | 'debit';
+      amount: number;
+      description?: string;
+      sender_name?: string | null;
+    },
+  ) =>
+    staffRequestJson<{ ok: boolean; data: TransactionRecord }>('/api/staff/transactions', token, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

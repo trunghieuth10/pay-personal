@@ -29,7 +29,18 @@ import { useRealtimeTransactions } from '../realtime';
 import { BankBadge, formatShortDateTime } from './DashboardView';
 
 export function StaffPortalView({ staffToken }: { staffToken: string }) {
-  const [subTab, setSubTab] = useState<'feed' | 'qr'>('feed');
+  const [subTab, setSubTab] = useState<'feed' | 'qr' | 'cash'>('feed');
+  const [staffMember, setStaffMember] = useState<{
+    id: number;
+    display_name: string;
+    role: string;
+    can_record_cash: boolean;
+    default_wallet_id: number | null;
+  } | null>(null);
+  const [cashType, setCashType] = useState<'credit' | 'debit'>('credit');
+  const [cashAmount, setCashAmount] = useState('');
+  const [cashNote, setCashNote] = useState('');
+  const [cashSaving, setCashSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [appTitle, setAppTitle] = useState('Pay Personal');
@@ -66,6 +77,7 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
       setAppTitle(res.data.app_title);
       setAccounts(res.data.bank_accounts);
       setTransactions(res.data.transactions);
+      setStaffMember(res.data.staff_member ?? null);
       setError('');
       if (res.data.bank_accounts.length > 0 && selectedAccId === '') {
         const def = res.data.bank_accounts.find((a) => a.is_default) || res.data.bank_accounts[0];
@@ -227,9 +239,18 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
             <ShieldCheck size={18} />
           </span>
           <div>
-            <div style={{ fontWeight: 700, fontSize: '15px' }}>{appTitle} · Cổng Thu Ngân</div>
+            <div style={{ fontWeight: 700, fontSize: '15px', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>{appTitle} · Cổng Thu Ngân</span>
+              {staffMember && (
+                <span className="badge badge-success" style={{ fontSize: '11px' }}>
+                  Thu ngân: {staffMember.display_name}
+                </span>
+              )}
+            </div>
             <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>
-              Chỉ hiện tiền vào (+) · Đã ẩn số dư gốc &amp; chi tiêu cá nhân
+              {staffMember?.can_record_cash
+                ? 'Đã gắn định danh nhân viên · Hỗ trợ loa báo tiền về & ghi tiền mặt tại quầy'
+                : 'Chỉ hiện tiền vào (+) · Đã ẩn số dư gốc & chi tiêu cá nhân'}
             </div>
           </div>
         </div>
@@ -256,12 +277,21 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
               <QrCode size={14} aria-hidden="true" />
               <span>QR Thu Tiền</span>
             </button>
+            {staffMember?.can_record_cash && (
+              <button
+                type="button"
+                className={subTab === 'cash' ? 'is-active' : ''}
+                onClick={() => setSubTab('cash')}
+              >
+                <span>💵 Ghi tiền mặt</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <div className="staff-body">
-        {subTab === 'feed' ? (
+        {subTab === 'feed' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <section className="panel">
               <div
@@ -381,7 +411,9 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
               </div>
             </section>
           </div>
-        ) : (
+        )}
+
+        {subTab === 'qr' && (
           <div className="vietqr-layout">
             <section className="panel">
               <div className="panel-header">
@@ -493,6 +525,90 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
               )}
             </section>
           </div>
+        )}
+
+        {subTab === 'cash' && staffMember?.can_record_cash && (
+          <section className="panel" style={{ maxWidth: 520, margin: '0 auto' }}>
+            <div className="panel-header">
+              <div>
+                <h2>Ghi thu / chi tiền mặt tại quầy</h2>
+                <p className="panel-sub">
+                  Giao dịch sẽ tự động gắn người ghi: <strong>{staffMember.display_name}</strong> vào sổ chung.
+                </p>
+              </div>
+            </div>
+            <form
+              className="panel-body"
+              style={{ display: 'grid', gap: 12 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const amt = Math.round(Number(cashAmount.replace(/[^0-9]/g, '')));
+                if (!Number.isFinite(amt) || amt <= 0) {
+                  notify('Vui lòng nhập số tiền hợp lệ lớn hơn 0', 'error');
+                  return;
+                }
+                setCashSaving(true);
+                try {
+                  const res = await staffApi.recordCashTransaction(staffToken, {
+                    transaction_type: cashType,
+                    amount: amt,
+                    description: cashNote.trim() || undefined,
+                  });
+                  setTransactions((prev) => [res.data, ...prev.filter((t) => t.id !== res.data.id)].slice(0, 50));
+                  setCashAmount('');
+                  setCashNote('');
+                  notify(`Đã ghi ${cashType === 'credit' ? 'thu' : 'chi'} tiền mặt ${formatVND(amt)}`, 'ok');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Không thể ghi giao dịch tiền mặt', 'error');
+                } finally {
+                  setCashSaving(false);
+                }
+              }}
+            >
+              <div className="segmented">
+                <button
+                  type="button"
+                  className={cashType === 'credit' ? 'is-active' : ''}
+                  onClick={() => setCashType('credit')}
+                >
+                  💰 Thu tiền mặt (+)
+                </button>
+                <button
+                  type="button"
+                  className={cashType === 'debit' ? 'is-active' : ''}
+                  onClick={() => setCashType('debit')}
+                >
+                  💸 Chi tiền mặt (-)
+                </button>
+              </div>
+
+              <label className="field">
+                <span>Số tiền (VND)</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={cashAmount}
+                  onChange={(e) => setCashAmount(e.target.value)}
+                  placeholder="VD: 250000"
+                  required
+                />
+              </label>
+
+              <label className="field">
+                <span>Nội dung / Mã hóa đơn</span>
+                <input
+                  type="text"
+                  value={cashNote}
+                  onChange={(e) => setCashNote(e.target.value)}
+                  placeholder="VD: Thu tiền mặt đơn hàng tại quầy"
+                />
+              </label>
+
+              <button type="submit" className="btn btn-primary" disabled={cashSaving}>
+                {cashSaving ? 'Đang lưu...' : 'Lưu giao dịch tiền mặt'}
+              </button>
+            </form>
+          </section>
         )}
       </div>
     </main>

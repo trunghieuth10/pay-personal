@@ -1,3 +1,18 @@
+import {
+  createLedgerMember,
+  deleteLedgerMember,
+  findLedgerMemberByStaffToken,
+  listLedgerMembers,
+  listMemberActivitySummary,
+  rotateLedgerMemberStaffToken,
+  updateLedgerMember,
+} from './members-db';
+import type {
+  CreateLedgerMemberInput,
+  LedgerMemberRecord,
+  LedgerVisibility,
+  UpdateLedgerMemberInput,
+} from '../shared/members';
 import { expireDueTelegramQrSessions, getTelegramWebhookInfo, handleTelegramWebhookUpdate, setupTelegramBotWebhook } from './telegram-bot';
 import QRCode from 'qrcode';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
@@ -198,6 +213,7 @@ import {
   retryTransactionDeliveries,
   parseTelegramChatIds,
   sendTelegramMessage,
+  resolveTransactionChannelContext,
   sendTelegramTransactionAlert,
   sendTestWebhook,
 } from './dispatcher';
@@ -789,7 +805,7 @@ async function verifyStaffToken(
   request: Request,
   env: Env,
   recordEmpty = false,
-): Promise<{ ok: boolean; allowedBanks: string[]; appTitle: string }> {
+): Promise<{ ok: boolean; allowedBanks: string[]; appTitle: string; member?: LedgerMemberRecord | null }> {
   const url = new URL(request.url);
   const supplied =
     request.headers.get('x-staff-token')?.trim() ||
@@ -800,13 +816,32 @@ async function verifyStaffToken(
     url.searchParams.get('staff_token')?.trim() ||
     '';
   if (!supplied && !recordEmpty) {
-    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal' };
+    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal', member: null };
   }
   await enforceTokenRateLimit(env.DB, request);
   const settings = await getSettings(env.DB, env);
-  if (!supplied || !settings.staff_viewer_enabled || !settings.staff_viewer_token) {
+  if (!supplied) {
     await recordTokenFailure(env.DB, request);
-    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal' };
+    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal', member: null };
+  }
+
+  // 1. Check individual cashier/member staff token first
+  const member = await findLedgerMemberByStaffToken(env.DB, supplied).catch(() => null);
+  if (member && member.is_active) {
+    const allowedBanks =
+      member.allowed_banks.length > 0 ? member.allowed_banks : settings.staff_allowed_banks;
+    return {
+      ok: true,
+      allowedBanks,
+      appTitle: env.APP_TITLE || 'Pay Personal',
+      member,
+    };
+  }
+
+  // 2. Fall back to legacy global staff_viewer_token
+  if (!settings.staff_viewer_enabled || !settings.staff_viewer_token) {
+    await recordTokenFailure(env.DB, request);
+    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal', member: null };
   }
   const ok = await timingSafeEqualStr(supplied, settings.staff_viewer_token);
   if (!ok) {
@@ -816,6 +851,7 @@ async function verifyStaffToken(
     ok,
     allowedBanks: ok ? settings.staff_allowed_banks : [],
     appTitle: env.APP_TITLE || 'Pay Personal',
+    member: null,
   };
 }
 
@@ -1666,7 +1702,7 @@ async function handleApiRequest(
     );
   }
 
-  // ─── Staff / Cashier Read-Only Feed (Hides balance_after & debits) ───────
+  // ─── Staff / Cashier Feed & Cash Logging ─────────────────────────────────
   if (method === 'GET' && path === '/api/staff/feed') {
     const staff = await verifyStaffToken(request, env, true);
     if (!staff.ok) {
@@ -1674,20 +1710,77 @@ async function handleApiRequest(
     }
     const [allAccounts, transactions] = await Promise.all([
       listBankAccounts(env.DB),
-      listStaffCreditTransactions(env.DB, staff.allowedBanks, 40),
+      listStaffCreditTransactions(env.DB, staff.allowedBanks, 40, staff.member?.id ?? null),
     ]);
+    const sharedAccounts = allAccounts.filter((a) => a.visibility !== 'private');
     const filteredAccounts =
       staff.allowedBanks.length > 0
-        ? allAccounts.filter((a) => staff.allowedBanks.includes(a.bank_code.toUpperCase()))
-        : allAccounts;
+        ? sharedAccounts.filter((a) => staff.allowedBanks.includes(a.bank_code.toUpperCase()))
+        : sharedAccounts;
     return json({
       data: {
         app_title: staff.appTitle,
         allowed_banks: staff.allowedBanks,
         bank_accounts: filteredAccounts,
         transactions,
+        staff_member: staff.member
+          ? {
+              id: staff.member.id,
+              display_name: staff.member.display_name,
+              role: staff.member.role,
+              can_record_cash: staff.member.can_record_cash,
+              default_wallet_id: staff.member.default_wallet_id,
+            }
+          : null,
       },
     });
+  }
+
+  if (method === 'POST' && path === '/api/staff/transactions') {
+    const staff = await verifyStaffToken(request, env, true);
+    if (!staff.ok || !staff.member) {
+      return json({ error: 'Cần dùng liên kết thu ngân cá nhân hợp lệ để ghi giao dịch tại quầy' }, 401);
+    }
+    if (!staff.member.can_record_cash) {
+      return json({ error: 'Tài khoản thu ngân này chưa được cấp quyền ghi thu/chi tiền mặt' }, 403);
+    }
+    const body = await readJsonBody<{
+      transaction_type?: 'credit' | 'debit';
+      amount?: number;
+      description?: string;
+      sender_name?: string | null;
+    }>(request);
+    try {
+      const created = await createManualTransaction(env.DB, {
+        transaction_type: body?.transaction_type === 'debit' ? 'debit' : 'credit',
+        amount: Number(body?.amount || 0),
+        bank_code: 'CASH',
+        bank_name: 'Tiền mặt tại quầy',
+        description: body?.description,
+        sender_name: body?.sender_name || null,
+        wallet_id: staff.member.default_wallet_id ?? undefined,
+        visibility: 'shared',
+        owner_member_id: null,
+        recorded_by_member_id: staff.member.id,
+        recorded_by_name: staff.member.display_name,
+        source: 'staff_cash',
+      });
+      const settings = await getSettings(env.DB, env);
+      if (settings.telegram_enabled) {
+        const bgTask = (async () => {
+          const [allTags, chCtx] = await Promise.all([
+            listTransactionTags(env.DB).catch(() => []),
+            resolveTransactionChannelContext(env.DB).catch(() => undefined),
+          ]);
+          await sendTelegramTransactionAlert(settings, created, allTags, chCtx);
+        })();
+        if (waitUntil) waitUntil(bgTask);
+        else await bgTask;
+      }
+      return json({ ok: true, data: created }, 201);
+    } catch (err) {
+      return json({ ok: false, error: err instanceof Error ? err.message : 'Không thể ghi giao dịch tiền mặt' }, 400);
+    }
   }
 
   // ─── Realtime WebSocket & Google TTS (Admin OR valid Staff Token) ────────
@@ -2155,6 +2248,16 @@ async function handleVisionVerifyReceipt(params: {
         transaction_date: body?.transaction_date,
         sender_name: body?.sender_name,
         exclude_from_report: Boolean(body?.exclude_from_report),
+        visibility: (body as Record<string, unknown>)?.visibility as LedgerVisibility | undefined,
+        owner_member_id: (body as Record<string, unknown>)?.owner_member_id
+          ? Number((body as Record<string, unknown>).owner_member_id)
+          : null,
+        recorded_by_member_id: (body as Record<string, unknown>)?.recorded_by_member_id
+          ? Number((body as Record<string, unknown>).recorded_by_member_id)
+          : null,
+        recorded_by_name: (body as Record<string, unknown>)?.recorded_by_name
+          ? String((body as Record<string, unknown>).recorded_by_name)
+          : null,
       });
       return json({ ok: true, data: created }, 201);
     } catch (err) {
@@ -2165,7 +2268,11 @@ async function handleVisionVerifyReceipt(params: {
   if (method === 'GET' && path === '/api/transactions') {
     const rv = url.searchParams.get('report_visibility');
     const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
+    const visParam = url.searchParams.get('visibility');
+    const visibility = visParam === 'shared' || visParam === 'private' ? visParam : undefined;
     const walletIdParam = Number(url.searchParams.get('wallet_id'));
+    const recordedByParam = Number(url.searchParams.get('recorded_by_member_id'));
+    const ownerMemberParam = Number(url.searchParams.get('owner_member_id'));
     const result = await listTransactions(env.DB, {
       page: Number(url.searchParams.get('page') || 1),
       limit: Number(url.searchParams.get('limit') || 30),
@@ -2180,6 +2287,9 @@ async function handleVisionVerifyReceipt(params: {
       tag_id: url.searchParams.get('tag_id') ? Number(url.searchParams.get('tag_id')) : undefined,
       tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
       report_visibility: reportVisibility,
+      visibility,
+      recorded_by_member_id: Number.isInteger(recordedByParam) && recordedByParam > 0 ? recordedByParam : undefined,
+      owner_member_id: Number.isInteger(ownerMemberParam) && ownerMemberParam > 0 ? ownerMemberParam : undefined,
     });
     return json(result);
   }
@@ -2246,6 +2356,53 @@ async function handleVisionVerifyReceipt(params: {
     const deleted = await deleteTransactionTag(env.DB, Number(tagIdMatch[1]));
     if (!deleted) return json({ error: 'Không tìm thấy thẻ' }, 404);
     return json({ ok: true });
+  }
+
+  // ── Quản lý Thành viên, Thu ngân & Đa người dùng Telegram ──────────────────
+  if (path === '/api/members') {
+    if (method === 'GET') {
+      const [members, activity] = await Promise.all([
+        listLedgerMembers(env.DB),
+        listMemberActivitySummary(env.DB),
+      ]);
+      return json({ data: members, activity });
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody<CreateLedgerMemberInput>(request);
+      try {
+        const created = await createLedgerMember(env.DB, body || { display_name: '' });
+        return json({ data: created }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể tạo thành viên' }, 400);
+      }
+    }
+  }
+
+  const memberRotateMatch = path.match(/^\/api\/members\/(\d+)\/rotate-token$/);
+  if (method === 'POST' && memberRotateMatch) {
+    const updated = await rotateLedgerMemberStaffToken(env.DB, Number(memberRotateMatch[1]));
+    if (!updated) return json({ error: 'Không tìm thấy thành viên' }, 404);
+    return json({ data: updated });
+  }
+
+  const memberIdMatch = path.match(/^\/api\/members\/(\d+)$/);
+  if (memberIdMatch) {
+    const memberId = Number(memberIdMatch[1]);
+    if (method === 'PATCH' || method === 'PUT') {
+      const body = await readJsonBody<UpdateLedgerMemberInput>(request);
+      try {
+        const updated = await updateLedgerMember(env.DB, memberId, body || {});
+        if (!updated) return json({ error: 'Không tìm thấy thành viên' }, 404);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật thành viên' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      const deleted = await deleteLedgerMember(env.DB, memberId);
+      if (!deleted) return json({ error: 'Không tìm thấy thành viên' }, 404);
+      return json({ ok: true });
+    }
   }
 
   // ── Quản lý Vay / Nợ (Debts & Loans) ───────────────────────────────────────

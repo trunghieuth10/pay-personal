@@ -1,3 +1,4 @@
+import type { LedgerVisibility } from './members';
 import type { MobileQuickNavItem } from './mobile-quick-nav';
 import type { DashboardLayoutConfig } from './dashboard-layout';
 export type TransactionDirection = 'credit' | 'debit';
@@ -55,6 +56,10 @@ export interface TransactionRecord {
   webhook_status: string;
   exclude_from_report?: boolean;
   wallet_id?: number | null;
+  visibility?: LedgerVisibility;
+  owner_member_id?: number | null;
+  recorded_by_member_id?: number | null;
+  recorded_by_name?: string | null;
   raw_data: string | null;
   created_at: string;
   deliveries?: WebhookDeliveryRecord[];
@@ -83,6 +88,10 @@ export interface UpdateTransactionInput {
   balance_after?: number | null;
   transaction_date?: string;
   exclude_from_report?: boolean;
+  visibility?: LedgerVisibility;
+  owner_member_id?: number | null;
+  recorded_by_member_id?: number | null;
+  recorded_by_name?: string | null;
   resend_webhooks?: boolean;
   tag_ids?: number[];
 }
@@ -166,6 +175,8 @@ export interface BankAccountRecord {
   cashback_cap_monthly?: number;
   due_reminder_enabled?: boolean;
   due_reminder_days_before?: number;
+  visibility?: LedgerVisibility;
+  owner_member_id?: number | null;
   is_default: boolean;
   created_at: string;
 }
@@ -1209,6 +1220,8 @@ export interface WalletRecord {
   color: string;
   is_default: boolean;
   is_archived: boolean;
+  visibility?: LedgerVisibility;
+  owner_member_id?: number | null;
   note: string;
   created_at: string;
   updated_at: string;

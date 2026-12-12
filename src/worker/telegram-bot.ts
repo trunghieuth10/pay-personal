@@ -75,6 +75,15 @@ import { s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
 import { normalizeViSearchText } from '../shared/precious-assets';
 import { convertTransactionToPreciousHolding, createPreciousHolding, getPreciousHoldingByTransactionId, listPreciousOverview, sendPreciousTelegramAlertIfDue, syncPreciousMarketPrices } from './precious';
 import { listWalletsOverview } from './wallets-db';
+import { findLedgerMemberByTelegramUserId } from './members-db';
+import {
+  extractScopeOverrideFromText,
+  memberRoleLabel,
+  resolveTelegramTransactionScope,
+  visibilityLabel,
+  type LedgerMemberRecord,
+  type LedgerVisibility,
+} from '../shared/members';
 import { listSavingsOverview } from './savings-db';
 
 export const TELEGRAM_BOT_COMMANDS = [
@@ -1679,6 +1688,7 @@ async function buildRecentTxMessage(
   db: D1Database,
   typeFilter: 'all' | 'credit' | 'debit',
   page: number,
+  scopeFilter?: { visibility?: 'shared' | 'private'; owner_member_id?: number; viewer_member_id?: number },
 ): Promise<{ text: string; reply_markup: unknown }> {
   const limit = 6;
   const safePage = Math.max(1, page);
@@ -1686,6 +1696,7 @@ async function buildRecentTxMessage(
     page: safePage,
     limit,
     type: typeFilter === 'all' ? undefined : typeFilter,
+    ...(scopeFilter || {}),
   });
   const totalPages = Math.max(1, Math.ceil(res.total / limit));
   const currentPage = Math.min(totalPages, safePage);
@@ -2548,10 +2559,11 @@ async function buildSearchTxMessage(
   db: D1Database,
   query: string,
   page = 1,
+  scopeFilter?: { visibility?: 'shared' | 'private'; owner_member_id?: number; viewer_member_id?: number },
 ): Promise<{ text: string; reply_markup: unknown }> {
   const limit = 6;
   const safePage = Math.max(1, page);
-  const res = await listTransactions(db, { page: safePage, limit, search: query });
+  const res = await listTransactions(db, { page: safePage, limit, search: query, ...(scopeFilter || {}) });
   const totalPages = Math.max(1, Math.ceil(res.total / limit));
   const currentPage = Math.min(totalPages, safePage);
   const encodedQ = query.slice(0, 24);
@@ -2606,11 +2618,15 @@ async function createTransactionFromTelegramText(params: {
   env: Env;
   settings: AppSettings;
   chatId: string;
+  chatType?: string;
+  actorMember?: LedgerMemberRecord | null;
   messageId: number;
   senderLabel: string;
   text: string;
 }): Promise<{ tx: TransactionRecord | null; note?: string }> {
-  const { db, env, settings, senderLabel, text } = params;
+  const { db, env, settings, senderLabel, text: rawInputText, chatType = 'private', actorMember = null } = params;
+  const { scope: explicitScope, cleanedText } = extractScopeOverrideFromText(rawInputText);
+  const text = cleanedText || rawInputText;
   let parsed = parseBankNotification({
     sender: senderLabel,
     subject: '',
@@ -2687,13 +2703,22 @@ async function createTransactionFromTelegramText(params: {
     ? 1
     : 0;
 
+  const scopeMeta = resolveTelegramTransactionScope({
+    chatType,
+    member: actorMember,
+    fallbackActorName: senderLabel,
+    explicitScope,
+  });
+  const walletId = actorMember?.default_wallet_id ?? null;
+
   const ins = await db
     .prepare(
       `INSERT INTO transactions (
         order_id, reference_code, amount, bank_code, bank_name, account_number,
         sender_name, transaction_type, transaction_date, description, balance_after,
-        source, webhook_status, exclude_from_report, raw_data, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', 'no_endpoint', ?, ?, ?)`,
+        source, webhook_status, exclude_from_report, wallet_id, visibility,
+        owner_member_id, recorded_by_member_id, recorded_by_name, raw_data, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', 'no_endpoint', ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       parsed.order_id,
@@ -2708,7 +2733,12 @@ async function createTransactionFromTelegramText(params: {
       parsed.description,
       parsed.balance_after,
       autoExclude,
-      text.slice(0, 4000),
+      walletId,
+      scopeMeta.visibility,
+      scopeMeta.ownerMemberId,
+      scopeMeta.recordedByMemberId,
+      scopeMeta.recordedByName,
+      rawInputText.slice(0, 4000),
       nowIso,
     )
     .run();
@@ -2790,7 +2820,15 @@ export async function handleTelegramWebhookUpdate(
       await recordGroupMembersSeen(env.DB, chatId, [cb.from]);
     }
 
-    if (!isAuthorizedTelegramActor(settings, fromId, chatId)) {
+    const cbMember = await findLedgerMemberByTelegramUserId(env.DB, fromId).catch(() => null);
+    const cbIsGroup = chatType === 'group' || chatType === 'supergroup';
+    const cbScopeFilter = cbIsGroup
+      ? { visibility: 'shared' as const }
+      : cbMember
+        ? { viewer_member_id: cbMember.id }
+        : undefined;
+
+    if (!isAuthorizedTelegramActor(settings, fromId, chatId) && !cbMember) {
       await telegramApiCall(token, 'answerCallbackQuery', {
         callback_query_id: cb.id,
         text: `Bạn chưa được cấp quyền điều khiển bot (ID: ${fromId}).`,
@@ -3487,6 +3525,43 @@ export async function handleTelegramWebhookUpdate(
           reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
         });
       }
+      return;
+    }
+
+    const txScopeMatch = data.match(/^tx:scope:(\d+):(shared|private)$/);
+    if (txScopeMatch) {
+      const txId = Number(txScopeMatch[1]);
+      const targetVis = txScopeMatch[2] as LedgerVisibility;
+      const existing = await getTransactionDetail(env.DB, txId);
+      if (!existing) return;
+      const ownerId =
+        targetVis === 'private'
+          ? cbMember?.id ?? existing.owner_member_id ?? existing.recorded_by_member_id ?? null
+          : null;
+      if (targetVis === 'private' && !ownerId) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⚠️ Cần liên kết Telegram User ID trong mục <b>Cài đặt → Thành viên &amp; Thu ngân</b> trước khi đánh dấu giao dịch là Riêng tư.',
+        );
+        return;
+      }
+      const updated = await updateTransaction(env.DB, txId, {
+        visibility: targetVis,
+        owner_member_id: ownerId,
+      });
+      if (!updated) return;
+      const [allTags, channelCtx] = await Promise.all([
+        listTransactionTags(env.DB),
+        resolveTransactionChannelContext(env.DB),
+      ]);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: formatTransactionAlertHtml(updated.transaction, channelCtx),
+        parse_mode: 'HTML',
+        reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
+      });
       return;
     }
 
@@ -4807,19 +4882,31 @@ export async function handleTelegramWebhookUpdate(
 
   const cmd = rawText.split(/\s+/)[0].toLowerCase().replace(/@[a-z0-9_]+$/i, '');
 
-  if (!isAuthorizedTelegramActor(settings, fromId, chatId)) {
+  const actorMember = await findLedgerMemberByTelegramUserId(env.DB, fromId).catch(() => null);
+  const isGroupChat = message.chat.type === 'group' || message.chat.type === 'supergroup';
+  const msgScopeFilter = isGroupChat
+    ? { visibility: 'shared' as const }
+    : actorMember
+      ? { viewer_member_id: actorMember.id }
+      : undefined;
+
+  if (!isAuthorizedTelegramActor(settings, fromId, chatId) && !actorMember) {
     // Chỉ user đã được cấu hình mới được thao tác — bỏ qua im lặng để tránh rác chat
     return;
   }
 
-  if (cmd === '/id') {
+  if (cmd === '/id' || cmd === '/whoami' || cmd === '/toi' || cmd === '/me') {
     const repliedUser = message.reply_to_message?.from;
     const lines = [
-      `🆔 User ID của bạn: <code>${escapeHtml(fromId)}</code>`,
+      `🆔 Telegram User ID: <code>${escapeHtml(fromId)}</code>`,
       repliedUser?.id
         ? `👤 User ID của <b>${escapeHtml(formatTelegramUserName(repliedUser))}</b>: <code>${escapeHtml(String(repliedUser.id))}</code>`
         : null,
-      `💬 Chat ID hiện tại: <code>${escapeHtml(chatId)}</code>`,
+      `💬 Chat ID hiện tại: <code>${escapeHtml(chatId)}</code> (${isGroupChat ? 'Nhóm chung' : 'Chat riêng'})`,
+      actorMember
+        ? `🧑‍💼 Hồ sơ thành viên: <b>${escapeHtml(actorMember.display_name)}</b> · ${memberRoleLabel(actorMember.role)} · Mặc định DM: ${visibilityLabel(actorMember.default_visibility)}`
+        : 'ℹ️ Chưa gắn hồ sơ thành viên riêng (đang dùng quyền sổ chung). Admin có thể gắn ID này trong <b>Cài đặt → Thành viên &amp; Thu ngân</b>.',
+      '<i>Mẹo: Trong chat riêng, thêm <code>#chung</code> hoặc <code>#rieng</code> vào tin nhắn chi tiêu để chọn nhanh sổ chung/riêng.</i>',
     ].filter(Boolean);
     await sendTelegramMessage(token, chatId, lines.join('\n'));
     return;
@@ -5156,14 +5243,27 @@ export async function handleTelegramWebhookUpdate(
         await sendTelegramMessage(token, chatId, '⚠️ Số tiền không hợp lệ (VD: <code>150k | Ăn trưa</code>). Gõ /cancel để hủy.');
         return;
       }
+      const { scope: explicitScope, cleanedText: cleanedDesc } = extractScopeOverrideFromText(description);
+      const scopeMeta = resolveTelegramTransactionScope({
+        chatType: message.chat.type || 'private',
+        member: actorMember,
+        fallbackActorName: message.from?.first_name || message.from?.username || null,
+        explicitScope,
+      });
       const created = await createManualTransaction(env.DB, {
         transaction_type: pending.tx_type === 'credit' ? 'credit' : 'debit',
         amount,
         bank_code: pending.bank_code || 'CASH',
         bank_name: pending.bank_name,
         account_number: pending.account_number ?? null,
-        description: description || (pending.tx_type === 'credit' ? 'Thu tiền thủ công' : 'Chi tiền thủ công'),
+        description: cleanedDesc || (pending.tx_type === 'credit' ? 'Thu tiền thủ công' : 'Chi tiền thủ công'),
         sender_name: message.from?.first_name || message.from?.username || null,
+        wallet_id: actorMember?.default_wallet_id ?? undefined,
+        visibility: scopeMeta.visibility,
+        owner_member_id: scopeMeta.ownerMemberId,
+        recorded_by_member_id: scopeMeta.recordedByMemberId,
+        recorded_by_name: scopeMeta.recordedByName,
+        source: 'telegram',
       });
       await clearPendingAction(env.DB, chatId, fromId, token, pending.prompt_msg_id);
       const detail = await buildTxDetailMessage(env.DB, created.id);
@@ -5519,7 +5619,7 @@ export async function handleTelegramWebhookUpdate(
   }
 
   if (cmd === '/ganday' || cmd === '/recent' || cmd === '/txs' || rawText === '🧾 GD gần nhất') {
-    const msg = await buildRecentTxMessage(env.DB, 'all', 1);
+    const msg = await buildRecentTxMessage(env.DB, 'all', 1, msgScopeFilter);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'txlist', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
@@ -5679,7 +5779,7 @@ export async function handleTelegramWebhookUpdate(
       });
       return;
     }
-    const msg = await buildSearchTxMessage(env.DB, q, 1);
+    const msg = await buildSearchTxMessage(env.DB, q, 1, msgScopeFilter);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'search', msg.text, { reply_markup: msg.reply_markup });
     return;
   }
@@ -5844,6 +5944,8 @@ export async function handleTelegramWebhookUpdate(
     env,
     settings,
     chatId,
+    chatType: message.chat.type || 'private',
+    actorMember,
     messageId: message.message_id || 0,
     senderLabel,
     text: rawText,

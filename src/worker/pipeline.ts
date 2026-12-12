@@ -708,6 +708,13 @@ async function commitParsedTransaction(params: {
     notExistsBinds.push(...crossSubBinds);
   }
 
+  const autoVisibility =
+    matchedSavedAcc?.visibility === 'private' && matchedSavedAcc?.owner_member_id
+      ? 'private'
+      : 'shared';
+  const autoOwnerMemberId =
+    autoVisibility === 'private' ? matchedSavedAcc?.owner_member_id ?? null : null;
+
   const txInsert =
     notExistsClauses.length > 0
       ? await db
@@ -715,9 +722,9 @@ async function commitParsedTransaction(params: {
             `INSERT INTO transactions (
               order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+              source, webhook_status, exclude_from_report, wallet_id, visibility, owner_member_id, raw_data, created_at
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?
             WHERE ${notExistsClauses.join(' AND ')}`,
           )
           .bind(
@@ -735,6 +742,8 @@ async function commitParsedTransaction(params: {
             channel,
             autoExclude,
             autoWalletId,
+            autoVisibility,
+            autoOwnerMemberId,
             rawData.slice(0, STORED_PAYLOAD_LIMIT),
             nowIso,
             ...notExistsBinds,
@@ -745,8 +754,8 @@ async function commitParsedTransaction(params: {
             `INSERT INTO transactions (
               order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+              source, webhook_status, exclude_from_report, wallet_id, visibility, owner_member_id, raw_data, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             parsed.order_id,
@@ -763,6 +772,8 @@ async function commitParsedTransaction(params: {
             channel,
             autoExclude,
             autoWalletId,
+            autoVisibility,
+            autoOwnerMemberId,
             rawData.slice(0, STORED_PAYLOAD_LIMIT),
             nowIso,
           )

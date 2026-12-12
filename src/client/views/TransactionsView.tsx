@@ -17,6 +17,7 @@ import {
   ChevronDown,
   Wallet,
 } from 'lucide-react';
+import type { LedgerMemberRecord } from '../../shared/members';
 import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
 import { doesTransactionMatchCard } from '../../shared/credit-cards';
 import { VIETQR_BANKS } from '../../shared/banks';
@@ -52,6 +53,9 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const [bankCode, setBankCode] = useState('');
   const [walletId, setWalletId] = useState('');
   const [wallets, setWallets] = useState<WalletSummary[]>([]);
+  const [members, setMembers] = useState<LedgerMemberRecord[]>([]);
+  const [visibilityFilter, setVisibilityFilter] = useState<'' | 'shared' | 'private'>('');
+  const [recordedById, setRecordedById] = useState('');
   const [txType, setTxType] = useState('');
   const [source, setSource] = useState('');
   const [whStatus, setWhStatus] = useState('');
@@ -108,6 +112,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         date_to: dateTo || undefined,
         tag_ids: selectedTagIds.length > 0 ? selectedTagIds : undefined,
         report_visibility: reportVisibility || undefined,
+        visibility: visibilityFilter || undefined,
+        recorded_by_member_id: recordedById ? Number(recordedById) : undefined,
       });
       setItems(res.data);
       setTotal(res.total);
@@ -116,7 +122,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, bankCode, walletId, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
+  }, [page, debouncedSearch, bankCode, walletId, visibilityFilter, recordedById, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
 
   const isCreditCardTx = useCallback(
     (tx: TransactionRecord): boolean => {
@@ -313,6 +319,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     setDebouncedSearch('');
     setBankCode('');
     setWalletId('');
+    setVisibilityFilter('');
+    setRecordedById('');
     setTxType('');
     setSource('');
     setWhStatus('');
@@ -423,7 +431,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const advancedFilterCount = [bankCode, walletId, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
     Boolean,
   ).length;
-  const hasFilters = Boolean(search || bankCode || walletId || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
+  const hasFilters = Boolean(search || bankCode || walletId || visibilityFilter || recordedById || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
   const totalPages = Math.max(1, Math.ceil(total / 30));
   const allChecked = items.length > 0 && items.every((t) => selectedIds.includes(t.id));
 
@@ -689,6 +697,43 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                   {wallets.map((w) => (
                     <option key={w.wallet.id} value={String(w.wallet.id)}>
                       {w.wallet.name} ({w.wallet.provider_code})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="filter-item" style={{ minWidth: 132 }}>
+              <span>Phạm vi sổ</span>
+              <select
+                className="select"
+                value={visibilityFilter}
+                onChange={(e) => {
+                  setVisibilityFilter(e.target.value as '' | 'shared' | 'private');
+                  setPage(1);
+                }}
+              >
+                <option value="">Tất cả</option>
+                <option value="shared">🌐 Sổ chung</option>
+                <option value="private">🔒 Riêng tư</option>
+              </select>
+            </label>
+
+            {members.length > 0 && (
+              <label className="filter-item" style={{ minWidth: 146 }}>
+                <span>Người ghi</span>
+                <select
+                  className="select"
+                  value={recordedById}
+                  onChange={(e) => {
+                    setRecordedById(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">Mọi thành viên</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={String(m.id)}>
+                      {m.display_name}
                     </option>
                   ))}
                 </select>
@@ -1278,6 +1323,16 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                             <span>{walletMap.get(tx.wallet_id)!.name}</span>
                           </span>
                         )}
+                        {tx.visibility === 'private' && (
+                          <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(124,58,237,0.35)', color: '#7c3aed', background: 'rgba(124,58,237,0.08)' }}>
+                            🔒 Riêng tư
+                          </span>
+                        )}
+                        {tx.recorded_by_name && (
+                          <span className="tag-chip" style={{ fontSize: 10.5 }} title="Người ghi giao dịch">
+                            🧑‍💼 {tx.recorded_by_name}
+                          </span>
+                        )}
                         {isCreditCardTx(tx) && (
                           <span
                             className="badge badge-info"
@@ -1436,6 +1491,16 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                               >
                                 <Wallet size={10} aria-hidden="true" />
                                 <span>{walletMap.get(tx.wallet_id)!.name}</span>
+                              </span>
+                            )}
+                            {tx.visibility === 'private' && (
+                              <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(124,58,237,0.35)', color: '#7c3aed', background: 'rgba(124,58,237,0.08)' }}>
+                                🔒 Riêng tư
+                              </span>
+                            )}
+                            {tx.recorded_by_name && (
+                              <span className="tag-chip" style={{ fontSize: 10.5 }} title="Người ghi giao dịch">
+                                🧑‍💼 {tx.recorded_by_name}
                               </span>
                             )}
                             {isCreditCardTx(tx) && (

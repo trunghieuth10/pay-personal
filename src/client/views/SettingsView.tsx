@@ -1,3 +1,4 @@
+import { MembersPanel } from '../components/MembersPanel';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -5400,6 +5401,8 @@ export function SettingsView({
                 </div>
               </div>
             </section>
+
+            <MembersPanel />
 
           </>
         )}

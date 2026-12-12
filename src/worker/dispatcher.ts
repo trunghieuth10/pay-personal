@@ -11,6 +11,8 @@ import { formatVND } from '../shared/vietqr';
 import { hmacSha256Hex } from './crypto';
 import { ensureSchema, getWebhookById, listBankAccounts, listTransactionTags, listWebhooks, mapDeliveryRow } from './db';
 import { listActiveWallets } from './wallets-db';
+import { listLedgerMembers } from './members-db';
+import type { LedgerMemberRecord } from '../shared/members';
 
 const RETRY_DELAYS_SECONDS = [0, 5, 15, 45, 120, 300, 480, 780] as const;
 const MAX_ATTEMPTS = 8;
@@ -957,12 +959,14 @@ export async function sendTelegramMessage(
 export interface TransactionChannelContext {
   accounts?: BankAccountRecord[];
   wallets?: Array<{ id: number; name: string; wallet_type: string; provider_code?: string }>;
+  members?: LedgerMemberRecord[];
 }
 
 export async function resolveTransactionChannelContext(db: D1Database): Promise<TransactionChannelContext> {
-  const [accounts, wallets] = await Promise.all([
+  const [accounts, wallets, members] = await Promise.all([
     listBankAccounts(db).catch(() => [] as BankAccountRecord[]),
     listActiveWallets(db).catch(() => []),
+    listLedgerMembers(db).catch(() => [] as LedgerMemberRecord[]),
   ]);
   return {
     accounts,
@@ -972,6 +976,7 @@ export async function resolveTransactionChannelContext(db: D1Database): Promise<
       wallet_type: w.wallet_type,
       provider_code: w.provider_code,
     })),
+    members,
   };
 }
 
@@ -1083,6 +1088,8 @@ export function formatTransactionAlertHtml(
     tx.order_id ? `🧾 Mã đơn: <code>${escapeHtml(tx.order_id)}</code>` : null,
     channel.accountLine,
     tx.sender_name ? `👤 Người gửi: ${escapeHtml(tx.sender_name)}` : null,
+    tx.recorded_by_name ? `🧑‍💼 Người ghi: <b>${escapeHtml(tx.recorded_by_name)}</b>` : null,
+    tx.visibility === 'private' ? '🔒 Phạm vi: <b>Sổ riêng tư</b>' : null,
     `📝 Nội dung: ${escapeHtml((tx.description || '—').slice(0, 220))}`,
     tagLabels,
     tx.exclude_from_report ? '🙈 Báo cáo: <i>Đã ẩn khỏi báo cáo thu chi</i>' : null,
@@ -1129,7 +1136,12 @@ export function buildTransactionInlineKeyboard(
       callback_data: `tx:togglereport:${tx.id}`,
     },
   ];
+  const scopeBtn =
+    tx.visibility === 'private'
+      ? { text: '🌐 Đẩy sổ chung', callback_data: `tx:scope:${tx.id}:shared` }
+      : { text: '🔒 Riêng tư', callback_data: `tx:scope:${tx.id}:private` };
   const actionRow2 = [
+    scopeBtn,
     ...(allTags.length > 0 ? [{ text: '🗑️ Xóa thẻ', callback_data: `tx:deltagmenu:${tx.id}` }] : []),
     { text: '🗑️ Xóa GD', callback_data: `tx:del:${tx.id}` },
     { text: '✖️ Đóng', callback_data: 'tx:hidekbd' },
@@ -1141,8 +1153,19 @@ export function buildTransactionInlineKeyboard(
 
 export function resolveTelegramTargetChatIds(
   settings: AppSettings,
-  tx?: Pick<TransactionRecord, 'exclude_from_report'>,
+  tx?: Pick<TransactionRecord, 'exclude_from_report' | 'visibility' | 'owner_member_id'>,
+  ctx?: TransactionChannelContext,
 ): string[] {
+  if (tx?.visibility === 'private') {
+    if (tx.owner_member_id && ctx?.members?.length) {
+      const owner = ctx.members.find((m) => m.id === tx.owner_member_id && m.is_active && m.telegram_user_id);
+      if (owner?.telegram_user_id) {
+        return [owner.telegram_user_id];
+      }
+    }
+    // Fail-safe: never broadcast a private transaction to the shared group chat
+    return [];
+  }
   const mainIds = parseTelegramChatIds(settings.telegram_chat_id);
   const hiddenIds = parseTelegramChatIds(settings.telegram_hidden_chat_id || '');
   const mode = settings.telegram_hidden_mode || 'same';
@@ -1174,7 +1197,7 @@ export async function sendTelegramTransactionAlert(
   ctx?: TransactionChannelContext,
 ): Promise<{ ok: boolean; description?: string }> {
   const token = settings.telegram_bot_token.trim();
-  const chatIds = resolveTelegramTargetChatIds(settings, tx);
+  const chatIds = resolveTelegramTargetChatIds(settings, tx, ctx);
   if (!token || chatIds.length === 0) return { ok: false, description: 'Thiếu Bot Token hoặc Chat ID' };
   if (!/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token)) {
     return { ok: false, description: 'Telegram Bot Token không đúng định dạng' };

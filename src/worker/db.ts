@@ -1,3 +1,4 @@
+import { type LedgerVisibility, normalizeLedgerVisibility } from '../shared/members';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
 import { normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
 import { normalizeDashboardLayout } from '../shared/dashboard-layout';
@@ -98,7 +99,7 @@ const inFlightSchemaPromises = new WeakMap<object, Promise<void>>();
 const ftsAvailableDbs = new WeakSet<object>();
 
 export const TX_SUMMARY_COLUMNS =
-  'id, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, balance_after, source, webhook_status, exclude_from_report, wallet_id, created_at';
+  'id, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, balance_after, source, webhook_status, exclude_from_report, wallet_id, visibility, owner_member_id, recorded_by_member_id, recorded_by_name, created_at';
 
 const CACHE_TTL_MS = 5000;
 const KNOWN_ACCOUNTS_CACHE_TTL_MS = 30_000;
@@ -838,10 +839,72 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     }
   }
 
-  // Migrate older databases that created transactions without exclude_from_report
+  // Migrate older databases that created transactions without exclude_from_report or multi-member columns
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS ledger_members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      display_name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'member',
+      telegram_user_id TEXT UNIQUE,
+      telegram_username TEXT,
+      staff_token TEXT UNIQUE,
+      allowed_banks_json TEXT NOT NULL DEFAULT '[]',
+      default_wallet_id INTEGER,
+      default_visibility TEXT NOT NULL DEFAULT 'private',
+      can_record_cash INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_ledger_members_tg ON ledger_members (telegram_user_id)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_ledger_members_token ON ledger_members (staff_token)'),
+  ]);
+
   const txInfo = await db.prepare('PRAGMA table_info(transactions)').all<{ name: string }>();
-  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'exclude_from_report')) {
-    await db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0').run();
+  if (txInfo.results.length > 0) {
+    const txColSet = new Set(txInfo.results.map((r) => String(r.name)));
+    if (!txColSet.has('exclude_from_report')) {
+      await db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0').run();
+    }
+    if (!txColSet.has('visibility')) {
+      await db.prepare("ALTER TABLE transactions ADD COLUMN visibility TEXT NOT NULL DEFAULT 'shared'").run();
+    }
+    if (!txColSet.has('owner_member_id')) {
+      await db.prepare('ALTER TABLE transactions ADD COLUMN owner_member_id INTEGER').run();
+    }
+    if (!txColSet.has('recorded_by_member_id')) {
+      await db.prepare('ALTER TABLE transactions ADD COLUMN recorded_by_member_id INTEGER').run();
+    }
+    if (!txColSet.has('recorded_by_name')) {
+      await db.prepare('ALTER TABLE transactions ADD COLUMN recorded_by_name TEXT').run();
+    }
+  }
+  await db.batch([
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_vis_owner ON transactions (visibility, owner_member_id, transaction_date DESC)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_recorded_by ON transactions (recorded_by_member_id, transaction_date DESC)'),
+  ]);
+
+  const baInfo = await db.prepare('PRAGMA table_info(bank_accounts)').all<{ name: string }>();
+  if (baInfo.results.length > 0) {
+    const baColSet = new Set(baInfo.results.map((r) => String(r.name)));
+    if (!baColSet.has('visibility')) {
+      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN visibility TEXT NOT NULL DEFAULT 'shared'").run();
+    }
+    if (!baColSet.has('owner_member_id')) {
+      await db.prepare('ALTER TABLE bank_accounts ADD COLUMN owner_member_id INTEGER').run();
+    }
+  }
+
+  const walInfo = await db.prepare('PRAGMA table_info(wallets)').all<{ name: string }>();
+  if (walInfo.results.length > 0) {
+    const walColSet = new Set(walInfo.results.map((r) => String(r.name)));
+    if (!walColSet.has('visibility')) {
+      await db.prepare("ALTER TABLE wallets ADD COLUMN visibility TEXT NOT NULL DEFAULT 'shared'").run();
+    }
+    if (!walColSet.has('owner_member_id')) {
+      await db.prepare('ALTER TABLE wallets ADD COLUMN owner_member_id INTEGER').run();
+    }
   }
 
   // Migrate older databases that created payment_links prior to 0004
@@ -1004,6 +1067,10 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
     webhook_status: String(row.webhook_status || 'pending'),
     exclude_from_report: Boolean(Number(row.exclude_from_report || 0)),
     wallet_id: row.wallet_id !== null && row.wallet_id !== undefined ? Number(row.wallet_id) : null,
+    visibility: normalizeLedgerVisibility(row.visibility, 'shared'),
+    owner_member_id: row.owner_member_id !== null && row.owner_member_id !== undefined ? Number(row.owner_member_id) : null,
+    recorded_by_member_id: row.recorded_by_member_id !== null && row.recorded_by_member_id !== undefined ? Number(row.recorded_by_member_id) : null,
+    recorded_by_name: row.recorded_by_name ? String(row.recorded_by_name) : null,
     raw_data: row.raw_data ? String(row.raw_data) : null,
     created_at: String(row.created_at || ''),
   };
@@ -2244,6 +2311,10 @@ export interface TransactionQueryFilters {
   exclude_hidden?: boolean;
   report_visibility?: 'all' | 'visible' | 'hidden';
   wallet_id?: number;
+  visibility?: 'all' | 'shared' | 'private';
+  owner_member_id?: number;
+  recorded_by_member_id?: number;
+  viewer_member_id?: number | null;
 }
 
 function vnDateStartUtcIso(ymd: string): string | null {
@@ -2333,6 +2404,23 @@ export function buildTransactionWhere(
     clauses.push('COALESCE(exclude_from_report, 0) = 1');
   } else if (filters.report_visibility === 'visible' || filters.exclude_hidden) {
     clauses.push('COALESCE(exclude_from_report, 0) = 0');
+  }
+  if (filters.visibility === 'shared') {
+    clauses.push("COALESCE(visibility, 'shared') = 'shared'");
+  } else if (filters.visibility === 'private') {
+    clauses.push("visibility = 'private'");
+  }
+  if (filters.owner_member_id && Number.isInteger(Number(filters.owner_member_id)) && Number(filters.owner_member_id) > 0) {
+    clauses.push('owner_member_id = ?');
+    params.push(Math.trunc(Number(filters.owner_member_id)));
+  }
+  if (filters.recorded_by_member_id && Number.isInteger(Number(filters.recorded_by_member_id)) && Number(filters.recorded_by_member_id) > 0) {
+    clauses.push('recorded_by_member_id = ?');
+    params.push(Math.trunc(Number(filters.recorded_by_member_id)));
+  }
+  if (filters.viewer_member_id && Number.isInteger(Number(filters.viewer_member_id)) && Number(filters.viewer_member_id) > 0) {
+    clauses.push("(COALESCE(visibility, 'shared') = 'shared' OR owner_member_id = ?)");
+    params.push(Math.trunc(Number(filters.viewer_member_id)));
   }
   if (filters.search?.trim()) {
     const rawSearch = filters.search.trim();
@@ -2652,6 +2740,11 @@ export interface CreateManualTransactionInput {
   sender_name?: string | null;
   exclude_from_report?: boolean;
   wallet_id?: number | null;
+  visibility?: LedgerVisibility;
+  owner_member_id?: number | null;
+  recorded_by_member_id?: number | null;
+  recorded_by_name?: string | null;
+  source?: string;
 }
 
 export async function createManualTransaction(
@@ -2704,13 +2797,26 @@ export async function createManualTransaction(
     if (autoWallet) walletId = autoWallet.id;
   }
 
+  const visibility: LedgerVisibility = normalizeLedgerVisibility(input.visibility, 'shared');
+  const ownerMemberId =
+    visibility === 'private' && input.owner_member_id && Number.isInteger(Number(input.owner_member_id)) && Number(input.owner_member_id) > 0
+      ? Math.trunc(Number(input.owner_member_id))
+      : null;
+  const recordedByMemberId =
+    input.recorded_by_member_id && Number.isInteger(Number(input.recorded_by_member_id)) && Number(input.recorded_by_member_id) > 0
+      ? Math.trunc(Number(input.recorded_by_member_id))
+      : null;
+  const recordedByName = input.recorded_by_name ? String(input.recorded_by_name).trim().slice(0, 80) : null;
+  const txSource = String(input.source || 'manual').trim().slice(0, 32) || 'manual';
+
   const ins = await db
     .prepare(
       `INSERT INTO transactions (
         order_id, reference_code, amount, bank_code, bank_name, account_number,
         sender_name, transaction_type, transaction_date, description, balance_after,
-        source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
-      ) VALUES (NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'manual', 'no_endpoint', ?, ?, ?, ?)`,
+        source, webhook_status, exclude_from_report, wallet_id, visibility,
+        owner_member_id, recorded_by_member_id, recorded_by_name, raw_data, created_at
+      ) VALUES (NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'no_endpoint', ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       amount,
@@ -2721,9 +2827,23 @@ export async function createManualTransaction(
       direction,
       txDateIso,
       description,
+      txSource,
       excludeFlag,
       walletId,
-      JSON.stringify({ source: 'manual', bank_code: bankCode, account_number: accountNumber, wallet_id: walletId }),
+      visibility,
+      ownerMemberId,
+      recordedByMemberId,
+      recordedByName,
+      JSON.stringify({
+        source: txSource,
+        bank_code: bankCode,
+        account_number: accountNumber,
+        wallet_id: walletId,
+        visibility,
+        owner_member_id: ownerMemberId,
+        recorded_by_member_id: recordedByMemberId,
+        recorded_by_name: recordedByName,
+      }),
       nowIso,
     )
     .run();
@@ -2808,6 +2928,18 @@ export async function updateTransaction(
     patch.exclude_from_report !== undefined
       ? Boolean(patch.exclude_from_report)
       : Boolean(existing.exclude_from_report);
+  const nextVisibility: LedgerVisibility =
+    patch.visibility !== undefined
+      ? normalizeLedgerVisibility(patch.visibility, existing.visibility || 'shared')
+      : existing.visibility || 'shared';
+  const nextOwnerMemberId =
+    nextVisibility === 'shared'
+      ? null
+      : patch.owner_member_id !== undefined
+        ? patch.owner_member_id !== null && Number.isInteger(Number(patch.owner_member_id)) && Number(patch.owner_member_id) > 0
+          ? Math.trunc(Number(patch.owner_member_id))
+          : null
+        : existing.owner_member_id ?? existing.recorded_by_member_id ?? null;
 
   const coreChanged =
     nextAmount !== existing.amount ||
@@ -2827,7 +2959,7 @@ export async function updateTransaction(
       `UPDATE transactions
        SET amount = ?, transaction_type = ?, bank_code = ?, bank_name = ?, account_number = ?,
            order_id = ?, reference_code = ?, sender_name = ?, description = ?, balance_after = ?, transaction_date = ?,
-           exclude_from_report = ?
+           exclude_from_report = ?, visibility = ?, owner_member_id = ?
        WHERE id = ?`,
     )
     .bind(
@@ -2843,6 +2975,8 @@ export async function updateTransaction(
       nextBalance,
       nextDate,
       nextExcludeFromReport ? 1 : 0,
+      nextVisibility,
+      nextOwnerMemberId,
       id,
     )
     .run();
@@ -2862,6 +2996,8 @@ export async function updateTransaction(
     balance_after: nextBalance,
     transaction_date: nextDate,
     exclude_from_report: nextExcludeFromReport,
+    visibility: nextVisibility,
+    owner_member_id: nextOwnerMemberId,
   };
 
   const prevLinkRow = await db
@@ -3040,6 +3176,8 @@ function mapBankAccountRow(r: Record<string, unknown>): BankAccountRecord {
     due_reminder_days_before: r.due_reminder_days_before !== null && r.due_reminder_days_before !== undefined
       ? Math.max(0, Math.min(30, Number(r.due_reminder_days_before)))
       : 3,
+    visibility: normalizeLedgerVisibility(r.visibility, 'shared'),
+    owner_member_id: r.owner_member_id !== null && r.owner_member_id !== undefined ? Number(r.owner_member_id) : null,
     is_default: Boolean(Number(r.is_default)),
     created_at: String(r.created_at || ''),
   };
@@ -4217,16 +4355,28 @@ export async function listStaffCreditTransactions(
   db: D1Database,
   allowedBanks: string[],
   limit = 40,
+  staffMemberId?: number | null,
 ): Promise<TransactionRecord[]> {
   await ensureSchema(db);
   const capped = Math.min(100, Math.max(1, limit));
   const normalizedBanks = allowedBanks.map((b) => b.trim().toUpperCase()).filter(Boolean);
-  let sql = `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE transaction_type = 'credit'`;
+  let sql = `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE COALESCE(visibility, 'shared') = 'shared'`;
   const bindings: unknown[] = [];
 
-  if (normalizedBanks.length > 0) {
-    sql += ` AND bank_code IN (${normalizedBanks.map(() => '?').join(', ')})`;
-    bindings.push(...normalizedBanks);
+  if (staffMemberId && Number.isInteger(staffMemberId) && staffMemberId > 0) {
+    if (normalizedBanks.length > 0) {
+      sql += ` AND ((transaction_type = 'credit' AND bank_code IN (${normalizedBanks.map(() => '?').join(', ')})) OR recorded_by_member_id = ?)`;
+      bindings.push(...normalizedBanks, staffMemberId);
+    } else {
+      sql += ` AND (transaction_type = 'credit' OR recorded_by_member_id = ?)`;
+      bindings.push(staffMemberId);
+    }
+  } else {
+    sql += ` AND transaction_type = 'credit'`;
+    if (normalizedBanks.length > 0) {
+      sql += ` AND bank_code IN (${normalizedBanks.map(() => '?').join(', ')})`;
+      bindings.push(...normalizedBanks);
+    }
   }
   sql += ' ORDER BY transaction_date DESC, id DESC LIMIT ?';
   bindings.push(capped);
