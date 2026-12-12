@@ -28,6 +28,7 @@ import {
   Bug,
   Wallet,
   Coins,
+  HelpCircle,
 } from 'lucide-react';
 import type {
   BugReportInitialContext,
@@ -260,7 +261,15 @@ function WorkspaceShell() {
       return normalizeMobileQuickNav();
     }
   });
+  const [mobileQuickNavHidden, setMobileQuickNavHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_mobile_quick_nav_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [showQuickNavModal, setShowQuickNavModal] = useState(false);
+  const [guideOpenTick, setGuideOpenTick] = useState(0);
   const [inspectTxId, setInspectTxId] = useState<number | null>(null);
   const [printTx, setPrintTx] = useState<TransactionRecord | null>(null);
   const [counterDraft, setCounterDraft] = useState<CounterOrderDraft | null>(null);
@@ -501,13 +510,23 @@ function WorkspaceShell() {
     api
       .getSettings()
       .then((res) => {
-        if (!active || !res?.data?.mobile_quick_nav) return;
-        const clean = normalizeMobileQuickNav(res.data.mobile_quick_nav);
-        setMobileQuickNav(clean);
-        try {
-          window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(clean));
-        } catch {
-          // ignore
+        if (!active || !res?.data) return;
+        if (res.data.mobile_quick_nav) {
+          const clean = normalizeMobileQuickNav(res.data.mobile_quick_nav);
+          setMobileQuickNav(clean);
+          try {
+            window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(clean));
+          } catch {
+            // ignore
+          }
+        }
+        if (typeof res.data.mobile_quick_nav_hidden === 'boolean') {
+          setMobileQuickNavHidden(res.data.mobile_quick_nav_hidden);
+          try {
+            window.localStorage.setItem('pp_mobile_quick_nav_hidden', res.data.mobile_quick_nav_hidden ? '1' : '0');
+          } catch {
+            // ignore
+          }
         }
       })
       .catch(() => {
@@ -559,6 +578,14 @@ function WorkspaceShell() {
     }
     setSettingsSection(section);
     navigate('settings');
+  };
+
+  const openGettingStartedGuide = () => {
+    setSidebarOpen(false);
+    if (tab !== 'dashboard') {
+      navigate('dashboard');
+    }
+    setGuideOpenTick((n) => n + 1);
   };
 
   const openPrintForTransaction = (tx: TransactionRecord) => {
@@ -675,7 +702,7 @@ function WorkspaceShell() {
   const soundActive = voicePrefs.chimeEnabled || voicePrefs.voiceEnabled;
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${mobileQuickNavHidden ? ' hide-quick-nav' : ''}`}>
       <a href="#main-workspace" className="skip-link">
         Chuyển tới nội dung chính
       </a>
@@ -757,6 +784,15 @@ function WorkspaceShell() {
               <span>{userEmail || accessEmail}</span>
             </div>
           )}
+          <button
+            type="button"
+            className="nav-btn"
+            onClick={openGettingStartedGuide}
+            title="Xem hướng dẫn thiết lập nhanh 3 bước"
+          >
+            <HelpCircle size={16} strokeWidth={1.85} aria-hidden="true" />
+            <span>Hướng dẫn 3 bước</span>
+          </button>
           <button
             type="button"
             className="nav-btn"
@@ -864,6 +900,16 @@ function WorkspaceShell() {
 
             <button
               type="button"
+              className="btn btn-sm"
+              onClick={openGettingStartedGuide}
+              aria-label="Hướng dẫn thiết lập 3 bước"
+              title="Hướng dẫn thiết lập 3 bước"
+            >
+              <HelpCircle size={14} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
               className="btn btn-sm topbar-refresh-btn"
               onClick={() => void triggerManualRefresh()}
               disabled={syncing}
@@ -891,6 +937,7 @@ function WorkspaceShell() {
             {tab === 'dashboard' && (
               <DashboardView
                 refreshTrigger={refreshTick}
+                openGuideTrigger={guideOpenTick}
                 onNavigate={navigate}
                 onInspectTransaction={(id) => setInspectTxId(id)}
               />
@@ -1033,8 +1080,8 @@ function WorkspaceShell() {
         </main>
       </div>
 
-      {/* Thumb-friendly Bottom Tab Bar on Mobile / iPhone (Customizable) */}
-      {(() => {
+      {/* Thumb-friendly Bottom Tab Bar on Mobile / iPhone (Customizable & Hideable) */}
+      {!mobileQuickNavHidden && mobileQuickNav.length > 0 && (() => {
         const iconMap: Record<MobileQuickNavTabId, React.ReactNode> = {
           dashboard: <LayoutDashboard size={18} strokeWidth={1.9} aria-hidden="true" />,
           transactions: <ListOrdered size={18} strokeWidth={1.9} aria-hidden="true" />,
@@ -1051,15 +1098,31 @@ function WorkspaceShell() {
           webhooks: <Webhook size={18} strokeWidth={1.9} aria-hidden="true" />,
           mcp: <Bot size={18} strokeWidth={1.9} aria-hidden="true" />,
           settings: <Settings size={18} strokeWidth={1.9} aria-hidden="true" />,
+          menu: <Menu size={18} strokeWidth={1.9} aria-hidden="true" />,
         };
-        const isCurrentInQuickBar = mobileQuickNav.some((item) => item.id === tab);
+        const isCurrentInQuickBar = mobileQuickNav.some((item) => item.id !== 'menu' && item.id === tab);
         return (
           <nav
             className="mobile-bottom-nav no-print"
             aria-label="Điều hướng nhanh trên điện thoại"
-            style={{ gridTemplateColumns: `repeat(${mobileQuickNav.length + 1}, minmax(0, 1fr))` }}
+            style={{ gridTemplateColumns: `repeat(${mobileQuickNav.length}, minmax(0, 1fr))` }}
           >
             {mobileQuickNav.map((item) => {
+              if (item.id === 'menu') {
+                return (
+                  <button
+                    key="menu"
+                    type="button"
+                    className={`mobile-tab-btn${sidebarOpen || !isCurrentInQuickBar ? ' is-active' : ''}`}
+                    aria-expanded={sidebarOpen}
+                    aria-controls="primary-sidebar"
+                    onClick={() => setSidebarOpen(true)}
+                  >
+                    {iconMap.menu}
+                    <span>{resolveMobileQuickNavLabel(item)}</span>
+                  </button>
+                );
+              }
               const active = tab === item.id;
               return (
                 <button
@@ -1074,16 +1137,6 @@ function WorkspaceShell() {
                 </button>
               );
             })}
-            <button
-              type="button"
-              className={`mobile-tab-btn${sidebarOpen || !isCurrentInQuickBar ? ' is-active' : ''}`}
-              aria-expanded={sidebarOpen}
-              aria-controls="primary-sidebar"
-              onClick={() => setSidebarOpen(true)}
-            >
-              <Menu size={18} strokeWidth={1.9} aria-hidden="true" />
-              <span>Menu</span>
-            </button>
           </nav>
         );
       })()}
@@ -1091,8 +1144,12 @@ function WorkspaceShell() {
       <MobileQuickNavModal
         open={showQuickNavModal}
         items={mobileQuickNav}
+        hidden={mobileQuickNavHidden}
         onClose={() => setShowQuickNavModal(false)}
-        onSaved={(next) => setMobileQuickNav(next)}
+        onSaved={(next, nextHidden) => {
+          setMobileQuickNav(next);
+          setMobileQuickNavHidden(nextHidden);
+        }}
       />
 
       <TransactionDetailDrawer

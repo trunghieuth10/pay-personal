@@ -13,7 +13,8 @@ export type MobileQuickNavTabId =
   | 'mailbox'
   | 'webhooks'
   | 'mcp'
-  | 'settings';
+  | 'settings'
+  | 'menu';
 
 export interface MobileQuickNavItem {
   id: MobileQuickNavTabId;
@@ -26,13 +27,13 @@ export interface MobileQuickNavOption {
   defaultAlias: string;
 }
 
-export const MAX_MOBILE_QUICK_NAV_ITEMS = 5;
+export const MAX_MOBILE_QUICK_NAV_ITEMS = 6;
 export const MAX_MOBILE_QUICK_NAV_ALIAS_LEN = 14;
 
 export const MOBILE_QUICK_NAV_OPTIONS: readonly MobileQuickNavOption[] = [
   { id: 'dashboard', fullLabel: 'Tổng quan', defaultAlias: 'Tổng quan' },
   { id: 'transactions', fullLabel: 'Lịch sử giao dịch', defaultAlias: 'Sổ GD' },
-  { id: 'finance', fullLabel: 'Tài khoản, Thẻ & Vay nợ', defaultAlias: 'Tài chính' },
+  { id: 'finance', fullLabel: 'Tài chính & Ví', defaultAlias: 'Tài chính' },
   { id: 'precious', fullLabel: 'Sổ Vàng & Bạc', defaultAlias: 'Vàng Bạc' },
   { id: 'orders', fullLabel: 'Link thu tiền', defaultAlias: 'Link thu' },
   { id: 'vietqr', fullLabel: 'Tạo mã QR', defaultAlias: 'VietQR' },
@@ -45,6 +46,7 @@ export const MOBILE_QUICK_NAV_OPTIONS: readonly MobileQuickNavOption[] = [
   { id: 'webhooks', fullLabel: 'Webhook & API Mở', defaultAlias: 'Webhook' },
   { id: 'mcp', fullLabel: 'Trợ lý AI (MCP)', defaultAlias: 'Trợ lý AI' },
   { id: 'settings', fullLabel: 'Cài đặt cửa hàng', defaultAlias: 'Cài đặt' },
+  { id: 'menu', fullLabel: 'Nút mở Menu (Sidebar)', defaultAlias: 'Menu' },
 ] as const;
 
 const OPTION_MAP = new Map<MobileQuickNavTabId, MobileQuickNavOption>(
@@ -54,8 +56,9 @@ const OPTION_MAP = new Map<MobileQuickNavTabId, MobileQuickNavOption>(
 export const DEFAULT_MOBILE_QUICK_NAV: MobileQuickNavItem[] = [
   { id: 'dashboard' },
   { id: 'transactions' },
+  { id: 'finance' },
   { id: 'qrdisplay' },
-  { id: 'billing' },
+  { id: 'menu' },
 ];
 
 export function sanitizeMobileQuickNavAlias(raw?: unknown): string | undefined {

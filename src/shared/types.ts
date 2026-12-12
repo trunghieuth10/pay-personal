@@ -464,6 +464,7 @@ export interface AppSettings {
   precious_pinned_quote_codes?: string[];
   dashboard_layout?: DashboardLayoutConfig;
   mobile_quick_nav?: MobileQuickNavItem[];
+  mobile_quick_nav_hidden?: boolean;
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;

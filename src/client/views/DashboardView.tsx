@@ -6,6 +6,8 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowDown,
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   GripVertical,
@@ -16,7 +18,6 @@ import {
   Landmark,
   FileSpreadsheet,
   Bell,
-  HelpCircle,
   RotateCcw,
   SlidersHorizontal,
   X,
@@ -64,6 +65,7 @@ interface DashboardViewProps {
   onNavigate: (tab: string) => void;
   onInspectTransaction: (id: number) => void;
   refreshTrigger?: number;
+  openGuideTrigger?: number;
 }
 
 export function StatusBadge({
@@ -204,6 +206,7 @@ export function DashboardView({
   onNavigate,
   onInspectTransaction,
   refreshTrigger = 0,
+  openGuideTrigger = 0,
 }: DashboardViewProps) {
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
@@ -223,6 +226,17 @@ export function DashboardView({
     }
   });
   const [showGuideWhenConfigured, setShowGuideWhenConfigured] = useState(false);
+
+  useEffect(() => {
+    if (!openGuideTrigger) return;
+    setShowGuideWhenConfigured(true);
+    setHideGuide(false);
+    try {
+      window.localStorage.setItem('pp_hide_onboarding', '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [openGuideTrigger]);
   const [dashboardLayout, setDashboardLayout] = useState<DashboardLayoutConfig>(() => {
     try {
       const raw = window.localStorage.getItem('pp_dashboard_layout');
@@ -235,6 +249,27 @@ export function DashboardView({
   const [draftLayout, setDraftLayout] = useState<DashboardLayoutConfig>(DEFAULT_DASHBOARD_LAYOUT);
   const [savingLayout, setSavingLayout] = useState(false);
   const [draggedWidgetId, setDraggedWidgetId] = useState<DashboardWidgetId | null>(null);
+  const [collapsedWidgets, setCollapsedWidgets] = useState<DashboardWidgetId[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_dashboard_collapsed');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as DashboardWidgetId[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const toggleWidgetCollapsed = useCallback((id: DashboardWidgetId) => {
+    setCollapsedWidgets((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      try {
+        window.localStorage.setItem('pp_dashboard_collapsed', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const { notify } = useToast();
 
   const load = useCallback(async () => {
@@ -427,44 +462,29 @@ export function DashboardView({
     <div>
       <section className="panel" style={{ marginBottom: 16 }}>
         <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-            <div style={{ minWidth: 0 }}>
-              <h1 className="panel-title" style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '17.5px' }}>
-                <LayoutDashboard size={17} aria-hidden="true" />
-                <span>Tổng quan dòng tiền &amp; Tài sản</span>
-              </h1>
-              <p className="panel-subtitle" style={{ margin: '3px 0 0' }}>
-                Thu chi trong ngày, tài khoản ngân hàng, ví tiền, thẻ tín dụng, sổ tiết kiệm và công nợ.
-              </p>
-            </div>
-            <div style={{ display: 'inline-flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
-              {!loading && !isGuideVisible && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ padding: '0 9px' }}
-                  title="Mở hướng dẫn thiết lập 3 bước"
-                  onClick={() => {
-                    if (accounts.length > 0) setShowGuideWhenConfigured(true);
-                    else toggleGuideVisibility(false);
-                  }}
-                >
-                  <HelpCircle size={14} aria-hidden="true" />
-                  <span>Hướng dẫn</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={{ padding: '0 10px' }}
-                onClick={openLayoutModal}
-                title="Ẩn/hiện và sắp xếp các mục trên trang Tổng quan"
-              >
-                <SlidersHorizontal size={14} aria-hidden="true" />
-                <span>Tuỳ chỉnh</span>
-              </button>
-            </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <h1
+              className="panel-title"
+              style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '17px', margin: 0, minWidth: 0 }}
+            >
+              <LayoutDashboard size={17} style={{ flexShrink: 0, color: 'var(--brand-ink)' }} aria-hidden="true" />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Tổng quan dòng tiền</span>
+            </h1>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '0 10px', flexShrink: 0 }}
+              onClick={openLayoutModal}
+              title="Ẩn/hiện và sắp xếp các mục trên trang Tổng quan"
+            >
+              <SlidersHorizontal size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+              <span>Tuỳ chỉnh</span>
+            </button>
           </div>
+
+          <p className="panel-subtitle" style={{ margin: 0 }}>
+            Thu chi trong ngày, tài khoản ngân hàng, ví tiền, thẻ tín dụng, sổ tiết kiệm và công nợ.
+          </p>
 
           <div
             style={{
@@ -474,25 +494,41 @@ export function DashboardView({
             }}
           >
             {!loading && accounts.length === 0 && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate('accounts')}>
-                <Landmark size={14} aria-hidden="true" />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
+                onClick={() => onNavigate('accounts')}
+              >
+                <Landmark size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
                 <span>Thêm tài khoản</span>
               </button>
             )}
-            <button type="button" className="btn btn-sm" onClick={() => onNavigate('orders')}>
-              <Link2 size={14} aria-hidden="true" />
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
+              onClick={() => onNavigate('orders')}
+            >
+              <Link2 size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
               <span>Link thu tiền</span>
             </button>
-            <button type="button" className="btn btn-sm" onClick={() => onNavigate('billing')}>
-              <Printer size={14} aria-hidden="true" />
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
+              onClick={() => onNavigate('billing')}
+            >
+              <Printer size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
               <span>In hoá đơn</span>
             </button>
             <button
               type="button"
               className={`btn btn-sm${accounts.length > 0 ? ' btn-primary' : ''}`}
+              style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
               onClick={() => onNavigate('qrdisplay')}
             >
-              <Monitor size={14} aria-hidden="true" />
+              <Monitor size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
               <span>QR tại quầy</span>
             </button>
           </div>
@@ -688,9 +724,63 @@ export function DashboardView({
         const estimatedNetWorth =
           bankTotalBalance + walletsTotal + savingsPrincipal + preciousValue + debtNet - cardsDebtTotal;
 
+        const collapsedSet = new Set<DashboardWidgetId>(collapsedWidgets);
+        const renderSectionToggle = (
+          id: DashboardWidgetId,
+          label: React.ReactNode,
+          icon?: React.ReactNode,
+        ) => {
+          const isCollapsed = collapsedSet.has(id);
+          return (
+            <button
+              type="button"
+              className="dash-section-toggle"
+              aria-expanded={!isCollapsed}
+              onClick={() => toggleWidgetCollapsed(id)}
+              title={isCollapsed ? 'Bấm để mở rộng mục này' : 'Bấm để thu gọn mục này'}
+            >
+              {isCollapsed ? (
+                <ChevronRight size={16} className="dash-section-toggle-chevron" aria-hidden="true" />
+              ) : (
+                <ChevronDown size={16} className="dash-section-toggle-chevron" aria-hidden="true" />
+              )}
+              {icon}
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {label}
+              </span>
+            </button>
+          );
+        };
+
         const widgetNodes: Record<DashboardWidgetId, React.ReactNode> = {
           metrics: (
-      <section className="metric-strip" aria-label="Tổng hợp thu chi hôm nay">
+      <section style={{ marginBottom: 18 }} aria-label="Tổng hợp thu chi hôm nay">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            marginBottom: collapsedSet.has('metrics') ? 0 : 10,
+          }}
+        >
+          {renderSectionToggle(
+            'metrics',
+            'Tổng hợp thu chi hôm nay',
+            <TrendingUp size={15} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />,
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+            onClick={() => onNavigate('transactions')}
+          >
+            <span>Sổ GD</span>
+            <ArrowRight size={13} aria-hidden="true" />
+          </button>
+        </div>
+        {!collapsedSet.has('metrics') && (
+      <div className="metric-strip" style={{ marginBottom: 0 }}>
         <div className="metric-cell">
           <div className="metric-label">
             <span>Tiền vào hôm nay</span>
@@ -774,29 +864,49 @@ export function DashboardView({
             )}
           </div>
         </div>
+      </div>
+        )}
       </section>
           ),
           portfolio: (
       <section className="panel" style={{ marginBottom: 18 }} aria-label="Tổng quan các hạng mục tài chính">
-        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div>
-            <h2 className="panel-title">Tổng quan tài sản &amp; Công nợ</h2>
-            <p className="panel-subtitle" style={{ margin: '2px 0 0' }}>
-              Tài sản ròng ước tính:{' '}
-              <strong
-                className="mono"
-                style={{ color: estimatedNetWorth >= 0 ? 'var(--brand-ink)' : 'var(--danger)' }}
-              >
-                {estimatedNetWorth >= 0 ? '' : '-'}
-                {formatVND(Math.abs(estimatedNetWorth))}
-              </strong>
-            </p>
+        <div
+          className="panel-header"
+          style={{
+            flexDirection: 'column',
+            alignItems: 'stretch',
+            gap: 4,
+            borderBottom: collapsedSet.has('portfolio') ? 'none' : undefined,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            {renderSectionToggle(
+              'portfolio',
+              'Tổng quan tài sản & Công nợ',
+              <Wallet size={15} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />,
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+              onClick={() => onNavigate('finance')}
+            >
+              <span>Tài chính &amp; Ví</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
           </div>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('finance')}>
-            <span>Mở Tài chính &amp; Ví</span>
-            <ArrowRight size={13} aria-hidden="true" />
-          </button>
+          <p className="panel-subtitle" style={{ margin: 0, paddingLeft: 22 }}>
+            Tài sản ròng ước tính:{' '}
+            <strong
+              className="mono"
+              style={{ color: estimatedNetWorth >= 0 ? 'var(--brand-ink)' : 'var(--danger)' }}
+            >
+              {estimatedNetWorth >= 0 ? '' : '-'}
+              {formatVND(Math.abs(estimatedNetWorth))}
+            </strong>
+          </p>
         </div>
+        {!collapsedSet.has('portfolio') && (
         <div className="panel-body">
           <div
             style={{
@@ -968,6 +1078,7 @@ export function DashboardView({
             </button>
           </div>
         </div>
+        )}
       </section>
           ),
           accounts: (
@@ -975,15 +1086,31 @@ export function DashboardView({
               {/* Per-Account Balance & Cashflow Summary (SePay style) */}
       {(data?.account_summaries?.length || 0) > 0 && (
         <section style={{ marginBottom: 20 }} aria-label="Số dư theo tài khoản ngân hàng">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>
-              Số dư &amp; Dòng tiền theo tài khoản ({data!.account_summaries.length})
-            </h2>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('accounts')}>
-              <span>Quản lý tài khoản</span>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              marginBottom: collapsedSet.has('accounts') ? 0 : 10,
+            }}
+          >
+            {renderSectionToggle(
+              'accounts',
+              `Tài khoản ngân hàng (${data!.account_summaries.length})`,
+              <Landmark size={15} style={{ color: 'var(--brand)', flexShrink: 0 }} aria-hidden="true" />,
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+              onClick={() => onNavigate('accounts')}
+            >
+              <span>Quản lý</span>
               <ArrowRight size={13} aria-hidden="true" />
             </button>
           </div>
+          {!collapsedSet.has('accounts') && (
           <div className="account-summary-grid">
             {data!.account_summaries.map((acc) => (
               <div key={`${acc.bank_code}-${acc.account_number}`} className="account-summary-card">
@@ -1019,6 +1146,7 @@ export function DashboardView({
               </div>
             ))}
           </div>
+          )}
         </section>
       )}
             </>
@@ -1027,17 +1155,31 @@ export function DashboardView({
             const activeWallets = (walletsOverview?.wallets || []).filter((w) => !w.wallet.is_archived);
             return (
               <section style={{ marginBottom: 20 }} aria-label="Chi tiết Ví tiền và Ví điện tử">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Wallet size={15} style={{ color: 'var(--emerald-ink)' }} aria-hidden="true" />
-                    <span>Ví tiền &amp; Ví điện tử ({activeWallets.length})</span>
-                  </h2>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('wallets')}>
-                    <span>Quản lý ví</span>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginBottom: collapsedSet.has('wallets') ? 0 : 10,
+                  }}
+                >
+                  {renderSectionToggle(
+                    'wallets',
+                    `Ví tiền & Ví điện tử (${activeWallets.length})`,
+                    <Wallet size={15} style={{ color: 'var(--emerald-ink)', flexShrink: 0 }} aria-hidden="true" />,
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+                    onClick={() => onNavigate('wallets')}
+                  >
+                    <span>Quản lý</span>
                     <ArrowRight size={13} aria-hidden="true" />
                   </button>
                 </div>
-                {activeWallets.length === 0 ? (
+                {!collapsedSet.has('wallets') && (activeWallets.length === 0 ? (
                   <div className="panel" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                       Chưa có ví tiền mặt hoặc ví điện tử (MoMo, ZaloPay...).
@@ -1091,23 +1233,37 @@ export function DashboardView({
                       );
                     })}
                   </div>
-                )}
+                ))}
               </section>
             );
           })(),
           credit_cards: (
             <section style={{ marginBottom: 20 }} aria-label="Chi tiết Thẻ tín dụng">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <CreditCard size={15} style={{ color: 'var(--danger)' }} aria-hidden="true" />
-                  <span>Thẻ tín dụng ({creditCards.length})</span>
-                </h2>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('credit-cards')}>
-                  <span>Quản lý thẻ</span>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  marginBottom: collapsedSet.has('credit_cards') ? 0 : 10,
+                }}
+              >
+                {renderSectionToggle(
+                  'credit_cards',
+                  `Thẻ tín dụng (${creditCards.length})`,
+                  <CreditCard size={15} style={{ color: 'var(--danger)', flexShrink: 0 }} aria-hidden="true" />,
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+                  onClick={() => onNavigate('credit-cards')}
+                >
+                  <span>Quản lý</span>
                   <ArrowRight size={13} aria-hidden="true" />
                 </button>
               </div>
-              {creditCards.length === 0 ? (
+              {!collapsedSet.has('credit_cards') && (creditCards.length === 0 ? (
                 <div className="panel" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                     Chưa có thẻ tín dụng nào được theo dõi.
@@ -1179,24 +1335,38 @@ export function DashboardView({
                     );
                   })}
                 </div>
-              )}
+              ))}
             </section>
           ),
           savings: (() => {
             const activeBooks = (savingsOverview?.items || []).filter((s) => s.book.status === 'active');
             return (
               <section style={{ marginBottom: 20 }} aria-label="Chi tiết Sổ tiết kiệm">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <PiggyBank size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
-                    <span>Sổ tiết kiệm ({activeBooks.length})</span>
-                  </h2>
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('savings')}>
-                    <span>Quản lý sổ</span>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginBottom: collapsedSet.has('savings') ? 0 : 10,
+                  }}
+                >
+                  {renderSectionToggle(
+                    'savings',
+                    `Sổ tiết kiệm (${activeBooks.length})`,
+                    <PiggyBank size={15} style={{ color: 'var(--brand)', flexShrink: 0 }} aria-hidden="true" />,
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+                    onClick={() => onNavigate('savings')}
+                  >
+                    <span>Quản lý</span>
                     <ArrowRight size={13} aria-hidden="true" />
                   </button>
                 </div>
-                {activeBooks.length === 0 ? (
+                {!collapsedSet.has('savings') && (activeBooks.length === 0 ? (
                   <div className="panel" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                       Chưa có sổ tiết kiệm nào đang gửi.
@@ -1251,47 +1421,59 @@ export function DashboardView({
                       );
                     })}
                   </div>
-                )}
+                ))}
               </section>
             );
           })(),
           cashflow_7d: (
       <section className="panel" style={{ marginBottom: 20 }}>
-        <div className="panel-header">
-          <div>
-            <h2>Biểu đồ thu chi 7 ngày qua</h2>
-            <p className="panel-sub">
-              {activeDayItem ? (
-                <>
-                  Ngày <strong className="mono">{activeDayItem.date}</strong>:{' '}
-                  <span className="amount-credit">+{formatVND(activeDayItem.credit)}</span> ·{' '}
-                  <span style={{ color: 'var(--ink-secondary)' }} className="mono">
-                    -{formatVND(activeDayItem.debit)}
-                  </span>{' '}
-                  ({activeDayItem.count} giao dịch)
-                </>
-              ) : (
-                'Chạm vào từng ngày để xem tổng thu và tổng chi'
-              )}
-            </p>
+        <div
+          className="panel-header"
+          style={{
+            flexDirection: 'column',
+            alignItems: 'stretch',
+            gap: 6,
+            borderBottom: collapsedSet.has('cashflow_7d') ? 'none' : undefined,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            {renderSectionToggle('cashflow_7d', 'Biểu đồ thu chi 7 ngày qua')}
           </div>
-
-          <div className="cashflow-header-stats">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span className="legend-dot" style={{ background: 'var(--emerald)' }} />
-              <span>
-                Thu 7 ngày: <strong className="amount-credit">+{formatVND(chartStats.weekCredit)}</strong>
-              </span>
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span className="legend-dot" style={{ background: 'var(--danger)' }} />
-              <span>
-                Chi 7 ngày: <strong className="mono">-{formatVND(chartStats.weekDebit)}</strong>
-              </span>
-            </span>
-          </div>
+          {!collapsedSet.has('cashflow_7d') && (
+            <>
+              <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
+                {activeDayItem ? (
+                  <>
+                    Ngày <strong className="mono">{activeDayItem.date}</strong>:{' '}
+                    <span className="amount-credit">+{formatVND(activeDayItem.credit)}</span> ·{' '}
+                    <span style={{ color: 'var(--ink-secondary)' }} className="mono">
+                      -{formatVND(activeDayItem.debit)}
+                    </span>{' '}
+                    ({activeDayItem.count} giao dịch)
+                  </>
+                ) : (
+                  'Chạm vào từng ngày để xem tổng thu và tổng chi'
+                )}
+              </p>
+              <div className="cashflow-header-stats" style={{ paddingLeft: 22 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className="legend-dot" style={{ background: 'var(--emerald)' }} />
+                  <span>
+                    Thu 7 ngày: <strong className="amount-credit">+{formatVND(chartStats.weekCredit)}</strong>
+                  </span>
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className="legend-dot" style={{ background: 'var(--danger)' }} />
+                  <span>
+                    Chi 7 ngày: <strong className="mono">-{formatVND(chartStats.weekDebit)}</strong>
+                  </span>
+                </span>
+              </div>
+            </>
+          )}
         </div>
 
+        {!collapsedSet.has('cashflow_7d') && (
         <div className="panel-body">
           {loading && !data ? (
             <div className="skeleton" style={{ height: 196, width: '100%' }} />
@@ -1412,42 +1594,56 @@ export function DashboardView({
             </>
           )}
         </div>
+        )}
       </section>
           ),
           pie_breakdown: (
       <section className="panel" style={{ marginBottom: 20 }}>
-        <div className="panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <h2>Biểu đồ cơ cấu thu chi (Pie / Donut)</h2>
-            <p className="panel-sub">
-              Phân bổ theo thẻ phân loại, ngân hàng hoặc tỉ lệ thu/chi (tự động bỏ qua các giao dịch đã ẩn khỏi báo cáo).
-            </p>
+        <div
+          className="panel-header"
+          style={{
+            flexDirection: 'column',
+            alignItems: 'stretch',
+            gap: 8,
+            borderBottom: collapsedSet.has('pie_breakdown') ? 'none' : undefined,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            {renderSectionToggle('pie_breakdown', 'Biểu đồ cơ cấu thu chi (Pie / Donut)')}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div className="segmented" role="tablist" aria-label="Khoảng thời gian biểu đồ tròn">
-              {(
-                [
-                  ['today', 'Hôm nay'],
-                  ['7d', '7 ngày'],
-                  ['month', 'Tháng này'],
-                  ['year', 'Năm nay'],
-                ] as const
-              ).map(([p, label]) => (
-                <button
-                  key={p}
-                  type="button"
-                  role="tab"
-                  aria-selected={piePeriod === p}
-                  className={piePeriod === p ? 'is-active' : ''}
-                  onClick={() => setPiePeriod(p)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
+          {!collapsedSet.has('pie_breakdown') && (
+            <>
+              <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
+                Phân bổ theo thẻ phân loại, ngân hàng, ví tiền hoặc tỉ lệ thu/chi.
+              </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="segmented" role="tablist" aria-label="Khoảng thời gian biểu đồ tròn">
+                  {(
+                    [
+                      ['today', 'Hôm nay'],
+                      ['7d', '7 ngày'],
+                      ['month', 'Tháng này'],
+                      ['year', 'Năm nay'],
+                    ] as const
+                  ).map(([p, label]) => (
+                    <button
+                      key={p}
+                      type="button"
+                      role="tab"
+                      aria-selected={piePeriod === p}
+                      className={piePeriod === p ? 'is-active' : ''}
+                      onClick={() => setPiePeriod(p)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
+        {!collapsedSet.has('pie_breakdown') && (
         <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <div className="segmented segmented-scroll" role="tablist" aria-label="Góc nhìn biểu đồ tròn">
@@ -1625,6 +1821,7 @@ export function DashboardView({
             </div>
           )}
         </div>
+        )}
       </section>
           ),
           precious: (
@@ -1632,22 +1829,39 @@ export function DashboardView({
               {/* Compact Precious Assets & Top Market Quotes Widget */}
       {precious && (
         <section className="panel" style={{ marginBottom: 20 }}>
-          <div className="panel-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Coins size={18} style={{ color: '#d97706' }} aria-hidden="true" />
-              <div>
-                <h2>Sổ Vàng, Bạc &amp; Ngoại tệ</h2>
-                <p className="panel-sub">
-                  Tài sản tích lũy và bảng giá cập nhật tự động
-                </p>
-              </div>
+          <div
+            className="panel-header"
+            style={{
+              flexDirection: 'column',
+              alignItems: 'stretch',
+              gap: 4,
+              borderBottom: collapsedSet.has('precious') ? 'none' : undefined,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              {renderSectionToggle(
+                'precious',
+                'Sổ Vàng, Bạc & Ngoại tệ',
+                <Coins size={15} style={{ color: '#d97706', flexShrink: 0 }} aria-hidden="true" />,
+              )}
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+                onClick={() => onNavigate('precious')}
+              >
+                <span>Xem tất cả</span>
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
             </div>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('precious')}>
-              <span>Xem chi tiết</span>
-              <ArrowRight size={13} aria-hidden="true" />
-            </button>
+            {!collapsedSet.has('precious') && (
+              <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
+                Tài sản tích lũy và bảng giá cập nhật tự động
+              </p>
+            )}
           </div>
 
+          {!collapsedSet.has('precious') && (
           <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="account-summary-grid">
               {(['gold', 'silver', 'fx'] as const).map((t) => {
@@ -1732,24 +1946,46 @@ export function DashboardView({
               );
             })()}
           </div>
+          )}
         </section>
       )}
             </>
           ),
           recent_tx: (
       <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>Giao dịch gần đây</h2>
-            <p className="panel-sub">Chạm vào một giao dịch bất kỳ để xem đầy đủ chi tiết số dư và mã tham chiếu.</p>
+        <div
+          className="panel-header"
+          style={{
+            flexDirection: 'column',
+            alignItems: 'stretch',
+            gap: 4,
+            borderBottom: collapsedSet.has('recent_tx') ? 'none' : undefined,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            {renderSectionToggle(
+              'recent_tx',
+              'Giao dịch gần đây',
+              <FileSpreadsheet size={15} style={{ color: 'var(--brand-ink)', flexShrink: 0 }} aria-hidden="true" />,
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+              onClick={() => onNavigate('transactions')}
+            >
+              <span>Xem tất cả</span>
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
           </div>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => onNavigate('transactions')}>
-            <span>Xem tất cả</span>
-            <ArrowRight size={13} aria-hidden="true" />
-          </button>
+          {!collapsedSet.has('recent_tx') && (
+            <p className="panel-sub" style={{ margin: 0, paddingLeft: 22 }}>
+              Chạm vào một giao dịch bất kỳ để xem đầy đủ chi tiết số dư và mã tham chiếu.
+            </p>
+          )}
         </div>
 
-        {loading && !data ? (
+        {!collapsedSet.has('recent_tx') && (loading && !data ? (
           <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="skeleton" style={{ height: 42 }} />
             <div className="skeleton" style={{ height: 42 }} />
@@ -1894,7 +2130,7 @@ export function DashboardView({
               </table>
             </div>
           </>
-        )}
+        ))}
       </section>
           ),
         };

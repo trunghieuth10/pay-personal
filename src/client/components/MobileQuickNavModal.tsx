@@ -28,21 +28,24 @@ import { useToast } from './Toast';
 interface MobileQuickNavModalProps {
   open: boolean;
   items: MobileQuickNavItem[];
+  hidden: boolean;
   onClose: () => void;
-  onSaved: (next: MobileQuickNavItem[]) => void;
+  onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
 }
 
-export function MobileQuickNavModal({ open, items, onClose, onSaved }: MobileQuickNavModalProps) {
+export function MobileQuickNavModal({ open, items, hidden, onClose, onSaved }: MobileQuickNavModalProps) {
   const { notify } = useToast();
   const [draft, setDraft] = useState<MobileQuickNavItem[]>(() => normalizeMobileQuickNav(items));
+  const [draftHidden, setDraftHidden] = useState<boolean>(hidden);
   const [saving, setSaving] = useState(false);
   const [draggedId, setDraggedId] = useState<MobileQuickNavTabId | null>(null);
 
   useEffect(() => {
     if (open) {
       setDraft(normalizeMobileQuickNav(items));
+      setDraftHidden(hidden);
     }
-  }, [open, items]);
+  }, [open, items, hidden]);
 
   if (!open) return null;
 
@@ -56,13 +59,14 @@ export function MobileQuickNavModal({ open, items, onClose, onSaved }: MobileQui
     try {
       try {
         window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(clean));
+        window.localStorage.setItem('pp_mobile_quick_nav_hidden', draftHidden ? '1' : '0');
       } catch {
         // ignore
       }
-      await api.updateSettings({ mobile_quick_nav: clean });
-      onSaved(clean);
+      await api.updateSettings({ mobile_quick_nav: clean, mobile_quick_nav_hidden: draftHidden });
+      onSaved(clean, draftHidden);
       onClose();
-      notify('Đã lưu thanh điều hướng nhanh (đồng bộ đa thiết bị)');
+      notify(draftHidden ? 'Đã ẩn thanh điều hướng nhanh (đồng bộ đa thiết bị)' : 'Đã lưu thanh điều hướng nhanh (đồng bộ đa thiết bị)');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không thể lưu thanh điều hướng nhanh', 'error');
     } finally {
@@ -95,57 +99,79 @@ export function MobileQuickNavModal({ open, items, onClose, onSaved }: MobileQui
         </div>
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Toggle hide entire mobile quick nav */}
+          <label
+            className="flat-well"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '10px 12px',
+              cursor: 'pointer',
+              borderColor: draftHidden ? 'var(--warning)' : undefined,
+              background: draftHidden ? 'var(--warning-bg)' : undefined,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink-primary)' }}>
+                Ẩn thanh truy cập nhanh dưới đáy màn hình
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
+                Tắt thanh này để mở rộng không gian xem trên điện thoại (vẫn mở Menu bằng nút ≡ ở góc trên trái).
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={draftHidden}
+              onChange={(e) => setDraftHidden(e.target.checked)}
+              style={{ width: 18, height: 18, flexShrink: 0, cursor: 'pointer' }}
+            />
+          </label>
+
           <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
-            Chọn tối đa <strong>{MAX_MOBILE_QUICK_NAV_ITEMS} chức năng</strong> hiển thị ở thanh đáy điện thoại (nút <strong>Menu</strong> luôn được giữ ở cuối). Bạn có thể kéo thả hoặc bấm ▲ / ▼ để sắp xếp và đặt tên hiển thị ngắn gọn.
+            Chọn tối đa <strong>{MAX_MOBILE_QUICK_NAV_ITEMS} chức năng</strong> hiển thị ở thanh đáy điện thoại (nút <strong>Menu</strong> cũng là tuỳ chọn có thể bỏ hoặc sắp xếp tuỳ ý).
           </div>
 
           {/* Live Preview */}
-          <div
-            className="flat-well"
-            style={{
-              padding: '8px 10px',
-              display: 'grid',
-              gridTemplateColumns: `repeat(${draft.length + 1}, minmax(0, 1fr))`,
-              gap: 4,
-              textAlign: 'center',
-              background: 'var(--bg-surface)',
-            }}
-            aria-label="Xem trước thanh điều hướng nhanh"
-          >
-            {draft.map((item) => (
-              <div
-                key={item.id}
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  color: 'var(--brand-ink)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                  padding: '4px 2px',
-                  borderRadius: 6,
-                  background: 'var(--brand-soft)',
-                }}
-              >
-                {resolveMobileQuickNavLabel(item)}
-              </div>
-            ))}
+          {!draftHidden && (
             <div
+              className="flat-well"
               style={{
-                fontSize: '11px',
-                fontWeight: 600,
-                color: 'var(--ink-muted)',
-                padding: '4px 2px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 3,
+                padding: '8px 10px',
+                display: 'grid',
+                gridTemplateColumns: `repeat(${Math.max(1, draft.length)}, minmax(0, 1fr))`,
+                gap: 4,
+                textAlign: 'center',
+                background: 'var(--bg-surface)',
               }}
+              aria-label="Xem trước thanh điều hướng nhanh"
             >
-              <Menu size={11} aria-hidden="true" />
-              <span>Menu</span>
+              {draft.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    color: item.id === 'menu' ? 'var(--ink-secondary)' : 'var(--brand-ink)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    padding: '4px 2px',
+                    borderRadius: 6,
+                    background: item.id === 'menu' ? 'var(--bg-well)' : 'var(--brand-soft)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 3,
+                  }}
+                >
+                  {item.id === 'menu' && <Menu size={11} aria-hidden="true" />}
+                  <span>{resolveMobileQuickNavLabel(item)}</span>
+                </div>
+              ))}
             </div>
-          </div>
+          )}
 
           {/* Selected items list */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

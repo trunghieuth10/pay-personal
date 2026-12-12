@@ -2754,6 +2754,10 @@ dialog.modal-dialog {
 }
 
 /* ─── Mobile Bottom Tab Bar & Friendly Mobile Activity Cards ────────────── */
+.app-shell.hide-quick-nav .page-container {
+  padding-bottom: 24px !important;
+}
+
 .mobile-bottom-nav {
   display: none;
 }
@@ -5169,4 +5173,41 @@ dialog.modal-dialog {
 
 .up-icon-muted {
   color: var(--ink-muted);
+}
+
+/* Collapsible Dashboard Section Heading */
+.dash-section-toggle {
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 2px 4px 2px 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  border-radius: 6px;
+  transition: color 0.14s ease;
+}
+.dash-section-toggle:hover {
+  color: var(--brand-ink);
+}
+.dash-section-toggle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.dash-section-toggle-chevron {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  transition: transform 0.16s ease, color 0.14s ease;
+}
+.dash-section-toggle:hover .dash-section-toggle-chevron {
+  color: var(--brand-ink);
 }

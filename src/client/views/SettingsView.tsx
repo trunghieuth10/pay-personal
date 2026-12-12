@@ -549,6 +549,13 @@ export function SettingsView({
       return normalizeMobileQuickNav();
     }
   });
+  const [mobileQuickNavHidden, setMobileQuickNavHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_mobile_quick_nav_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [testingTele, setTestingTele] = useState(false);
 
   const [showApiKey, setShowApiKey] = useState(false);
@@ -587,6 +594,10 @@ export function SettingsView({
       const cleanNav = normalizeMobileQuickNav(s.mobile_quick_nav);
       setMobileQuickNav(cleanNav);
       try { window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(cleanNav)); } catch { /* ignore */ }
+    }
+    if (typeof s.mobile_quick_nav_hidden === 'boolean') {
+      setMobileQuickNavHidden(s.mobile_quick_nav_hidden);
+      try { window.localStorage.setItem('pp_mobile_quick_nav_hidden', s.mobile_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
     }
     setShopName(s.shop_name || '');
     setShopPhone(s.shop_phone || '');
@@ -2159,12 +2170,15 @@ export function SettingsView({
             <div>
               <h2>Thanh điều hướng nhanh (Điện thoại)</h2>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                {mobileQuickNav.map((item) => (
-                  <span key={item.id} className="badge badge-neutral">
-                    {resolveMobileQuickNavLabel(item)}
-                  </span>
-                ))}
-                <span className="badge badge-neutral">Menu</span>
+                {mobileQuickNavHidden ? (
+                  <span className="badge badge-warning">Đang ẩn thanh truy cập nhanh</span>
+                ) : (
+                  mobileQuickNav.map((item) => (
+                    <span key={item.id} className="badge badge-neutral">
+                      {resolveMobileQuickNavLabel(item)}
+                    </span>
+                  ))
+                )}
               </div>
             </div>
             <button
@@ -6014,9 +6028,11 @@ export function SettingsView({
       <MobileQuickNavModal
         open={showQuickNavModal}
         items={mobileQuickNav}
+        hidden={mobileQuickNavHidden}
         onClose={() => setShowQuickNavModal(false)}
-        onSaved={(next) => {
+        onSaved={(next, nextHidden) => {
           setMobileQuickNav(next);
+          setMobileQuickNavHidden(nextHidden);
           onSettingsSaved?.();
         }}
       />

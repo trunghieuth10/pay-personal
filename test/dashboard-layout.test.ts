@@ -11,6 +11,8 @@ describe('dashboard-layout', () => {
   it('returns default order and empty hidden when input is invalid', () => {
     expect(normalizeDashboardLayout(null)).toEqual(DEFAULT_DASHBOARD_LAYOUT);
     expect(normalizeDashboardLayout({})).toEqual(DEFAULT_DASHBOARD_LAYOUT);
+    expect(DEFAULT_DASHBOARD_LAYOUT.order[0]).toBe('portfolio');
+    expect(DEFAULT_DASHBOARD_LAYOUT.order[1]).toBe('metrics');
   });
 
   it('preserves valid custom order, deduplicates, and appends missing widgets', () => {
@@ -27,7 +29,7 @@ describe('dashboard-layout', () => {
     const preciousIdx = DEFAULT_DASHBOARD_LAYOUT.order.indexOf('precious');
     const moved = moveDashboardWidget(DEFAULT_DASHBOARD_LAYOUT.order, preciousIdx, 0);
     expect(moved[0]).toBe('precious');
-    expect(moved[1]).toBe('metrics');
+    expect(moved[1]).toBe('portfolio');
 
     const h1 = toggleDashboardWidgetHidden([], 'pie_breakdown');
     expect(h1).toEqual(['pie_breakdown']);

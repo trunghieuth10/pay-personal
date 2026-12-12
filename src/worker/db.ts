@@ -1508,6 +1508,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
         return normalizeDashboardLayout();
       }
     })(),
+    mobile_quick_nav_hidden: map.get('mobile_quick_nav_hidden') === 'true',
     mobile_quick_nav: (() => {
       const raw = map.get('mobile_quick_nav');
       if (!raw) return normalizeMobileQuickNav();
@@ -1866,6 +1867,9 @@ export async function updateSettings(
   }
   if (patch.mobile_quick_nav !== undefined) {
     entries.push(['mobile_quick_nav', JSON.stringify(normalizeMobileQuickNav(patch.mobile_quick_nav))]);
+  }
+  if (patch.mobile_quick_nav_hidden !== undefined) {
+    entries.push(['mobile_quick_nav_hidden', patch.mobile_quick_nav_hidden ? 'true' : 'false']);
   }
   if (patch.precious_telegram_schedule_mode !== undefined) {
     const m = patch.precious_telegram_schedule_mode;

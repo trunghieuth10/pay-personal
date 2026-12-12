@@ -1,8 +1,8 @@
 export type DashboardWidgetId =
+  | 'portfolio'
   | 'metrics'
   | 'pie_breakdown'
   | 'cashflow_7d'
-  | 'portfolio'
   | 'accounts'
   | 'wallets'
   | 'credit_cards'
@@ -23,6 +23,11 @@ export interface DashboardLayoutConfig {
 
 export const DASHBOARD_WIDGET_DEFINITIONS: readonly DashboardWidgetDefinition[] = [
   {
+    id: 'portfolio',
+    label: 'Tổng quan tài sản & Hạng mục tài chính',
+    description: 'Tổng hợp nhanh số dư Tài khoản, Ví tiền, Sổ tiết kiệm, Thẻ tín dụng, Vay/Nợ và Vàng/Bạc.',
+  },
+  {
     id: 'metrics',
     label: 'Tổng hợp thu chi hôm nay',
     description: 'Các thẻ chỉ số tiền vào, tiền ra, dòng tiền ròng và số giao dịch trong ngày.',
@@ -36,11 +41,6 @@ export const DASHBOARD_WIDGET_DEFINITIONS: readonly DashboardWidgetDefinition[] 
     id: 'cashflow_7d',
     label: 'Biểu đồ thu chi 7 ngày qua',
     description: 'Biểu đồ cột so sánh thu – chi từng ngày trong tuần gần nhất.',
-  },
-  {
-    id: 'portfolio',
-    label: 'Tổng quan tài sản & Hạng mục tài chính',
-    description: 'Tổng hợp nhanh số dư Tài khoản, Ví tiền, Sổ tiết kiệm, Thẻ tín dụng, Vay/Nợ và Vàng/Bạc.',
   },
   {
     id: 'accounts',
