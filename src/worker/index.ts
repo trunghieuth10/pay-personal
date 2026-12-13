@@ -1990,9 +1990,6 @@ async function handleVisionVerifyReceipt(params: {
   const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
 
   if (path === '/api/auth/passkeys' || path.startsWith('/api/auth/passkeys/')) {
-    if (method !== 'GET' && !isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const [status, data] = await passkeyRequest(env.DB, {
       path,
       method,
@@ -2062,9 +2059,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/vision/verify-receipt') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const visAdminRate = await consumeActionRateLimit(env.DB, `vis_admin:${getClientIp(request)}`, 20, 60);
     if (!visAdminRate.allowed) {
       return json(
@@ -2078,9 +2072,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/vision/scan-menu') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const scanRate = await consumeActionRateLimit(env.DB, `menu_scan:${getClientIp(request)}`, 15, 60);
     if (!scanRate.allowed) {
       return json(
@@ -2111,9 +2102,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/password') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const pwdRateKey = `pwd:${getClientIp(request)}`;
     const rate = await checkLoginRateLimit(env.DB, pwdRateKey);
     if (!rate.allowed) {
@@ -2159,9 +2147,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/sessions/revoke-others') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const revoked = await revokeOtherAdminSessions(env.DB, adminAuth.currentSessionId);
     await deleteAllOtherAdminPushSubscriptions(env.DB, adminAuth.currentSessionId);
     await revokeAdminRealtimeSockets(env, { exceptSessionId: adminAuth.currentSessionId });
@@ -2170,9 +2155,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const adminSessionMatch = path.match(/^\/api\/auth\/sessions\/(\d+)$/);
   if (method === 'DELETE' && adminSessionMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const { revoked, sessionId } = await revokeAdminSessionByIdWithInfo(env.DB, Number(adminSessionMatch[1]));
     if (!revoked) {
       return json({ error: 'Không tìm thấy phiên đăng nhập hoặc đã bị thu hồi' }, 404);
@@ -3682,6 +3664,7 @@ async function handleVisionVerifyReceipt(params: {
         prefix: settings.backup_s3_prefix,
         accessKeyId: settings.backup_s3_access_key,
         secretAccessKey: settings.backup_s3_secret_key,
+        allowLocal,
       });
       return json({ data: items });
     } catch (err) {
@@ -3690,9 +3673,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/backup/s3/upload') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     try {
       const body = await readJsonBody<{ include_secrets?: boolean; password?: string }>(request).catch(
         () => ({} as { include_secrets?: boolean; password?: string }),
@@ -3712,6 +3692,7 @@ async function handleVisionVerifyReceipt(params: {
           prefix: settings.backup_s3_prefix,
           accessKeyId: settings.backup_s3_access_key,
           secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
         },
         fileName,
         JSON.stringify(payloadToStore, null, 2),
@@ -3732,9 +3713,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/backup/s3/restore') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     try {
       const body = await readJsonBody<{ key?: string; password?: string }>(request);
       const key = String(body.key || '').trim();
@@ -3749,6 +3727,7 @@ async function handleVisionVerifyReceipt(params: {
           prefix: settings.backup_s3_prefix,
           accessKeyId: settings.backup_s3_access_key,
           secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
         },
         key,
       );
@@ -3779,9 +3758,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/backup/r2/upload') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     if (!env.BACKUP_BUCKET) {
       return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
     }
@@ -3790,7 +3766,7 @@ async function handleVisionVerifyReceipt(params: {
       const includeSecrets = Boolean(body?.include_secrets);
       const password = typeof body?.password === 'string' ? body.password.trim() : '';
       const backup = await exportFullBackup(env.DB, { includeSecrets });
-      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const ts = new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const key = password ? `backups/pay-personal-backup-${ts}.enc.json` : `backups/pay-personal-backup-${ts}.json`;
       const payloadToStore = password ? await encryptBackupPayload(backup, password) : backup;
       const bodyText = JSON.stringify(payloadToStore, null, 2);
@@ -3814,9 +3790,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/backup/r2/restore') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     if (!env.BACKUP_BUCKET) {
       return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
     }
@@ -3862,9 +3835,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/restore') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     try {
       const contentType = (request.headers.get('content-type') || '').toLowerCase();
       let plainBackup: unknown;
@@ -3902,9 +3872,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/settings/reset-data') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<{
       scopes?: string[];
       reset_sequence?: boolean;
@@ -3991,9 +3958,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/push/test') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const settings = await getSettings(env.DB, env);
     const res = await sendTestWebPush(env.DB, settings, allowLocal);
     return json({ data: res });
@@ -4162,9 +4126,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/settings/ai-models') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const rate = await consumeActionRateLimit(env.DB, `ai_models:${getClientIp(request)}`, 12, 60);
     if (!rate.allowed) {
       return json(
@@ -4210,9 +4171,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/settings/test-ai') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const rate = await consumeActionRateLimit(env.DB, `ai_test:${getClientIp(request)}`, 15, 60);
     if (!rate.allowed) {
       return json(
@@ -4531,9 +4489,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/config' && method === 'PUT') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<{
       owner_id?: string;
       builtin_fallback_enabled?: boolean;
@@ -4611,9 +4566,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/rules' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<Record<string, unknown>>(request, 512 * 1024);
     const ownerId = resolveParserOwner(adminAuth, url, body.owner_id);
     const cfg = await getUniversalParserConfig(env.DB);
@@ -4643,9 +4595,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const parserRuleActionMatch = path.match(/^\/api\/parser\/rules\/([^/]+)\/(toggle|restore-version)$/);
   if (method === 'POST' && parserRuleActionMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const ruleId = safeDecodePathSegment(parserRuleActionMatch[1]);
     if (ruleId === null) {
       return json({ error: 'ID quy tắc chứa ký tự URL không hợp lệ' }, 400);
@@ -4735,9 +4684,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const parserRuleMatch = path.match(/^\/api\/parser\/rules\/([^/]+)$/);
   if (parserRuleMatch && (method === 'PUT' || method === 'DELETE')) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const ruleId = safeDecodePathSegment(parserRuleMatch[1]);
     if (ruleId === null) {
       return json({ error: 'ID quy tắc chứa ký tự URL không hợp lệ' }, 400);
@@ -4774,9 +4720,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/samples' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<Record<string, unknown>>(request, 512 * 1024);
     const ownerId = resolveParserOwner(adminAuth, url, body.owner_id);
     const rawMsg = String(body.rawMessage ?? body.raw_message ?? '').trim();
@@ -4813,9 +4756,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const parserSampleMatch = path.match(/^\/api\/parser\/samples\/([^/]+)$/);
   if (method === 'DELETE' && parserSampleMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const sampleId = safeDecodePathSegment(parserSampleMatch[1]);
     if (sampleId === null) {
       return json({ error: 'ID mẫu kiểm thử chứa ký tự URL không hợp lệ' }, 400);
@@ -4833,9 +4773,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/test' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<{
       owner_id?: string;
       payload?: unknown;
@@ -4952,9 +4889,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/ai-generate' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const rate = await consumeActionRateLimit(env.DB, `parser_ai_gen:${getClientIp(request)}`, 12, 60);
     if (!rate.allowed) {
       return json(
@@ -5091,9 +5025,6 @@ async function handleVisionVerifyReceipt(params: {
       return json({ data: await listMcpOauthClients(env.DB) });
     }
     if (method === 'POST') {
-      if (!isSameOriginMutation(request, url.origin)) {
-        return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-      }
       const body = await readJsonBody<{
         client_name?: string;
         redirect_uris?: unknown;
@@ -5143,9 +5074,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const oauthClientMatch = path.match(/^\/api\/mcp\/oauth\/clients\/([^/]+)$/);
   if (method === 'DELETE' && oauthClientMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     let clientId: string;
     try {
       clientId = decodeURIComponent(oauthClientMatch[1]).trim();
@@ -5165,9 +5093,6 @@ async function handleVisionVerifyReceipt(params: {
       return json(await listOpenApiKeysAdmin(env, url.origin));
     }
     if (method === 'POST') {
-      if (!isSameOriginMutation(request, url.origin)) {
-        return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-      }
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {
         return json(await createOpenApiKeyAdmin(env, body), 201);
@@ -5181,9 +5106,6 @@ async function handleVisionVerifyReceipt(params: {
   if (openApiKeyMatch) {
     const keyId = Number(openApiKeyMatch[1]);
     const action = openApiKeyMatch[2];
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     if (method === 'PATCH' && !action) {
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {

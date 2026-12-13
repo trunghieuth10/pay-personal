@@ -125,13 +125,24 @@ describe('smart bank statement import helpers', () => {
     expect(second.imported).toBe(0);
     expect(second.skipped).toBe(2);
 
+    // Statement without reference_code must still deduplicate by (type, amount, date, description)
+    const noRefCsv = [
+      'Ngày giao dịch,Ngân hàng,Tiền vào,Nội dung giao dịch',
+      '16/06/2025 10:00:00,VCB,250000,Thu tien ca phe sang',
+    ].join('\n');
+    const noRefFirst = await importTransactionsCsv(db, noRefCsv);
+    expect(noRefFirst.imported).toBe(1);
+    const noRefSecond = await importTransactionsCsv(db, noRefCsv);
+    expect(noRefSecond.imported).toBe(0);
+    expect(noRefSecond.skipped).toBe(1);
+
     // Exported backup includes a verifiable SHA-256 checksum
     const exported = await exportFullBackup(db, { includeSecrets: false });
     expect(exported.checksum).toMatch(/^[a-f0-9]{64}$/);
     const check = await validateBackupPayload(exported);
     expect(check.valid).toBe(true);
     expect(check.checksum_status).toBe('verified');
-    expect(check.counts.transactions).toBe(2);
+    expect(check.counts.transactions).toBe(3);
   });
 });
 

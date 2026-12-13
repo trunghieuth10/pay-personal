@@ -58,6 +58,7 @@ import {
   type ReportPieMode,
 } from '../../shared/report-charts';
 import { formatVND } from '../../shared/vietqr';
+import { isModuleEnabled, type ToggleableModuleId } from '../../shared/modules';
 import { api } from '../api';
 import { CopyChip, useToast } from '../components/Toast';
 
@@ -66,6 +67,7 @@ interface DashboardViewProps {
   onInspectTransaction: (id: number) => void;
   refreshTrigger?: number;
   guideAction?: { mode: 'open' | 'toggle'; seq: number };
+  enabledModules?: readonly ToggleableModuleId[];
 }
 
 export function StatusBadge({
@@ -207,6 +209,7 @@ export function DashboardView({
   onInspectTransaction,
   refreshTrigger = 0,
   guideAction,
+  enabledModules,
 }: DashboardViewProps) {
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
@@ -519,33 +522,39 @@ export function DashboardView({
                 <span>Thêm tài khoản</span>
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
-              onClick={() => onNavigate('orders')}
-            >
-              <Link2 size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
-              <span>Link thu tiền</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
-              onClick={() => onNavigate('billing')}
-            >
-              <Printer size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
-              <span>In hoá đơn</span>
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm${accounts.length > 0 ? ' btn-primary' : ''}`}
-              style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
-              onClick={() => onNavigate('qrdisplay')}
-            >
-              <Monitor size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
-              <span>QR tại quầy</span>
-            </button>
+            {isModuleEnabled(enabledModules, 'orders') && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
+                onClick={() => onNavigate('orders')}
+              >
+                <Link2 size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span>Link thu tiền</span>
+              </button>
+            )}
+            {isModuleEnabled(enabledModules, 'billing') && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
+                onClick={() => onNavigate('billing')}
+              >
+                <Printer size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span>In hoá đơn</span>
+              </button>
+            )}
+            {isModuleEnabled(enabledModules, 'qrdisplay') && (
+              <button
+                type="button"
+                className={`btn btn-sm${accounts.length > 0 ? ' btn-primary' : ''}`}
+                style={{ padding: '0 8px', whiteSpace: 'nowrap' }}
+                onClick={() => onNavigate('qrdisplay')}
+              >
+                <Monitor size={14} style={{ flexShrink: 0 }} aria-hidden="true" />
+                <span>QR tại quầy</span>
+              </button>
+            )}
           </div>
         </div>
       </section>

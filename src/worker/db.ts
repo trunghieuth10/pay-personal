@@ -5980,6 +5980,7 @@ export async function importTransactionsCsv(
     const txDate = parseStatementDate(rawDate) || new Date().toISOString();
 
     const refCode = idxRef >= 0 ? (r[idxRef] || '').trim() : '';
+    const descText = ((idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ sao kê').trim();
     if (refCode.length >= 4) {
       const existingDup = await db
         .prepare(
@@ -5988,6 +5989,17 @@ export async function importTransactionsCsv(
         .bind(txType, Math.round(amt), refCode)
         .first<{ id: number }>();
       if (existingDup) {
+        skipped += 1;
+        continue;
+      }
+    } else if (rawDate) {
+      const existingFallbackDup = await db
+        .prepare(
+          "SELECT id FROM transactions WHERE transaction_type = ? AND amount = ? AND transaction_date = ? AND UPPER(TRIM(COALESCE(description, ''))) = UPPER(?) LIMIT 1",
+        )
+        .bind(txType, Math.round(amt), txDate, descText)
+        .first<{ id: number }>();
+      if (existingFallbackDup) {
         skipped += 1;
         continue;
       }

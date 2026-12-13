@@ -571,6 +571,10 @@ function WorkspaceShell() {
       return;
     }
     const safe = VALID_TABS.includes(next as ActiveTab) ? (next as ActiveTab) : 'dashboard';
+    if (!isModuleEnabled(enabledModules, safe)) {
+      notify('Module này đang tắt trong Cài đặt cửa hàng → Quản lý Module', 'info');
+      return;
+    }
     window.location.hash = safe;
     setTab(safe);
     setOpenMailId(null);
@@ -599,6 +603,10 @@ function WorkspaceShell() {
   };
 
   const openPrintForTransaction = (tx: TransactionRecord) => {
+    if (!isModuleEnabled(enabledModules, 'billing')) {
+      notify('Module In hoá đơn đang tắt trong Cài đặt cửa hàng → Quản lý Module', 'info');
+      return;
+    }
     setPrintTx(tx);
     navigate('billing');
   };
@@ -1089,6 +1097,7 @@ function WorkspaceShell() {
                   void checkSession(true);
                 }}
                 onNavigate={navigate}
+                onOpenQuickNavModal={() => setShowQuickNavModal(true)}
               />
             )}
             </Suspense>
@@ -1179,7 +1188,7 @@ function WorkspaceShell() {
         refreshTrigger={refreshTick}
         onClose={() => setInspectTxId(null)}
         onNavigate={navigate}
-        onPrintTransaction={openPrintForTransaction}
+        onPrintTransaction={isModuleEnabled(enabledModules, 'billing') ? openPrintForTransaction : undefined}
         onChanged={() => {
           setRefreshTick((n) => n + 1);
           setLastSyncClock(formatClock(new Date()));

@@ -97,7 +97,6 @@ import {
 } from '../receipt-templates';
 import { formatVND } from '../../shared/vietqr';
 import { ResetDataPanel } from '../components/ResetDataPanel';
-import { MobileQuickNavModal } from '../components/MobileQuickNavModal';
 import { normalizeMobileQuickNav, resolveMobileQuickNavLabel, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
 import {
   CHART_IMAGE_PRESETS,
@@ -361,6 +360,7 @@ export function SettingsView({
   initialSection = 'accounts',
   onSettingsSaved,
   onNavigate,
+  onOpenQuickNavModal,
 }: {
   refreshTrigger?: number;
   edgeCapabilities?: EdgeCapabilities;
@@ -371,6 +371,7 @@ export function SettingsView({
   initialSection?: SettingsSection;
   onSettingsSaved?: () => void;
   onNavigate?: (tab: string) => void;
+  onOpenQuickNavModal?: () => void;
 }) {
   const [subTab, setSubTab] = useState<NormalizedSettingsTab>(() => normalizeSettingsSection(initialSection));
 
@@ -566,7 +567,6 @@ export function SettingsView({
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
-  const [showQuickNavModal, setShowQuickNavModal] = useState(false);
   const [mobileQuickNav, setMobileQuickNav] = useState<MobileQuickNavItem[]>(() => {
     try {
       const raw = window.localStorage.getItem('pp_mobile_quick_nav');
@@ -2294,7 +2294,7 @@ export function SettingsView({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => setShowQuickNavModal(true)}
+              onClick={() => onOpenQuickNavModal?.()}
             >
               <span>Tuỳ chỉnh thanh nhanh</span>
             </button>
@@ -6204,6 +6204,9 @@ export function SettingsView({
                   )}
                 </div>
 
+                <div className="field-hint" style={{ marginTop: 2 }}>
+                  Lưu ý: Các bản ghi gắn với thiết bị/tên miền (Passkey, đăng ký thông báo Push, phiên MCP OAuth) không nằm trong file sao lưu — bạn cần đăng ký lại sau khi khôi phục sang tên miền mới.
+                </div>
                 {edgeCapabilities?.r2_backup && (
                   <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -6408,18 +6411,7 @@ export function SettingsView({
         </div>
         )}
       </form>
-      <MobileQuickNavModal
-        open={showQuickNavModal}
-        items={mobileQuickNav}
-        hidden={mobileQuickNavHidden}
-        enabledModules={enabledModules}
-        onClose={() => setShowQuickNavModal(false)}
-        onSaved={(next, nextHidden) => {
-          setMobileQuickNav(next);
-          setMobileQuickNavHidden(nextHidden);
-          onSettingsSaved?.();
-        }}
-      />
+
     </div>
   );
 }
