@@ -9,7 +9,7 @@ import { matchWalletForTransaction } from '../shared/wallets';
 import { listActiveWallets } from './wallets-db';
 import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
 import { generateDisplayCode } from '../shared/display-code';
-import { normalizeEnabledModules } from '../shared/modules';
+import { NEWLY_TOGGLEABLE_MODULE_IDS, normalizeEnabledModules } from '../shared/modules';
 import { normalizeSidebarLayout } from '../shared/sidebar-layout';
 import { autoMapStatementHeaders, parseStatementDate, parseStatementMoney } from '../shared/statement';
 import type {
@@ -634,7 +634,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   return initPromise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-13-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-13-v2';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -802,7 +802,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   ]);
 
   // Batch all column-inspection PRAGMAs in a single D1 round-trip
-  const [bankAccInfo, txInfo, sbInfo, pqInfo, phInfo, inboundInfo, paymentLinksInfo, ftsFlagRes, statsRowRes] =
+  const [bankAccInfo, txInfo, sbInfo, pqInfo, phInfo, inboundInfo, paymentLinksInfo, ftsFlagRes, statsRowRes, modulesMigRes] =
     await db.batch([
       db.prepare('PRAGMA table_info(bank_accounts)'),
       db.prepare('PRAGMA table_info(transactions)'),
@@ -813,6 +813,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       db.prepare('PRAGMA table_info(payment_links)'),
       db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
       db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
+      db.prepare("SELECT key, value FROM settings WHERE key IN ('enabled_modules', 'modules_v2_migrated')"),
     ]);
 
   const alterStmts: D1PreparedStatement[] = [];
@@ -904,6 +905,41 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
         .bind(nowIso),
     );
   }
+  // One-time migration for existing DBs upgrading from 8 toggleable modules -> 14:
+  // preserve user's existing off-toggles while enabling the 6 newly-toggleable core tabs.
+  const modRows = new Map(
+    ((modulesMigRes.results || []) as Array<{ key?: unknown; value?: unknown }>).map((r) => [
+      String(r.key || ''),
+      String(r.value || ''),
+    ]),
+  );
+  if (modRows.get('modules_v2_migrated') !== '1') {
+    const rawEnabled = modRows.get('enabled_modules');
+    if (rawEnabled && rawEnabled.trim()) {
+      const merged = normalizeEnabledModules([
+        ...normalizeEnabledModules(rawEnabled),
+        ...NEWLY_TOGGLEABLE_MODULE_IDS,
+      ]);
+      alterStmts.push(
+        db
+          .prepare(
+            `INSERT INTO settings (key, value, updated_at) VALUES ('enabled_modules', ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          )
+          .bind(JSON.stringify(merged), nowIso),
+      );
+      invalidateSettingsCache(db);
+    }
+    alterStmts.push(
+      db
+        .prepare(
+          `INSERT INTO settings (key, value, updated_at) VALUES ('modules_v2_migrated', '1', ?)
+           ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
+        )
+        .bind(nowIso),
+    );
+  }
+
   alterStmts.push(
     db
       .prepare(

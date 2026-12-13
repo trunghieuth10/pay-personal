@@ -12,6 +12,39 @@ interface ErrorBoundaryState {
   error: Error | null;
 }
 
+const CHUNK_RELOAD_KEY = 'pp_chunk_reload_at';
+
+function isStaleChunkError(err: Error | null | undefined): boolean {
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('chunkloaderror') ||
+    msg.includes('unable to preload css')
+  );
+}
+
+function reloadPageHard(): void {
+  try {
+    if ('caches' in window) {
+      void window.caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => k.startsWith('pay-personal-shell'))
+              .map((k) => window.caches.delete(k)),
+          ),
+        )
+        .catch(() => undefined);
+    }
+  } catch {
+    // ignore
+  }
+  window.location.reload();
+}
+
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
@@ -29,6 +62,21 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
+    if (isStaleChunkError(error)) {
+      try {
+        const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+        const now = Date.now();
+        if (!Number.isFinite(lastReload) || now - lastReload > 15000) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+          reloadPageHard();
+          return;
+        }
+      } catch {
+        reloadPageHard();
+        return;
+      }
+    }
+
     recordClientError(
       {
         kind: 'ui_crash',
@@ -76,10 +124,24 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <button
               type="button"
               className="btn"
-              onClick={() => this.setState({ hasError: false, error: null })}
+              onClick={() => {
+                if (isStaleChunkError(this.state.error)) {
+                  reloadPageHard();
+                } else {
+                  this.setState({ hasError: false, error: null });
+                }
+              }}
             >
               <RotateCw size={14} aria-hidden="true" />
               <span>Tải lại màn hình này</span>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => reloadPageHard()}
+            >
+              <RotateCw size={14} aria-hidden="true" />
+              <span>Tải lại trang</span>
             </button>
             <button
               type="button"

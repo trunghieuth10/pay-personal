@@ -93,6 +93,15 @@ export const TOGGLEABLE_MODULES: ToggleableModuleMeta[] = [
   },
 ];
 
+export const NEWLY_TOGGLEABLE_MODULE_IDS: readonly ToggleableModuleId[] = [
+  'dashboard',
+  'transactions',
+  'finance',
+  'inbound',
+  'parser',
+  'mailbox',
+];
+
 export const ALL_MODULE_IDS: ToggleableModuleId[] = TOGGLEABLE_MODULES.map((m) => m.id);
 const MODULE_ID_SET = new Set<string>(ALL_MODULE_IDS);
 

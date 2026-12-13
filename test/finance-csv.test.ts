@@ -10,7 +10,8 @@ import {
   importSavingsBooksCsv,
   importWalletsCsv,
 } from '../src/worker/finance-csv';
-import { isModuleEnabled, TOGGLEABLE_MODULES } from '../src/shared/modules';
+import { isModuleEnabled, NEWLY_TOGGLEABLE_MODULE_IDS, TOGGLEABLE_MODULES } from '../src/shared/modules';
+import { ensureSchema, getSettings, updateSettings } from '../src/worker/db';
 
 describe('Finance CSV export/import & Sidebar module toggle rules', () => {
   it('allows toggling all 14 non-settings modules off while keeping settings locked on', () => {
@@ -101,5 +102,49 @@ describe('Finance CSV export/import & Sidebar module toggle rules', () => {
     const exported = await exportSavingsBooksCsv(db);
     expect(exported).toContain('So tiet kiem 6T');
     expect(exported).toContain('100000000');
+  });
+
+  it('migrates legacy 8-module enabled_modules once without losing off-toggles or hiding core tabs', async () => {
+    const db = createMemoryD1();
+    await ensureSchema(db);
+    // Simulate a pre-v2 database where only 8 modules existed and user disabled billing & voice
+    await db
+      .prepare("DELETE FROM settings WHERE key IN ('db_schema_version', 'modules_v2_migrated')")
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES ('enabled_modules', ?, '2026-01-01T00:00:00Z')
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .bind(JSON.stringify(['precious', 'orders', 'vietqr', 'qrdisplay', 'webhooks', 'mcp']))
+      .run();
+
+    // Use a fresh D1 wrapper object to bypass WeakMap initializedDbs
+    const dbReopened = {
+      prepare: db.prepare.bind(db),
+      batch: db.batch.bind(db),
+      exec: db.exec.bind(db),
+      dump: db.dump?.bind(db),
+    } as D1Database;
+
+    const settings = await getSettings(dbReopened, {} as any);
+    for (const coreId of NEWLY_TOGGLEABLE_MODULE_IDS) {
+      expect(settings.enabled_modules).toContain(coreId);
+    }
+    expect(settings.enabled_modules).not.toContain('billing');
+    expect(settings.enabled_modules).not.toContain('voice');
+
+    // If the user now intentionally turns off 'dashboard', ensureSchema must NOT re-enable it
+    await updateSettings(dbReopened, {
+      enabled_modules: settings.enabled_modules.filter((m) => m !== 'dashboard'),
+    }, {} as any);
+    const dbReopened2 = {
+      prepare: db.prepare.bind(db),
+      batch: db.batch.bind(db),
+      exec: db.exec.bind(db),
+      dump: db.dump?.bind(db),
+    } as D1Database;
+    const after = await getSettings(dbReopened2, {} as any);
+    expect(after.enabled_modules).not.toContain('dashboard');
   });
 });
