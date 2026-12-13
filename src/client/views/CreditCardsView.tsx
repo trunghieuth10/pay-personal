@@ -8,7 +8,6 @@ import {
   Layers,
   Plus,
   RefreshCw,
-  Search,
   Settings2,
   Sparkles,
   Trash2,
@@ -234,20 +233,18 @@ export default function CreditCardsView({
     }
   };
 
-  const handleScanOldTransactions = async () => {
+  const handleRefreshAndScan = async () => {
     setScanningCards(true);
     try {
-      const res = await api.scanCreditCards();
-      const { scanned, created } = res.data;
+      const res = await api.scanCreditCards().catch(() => null);
+      const created = res?.data?.created || [];
       if (created.length > 0) {
         const labels = created.map((c) => `${c.bank_code} ${c.account_number}`).join(', ');
-        notify(`Đã quét ${scanned} giao dịch cũ và tạo mới ${created.length} thẻ: ${labels}`);
-        await loadData();
-      } else {
-        notify(`Đã quét ${scanned} giao dịch cũ — chưa phát hiện thẻ tín dụng mới nào chưa lưu`);
+        notify(`Đã phát hiện và thêm ${created.length} thẻ mới: ${labels}`);
       }
+      await loadData();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Không quét được giao dịch cũ', 'error');
+      notify(err instanceof Error ? err.message : 'Không thể làm mới dữ liệu thẻ', 'error');
     } finally {
       setScanningCards(false);
     }
@@ -439,25 +436,21 @@ export default function CreditCardsView({
                 {savingReminderTime ? 'Đang lưu...' : 'Lưu giờ'}
               </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void handleScanOldTransactions()}
-              disabled={scanningCards || loading}
-              title="Quét tối đa 1.000 giao dịch cũ gần nhất để tự phát hiện và thêm các thẻ tín dụng chưa lưu"
-            >
-              <Search size={14} aria-hidden="true" />
-              <span>{scanningCards ? 'Đang quét...' : 'Quét giao dịch cũ'}</span>
-            </button>
             <CsvImportExportButtons
               exportUrl={api.exportCreditCardsCsvUrl()}
               onImportCsv={api.importCreditCardsCsv}
               onImported={() => void loadData()}
               entityLabel="thẻ tín dụng"
             />
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData()} disabled={loading}>
-              <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
-              <span>Làm mới</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void handleRefreshAndScan()}
+              disabled={loading || scanningCards}
+              title="Làm mới số liệu và tự động quét giao dịch cũ để phát hiện thẻ chưa lưu"
+            >
+              <RefreshCw size={14} className={loading || scanningCards ? 'spin' : ''} aria-hidden="true" />
+              <span>{scanningCards ? 'Đang làm mới...' : 'Làm mới'}</span>
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddCard(true)}>
               <Plus size={14} aria-hidden="true" />
@@ -634,7 +627,7 @@ export default function CreditCardsView({
                   onChange={(e) => setNewCardAliases(e.target.value)}
                 />
               </label>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <div className="modal-footer">
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowAddCard(false)}>Hủy</button>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={savingNewCard}>
                   <Plus size={14} aria-hidden="true" />
@@ -1176,7 +1169,7 @@ export default function CreditCardsView({
                       </label>
                     )}
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <div className="modal-footer">
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingCardId(null)}>Hủy</button>
                     <button type="submit" className="btn btn-primary btn-sm" disabled={savingCardEdit}>
                       {savingCardEdit ? 'Đang lưu...' : 'Lưu thông số'}

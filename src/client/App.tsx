@@ -60,6 +60,7 @@ import {
   type MobileQuickNavTabId,
 } from '../shared/mobile-quick-nav';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { QuickGuideModal } from './components/QuickGuideModal';
 import { ToastProvider, useToast } from './components/Toast';
 import {
   installGlobalErrorListeners,
@@ -300,6 +301,7 @@ function WorkspaceShell() {
     }
   });
   const [showQuickNavModal, setShowQuickNavModal] = useState(false);
+  const [showQuickGuideModal, setShowQuickGuideModal] = useState(false);
   const [guideAction, setGuideAction] = useState<{ mode: 'open' | 'toggle'; seq: number }>({ mode: 'open', seq: 0 });
   const [inspectTxId, setInspectTxId] = useState<number | null>(null);
   const [printTx, setPrintTx] = useState<TransactionRecord | null>(null);
@@ -644,12 +646,7 @@ function WorkspaceShell() {
 
   const openGettingStartedGuide = () => {
     setSidebarOpen(false);
-    if (tab !== 'dashboard') {
-      navigate('dashboard');
-      setGuideAction((prev) => ({ mode: 'open', seq: prev.seq + 1 }));
-      return;
-    }
-    setGuideAction((prev) => ({ mode: 'toggle', seq: prev.seq + 1 }));
+    setShowQuickGuideModal(true);
   };
 
   const openPrintForTransaction = (tx: TransactionRecord) => {
@@ -1212,6 +1209,12 @@ function WorkspaceShell() {
           </nav>
         );
       })()}
+
+      <QuickGuideModal
+        open={showQuickGuideModal}
+        onClose={() => setShowQuickGuideModal(false)}
+        onNavigate={(nextTab) => navigate(nextTab)}
+      />
 
       <Suspense fallback={null}>
         {showQuickNavModal && (

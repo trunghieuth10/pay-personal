@@ -682,24 +682,22 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                 />
               </label>
 
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '13px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={accounts.length === 0 || newMakeDefault}
-                    onChange={(e) => setNewMakeDefault(e.target.checked)}
-                  />
-                  <span>Đặt làm tài khoản mặc định ngay khi thêm</span>
-                </label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="button" className="btn btn-sm" onClick={() => setShowAddForm(false)}>
-                    Huỷ
-                  </button>
-                  <button type="submit" className="btn btn-primary btn-sm" disabled={savingAcc}>
-                    <Plus size={14} aria-hidden="true" />
-                    <span>{savingAcc ? 'Đang lưu...' : 'Lưu tài khoản'}</span>
-                  </button>
-                </div>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '13px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={accounts.length === 0 || newMakeDefault}
+                  onChange={(e) => setNewMakeDefault(e.target.checked)}
+                />
+                <span>Đặt làm tài khoản mặc định ngay khi thêm</span>
+              </label>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-sm" onClick={() => setShowAddForm(false)}>
+                  Huỷ
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingAcc}>
+                  <Plus size={14} aria-hidden="true" />
+                  <span>{savingAcc ? 'Đang lưu...' : 'Lưu tài khoản'}</span>
+                </button>
               </div>
             </form>
             </div>
@@ -1046,7 +1044,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                     onChange={(e) => setEditingAliasInput(e.target.value)}
                   />
                 </label>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <div className="modal-footer">
                   <button type="button" className="btn btn-sm" onClick={() => setEditingAliasAccId(null)}>
                     Huỷ
                   </button>

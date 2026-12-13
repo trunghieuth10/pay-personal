@@ -1969,6 +1969,17 @@ dialog.modal-dialog {
   -webkit-overflow-scrolling: touch;
 }
 
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 @media (max-width: 640px) {
   .modal-backdrop {
     align-items: flex-end;

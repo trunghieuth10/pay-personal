@@ -1131,7 +1131,7 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
             </label>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+          <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={() => formDialogRef.current?.close()}>
               Huỷ
             </button>
