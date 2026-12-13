@@ -1942,6 +1942,21 @@ dialog.modal-dialog {
   margin: auto;
 }
 
+dialog.modal-box[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-card > form,
+dialog.modal-box > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .modal-header {
   padding: 15px 18px;
   border-bottom: 1px solid var(--border-subtle);
@@ -1980,6 +1995,23 @@ dialog.modal-dialog {
   border-top: 1px solid var(--border-subtle);
 }
 
+.modal-card > .modal-footer,
+.modal-card > form > .modal-footer,
+dialog.modal-box > .modal-footer,
+dialog.modal-box > form > .modal-footer {
+  padding: 12px 18px;
+  margin-top: 0;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+}
+
+.modal-footer .btn {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 @media (max-width: 640px) {
   .modal-backdrop {
     align-items: flex-end;
@@ -2002,6 +2034,13 @@ dialog.modal-dialog {
 
   .modal-body {
     padding: 14px 16px 18px;
+  }
+
+  .modal-card > .modal-footer,
+  .modal-card > form > .modal-footer,
+  dialog.modal-box > .modal-footer,
+  dialog.modal-box > form > .modal-footer {
+    padding: 12px 16px;
   }
 
   dialog.modal-box,

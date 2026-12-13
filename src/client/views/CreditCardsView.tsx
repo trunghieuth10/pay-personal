@@ -532,8 +532,8 @@ export default function CreditCardsView({
                 <X size={16} aria-hidden="true" />
               </button>
             </div>
-            <div className="modal-body">
-            <form onSubmit={(e) => void handleAddCard(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <form onSubmit={(e) => void handleAddCard(e)}>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="form-grid">
                 <label className="field">
                   <span className="field-label">Ngân hàng phát hành</span>
@@ -627,15 +627,15 @@ export default function CreditCardsView({
                   onChange={(e) => setNewCardAliases(e.target.value)}
                 />
               </label>
+            </div>
               <div className="modal-footer">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowAddCard(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={savingNewCard}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowAddCard(false)}>Huỷ</button>
+                <button type="submit" className="btn btn-primary" disabled={savingNewCard}>
                   <Plus size={14} aria-hidden="true" />
                   <span>{savingNewCard ? 'Đang lưu...' : 'Lưu thẻ tín dụng'}</span>
                 </button>
               </div>
             </form>
-            </div>
           </div>
         </div>,
         document.body,
@@ -1118,11 +1118,8 @@ export default function CreditCardsView({
                   <X size={16} aria-hidden="true" />
                 </button>
               </div>
-              <div className="modal-body">
-                <form
-                  onSubmit={(e) => void handleSaveCardEdit(e, editingCardItem.card.id)}
-                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-                >
+              <form onSubmit={(e) => void handleSaveCardEdit(e, editingCardItem.card.id)}>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div className="form-grid">
                     <label className="field">
                       <span className="field-label">Hạn mức (VNĐ)</span>
@@ -1169,14 +1166,14 @@ export default function CreditCardsView({
                       </label>
                     )}
                   </div>
+              </div>
                   <div className="modal-footer">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingCardId(null)}>Hủy</button>
-                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingCardEdit}>
+                    <button type="button" className="btn btn-secondary" onClick={() => setEditingCardId(null)}>Huỷ</button>
+                    <button type="submit" className="btn btn-primary" disabled={savingCardEdit}>
                       {savingCardEdit ? 'Đang lưu...' : 'Lưu thông số'}
                     </button>
                   </div>
                 </form>
-              </div>
             </div>
           </div>,
           document.body,

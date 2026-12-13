@@ -521,8 +521,8 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                 <X size={16} aria-hidden="true" />
               </button>
             </div>
-            <div className="modal-body">
-            <form onSubmit={handleAddAccount} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <form onSubmit={handleAddAccount}>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="form-grid">
                 <label className="field">
                   <span className="field-label">Ngân hàng / Ví</span>
@@ -690,17 +690,17 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                 />
                 <span>Đặt làm tài khoản mặc định ngay khi thêm</span>
               </label>
+            </div>
               <div className="modal-footer">
-                <button type="button" className="btn btn-sm" onClick={() => setShowAddForm(false)}>
+                <button type="button" className="btn" onClick={() => setShowAddForm(false)}>
                   Huỷ
                 </button>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={savingAcc}>
+                <button type="submit" className="btn btn-primary" disabled={savingAcc}>
                   <Plus size={14} aria-hidden="true" />
                   <span>{savingAcc ? 'Đang lưu...' : 'Lưu tài khoản'}</span>
                 </button>
               </div>
             </form>
-            </div>
           </div>
         </div>,
         document.body,

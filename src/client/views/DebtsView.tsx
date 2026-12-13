@@ -940,16 +940,17 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
       )}
 
       {/* Modal: Tạo / Sửa khoản vay */}
-      <dialog ref={formDialogRef} className="modal-dialog" aria-labelledby="debt-form-title">
-        <form onSubmit={(e) => void handleSaveForm(e)} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 id="debt-form-title" style={{ margin: 0 }}>
-              {editingDebt ? 'Sửa khoản vay / nợ' : 'Thêm khoản vay / nợ mới'}
-            </h3>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => formDialogRef.current?.close()} aria-label="Đóng">
-              <X size={16} />
-            </button>
-          </div>
+      <dialog ref={formDialogRef} className="modal-box" aria-labelledby="debt-form-title">
+        <div className="modal-header">
+          <h3 id="debt-form-title" style={{ margin: 0 }}>
+            {editingDebt ? 'Sửa khoản vay / nợ' : 'Thêm khoản vay / nợ mới'}
+          </h3>
+          <button type="button" className="icon-btn" onClick={() => formDialogRef.current?.close()} aria-label="Đóng">
+            <X size={16} />
+          </button>
+        </div>
+        <form onSubmit={(e) => void handleSaveForm(e)}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
 
           <div className="field">
             <span className="field-label">Loại giao dịch vay / nợ</span>
@@ -1131,6 +1132,7 @@ export default function DebtsView({ refreshTrigger, onTransactionCreated, onOpen
             </label>
           )}
 
+        </div>
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={() => formDialogRef.current?.close()}>
               Huỷ
