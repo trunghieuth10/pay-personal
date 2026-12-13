@@ -94,14 +94,14 @@ interface IphoneShortcutScreenshot {
 
 const IPHONE_SHORTCUT_SCREENSHOTS: IphoneShortcutScreenshot[] = [
   {
-    src: '/anh-thong-bao-iphone.png',
+    src: '/anh-thong-bao-iphone.webp',
     alt: 'Ảnh cấu hình Phím tắt iPhone mẫu nhận thông báo từ ứng dụng ngân hàng TPBank Mobile',
     title: 'Mẫu 1: Thông báo App Ngân hàng (TPBank Mobile)',
     caption:
       'Kích hoạt khi nhận thông báo từ TPBank Mobile (bật Tự động hóa, tắt Thông báo), gửi POST dạng Biểu mẫu gồm title = Iphone và message = biến Thông báo.',
   },
   {
-    src: '/hd-cau-hinh-nhan-thong-bao-iphone.png',
+    src: '/hd-cau-hinh-nhan-thong-bao-iphone.webp',
     alt: 'Ảnh cấu hình Phím tắt iPhone mẫu nhận thông báo từ ví điện tử MoMo',
     title: 'Mẫu 2: Thông báo Ví điện tử (MoMo)',
     caption:

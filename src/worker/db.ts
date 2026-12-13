@@ -633,8 +633,28 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   return initPromise;
 }
 
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-13-v1';
+
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
+
+  // Fast-path on cold start: if this D1 database already ran the current schema bootstrap,
+  // complete initialization in a single query instead of ~40 sequential DDL/PRAGMA round-trips.
+  try {
+    const fastCheck = await db
+      .prepare("SELECT key, value FROM settings WHERE key IN ('db_schema_version', 'fts_v1_ready')")
+      .all<{ key: string; value: string }>();
+    const meta = new Map((fastCheck.results || []).map((r) => [String(r.key), String(r.value || '')]));
+    if (meta.get('db_schema_version') === SCHEMA_BOOTSTRAP_VERSION) {
+      if (meta.get('fts_v1_ready') === '1') {
+        ftsAvailableDbs.add(dbKey);
+      }
+      initializedDbs.add(dbKey);
+      return;
+    }
+  } catch {
+    // Fresh DB where settings table does not exist yet — proceed with full bootstrap.
+  }
 
   // Ensure older mcp_oauth_tokens tables have previous_refresh_token_hash before creating idx_mcp_oauth_tokens_prev_rt
   const oauthInfo = await db.prepare('PRAGMA table_info(mcp_oauth_tokens)').all<{ name: string }>();
@@ -652,42 +672,6 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   } catch {
     // Exotic SQLite shim lacking FTS5: fall back to escaped LIKE transparently
     ftsOk = false;
-  }
-
-  // Migrate older databases that created bank_accounts without aliases_json
-  const bankAccInfo = await db.prepare('PRAGMA table_info(bank_accounts)').all<{ name: string }>();
-  if (bankAccInfo.results.length > 0 && !bankAccInfo.results.some((r) => String(r.name) === 'aliases_json')) {
-    await db.prepare("ALTER TABLE bank_accounts ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'").run();
-  }
-  if (bankAccInfo.results.length > 0) {
-    const baCols = new Set(bankAccInfo.results.map((r) => String(r.name)));
-    if (!baCols.has('account_type')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN account_type TEXT NOT NULL DEFAULT 'bank'").run();
-    }
-    if (!baCols.has('credit_limit')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN credit_limit INTEGER NOT NULL DEFAULT 0").run();
-    }
-    if (!baCols.has('statement_day')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN statement_day INTEGER").run();
-    }
-    if (!baCols.has('payment_due_day')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN payment_due_day INTEGER").run();
-    }
-    if (!baCols.has('last_due_notified_cycle')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN last_due_notified_cycle TEXT").run();
-    }
-    if (!baCols.has('cashback_rate_pct')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN cashback_rate_pct REAL NOT NULL DEFAULT 0").run();
-    }
-    if (!baCols.has('cashback_cap_monthly')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN cashback_cap_monthly INTEGER NOT NULL DEFAULT 0").run();
-    }
-    if (!baCols.has('due_reminder_enabled')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN due_reminder_enabled INTEGER NOT NULL DEFAULT 0").run();
-    }
-    if (!baCols.has('due_reminder_days_before')) {
-      await db.prepare("ALTER TABLE bank_accounts ADD COLUMN due_reminder_days_before INTEGER NOT NULL DEFAULT 3").run();
-    }
   }
 
   await db.batch([
@@ -816,91 +800,89 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     db.prepare('CREATE INDEX IF NOT EXISTS idx_precious_holdings_type_date ON precious_holdings (asset_type, trade_date DESC, id DESC)'),
   ]);
 
-  const txColsInfo = await db.prepare('PRAGMA table_info(transactions)').all<Record<string, unknown>>();
-  if (txColsInfo.results.length > 0 && !txColsInfo.results.some((r) => String(r.name) === 'wallet_id')) {
-    await db.prepare('ALTER TABLE transactions ADD COLUMN wallet_id INTEGER').run();
-  }
-  await db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_wallet_id ON transactions (wallet_id)').run();
+  // Batch all column-inspection PRAGMAs in a single D1 round-trip
+  const [bankAccInfo, txInfo, sbInfo, pqInfo, phInfo, inboundInfo, paymentLinksInfo, ftsFlagRes, statsRowRes] =
+    await db.batch([
+      db.prepare('PRAGMA table_info(bank_accounts)'),
+      db.prepare('PRAGMA table_info(transactions)'),
+      db.prepare('PRAGMA table_info(savings_books)'),
+      db.prepare('PRAGMA table_info(precious_quotes)'),
+      db.prepare('PRAGMA table_info(precious_holdings)'),
+      db.prepare('PRAGMA table_info(inbound_events)'),
+      db.prepare('PRAGMA table_info(payment_links)'),
+      db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
+      db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
+    ]);
 
-  const sbInfo = await db.prepare('PRAGMA table_info(savings_books)').all<Record<string, unknown>>();
-  if (sbInfo.results.length > 0) {
-    const sbCols = new Set(sbInfo.results.map((r) => String(r.name)));
-    if (!sbCols.has('linked_open_tx_id')) {
-      await db.prepare('ALTER TABLE savings_books ADD COLUMN linked_open_tx_id INTEGER').run();
-    }
-    if (!sbCols.has('linked_settle_tx_id')) {
-      await db.prepare('ALTER TABLE savings_books ADD COLUMN linked_settle_tx_id INTEGER').run();
-    }
-  }
+  const alterStmts: D1PreparedStatement[] = [];
+  const colSet = (res: D1Result<unknown>) =>
+    new Set(((res.results || []) as Array<{ name?: unknown }>).map((r) => String(r.name || '')));
 
-  const pqInfo = await db.prepare('PRAGMA table_info(precious_quotes)').all<Record<string, unknown>>();
-  if (pqInfo.results.length > 0) {
-    const pqCols = new Set(pqInfo.results.map((r) => String(r.name)));
-    if (!pqCols.has('source_code')) {
-      await db.prepare('ALTER TABLE precious_quotes ADD COLUMN source_code TEXT').run();
-    }
-    if (!pqCols.has('sync_status')) {
-      await db.prepare("ALTER TABLE precious_quotes ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'ok'").run();
-    }
-    if (!pqCols.has('sync_error')) {
-      await db.prepare('ALTER TABLE precious_quotes ADD COLUMN sync_error TEXT').run();
-    }
-  }
-
-  const phInfo = await db.prepare('PRAGMA table_info(precious_holdings)').all<Record<string, unknown>>();
-  if (phInfo.results.length > 0) {
-    const phCols = new Set(phInfo.results.map((r) => String(r.name)));
-    if (!phCols.has('image_data_url')) {
-      await db.prepare('ALTER TABLE precious_holdings ADD COLUMN image_data_url TEXT').run();
-    }
-    if (!phCols.has('linked_transaction_id')) {
-      await db.prepare('ALTER TABLE precious_holdings ADD COLUMN linked_transaction_id INTEGER').run();
-    }
-    if (!phCols.has('is_hidden')) {
-      await db.prepare('ALTER TABLE precious_holdings ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0').run();
-    }
+  if ((bankAccInfo.results || []).length > 0) {
+    const baCols = colSet(bankAccInfo);
+    if (!baCols.has('aliases_json')) alterStmts.push(db.prepare("ALTER TABLE bank_accounts ADD COLUMN aliases_json TEXT NOT NULL DEFAULT '[]'"));
+    if (!baCols.has('account_type')) alterStmts.push(db.prepare("ALTER TABLE bank_accounts ADD COLUMN account_type TEXT NOT NULL DEFAULT 'bank'"));
+    if (!baCols.has('credit_limit')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN credit_limit INTEGER NOT NULL DEFAULT 0'));
+    if (!baCols.has('statement_day')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN statement_day INTEGER'));
+    if (!baCols.has('payment_due_day')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN payment_due_day INTEGER'));
+    if (!baCols.has('last_due_notified_cycle')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN last_due_notified_cycle TEXT'));
+    if (!baCols.has('cashback_rate_pct')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN cashback_rate_pct REAL NOT NULL DEFAULT 0'));
+    if (!baCols.has('cashback_cap_monthly')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN cashback_cap_monthly INTEGER NOT NULL DEFAULT 0'));
+    if (!baCols.has('due_reminder_enabled')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN due_reminder_enabled INTEGER NOT NULL DEFAULT 0'));
+    if (!baCols.has('due_reminder_days_before')) alterStmts.push(db.prepare('ALTER TABLE bank_accounts ADD COLUMN due_reminder_days_before INTEGER NOT NULL DEFAULT 3'));
   }
 
-  // Migrate older databases that created transactions without exclude_from_report
-  const txInfo = await db.prepare('PRAGMA table_info(transactions)').all<{ name: string }>();
-  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'exclude_from_report')) {
-    await db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0').run();
-  }
-  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'note')) {
-    await db.prepare('ALTER TABLE transactions ADD COLUMN note TEXT').run();
-  }
-  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'parse_method')) {
-    await db.prepare('ALTER TABLE transactions ADD COLUMN parse_method TEXT').run();
-  }
-  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'tx_code')) {
-    await db.prepare('ALTER TABLE transactions ADD COLUMN tx_code TEXT').run();
-  }
-  await db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_tx_code ON transactions (tx_code)').run();
-  const inboundInfo = await db.prepare('PRAGMA table_info(inbound_events)').all<{ name: string }>();
-  if (inboundInfo.results.length > 0 && !inboundInfo.results.some((r) => String(r.name) === 'parse_method')) {
-    await db.prepare('ALTER TABLE inbound_events ADD COLUMN parse_method TEXT').run();
+  if ((txInfo.results || []).length > 0) {
+    const txCols = colSet(txInfo);
+    if (!txCols.has('wallet_id')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN wallet_id INTEGER'));
+    if (!txCols.has('exclude_from_report')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0'));
+    if (!txCols.has('note')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN note TEXT'));
+    if (!txCols.has('parse_method')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN parse_method TEXT'));
+    if (!txCols.has('tx_code')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN tx_code TEXT'));
   }
 
-  // Migrate older databases that created payment_links prior to 0004
-  const { results } = await db.prepare('PRAGMA table_info(payment_links)').all<{ name: string }>();
-  const cols = new Set(results.map((r) => String(r.name)));
-  if (!cols.has('discount')) {
-    await db.prepare('ALTER TABLE payment_links ADD COLUMN discount INTEGER NOT NULL DEFAULT 0').run();
-  }
-  if (!cols.has('items_json')) {
-    await db.prepare("ALTER TABLE payment_links ADD COLUMN items_json TEXT NOT NULL DEFAULT '[]'").run();
+  if ((sbInfo.results || []).length > 0) {
+    const sbCols = colSet(sbInfo);
+    if (!sbCols.has('linked_open_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_open_tx_id INTEGER'));
+    if (!sbCols.has('linked_settle_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_settle_tx_id INTEGER'));
   }
 
-  const [ftsFlagRes, statsRowRes] = await db.batch([
-    db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
-    db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
-  ]);
+  if ((pqInfo.results || []).length > 0) {
+    const pqCols = colSet(pqInfo);
+    if (!pqCols.has('source_code')) alterStmts.push(db.prepare('ALTER TABLE precious_quotes ADD COLUMN source_code TEXT'));
+    if (!pqCols.has('sync_status')) alterStmts.push(db.prepare("ALTER TABLE precious_quotes ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'ok'"));
+    if (!pqCols.has('sync_error')) alterStmts.push(db.prepare('ALTER TABLE precious_quotes ADD COLUMN sync_error TEXT'));
+  }
+
+  if ((phInfo.results || []).length > 0) {
+    const phCols = colSet(phInfo);
+    if (!phCols.has('image_data_url')) alterStmts.push(db.prepare('ALTER TABLE precious_holdings ADD COLUMN image_data_url TEXT'));
+    if (!phCols.has('linked_transaction_id')) alterStmts.push(db.prepare('ALTER TABLE precious_holdings ADD COLUMN linked_transaction_id INTEGER'));
+    if (!phCols.has('is_hidden')) alterStmts.push(db.prepare('ALTER TABLE precious_holdings ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0'));
+  }
+
+  if ((inboundInfo.results || []).length > 0) {
+    const inbCols = colSet(inboundInfo);
+    if (!inbCols.has('parse_method')) alterStmts.push(db.prepare('ALTER TABLE inbound_events ADD COLUMN parse_method TEXT'));
+  }
+
+  if ((paymentLinksInfo.results || []).length > 0) {
+    const plCols = colSet(paymentLinksInfo);
+    if (!plCols.has('discount')) alterStmts.push(db.prepare('ALTER TABLE payment_links ADD COLUMN discount INTEGER NOT NULL DEFAULT 0'));
+    if (!plCols.has('items_json')) alterStmts.push(db.prepare("ALTER TABLE payment_links ADD COLUMN items_json TEXT NOT NULL DEFAULT '[]'"));
+  }
+
+  alterStmts.push(
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_wallet_id ON transactions (wallet_id)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_tx_code ON transactions (tx_code)'),
+  );
+
   const ftsReady = String((ftsFlagRes.results[0] as { value?: string } | undefined)?.value || '') === '1';
   const hasStatsRow = statsRowRes.results.length > 0;
+  const nowIso = new Date().toISOString();
 
-  const initFollowups: D1PreparedStatement[] = [];
   if (!hasStatsRow) {
-    initFollowups.push(
+    alterStmts.push(
       db.prepare(
         `INSERT OR IGNORE INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count)
          SELECT 1, COUNT(*),
@@ -911,19 +893,26 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     );
   }
   if (ftsOk && !ftsReady) {
-    initFollowups.push(
+    alterStmts.push(
       db.prepare("INSERT INTO transactions_fts(transactions_fts) VALUES('rebuild')"),
       db
         .prepare(
           `INSERT INTO settings (key, value, updated_at) VALUES ('fts_v1_ready', '1', ?)
            ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
         )
-        .bind(new Date().toISOString()),
+        .bind(nowIso),
     );
   }
-  if (initFollowups.length > 0) {
-    await db.batch(initFollowups);
-  }
+  alterStmts.push(
+    db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES ('db_schema_version', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .bind(SCHEMA_BOOTSTRAP_VERSION, nowIso),
+  );
+
+  await db.batch(alterStmts);
 
   initializedDbs.add(dbKey);
 }
@@ -5934,7 +5923,28 @@ export async function importTransactionsCsv(
     throw new Error('Thiếu cột Số tiền (VND) hoặc cặp cột Tiền vào / Tiền ra trong file sao kê');
   }
 
-  let imported = 0;
+  const [savedAccounts, activeWallets] = await Promise.all([listBankAccounts(db), listActiveWallets(db)]);
+  const nowIso = new Date().toISOString();
+
+  interface ParsedImportRow {
+    lineNum: number;
+    amount: number;
+    txType: 'credit' | 'debit';
+    rawDate: string;
+    txDate: string;
+    refCode: string;
+    bankCode: string;
+    bankName: string;
+    accountNumber: string | null;
+    senderName: string | null;
+    description: string;
+    orderId: string | null;
+    balanceAfter: number | null;
+    excludeFlag: number;
+    walletId: number | null;
+  }
+
+  const candidates: ParsedImportRow[] = [];
   let skipped = 0;
   const errors: string[] = [];
 
@@ -5971,68 +5981,200 @@ export async function importTransactionsCsv(
           : 'credit';
     }
 
-    if (!Number.isFinite(amt) || amt <= 0) {
+    const roundedAmt = Math.round(amt);
+    if (!Number.isFinite(roundedAmt) || roundedAmt <= 0) {
       skipped += 1;
       continue;
     }
 
     const rawDate = idxDate >= 0 ? (r[idxDate] || '').trim() : '';
-    const txDate = parseStatementDate(rawDate) || new Date().toISOString();
-
-    const refCode = idxRef >= 0 ? (r[idxRef] || '').trim() : '';
-    const descText = ((idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ sao kê').trim();
-    if (refCode.length >= 4) {
-      const existingDup = await db
-        .prepare(
-          "SELECT id FROM transactions WHERE transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?) LIMIT 1",
-        )
-        .bind(txType, Math.round(amt), refCode)
-        .first<{ id: number }>();
-      if (existingDup) {
-        skipped += 1;
-        continue;
+    const parsedDate = parseStatementDate(rawDate);
+    const txDate = (() => {
+      if (parsedDate) {
+        const parsedMs = Date.parse(parsedDate);
+        if (Number.isFinite(parsedMs)) return new Date(parsedMs).toISOString();
       }
-    } else if (rawDate) {
-      const existingFallbackDup = await db
-        .prepare(
-          "SELECT id FROM transactions WHERE transaction_type = ? AND amount = ? AND transaction_date = ? AND UPPER(TRIM(COALESCE(description, ''))) = UPPER(?) LIMIT 1",
-        )
-        .bind(txType, Math.round(amt), txDate, descText)
-        .first<{ id: number }>();
-      if (existingFallbackDup) {
-        skipped += 1;
-        continue;
+      return nowIso;
+    })();
+
+    const rawBank = idxBank >= 0 ? (r[idxBank] || '').trim() : '';
+    const rawCode = (rawBank || 'CASH').toUpperCase() || 'CASH';
+    const bankInfo = rawCode === 'CASH' ? null : findBank(rawCode);
+    const bankCode = bankInfo?.code || rawCode;
+    let bankName = rawBank || (bankCode === 'CASH' ? 'Tiền mặt / Sao kê' : bankInfo?.shortName || bankCode);
+    let accountNumber = idxAcc >= 0 && r[idxAcc] ? normalizeAccountNumber(r[idxAcc]) : null;
+
+    if (bankCode !== 'CASH') {
+      const matched = matchSavedBankAccount(bankCode, accountNumber, savedAccounts);
+      if (matched) {
+        accountNumber = normalizeAccountNumber(matched.account_number);
+        if (!rawBank) bankName = matched.bank_name;
       }
     }
 
+    const refCode = idxRef >= 0 ? (r[idxRef] || '').trim().slice(0, 120) : '';
+    const description = ((idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ sao kê').trim().slice(0, 300) || 'Nhập từ sao kê';
+    const senderName = idxSender >= 0 && r[idxSender] ? r[idxSender].trim().slice(0, 120) || null : null;
+    const orderId = idxOrder >= 0 && r[idxOrder] ? r[idxOrder].trim().slice(0, 80) || null : null;
+    const rawBal = idxBalance >= 0 ? (r[idxBalance] || '').trim() : '';
+    const parsedBal = rawBal ? parseStatementMoney(rawBal) : null;
+    const balanceAfter =
+      parsedBal !== null && Number.isFinite(parsedBal) ? Math.round(parsedBal) : null;
     const rawExcl = idxExclude >= 0 ? (r[idxExclude] || '').trim().toLowerCase() : '';
-    const excludeFromReport = rawExcl === 'có' || rawExcl === 'co' || rawExcl === '1' || rawExcl === 'true';
+    const excludeFlag = rawExcl === 'có' || rawExcl === 'co' || rawExcl === '1' || rawExcl === 'true' ? 1 : 0;
 
-    try {
-      const orderCode = idxOrder >= 0 ? (r[idxOrder] || '').trim() : '';
-      const rawBal = idxBalance >= 0 ? (r[idxBalance] || '').trim() : '';
-      const parsedBal = rawBal ? parseStatementMoney(rawBal) : null;
-      await createManualTransaction(db, {
-        amount: Math.round(amt),
-        transaction_type: txType,
-        bank_code: (idxBank >= 0 ? r[idxBank] : '') || 'CASH',
-        bank_name: (idxBank >= 0 ? r[idxBank] : '') || 'Tiền mặt / Sao kê',
-        account_number: idxAcc >= 0 ? r[idxAcc] || undefined : undefined,
-        sender_name: idxSender >= 0 ? r[idxSender] || undefined : undefined,
-        description: (idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ sao kê',
-        order_id: orderCode || undefined,
-        reference_code: refCode || undefined,
-        balance_after: parsedBal !== null && Number.isFinite(parsedBal) ? parsedBal : undefined,
-        transaction_date: txDate,
-        exclude_from_report: excludeFromReport,
-      });
-      imported += 1;
-    } catch (e) {
-      skipped += 1;
-      if (errors.length < 5) {
-        errors.push(`Dòng ${i + 2}: ${e instanceof Error ? e.message : 'Lỗi không xác định'}`);
+    const autoWallet = matchWalletForTransaction(
+      { bank_code: bankCode, bank_name: bankName, account_number: accountNumber, description },
+      activeWallets,
+    );
+
+    candidates.push({
+      lineNum: i + 2,
+      amount: roundedAmt,
+      txType,
+      rawDate,
+      txDate,
+      refCode,
+      bankCode,
+      bankName,
+      accountNumber,
+      senderName,
+      description,
+      orderId,
+      balanceAfter,
+      excludeFlag,
+      walletId: autoWallet ? autoWallet.id : null,
+    });
+  }
+
+  // Pre-fetch existing records for O(1) in-memory deduplication (eliminates N+1 queries)
+  const existingRefKeys = new Set<string>();
+  const existingFallbackKeys = new Set<string>();
+
+  const uniqueRefUpper = Array.from(
+    new Set(candidates.filter((c) => c.refCode.length >= 4).map((c) => c.refCode.toUpperCase())),
+  );
+  if (uniqueRefUpper.length > 0) {
+    const REF_CHUNK = 80;
+    const refStmts: D1PreparedStatement[] = [];
+    for (let i = 0; i < uniqueRefUpper.length; i += REF_CHUNK) {
+      const slice = uniqueRefUpper.slice(i, i + REF_CHUNK);
+      const placeholders = slice.map(() => '?').join(', ');
+      refStmts.push(
+        db
+          .prepare(
+            `SELECT transaction_type, amount, UPPER(TRIM(COALESCE(reference_code, ''))) AS ref_key
+             FROM transactions
+             WHERE UPPER(TRIM(COALESCE(reference_code, ''))) IN (${placeholders})`,
+          )
+          .bind(...slice),
+      );
+    }
+    const refResults = await db.batch(refStmts);
+    for (const res of refResults) {
+      for (const row of (res.results || []) as Array<{ transaction_type?: string; amount?: number; ref_key?: string }>) {
+        existingRefKeys.add(`${row.transaction_type}|${Math.round(Number(row.amount || 0))}|${String(row.ref_key || '')}`);
       }
     }
+  }
+
+  const fallbackDates = candidates
+    .filter((c) => c.refCode.length < 4 && Boolean(c.rawDate))
+    .map((c) => c.txDate)
+    .sort();
+  if (fallbackDates.length > 0) {
+    const minDate = fallbackDates[0];
+    const maxDate = fallbackDates[fallbackDates.length - 1];
+    const fbRes = await db
+      .prepare(
+        `SELECT transaction_type, amount, transaction_date, UPPER(TRIM(COALESCE(description, ''))) AS desc_key
+         FROM transactions
+         WHERE transaction_date >= ? AND transaction_date <= ?`,
+      )
+      .bind(minDate, maxDate)
+      .all<{ transaction_type?: string; amount?: number; transaction_date?: string; desc_key?: string }>();
+    for (const row of fbRes.results || []) {
+      existingFallbackKeys.add(
+        `${row.transaction_type}|${Math.round(Number(row.amount || 0))}|${String(row.transaction_date || '')}|${String(row.desc_key || '')}`,
+      );
+    }
+  }
+
+  const insertSql = `INSERT INTO transactions (
+    tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
+    sender_name, transaction_type, transaction_date, description, note, balance_after,
+    parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'manual', 'manual', 'no_endpoint', ?, ?, ?, ?)`;
+
+  const toInsert: { lineNum: number; stmt: D1PreparedStatement }[] = [];
+  for (const c of candidates) {
+    if (c.refCode.length >= 4) {
+      const refKey = `${c.txType}|${c.amount}|${c.refCode.toUpperCase()}`;
+      if (existingRefKeys.has(refKey)) {
+        skipped += 1;
+        continue;
+      }
+      existingRefKeys.add(refKey);
+    } else if (c.rawDate) {
+      const fbKey = `${c.txType}|${c.amount}|${c.txDate}|${c.description.toUpperCase()}`;
+      if (existingFallbackKeys.has(fbKey)) {
+        skipped += 1;
+        continue;
+      }
+      existingFallbackKeys.add(fbKey);
+    }
+
+    const txCode = generateDisplayCode('GD', c.txDate);
+    toInsert.push({
+      lineNum: c.lineNum,
+      stmt: db
+        .prepare(insertSql)
+        .bind(
+          txCode,
+          c.orderId,
+          c.refCode || null,
+          c.amount,
+          c.bankCode,
+          c.bankName,
+          c.accountNumber,
+          c.senderName,
+          c.txType,
+          c.txDate,
+          c.description,
+          c.balanceAfter,
+          c.excludeFlag,
+          c.walletId,
+          JSON.stringify({ source: 'manual', bank_code: c.bankCode, account_number: c.accountNumber, wallet_id: c.walletId }),
+          nowIso,
+        ),
+    });
+  }
+
+  let imported = 0;
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < toInsert.length; i += BATCH_SIZE) {
+    const chunk = toInsert.slice(i, i + BATCH_SIZE);
+    try {
+      await db.batch(chunk.map((item) => item.stmt));
+      imported += chunk.length;
+    } catch {
+      // Fallback row-by-row only if a batch hits an unexpected constraint error
+      for (const item of chunk) {
+        try {
+          await item.stmt.run();
+          imported += 1;
+        } catch (e) {
+          skipped += 1;
+          if (errors.length < 5) {
+            errors.push(`Dòng ${item.lineNum}: ${e instanceof Error ? e.message : 'Lỗi không xác định'}`);
+          }
+        }
+      }
+    }
+  }
+
+  if (imported > 0) {
+    invalidateTransactionCaches(db);
   }
 
   return { imported, skipped, errors };

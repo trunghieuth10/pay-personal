@@ -48,8 +48,6 @@ import { formatVND } from '../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
 import { playTingTingSound, speakVietnamese, unlockAudioEngine } from './audio';
-import { BugReportModal } from './components/BugReportModal';
-import { MobileQuickNavModal } from './components/MobileQuickNavModal';
 import {
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
@@ -58,8 +56,6 @@ import {
 } from '../shared/mobile-quick-nav';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './components/Toast';
-import { TransactionDetailDrawer } from './components/TransactionDetailDrawer';
-import { UpdateModal } from './components/UpdateModal';
 import {
   installGlobalErrorListeners,
   OPEN_BUG_REPORT_EVENT,
@@ -75,10 +71,24 @@ import {
 import { usePwaStatus } from './pwa';
 import { ThemePicker } from './theme';
 import { LoginView } from './views/LoginView';
-import { DashboardView } from './views/DashboardView';
 import type { SettingsSection } from './views/SettingsView';
 
 import type { FinanceSection } from './views/FinanceHubView';
+const DashboardView = lazy(() =>
+  import('./views/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const TransactionDetailDrawer = lazy(() =>
+  import('./components/TransactionDetailDrawer').then((m) => ({ default: m.TransactionDetailDrawer })),
+);
+const MobileQuickNavModal = lazy(() =>
+  import('./components/MobileQuickNavModal').then((m) => ({ default: m.MobileQuickNavModal })),
+);
+const UpdateModal = lazy(() =>
+  import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })),
+);
+const BugReportModal = lazy(() =>
+  import('./components/BugReportModal').then((m) => ({ default: m.BugReportModal })),
+);
 const PreciousAssetsView = lazy(() =>
   import('./views/PreciousAssetsView').then((m) => ({ default: m.PreciousAssetsView })),
 );
@@ -1170,48 +1180,57 @@ function WorkspaceShell() {
         );
       })()}
 
-      <MobileQuickNavModal
-        open={showQuickNavModal}
-        items={mobileQuickNav}
-        hidden={mobileQuickNavHidden}
-        enabledModules={enabledModules}
-        onClose={() => setShowQuickNavModal(false)}
-        onSaved={(next, nextHidden) => {
-          setMobileQuickNav(next);
-          setMobileQuickNavHidden(nextHidden);
-          setRefreshTick((n) => n + 1);
-        }}
-      />
-
-      <TransactionDetailDrawer
-        transactionId={inspectTxId}
-        refreshTrigger={refreshTick}
-        onClose={() => setInspectTxId(null)}
-        onNavigate={navigate}
-        onPrintTransaction={isModuleEnabled(enabledModules, 'billing') ? openPrintForTransaction : undefined}
-        onChanged={() => {
-          setRefreshTick((n) => n + 1);
-          setLastSyncClock(formatClock(new Date()));
-        }}
-      />
-      <UpdateModal
-        open={updateModalOpen}
-        appTitle={appTitle}
-        status={versionStatus}
-        checking={checkingVersion}
-        onClose={() => setUpdateModalOpen(false)}
-        onCheckNow={() => void checkForUpdates(true)}
-        onDismissVersion={handleDismissUpdateVersion}
-      />
-      <BugReportModal
-        open={bugModalOpen}
-        initialContext={bugInitialContext}
-        activeTab={tab}
-        upstreamRepo="trunghieuth10/pay-personal"
-        realtimeStatus={realtimeStatus}
-        isOnline={pwa.isOnline}
-        onClose={() => setBugModalOpen(false)}
-      />
+      <Suspense fallback={null}>
+        {showQuickNavModal && (
+          <MobileQuickNavModal
+            open={showQuickNavModal}
+            items={mobileQuickNav}
+            hidden={mobileQuickNavHidden}
+            enabledModules={enabledModules}
+            onClose={() => setShowQuickNavModal(false)}
+            onSaved={(next, nextHidden) => {
+              setMobileQuickNav(next);
+              setMobileQuickNavHidden(nextHidden);
+              setRefreshTick((n) => n + 1);
+            }}
+          />
+        )}
+        {inspectTxId !== null && (
+          <TransactionDetailDrawer
+            transactionId={inspectTxId}
+            refreshTrigger={refreshTick}
+            onClose={() => setInspectTxId(null)}
+            onNavigate={navigate}
+            onPrintTransaction={isModuleEnabled(enabledModules, 'billing') ? openPrintForTransaction : undefined}
+            onChanged={() => {
+              setRefreshTick((n) => n + 1);
+              setLastSyncClock(formatClock(new Date()));
+            }}
+          />
+        )}
+        {updateModalOpen && (
+          <UpdateModal
+            open={updateModalOpen}
+            appTitle={appTitle}
+            status={versionStatus}
+            checking={checkingVersion}
+            onClose={() => setUpdateModalOpen(false)}
+            onCheckNow={() => void checkForUpdates(true)}
+            onDismissVersion={handleDismissUpdateVersion}
+          />
+        )}
+        {bugModalOpen && (
+          <BugReportModal
+            open={bugModalOpen}
+            initialContext={bugInitialContext}
+            activeTab={tab}
+            upstreamRepo="trunghieuth10/pay-personal"
+            realtimeStatus={realtimeStatus}
+            isOnline={pwa.isOnline}
+            onClose={() => setBugModalOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
