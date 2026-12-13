@@ -5331,3 +5331,190 @@ dialog.modal-dialog {
 .dash-section-toggle:hover .dash-section-toggle-chevron {
   color: var(--brand-ink);
 }
+
+/* Compact Precious Assets Quick Watchlist */
+.precious-watch-panel {
+  overflow: hidden;
+}
+.precious-watch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+}
+.precious-watch-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.precious-watch-star {
+  color: var(--warning, #d97706);
+  flex-shrink: 0;
+}
+.precious-watch-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+.precious-watch-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--surface-subtle, rgba(148, 163, 184, 0.14));
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.precious-watch-edit-btn {
+  padding: 4px 9px !important;
+  font-size: 12px !important;
+  height: auto !important;
+  min-height: 28px !important;
+  flex-shrink: 0;
+}
+.precious-watch-empty {
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+.precious-watch-list {
+  display: flex;
+  flex-direction: column;
+}
+.precious-watch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 14px;
+  border-bottom: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.16));
+  transition: background-color 0.14s ease;
+}
+.precious-watch-item:last-child {
+  border-bottom: none;
+}
+.precious-watch-item:hover {
+  background: var(--surface-subtle, rgba(148, 163, 184, 0.06));
+}
+.precious-watch-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.precious-watch-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.precious-watch-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.precious-watch-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 6px;
+  line-height: 16px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+.precious-watch-tag.is-gold {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+.precious-watch-tag.is-silver {
+  background: rgba(100, 116, 139, 0.14);
+  color: var(--ink-secondary);
+}
+.precious-watch-tag.is-fx {
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--emerald-ink);
+}
+[data-theme='dark'] .precious-watch-tag.is-gold {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fbbf24;
+}
+.precious-watch-unit {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+.precious-watch-prices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.precious-watch-prices.is-single {
+  justify-content: center;
+}
+.precious-watch-price-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  line-height: 1.25;
+}
+.precious-watch-lbl {
+  font-size: 10px;
+  color: var(--ink-muted);
+  min-width: 22px;
+  text-align: right;
+}
+.precious-watch-val {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.precious-watch-val.is-buy {
+  color: var(--danger);
+}
+.precious-watch-val.is-sell {
+  color: var(--emerald-ink);
+}
+.precious-watch-unpin {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.precious-watch-unpin:hover {
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--danger);
+}
+
+@media (min-width: 680px) {
+  .precious-watch-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .precious-watch-item {
+    border: 1px solid var(--border-subtle, var(--border));
+    border-radius: var(--radius-md, 10px);
+    padding: 8px 10px;
+    background: var(--surface-subtle, rgba(148, 163, 184, 0.04));
+  }
+  .precious-watch-item:last-child {
+    border-bottom: 1px solid var(--border-subtle, var(--border));
+  }
+}

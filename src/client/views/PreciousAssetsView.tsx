@@ -874,106 +874,6 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
             </div>
           </div>
 
-          <section className="panel">
-            <div
-              className="panel-header"
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Star size={15} style={{ color: 'var(--warning, #d97706)' }} />
-                <h3 className="panel-title">Theo dõi giá nhanh ({pinnedQuoteCodes.length}/5)</h3>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setShowPinModal(true)}
-              >
-                <Edit3 size={13} />
-                <span>Chọn / Sắp xếp ({pinnedQuoteCodes.length}/5)</span>
-              </button>
-            </div>
-            <div className="panel-body">
-              {pinnedQuoteCodes.length === 0 ? (
-                <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
-                  Chưa chọn mục nào để theo dõi nhanh. Bấm <strong>Chọn / Sắp xếp</strong> hoặc bấm biểu tượng ngôi sao ở Bảng giá thị trường (tối đa 5 mục).
-                </div>
-              ) : (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-                    gap: 10,
-                  }}
-                >
-                  {pinnedQuoteCodes.map((code) => {
-                    const q = quoteMap.get(code);
-                    if (!q) return null;
-                    const isWorld = q.unit === 'USD/oz' || q.unit === 'điểm';
-                    return (
-                      <div
-                        key={code}
-                        className="flat-well"
-                        style={{
-                          padding: '10px 12px',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 6,
-                          position: 'relative',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, fontSize: '13px', lineHeight: 1.3 }}>
-                              {q.name}
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
-                              <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
-                                {assetTypeLabel(q.asset_type)}
-                              </span>
-                              <span style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>
-                                /{q.unit}
-                              </span>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            style={{ padding: '2px 4px', flexShrink: 0 }}
-                            title="Bỏ ghim"
-                            onClick={() => handleTogglePinQuote(code, true)}
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-
-                        {isWorld ? (
-                          <div className="mono" style={{ fontSize: '14px', fontWeight: 700, color: 'var(--emerald-ink)' }}>
-                            {formatPriceNumber(q.sell_price || q.buy_price, q.unit)} <span style={{ fontSize: '11px', fontWeight: 400 }}>{q.unit}</span>
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: '12px' }}>
-                            <div>
-                              <div style={{ fontSize: '10.5px', color: 'var(--ink-muted)' }}>Mua vào</div>
-                              <div className="mono" style={{ fontWeight: 700, color: 'var(--danger)' }}>
-                                {formatPriceNumber(q.buy_price, q.unit)}
-                              </div>
-                            </div>
-                            <div style={{ textAlign: 'right' }}>
-                              <div style={{ fontSize: '10.5px', color: 'var(--ink-muted)' }}>Bán ra</div>
-                              <div className="mono" style={{ fontWeight: 700, color: 'var(--emerald-ink)' }}>
-                                {formatPriceNumber(q.sell_price, q.unit)}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
-
           <div className="metric-strip">
             <div className="metric-cell">
               <div className="metric-label">
@@ -1032,6 +932,91 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
               </div>
             </div>
           </div>
+
+          <section className="panel precious-watch-panel">
+            <div className="precious-watch-head">
+              <div className="precious-watch-title-wrap">
+                <Star size={14} fill="currentColor" className="precious-watch-star" aria-hidden="true" />
+                <h3 className="precious-watch-title">Theo dõi giá nhanh</h3>
+                <span className="precious-watch-count">{pinnedQuoteCodes.length}/5</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm precious-watch-edit-btn"
+                onClick={() => setShowPinModal(true)}
+              >
+                <Edit3 size={12} aria-hidden="true" />
+                <span>Tùy chỉnh</span>
+              </button>
+            </div>
+            {pinnedQuoteCodes.length === 0 ? (
+              <div className="precious-watch-empty">
+                Chưa ghim mục nào. Bấm <strong>Tùy chỉnh</strong> hoặc chọn sao ở Bảng giá thị trường (tối đa 5).
+              </div>
+            ) : (
+              <div className="precious-watch-list">
+                {pinnedQuoteCodes.map((code) => {
+                  const q = quoteMap.get(code);
+                  if (!q) return null;
+                  const isWorld = q.unit === 'USD/oz' || q.unit === 'điểm';
+                  const typeClass =
+                    q.asset_type === 'gold'
+                      ? 'is-gold'
+                      : q.asset_type === 'silver'
+                        ? 'is-silver'
+                        : 'is-fx';
+                  return (
+                    <div key={code} className="precious-watch-item">
+                      <div className="precious-watch-info">
+                        <div className="precious-watch-name" title={q.name}>
+                          {q.name}
+                        </div>
+                        <div className="precious-watch-meta">
+                          <span className={`precious-watch-tag ${typeClass}`}>
+                            {assetTypeLabel(q.asset_type)}
+                          </span>
+                          <span className="precious-watch-unit">/{q.unit}</span>
+                        </div>
+                      </div>
+
+                      {isWorld ? (
+                        <div className="precious-watch-prices is-single">
+                          <span className="mono precious-watch-val is-sell">
+                            {formatPriceNumber(q.sell_price || q.buy_price, q.unit)}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="precious-watch-prices">
+                          <div className="precious-watch-price-line">
+                            <span className="precious-watch-lbl">Mua</span>
+                            <span className="mono precious-watch-val is-buy">
+                              {formatPriceNumber(q.buy_price, q.unit)}
+                            </span>
+                          </div>
+                          <div className="precious-watch-price-line">
+                            <span className="precious-watch-lbl">Bán</span>
+                            <span className="mono precious-watch-val is-sell">
+                              {formatPriceNumber(q.sell_price, q.unit)}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        className="precious-watch-unpin"
+                        title="Bỏ ghim"
+                        aria-label={`Bỏ ghim ${q.name}`}
+                        onClick={() => handleTogglePinQuote(code, true)}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
           <section className="panel">
             <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
