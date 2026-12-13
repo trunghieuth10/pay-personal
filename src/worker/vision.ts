@@ -138,7 +138,11 @@ export async function runVisionJsonPrompt(params: {
   systemPrompt: string;
   userPrompt: string;
   normalizedDataUrl: string;
+  maxTokens?: number;
+  temperature?: number;
 }): Promise<{ parsed: Record<string, unknown>; modelUsed: string }> {
+  const maxTokens = typeof params.maxTokens === 'number' && params.maxTokens > 0 ? Math.round(params.maxTokens) : 700;
+  const temperature = typeof params.temperature === 'number' ? params.temperature : 0.1;
   const payload = {
     messages: [
       { role: 'system', content: params.systemPrompt },
@@ -150,8 +154,8 @@ export async function runVisionJsonPrompt(params: {
         ],
       },
     ],
-    max_tokens: 700,
-    temperature: 0.1,
+    max_tokens: maxTokens,
+    temperature,
   };
 
   let customVisionError: string | null = null;
@@ -168,8 +172,8 @@ export async function runVisionJsonPrompt(params: {
         apiKey: customSettings.ai_custom_api_key,
         model: customModel,
         messages: payload.messages,
-        maxTokens: 700,
-        temperature: 0.1,
+        maxTokens,
+        temperature,
         jsonMode: false,
         timeoutMs: 14_000,
         allowLocal: params.allowLocal,
@@ -635,5 +639,95 @@ export async function scanMenuImageWithVision(params: {
     items,
     lines_text,
     warnings,
+  };
+}
+
+export interface TelegramReceiptExtraction {
+  is_receipt: boolean;
+  amount: number | null;
+  transaction_type: 'debit' | 'credit';
+  description: string | null;
+  bank_code: string | null;
+  bank_name: string | null;
+  reference_code: string | null;
+  transaction_date: string | null;
+  merchant_or_counterparty: string | null;
+  model_used: string;
+  confidence: number;
+}
+
+export async function extractReceiptTransactionWithVision(params: {
+  ai?: unknown;
+  settings?: AppSettings;
+  allowLocal?: boolean;
+  imageDataUrl: unknown;
+  hint?: string;
+}): Promise<TelegramReceiptExtraction> {
+  const { dataUrl } = parseAndValidateImageDataUrl(params.imageDataUrl);
+  const cleanHint = (params.hint || '').trim().slice(0, 120);
+  const { parsed, modelUsed } = await runVisionJsonPrompt({
+    ai: params.ai,
+    settings: params.settings,
+    allowLocal: params.allowLocal,
+    normalizedDataUrl: dataUrl,
+    maxTokens: 220,
+    temperature: 0,
+    systemPrompt:
+      'Extract Vietnamese bank transfer receipt or store bill JSON only: {"is_receipt":boolean,"amount":number|null,"transaction_type":"debit"|"credit","description":string|null,"bank_name":string|null,"reference_code":string|null,"transaction_date":string|null,"merchant_or_counterparty":string|null,"confidence":0-1}. amount=integer VND. debit=expense/transfer out, credit=money received.',
+    userPrompt: cleanHint ? `Hint: ${cleanHint}` : 'Extract receipt/bill JSON.',
+  });
+
+  const amount = parseVndAmount(parsed.amount);
+  const isReceipt =
+    typeof parsed.is_receipt === 'boolean'
+      ? parsed.is_receipt
+      : Boolean(amount && amount > 0);
+  const txType: 'debit' | 'credit' =
+    parsed.transaction_type === 'credit' ? 'credit' : 'debit';
+  const rawBankName =
+    typeof parsed.bank_name === 'string' && parsed.bank_name.trim()
+      ? parsed.bank_name.trim().slice(0, 80)
+      : null;
+  const matchedBank = rawBankName ? findBank(rawBankName) : undefined;
+  const merchant =
+    typeof parsed.merchant_or_counterparty === 'string' && parsed.merchant_or_counterparty.trim()
+      ? parsed.merchant_or_counterparty.trim().slice(0, 100)
+      : null;
+  const rawDesc =
+    typeof parsed.description === 'string' && parsed.description.trim()
+      ? parsed.description.trim().slice(0, 160)
+      : merchant;
+  const refCode =
+    typeof parsed.reference_code === 'string' && parsed.reference_code.trim()
+      ? parsed.reference_code.trim().slice(0, 64)
+      : null;
+
+  let txDate: string | null = null;
+  if (typeof parsed.transaction_date === 'string' && parsed.transaction_date.trim()) {
+    const parsedTime = Date.parse(parsed.transaction_date.trim());
+    if (!Number.isNaN(parsedTime)) {
+      txDate = new Date(parsedTime).toISOString();
+    }
+  }
+
+  const rawConf = typeof parsed.confidence === 'number' ? parsed.confidence : Number(parsed.confidence);
+  const confidence = Number.isFinite(rawConf)
+    ? Math.max(0, Math.min(1, rawConf))
+    : isReceipt && amount
+      ? 0.85
+      : 0.2;
+
+  return {
+    is_receipt: isReceipt,
+    amount,
+    transaction_type: txType,
+    description: rawDesc,
+    bank_code: matchedBank?.code || null,
+    bank_name: matchedBank?.shortName || rawBankName,
+    reference_code: refCode,
+    transaction_date: txDate,
+    merchant_or_counterparty: merchant,
+    model_used: modelUsed,
+    confidence,
   };
 }

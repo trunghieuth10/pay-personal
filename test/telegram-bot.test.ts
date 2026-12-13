@@ -285,6 +285,29 @@ function createMockDb() {
         }
         return { meta: { changes: 0 } };
       }
+      if (sql.includes('INSERT INTO transactions') && String(args[12] || '').includes('receipt_file_unique_id')) {
+        const id = txs.size + 1;
+        txs.set(id, {
+          id,
+          order_id: args[0],
+          reference_code: args[1],
+          amount: args[2],
+          bank_code: args[3],
+          bank_name: args[4],
+          account_number: args[5],
+          sender_name: args[6],
+          transaction_type: args[7],
+          transaction_date: args[8],
+          description: args[9],
+          balance_after: args[10],
+          source: 'telegram',
+          webhook_status: 'no_endpoint',
+          exclude_from_report: args[11],
+          raw_data: args[12],
+          created_at: args[13],
+        });
+        return { meta: { changes: 1, last_row_id: id } };
+      }
       if (sql.includes('INSERT INTO payment_links')) {
         return { meta: { changes: 1, last_row_id: 21 } };
       }
@@ -1381,5 +1404,171 @@ describe('Chart image quality settings & PNG scaling', () => {
       scale: 2.5,
     });
     expect(readPngDimensions(barCustom)).toEqual({ width: 1600, height: 900 });
+  });
+});
+
+describe('Telegram receipt image scanning with zero-token gatekeeping & caching', () => {
+  // Minimal valid 1x1 JPEG bytes
+  const MINIMAL_JPEG = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    0x01, 0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9,
+  ]);
+
+  it('asks zero-token confirmation for private photos without /scan and ignores plain group photos', async () => {
+    const { db, settings } = createMockDb();
+    settings.set('telegram_chat_id', '-100100200300, 100001001');
+    const aiRun = vi.fn();
+    const env = { DB: db, AI: { run: aiRun } } as unknown as Env;
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      calls.push({ url, body });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 500 } }), { status: 200 });
+    });
+
+    try {
+      // 1. Group photo without /scan -> silently ignored (0 AI tokens, 0 Telegram calls)
+      await handleTelegramWebhookUpdate(env, {
+        message: {
+          message_id: 10,
+          from: { id: 100001001 },
+          chat: { id: -100100200300, type: 'group' },
+          photo: [{ file_id: 'f_grp_1', file_unique_id: 'u_grp_1', width: 800, height: 600, file_size: 12000 }],
+        },
+      });
+      expect(aiRun).not.toHaveBeenCalled();
+      expect(calls.length).toBe(0);
+
+      // 2. Private photo without /scan -> asks 0-token confirmation with [🤖 Quét hoá đơn (AI)]
+      await handleTelegramWebhookUpdate(env, {
+        message: {
+          message_id: 11,
+          from: { id: 100001001 },
+          chat: { id: 100001001, type: 'private' },
+          photo: [{ file_id: 'f_priv_1', file_unique_id: 'u_priv_1', width: 800, height: 600, file_size: 12000 }],
+        },
+      });
+      expect(aiRun).not.toHaveBeenCalled();
+      expect(calls.length).toBe(1);
+      expect(String(calls[0].body.text)).toContain('Chưa gọi AI để tiết kiệm token');
+      const markup = calls[0].body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> };
+      expect(markup.inline_keyboard[0][0].callback_data).toMatch(/^rcpt:scan:/);
+      expect(markup.inline_keyboard[0][1].callback_data).toMatch(/^rcpt:drop:/);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('scans /scan photo once, caches by file_unique_id, flips Thu/Chi without AI, and saves to D1', async () => {
+    const { db, settings, txs } = createMockDb();
+    settings.set('telegram_chat_id', '-100100200300, 100001001');
+    const aiRun = vi.fn().mockResolvedValue({
+      response: JSON.stringify({
+        is_receipt: true,
+        amount: 65000,
+        transaction_type: 'debit',
+        description: 'Highlands Coffee',
+        bank_name: 'Vietcombank',
+        reference_code: 'FT261213001',
+        confidence: 0.95,
+      }),
+    });
+    const env = { DB: db, AI: { run: aiRun } } as unknown as Env;
+    const calls: Array<{ method: string; body: Record<string, unknown> }> = [];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/file/bot')) {
+        return new Response(MINIMAL_JPEG, { status: 200 });
+      }
+      const method = url.split('?')[0].split('/').pop() || '';
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      calls.push({ method, body });
+      if (method === 'getFile') {
+        return new Response(
+          JSON.stringify({ ok: true, result: { file_path: 'photos/receipt.jpg', file_size: MINIMAL_JPEG.byteLength } }),
+          { status: 200 },
+        );
+      }
+      if (method === 'sendMessage') {
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 700 } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    });
+
+    try {
+      // 1. Send photo with /scan caption (picks <=1280px variant instead of 2560px)
+      await handleTelegramWebhookUpdate(env, {
+        message: {
+          message_id: 21,
+          from: { id: 100001001, first_name: 'Tester' },
+          chat: { id: 100001001, type: 'private' },
+          caption: '/scan Cà phê sáng',
+          photo: [
+            { file_id: 'f_small', file_unique_id: 'u_same_bill', width: 320, height: 240, file_size: 4000 },
+            { file_id: 'f_opt', file_unique_id: 'u_same_bill', width: 1080, height: 1440, file_size: 45000 },
+            { file_id: 'f_huge', file_unique_id: 'u_same_bill', width: 2560, height: 3400, file_size: 450000 },
+          ],
+        },
+      });
+      expect(aiRun).toHaveBeenCalledTimes(1);
+      const getFileCall = calls.find((c) => c.method === 'getFile');
+      expect(getFileCall?.body.file_id).toBe('f_opt');
+
+      const previewMsg = calls.find((c) => c.method === 'sendMessage');
+      expect(String(previewMsg?.body.text)).toContain('65.000');
+      expect(String(previewMsg?.body.text)).toContain('Highlands Coffee');
+      const markup = previewMsg?.body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> };
+      const saveCb = markup.inline_keyboard[0][0].callback_data;
+      const flipCb = markup.inline_keyboard[0][1].callback_data;
+      expect(saveCb).toMatch(/^rcpt:save:/);
+      expect(flipCb).toMatch(/^rcpt:flip:/);
+
+      // 2. Flip Thu/Chi (0 AI tokens)
+      await handleTelegramWebhookUpdate(env, {
+        callback_query: {
+          id: 'cb_flip',
+          from: { id: 100001001 },
+          message: { chat: { id: 100001001, type: 'private' }, message_id: 700 },
+          data: flipCb,
+        },
+      });
+      expect(aiRun).toHaveBeenCalledTimes(1);
+      const flipEdit = calls.filter((c) => c.method === 'editMessageText').pop();
+      expect(String(flipEdit?.body.text)).toContain('Thu tiền');
+
+      // 3. Save transaction to D1
+      await handleTelegramWebhookUpdate(env, {
+        callback_query: {
+          id: 'cb_save',
+          from: { id: 100001001 },
+          message: { chat: { id: 100001001, type: 'private' }, message_id: 700 },
+          data: saveCb,
+        },
+      });
+      const savedTx = Array.from(txs.values()).find((t) => t.reference_code === 'FT261213001');
+      expect(savedTx).toBeDefined();
+      expect(savedTx?.amount).toBe(65000);
+      expect(savedTx?.transaction_type).toBe('credit');
+      expect(savedTx?.source).toBe('telegram');
+
+      // 4. Re-sending the same file_unique_id with /scan hits 24h cache -> 0 AI calls!
+      await handleTelegramWebhookUpdate(env, {
+        message: {
+          message_id: 22,
+          from: { id: 100001001 },
+          chat: { id: 100001001, type: 'private' },
+          caption: '/scan',
+          photo: [{ file_id: 'f_opt_again', file_unique_id: 'u_same_bill', width: 1080, height: 1440 }],
+        },
+      });
+      expect(aiRun).toHaveBeenCalledTimes(1);
+      const cachedMsg = calls.filter((c) => c.method === 'sendMessage').pop();
+      expect(String(cachedMsg?.body.text)).toContain('từ cache');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

@@ -82,6 +82,8 @@ import { parseBankNotification } from './parser';
 import { reparseInboundEventWithAi } from './pipeline';
 import { renderVietQrPng } from './qr-png';
 import { s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
+import { bytesToBase64 } from '../shared/halftone';
+import { extractReceiptTransactionWithVision, matchesImageMagicBytes, type TelegramReceiptExtraction } from './vision';
 import { normalizeViSearchText } from '../shared/precious-assets';
 import { convertTransactionToPreciousHolding, createPreciousHolding, getPreciousHoldingByTransactionId, listPreciousOverview, sendPreciousTelegramAlertIfDue, syncPreciousMarketPrices } from './precious';
 import { listWalletsOverview } from './wallets-db';
@@ -94,6 +96,7 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'vi', description: 'Ví tiền & Ví điện tử (/wallets)' },
   { command: 'tietkiem', description: 'Sổ tiết kiệm & đáo hạn (/savings)' },
   { command: 'ghinhanh', description: 'Ghi thu / chi chọn tài khoản (/add)' },
+  { command: 'scan', description: 'Quét hoá đơn từ ảnh (/hoadon, /bill)' },
   { command: 'ganday', description: 'Xem các giao dịch gần nhất (/recent)' },
   { command: 'tim', description: 'Tìm giao dịch (/tim hoặc /search từ khoá)' },
   { command: 'gd', description: 'Xem / sửa giao dịch (/gd hoặc /tx 12)' },
@@ -2647,6 +2650,7 @@ function buildMainMenuText(): string {
     '<b>Ghi giao dịch nhanh:</b>',
     '• Nhắn tự do: <code>ăn phở 55k</code>, <code>185k ăn tối lúc 8h tối</code>, <code>nhận lương 15tr</code>',
     '• Hoặc forward tin nhắn biến động ngân hàng vào đây.',
+    '• Gửi ảnh hoá đơn (kèm /scan hoặc bấm nút xác nhận) — đọc bill tiết kiệm token.',
     '',
     '<b>Các lệnh đầy đủ:</b>',
     '• /start · /menu · /help — Bảng điều khiển & hướng dẫn',
@@ -2660,6 +2664,496 @@ function buildMainMenuText(): string {
     '• /hopthu · /spam · /xuat — Hộp thư & xuất file CSV',
     '• /caidat · /members · /id · /cancel — Cài đặt, quyền & ID',
   ].join('\n');
+}
+
+
+interface TelegramPhotoSize {
+  file_id: string;
+  file_unique_id: string;
+  width: number;
+  height: number;
+  file_size?: number;
+}
+
+interface TelegramDocumentInfo {
+  file_id: string;
+  file_unique_id: string;
+  mime_type?: string;
+  file_name?: string;
+  file_size?: number;
+}
+
+interface TelegramMessageMediaSource {
+  photo?: TelegramPhotoSize[];
+  document?: TelegramDocumentInfo;
+  caption?: string;
+}
+
+interface TelegramReceiptDraft {
+  id: string;
+  chat_id: string;
+  from_id: string;
+  file_id: string;
+  file_unique_id: string;
+  mime_type: string;
+  hint?: string;
+  forced_type?: 'debit' | 'credit' | null;
+  sender_label: string;
+  status: 'pending_scan' | 'ready' | 'saved';
+  extraction?: TelegramReceiptExtraction;
+  from_cache?: boolean;
+  created_at: number;
+}
+
+const TELEGRAM_RECEIPT_MAX_BYTES = 2 * 1024 * 1024;
+const TELEGRAM_RECEIPT_DRAFT_TTL_MS = 30 * 60 * 1000;
+const TELEGRAM_RECEIPT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const TELEGRAM_SCAN_COMMANDS = new Set(['/scan', '/quet', '/hoadon', '/bill', '/chi', '/thu']);
+
+function isTelegramScanCommand(cmd: string): boolean {
+  return TELEGRAM_SCAN_COMMANDS.has(cmd.toLowerCase());
+}
+
+function getForcedTypeFromScanCommand(cmd: string): 'debit' | 'credit' | null {
+  const lower = cmd.toLowerCase();
+  if (lower === '/chi') return 'debit';
+  if (lower === '/thu') return 'credit';
+  return null;
+}
+
+function pickBestTelegramReceiptImage(
+  source?: TelegramMessageMediaSource | null,
+): {
+  file_id: string;
+  file_unique_id: string;
+  mime_type: string;
+  file_size?: number;
+  too_large?: boolean;
+} | null {
+  if (!source) return null;
+
+  if (Array.isArray(source.photo) && source.photo.length > 0) {
+    const valid = source.photo.filter(
+      (item) =>
+        item &&
+        typeof item.file_id === 'string' &&
+        item.file_id &&
+        typeof item.file_unique_id === 'string' &&
+        item.file_unique_id,
+    );
+    if (valid.length === 0) return null;
+
+    const withinLimit = valid.filter(
+      (item) => !item.file_size || item.file_size <= TELEGRAM_RECEIPT_MAX_BYTES,
+    );
+    if (withinLimit.length === 0) {
+      const smallest = [...valid].sort((a, b) => (a.width || 0) - (b.width || 0))[0];
+      return {
+        file_id: smallest.file_id,
+        file_unique_id: smallest.file_unique_id,
+        mime_type: 'image/jpeg',
+        file_size: smallest.file_size,
+        too_large: true,
+      };
+    }
+
+    // Prefer medium/large Telegram variant (<= 1280px) to save bandwidth and Vision tokens
+    const optimal = withinLimit.filter((item) => (item.width || 0) <= 1280);
+    const chosen =
+      optimal.length > 0
+        ? [...optimal].sort((a, b) => (b.width || 0) - (a.width || 0))[0]
+        : [...withinLimit].sort((a, b) => (a.width || 0) - (b.width || 0))[0];
+
+    return {
+      file_id: chosen.file_id,
+      file_unique_id: chosen.file_unique_id,
+      mime_type: 'image/jpeg',
+      file_size: chosen.file_size,
+    };
+  }
+
+  if (source.document?.file_id && source.document?.file_unique_id) {
+    const mime = (source.document.mime_type || '').toLowerCase();
+    const fileName = (source.document.file_name || '').toLowerCase();
+    const inferredMime =
+      mime === 'image/png' || fileName.endsWith('.png')
+        ? 'image/png'
+        : mime === 'image/webp' || fileName.endsWith('.webp')
+          ? 'image/webp'
+          : mime === 'image/jpeg' || mime === 'image/jpg' || /\.(jpe?g)$/.test(fileName)
+            ? 'image/jpeg'
+            : null;
+    if (!inferredMime) return null;
+
+    if (source.document.file_size && source.document.file_size > TELEGRAM_RECEIPT_MAX_BYTES) {
+      return {
+        file_id: source.document.file_id,
+        file_unique_id: source.document.file_unique_id,
+        mime_type: inferredMime,
+        file_size: source.document.file_size,
+        too_large: true,
+      };
+    }
+
+    return {
+      file_id: source.document.file_id,
+      file_unique_id: source.document.file_unique_id,
+      mime_type: inferredMime,
+      file_size: source.document.file_size,
+    };
+  }
+
+  return null;
+}
+
+async function downloadTelegramImageAsDataUrl(
+  token: string,
+  fileId: string,
+  fallbackMime = 'image/jpeg',
+): Promise<string> {
+  const fileInfo = (await telegramApiCall(token, 'getFile', { file_id: fileId })) as {
+    ok?: boolean;
+    result?: { file_path?: string; file_size?: number };
+    description?: string;
+  };
+  const filePath = fileInfo?.result?.file_path;
+  if (!fileInfo?.ok || !filePath) {
+    throw new Error(fileInfo?.description || 'Không lấy được thông tin file ảnh từ Telegram');
+  }
+  if (fileInfo.result?.file_size && fileInfo.result.file_size > TELEGRAM_RECEIPT_MAX_BYTES) {
+    throw new Error('Ảnh vượt quá giới hạn 2 MB');
+  }
+
+  const downloadUrl = `https://api.telegram.org/file/bot${token}/${filePath}`;
+  const resp = await fetch(downloadUrl);
+  if (!resp.ok) {
+    throw new Error(`Không tải được ảnh từ Telegram (HTTP ${resp.status})`);
+  }
+  const buffer = await resp.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (bytes.byteLength === 0) {
+    throw new Error('Dữ liệu ảnh tải về bị trống');
+  }
+  if (bytes.byteLength > TELEGRAM_RECEIPT_MAX_BYTES) {
+    throw new Error('Ảnh vượt quá giới hạn 2 MB');
+  }
+
+  let detectedMime: 'image/png' | 'image/jpeg' | 'image/webp' | null = null;
+  if (matchesImageMagicBytes('image/jpeg', bytes)) detectedMime = 'image/jpeg';
+  else if (matchesImageMagicBytes('image/png', bytes)) detectedMime = 'image/png';
+  else if (matchesImageMagicBytes('image/webp', bytes)) detectedMime = 'image/webp';
+  else if (fallbackMime === 'image/jpeg' || fallbackMime === 'image/png' || fallbackMime === 'image/webp') {
+    detectedMime = fallbackMime;
+  }
+
+  if (!detectedMime) {
+    throw new Error('Chỉ hỗ trợ ảnh JPG, PNG hoặc WebP');
+  }
+
+  return `data:${detectedMime};base64,${bytesToBase64(bytes)}`;
+}
+
+async function getTelegramReceiptDraft(db: D1Database, draftId: string): Promise<TelegramReceiptDraft | null> {
+  const raw = await getSettingValue(db, `tg_rcpt:${draftId}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as TelegramReceiptDraft;
+    if (!parsed || !parsed.id || Date.now() - Number(parsed.created_at || 0) > TELEGRAM_RECEIPT_DRAFT_TTL_MS) {
+      await deleteSettingValue(db, `tg_rcpt:${draftId}`);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function saveTelegramReceiptDraft(db: D1Database, draft: TelegramReceiptDraft): Promise<void> {
+  await setSettingValue(db, `tg_rcpt:${draft.id}`, JSON.stringify(draft));
+}
+
+async function getCachedReceiptExtraction(
+  db: D1Database,
+  fileUniqueId: string,
+): Promise<TelegramReceiptExtraction | null> {
+  const raw = await getSettingValue(db, `tg_rcpt_cache:${fileUniqueId}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { extraction?: TelegramReceiptExtraction; cached_at?: number };
+    if (!parsed?.extraction || Date.now() - Number(parsed.cached_at || 0) > TELEGRAM_RECEIPT_CACHE_TTL_MS) {
+      await deleteSettingValue(db, `tg_rcpt_cache:${fileUniqueId}`);
+      return null;
+    }
+    return parsed.extraction;
+  } catch {
+    return null;
+  }
+}
+
+async function saveCachedReceiptExtraction(
+  db: D1Database,
+  fileUniqueId: string,
+  extraction: TelegramReceiptExtraction,
+): Promise<void> {
+  await setSettingValue(
+    db,
+    `tg_rcpt_cache:${fileUniqueId}`,
+    JSON.stringify({ extraction, cached_at: Date.now() }),
+  );
+}
+
+function buildReceiptPreviewMessage(draft: TelegramReceiptDraft): {
+  text: string;
+  reply_markup: { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> };
+} {
+  const ext = draft.extraction!;
+  const isCredit = ext.transaction_type === 'credit';
+  const typeLabel = isCredit ? '🟢 Thu tiền' : '🔴 Chi tiền';
+  const amountText = ext.amount ? formatVND(ext.amount) : 'Không rõ';
+  const lines = [
+    `🧾 <b>Kết quả đọc hoá đơn</b>${draft.from_cache ? ' <i>(từ cache · 0 token)</i>' : ''}`,
+    '',
+    `• Loại: <b>${typeLabel}</b>`,
+    `• Số tiền: <b>${escapeHtml(amountText)}</b>`,
+    ext.description ? `• Nội dung: ${escapeHtml(ext.description)}` : null,
+    ext.bank_name ? `• Ngân hàng: ${escapeHtml(ext.bank_name)}` : null,
+    ext.reference_code ? `• Mã GD: <code>${escapeHtml(ext.reference_code)}</code>` : null,
+    '',
+    '<i>Kiểm tra lại rồi bấm Lưu giao dịch vào sổ:</i>',
+  ].filter(Boolean);
+
+  return {
+    text: lines.join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: '✅ Lưu giao dịch', callback_data: `rcpt:save:${draft.id}` },
+          { text: '🔄 Đổi Thu/Chi', callback_data: `rcpt:flip:${draft.id}` },
+        ],
+        [{ text: '❌ Huỷ', callback_data: `rcpt:drop:${draft.id}` }],
+      ],
+    },
+  };
+}
+
+async function scanReceiptDraftWithCache(params: {
+  db: D1Database;
+  env: Env;
+  settings: AppSettings;
+  token: string;
+  draft: TelegramReceiptDraft;
+}): Promise<{ draft: TelegramReceiptDraft; error?: string }> {
+  const { db, env, settings, token, draft } = params;
+  let extraction = await getCachedReceiptExtraction(db, draft.file_unique_id);
+  let fromCache = false;
+
+  if (extraction) {
+    fromCache = true;
+  } else {
+    if (!isAiRuntimeAvailable(env, settings)) {
+      return {
+        draft,
+        error: 'Chưa cấu hình AI Vision (Workers AI hoặc API AI tương thích OpenAI) để đọc ảnh hoá đơn.',
+      };
+    }
+    const imageDataUrl = await downloadTelegramImageAsDataUrl(token, draft.file_id, draft.mime_type);
+    extraction = await extractReceiptTransactionWithVision({
+      ai: env.AI,
+      settings,
+      allowLocal: env.ALLOW_LOCAL_WEBHOOKS === 'true',
+      imageDataUrl,
+      hint: draft.hint,
+    });
+    await saveCachedReceiptExtraction(db, draft.file_unique_id, extraction);
+  }
+
+  const finalExtraction: TelegramReceiptExtraction = {
+    ...extraction,
+    transaction_type: draft.forced_type || extraction.transaction_type,
+  };
+
+  const updated: TelegramReceiptDraft = {
+    ...draft,
+    status: 'ready',
+    extraction: finalExtraction,
+    from_cache: fromCache,
+  };
+  await saveTelegramReceiptDraft(db, updated);
+  return { draft: updated };
+}
+
+async function insertTransactionFromReceiptDraft(params: {
+  db: D1Database;
+  settings: AppSettings;
+  draft: TelegramReceiptDraft;
+}): Promise<TransactionRecord | null> {
+  const { db, settings, draft } = params;
+  const ext = draft.extraction;
+  if (!ext || !ext.amount || ext.amount <= 0) return null;
+
+  const savedAccounts = await listKnownAccounts(db);
+  let bankCode = ext.bank_code || 'CASH';
+  let bankName = ext.bank_name || 'Hoá đơn ảnh';
+  let accountNumber: string | null = null;
+  if (ext.bank_code) {
+    const matchedAcc = matchSavedBankAccount(ext.bank_code, null, savedAccounts);
+    if (matchedAcc) {
+      accountNumber = normalizeAccountNumber(matchedAcc.account_number);
+      bankName = matchedAcc.bank_name || bankName;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const txDateIso = (() => {
+    if (ext.transaction_date) {
+      const d = new Date(ext.transaction_date);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+    return nowIso;
+  })();
+
+  const description = ext.description || ext.merchant_or_counterparty || 'Giao dịch từ ảnh hoá đơn';
+  const autoExclude = shouldAutoExcludeFromReport(
+    {
+      bank_code: bankCode,
+      bank_name: bankName,
+      account_number: accountNumber,
+      sender_name: draft.sender_label || null,
+      order_id: null,
+      description,
+      transaction_type: ext.transaction_type,
+    },
+    settings.report_exclude_rules,
+  )
+    ? 1
+    : 0;
+
+  const ins = await db
+    .prepare(
+      `INSERT INTO transactions (
+        order_id, reference_code, amount, bank_code, bank_name, account_number,
+        sender_name, transaction_type, transaction_date, description, balance_after,
+        source, webhook_status, exclude_from_report, raw_data, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', 'no_endpoint', ?, ?, ?)`,
+    )
+    .bind(
+      null,
+      ext.reference_code,
+      Math.round(ext.amount),
+      bankCode,
+      bankName,
+      accountNumber,
+      draft.sender_label || null,
+      ext.transaction_type,
+      txDateIso,
+      description,
+      null,
+      autoExclude,
+      JSON.stringify({ receipt_file_unique_id: draft.file_unique_id, model: ext.model_used }).slice(0, 4000),
+      nowIso,
+    )
+    .run();
+
+  const txId = Number(ins.meta.last_row_id);
+  return getTransactionDetail(db, txId);
+}
+
+async function handleIncomingReceiptImage(params: {
+  db: D1Database;
+  env: Env;
+  settings: AppSettings;
+  token: string;
+  chatId: string;
+  chatType: string;
+  fromId: string;
+  senderLabel: string;
+  source: TelegramMessageMediaSource;
+  explicitScan: boolean;
+  forcedType?: 'debit' | 'credit' | null;
+  hint?: string;
+}): Promise<void> {
+  const { db, env, settings, token, chatId, chatType, fromId, senderLabel, source, explicitScan, forcedType, hint } =
+    params;
+  const picked = pickBestTelegramReceiptImage(source);
+  if (!picked) {
+    if (explicitScan) {
+      await sendTelegramMessage(token, chatId, '⚠️ Chỉ hỗ trợ quét ảnh hoá đơn định dạng JPG, PNG hoặc WebP.');
+    }
+    return;
+  }
+  if (picked.too_large) {
+    await sendTelegramMessage(token, chatId, '⚠️ Ảnh vượt quá 2 MB, vui lòng gửi ảnh nén (photo) để tiết kiệm token.');
+    return;
+  }
+
+  // Group chats: zero-token gatekeeping — ignore plain photos without explicit /scan command
+  if ((chatType === 'group' || chatType === 'supergroup') && !explicitScan) {
+    return;
+  }
+
+  const draftId = generateRandomSecret('', 8).replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || String(Date.now()).slice(-8);
+  const draft: TelegramReceiptDraft = {
+    id: draftId,
+    chat_id: chatId,
+    from_id: fromId,
+    file_id: picked.file_id,
+    file_unique_id: picked.file_unique_id,
+    mime_type: picked.mime_type,
+    hint: hint?.trim() || undefined,
+    forced_type: forcedType || null,
+    sender_label: senderLabel,
+    status: 'pending_scan',
+    created_at: Date.now(),
+  };
+  await saveTelegramReceiptDraft(db, draft);
+
+  // Private chat without /scan: ask 0-token confirmation first so random photos never burn AI tokens
+  if (!explicitScan) {
+    await sendTelegramMessage(
+      token,
+      chatId,
+      '📷 <b>Nhận ảnh mới</b>\n<i>Chưa gọi AI để tiết kiệm token. Bạn có muốn quét hoá đơn từ ảnh này không?</i>',
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '🤖 Quét hoá đơn (AI)', callback_data: `rcpt:scan:${draftId}` },
+              { text: '❌ Bỏ qua', callback_data: `rcpt:drop:${draftId}` },
+            ],
+          ],
+        },
+      },
+    );
+    return;
+  }
+
+  try {
+    const res = await scanReceiptDraftWithCache({ db, env, settings, token, draft });
+    if (res.error) {
+      await deleteSettingValue(db, `tg_rcpt:${draftId}`);
+      await sendTelegramMessage(token, chatId, `⚠️ ${escapeHtml(res.error)}`);
+      return;
+    }
+    const ext = res.draft.extraction;
+    if (!ext || !ext.is_receipt || !ext.amount || ext.amount <= 0) {
+      await deleteSettingValue(db, `tg_rcpt:${draftId}`);
+      await sendTelegramMessage(
+        token,
+        chatId,
+        'ℹ️ Ảnh này không phải hoá đơn/biên lai có số tiền rõ ràng nên chưa lưu giao dịch.',
+      );
+      return;
+    }
+    const preview = buildReceiptPreviewMessage(res.draft);
+    await sendTelegramMessage(token, chatId, preview.text, { reply_markup: preview.reply_markup });
+  } catch (err) {
+    await deleteSettingValue(db, `tg_rcpt:${draftId}`);
+    await sendTelegramMessage(
+      token,
+      chatId,
+      `⚠️ Không quét được hoá đơn: ${escapeHtml(err instanceof Error ? err.message : 'Lỗi AI Vision')}`,
+    );
+  }
 }
 
 async function createTransactionFromTelegramText(params: {
@@ -2862,6 +3356,130 @@ export async function handleTelegramWebhookUpdate(
 
     const data = String(cb.data || '');
     await telegramApiCall(token, 'answerCallbackQuery', { callback_query_id: cb.id });
+
+    if (data.startsWith('rcpt:')) {
+      const parts = data.split(':');
+      const action = parts[1] || '';
+      const draftId = parts[2] || '';
+      const draft = draftId ? await getTelegramReceiptDraft(env.DB, draftId) : null;
+      if (!draft || draft.chat_id !== chatId) {
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: '⌛ Phiên quét hoá đơn đã hết hạn hoặc đã xử lý.',
+        }).catch(() => {});
+        return;
+      }
+
+      if (action === 'drop') {
+        await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: '🗑️ Đã bỏ qua ảnh hoá đơn (0 token).',
+        }).catch(() => {});
+        return;
+      }
+
+      if (action === 'scan') {
+        try {
+          const res = await scanReceiptDraftWithCache({
+            db: env.DB,
+            env,
+            settings,
+            token,
+            draft,
+          });
+          if (res.error) {
+            await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+            await telegramApiCall(token, 'editMessageText', {
+              chat_id: chatId,
+              message_id: msgId,
+              text: `⚠️ ${escapeHtml(res.error)}`,
+              parse_mode: 'HTML',
+            }).catch(() => {});
+            return;
+          }
+          const ext = res.draft.extraction;
+          if (!ext || !ext.is_receipt || !ext.amount || ext.amount <= 0) {
+            await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+            await telegramApiCall(token, 'editMessageText', {
+              chat_id: chatId,
+              message_id: msgId,
+              text: 'ℹ️ Ảnh này không phải hoá đơn/biên lai có số tiền rõ ràng nên chưa lưu giao dịch.',
+            }).catch(() => {});
+            return;
+          }
+          const preview = buildReceiptPreviewMessage(res.draft);
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: preview.text,
+            parse_mode: 'HTML',
+            reply_markup: preview.reply_markup,
+          }).catch(() => {});
+        } catch (err) {
+          await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: `⚠️ Không quét được hoá đơn: ${escapeHtml(err instanceof Error ? err.message : 'Lỗi AI Vision')}`,
+            parse_mode: 'HTML',
+          }).catch(() => {});
+        }
+        return;
+      }
+
+      if (action === 'flip') {
+        if (!draft.extraction) return;
+        const nextType: 'debit' | 'credit' = draft.extraction.transaction_type === 'credit' ? 'debit' : 'credit';
+        const updatedDraft: TelegramReceiptDraft = {
+          ...draft,
+          extraction: { ...draft.extraction, transaction_type: nextType },
+        };
+        await saveTelegramReceiptDraft(env.DB, updatedDraft);
+        const preview = buildReceiptPreviewMessage(updatedDraft);
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: preview.text,
+          parse_mode: 'HTML',
+          reply_markup: preview.reply_markup,
+        }).catch(() => {});
+        return;
+      }
+
+      if (action === 'save') {
+        if (draft.status === 'saved' || !draft.extraction) return;
+        const savedTx = await insertTransactionFromReceiptDraft({
+          db: env.DB,
+          settings,
+          draft,
+        });
+        await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+        if (!savedTx) {
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: '⚠️ Không lưu được giao dịch từ hoá đơn này.',
+          }).catch(() => {});
+          return;
+        }
+        const [allTags, channelCtx] = await Promise.all([
+          listTransactionTags(env.DB),
+          resolveTransactionChannelContext(env.DB),
+        ]);
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: `✅ <b>Đã lưu GD #${savedTx.id} từ hoá đơn!</b>\n\n${formatTransactionAlertHtml(savedTx, channelCtx)}`,
+          parse_mode: 'HTML',
+          reply_markup: buildTransactionInlineKeyboard(savedTx, allTags),
+        }).catch(() => {});
+        return;
+      }
+      return;
+    }
 
     if (data === 'fin:portfolio' || data === 'fin:wallets' || data === 'fin:savings') {
       const msg =
@@ -4912,9 +5530,17 @@ export async function handleTelegramWebhookUpdate(
         message_id?: number;
         text?: string;
         caption?: string;
+        photo?: TelegramPhotoSize[];
+        document?: TelegramDocumentInfo;
         from?: TelegramUserInfo;
         chat?: { id?: number; type?: string };
-        reply_to_message?: { text?: string; from?: TelegramUserInfo };
+        reply_to_message?: {
+          text?: string;
+          caption?: string;
+          photo?: TelegramPhotoSize[];
+          document?: TelegramDocumentInfo;
+          from?: TelegramUserInfo;
+        };
         new_chat_members?: TelegramUserInfo[];
         left_chat_member?: TelegramUserInfo;
         migrate_to_chat_id?: number;
@@ -4952,12 +5578,72 @@ export async function handleTelegramWebhookUpdate(
   }
 
   const rawText = (message.text || message.caption || '').trim();
-  if (!rawText) return;
-
-  const cmd = rawText.split(/\s+/)[0].toLowerCase().replace(/@[a-z0-9_]+$/i, '');
+  const hasMedia = Boolean((message.photo && message.photo.length > 0) || message.document);
+  if (!rawText && !hasMedia) return;
 
   if (!isAuthorizedTelegramActor(settings, fromId, chatId)) {
     // Chỉ user đã được cấu hình mới được thao tác — bỏ qua im lặng để tránh rác chat
+    return;
+  }
+
+  const cmd = rawText ? rawText.split(/\s+/)[0].toLowerCase().replace(/@[a-z0-9_]+$/i, '') : '';
+  const senderLabel = message.from?.first_name || message.from?.username || `TG#${fromId}`;
+
+  // Handle incoming photo or image document (Zero-token gatekeeping)
+  if (hasMedia) {
+    const captionCmd = message.caption
+      ? message.caption.trim().split(/\s+/)[0].toLowerCase().replace(/@[a-z0-9_]+$/i, '')
+      : '';
+    const explicitScan = isTelegramScanCommand(captionCmd);
+    const hint = explicitScan
+      ? (message.caption || '').trim().replace(/^\/[a-z0-9_]+(?:@[a-z0-9_]+)?\s*/i, '')
+      : message.caption || '';
+    await handleIncomingReceiptImage({
+      db: env.DB,
+      env,
+      settings,
+      token,
+      chatId,
+      chatType,
+      fromId,
+      senderLabel,
+      source: { photo: message.photo, document: message.document, caption: message.caption },
+      explicitScan,
+      forcedType: explicitScan ? getForcedTypeFromScanCommand(captionCmd) : null,
+      hint,
+    });
+    return;
+  }
+
+  if (!rawText) return;
+
+  // Handle /scan, /hoadon, /bill command (optionally replying to a photo)
+  if (isTelegramScanCommand(cmd)) {
+    const replySource = message.reply_to_message;
+    const replyMedia = replySource ? pickBestTelegramReceiptImage(replySource) : null;
+    if (replySource && replyMedia) {
+      const hint = rawText.replace(/^\/[a-z0-9_]+(?:@[a-z0-9_]+)?\s*/i, '');
+      await handleIncomingReceiptImage({
+        db: env.DB,
+        env,
+        settings,
+        token,
+        chatId,
+        chatType,
+        fromId,
+        senderLabel,
+        source: replySource,
+        explicitScan: true,
+        forcedType: getForcedTypeFromScanCommand(cmd),
+        hint,
+      });
+      return;
+    }
+    await sendTelegramMessage(
+      token,
+      chatId,
+      '📷 Gửi ảnh hoá đơn kèm chú thích <code>/scan</code> (hoặc reply ảnh bằng <code>/scan</code>, <code>/chi</code>, <code>/thu</code>) để AI đọc và nhập giao dịch.',
+    );
     return;
   }
 
@@ -6067,7 +6753,6 @@ export async function handleTelegramWebhookUpdate(
   }
 
   // 3. Natural language / Forwarded bank notification -> Record Transaction
-  const senderLabel = message.from?.first_name || message.from?.username || `TG#${fromId}`;
   const outcome = await createTransactionFromTelegramText({
     db: env.DB,
     env,
