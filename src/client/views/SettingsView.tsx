@@ -50,10 +50,14 @@ import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/ba
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
 import {
   ALL_MODULE_IDS,
-  TOGGLEABLE_MODULES,
   normalizeEnabledModules,
   type ToggleableModuleId,
 } from '../../shared/modules';
+import {
+  normalizeSidebarLayout,
+  type SidebarGroupConfig,
+} from '../../shared/sidebar-layout';
+import { SidebarManagerPanel } from '../components/SidebarManagerPanel';
 import type {
   AiProviderMode,
   BankAccountRecord,
@@ -383,6 +387,7 @@ export function SettingsView({
   const [settings, setSettings] = useState<AppSettingsWithOtter | null>(null);
   const [appTitleInput, setAppTitleInput] = useState('');
   const [enabledModules, setEnabledModules] = useState<ToggleableModuleId[]>(ALL_MODULE_IDS);
+  const [sidebarLayout, setSidebarLayout] = useState<SidebarGroupConfig[]>(() => normalizeSidebarLayout(null));
   const [shopName, setShopName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
   const [shopAddress, setShopAddress] = useState('');
@@ -628,6 +633,7 @@ export function SettingsView({
     }
     setAppTitleInput(s.app_title || '');
     setEnabledModules(normalizeEnabledModules(s.enabled_modules));
+    setSidebarLayout(normalizeSidebarLayout(s.sidebar_layout));
     setShopName(s.shop_name || '');
     setShopPhone(s.shop_phone || '');
     setShopAddress(s.shop_address || '');
@@ -814,6 +820,7 @@ export function SettingsView({
     return (
       appTitleInput.trim() !== (settings.app_title || '') ||
       enabledModules.join(',') !== normalizeEnabledModules(settings.enabled_modules).join(',') ||
+      JSON.stringify(sidebarLayout) !== JSON.stringify(normalizeSidebarLayout(settings.sidebar_layout)) ||
       shopName.trim() !== (settings.shop_name || '') ||
       shopPhone.trim() !== (settings.shop_phone || '') ||
       shopAddress.trim() !== (settings.shop_address || '') ||
@@ -1545,6 +1552,7 @@ export function SettingsView({
         expected_revision: settings?.settings_revision,
         app_title: appTitleInput.trim(),
         enabled_modules: enabledModules,
+        sidebar_layout: sidebarLayout,
         shop_name: shopName.trim(),
         shop_phone: shopPhone.trim(),
         shop_address: shopAddress.trim(),
@@ -2259,25 +2267,6 @@ export function SettingsView({
         <section className="panel" style={{ marginBottom: 18 }}>
           <div className="panel-header">
             <div>
-              <h2>Tài khoản ngân hàng, Thẻ tín dụng &amp; Vay nợ ({accounts.length} tài khoản)</h2>
-            </div>
-            {onNavigate && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => onNavigate('finance')}
-              >
-                Mở Tài khoản, Thẻ &amp; Vay nợ →
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-
-      {subTab === 'store' && (
-        <section className="panel" style={{ marginBottom: 18 }}>
-          <div className="panel-header">
-            <div>
               <h2>Thanh điều hướng nhanh (Điện thoại)</h2>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                 {mobileQuickNavHidden ? (
@@ -2586,66 +2575,12 @@ export function SettingsView({
             </div>
           </section>
 
-          <section className="panel" style={{ marginTop: 18 }}>
-            <div className="panel-header">
-              <div>
-                <h2>Quản lý Module (Bật / Tắt tính năng)</h2>
-                <p className="panel-sub">
-                  Ẩn các module chưa dùng khỏi thanh điều hướng và menu điện thoại để giao diện gọn gàng hơn. Dữ liệu đã lưu không bị xóa khi tắt.
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setEnabledModules([...ALL_MODULE_IDS])}
-                >
-                  Bật tất cả
-                </button>
-              </div>
-            </div>
-            <div className="panel-body">
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
-                {TOGGLEABLE_MODULES.map((mod) => {
-                  const checked = enabledModules.includes(mod.id);
-                  return (
-                    <label
-                      key={mod.id}
-                      className="flat-well"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 10,
-                        padding: '10px 12px',
-                        cursor: 'pointer',
-                        borderColor: checked ? 'var(--accent)' : undefined,
-                        opacity: checked ? 1 : 0.72,
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        style={{ marginTop: 3 }}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setEnabledModules((prev) =>
-                              prev.includes(mod.id) ? prev : [...prev, mod.id],
-                            );
-                          } else {
-                            setEnabledModules((prev) => prev.filter((id) => id !== mod.id));
-                          }
-                        }}
-                      />
-                      <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <strong style={{ fontSize: 13 }}>{mod.label}</strong>
-                        <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>{mod.description}</span>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
+          <SidebarManagerPanel
+            layout={sidebarLayout}
+            enabledModules={enabledModules}
+            onChangeLayout={setSidebarLayout}
+            onChangeEnabledModules={setEnabledModules}
+          />
 
           </>
         )}

@@ -2,6 +2,7 @@ import type { TelegramMenuButtonId } from './telegram-menu';
 import type { MobileQuickNavItem } from './mobile-quick-nav';
 import type { DashboardLayoutConfig } from './dashboard-layout';
 import type { ToggleableModuleId } from './modules';
+import type { SidebarGroupConfig } from './sidebar-layout';
 export type TransactionDirection = 'credit' | 'debit';
 export type ParseMethod = 'regex' | 'rule' | 'ai' | 'json' | 'filter' | 'manual';
 export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom';
@@ -530,6 +531,7 @@ export interface AppSettings {
   domain_lock_enabled: boolean;
   allowed_domains: string[];
   enabled_modules?: ToggleableModuleId[];
+  sidebar_layout?: SidebarGroupConfig[];
   settings_revision?: string;
 }
 

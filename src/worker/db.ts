@@ -10,6 +10,7 @@ import { listActiveWallets } from './wallets-db';
 import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
 import { generateDisplayCode } from '../shared/display-code';
 import { normalizeEnabledModules } from '../shared/modules';
+import { normalizeSidebarLayout } from '../shared/sidebar-layout';
 import { autoMapStatementHeaders, parseStatementDate, parseStatementMoney } from '../shared/statement';
 import type {
   AccountBalanceSummary,
@@ -1619,6 +1620,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     domain_lock_enabled: map.get('domain_lock_enabled') === 'true',
     allowed_domains: parseAllowedDomains(map.get('allowed_domains') ?? ''),
     enabled_modules: normalizeEnabledModules(map.get('enabled_modules')),
+    sidebar_layout: normalizeSidebarLayout(map.get('sidebar_layout')),
     settings_revision: (map.get('settings_revision') ?? '').trim(),
   };
 
@@ -2218,6 +2220,9 @@ export async function updateSettings(
   }
   if (patch.enabled_modules !== undefined) {
     entries.push(['enabled_modules', JSON.stringify(normalizeEnabledModules(patch.enabled_modules))]);
+  }
+  if (patch.sidebar_layout !== undefined) {
+    entries.push(['sidebar_layout', JSON.stringify(normalizeSidebarLayout(patch.sidebar_layout))]);
   }
   if (entries.length > 0) {
     entries.push(['settings_revision', `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`]);

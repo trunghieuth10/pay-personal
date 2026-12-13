@@ -20,10 +20,10 @@ import {
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
   type MobileQuickNavItem,
-  type MobileQuickNavTabId,
 } from '../../shared/mobile-quick-nav';
 import { isModuleEnabled, type ToggleableModuleId } from '../../shared/modules';
 import { api } from '../api';
+import { useSmoothListDrag } from '../hooks/useSmoothListDrag';
 import { useToast } from './Toast';
 
 interface MobileQuickNavModalProps {
@@ -40,7 +40,10 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
   const [draft, setDraft] = useState<MobileQuickNavItem[]>(() => normalizeMobileQuickNav(items));
   const [draftHidden, setDraftHidden] = useState<boolean>(hidden);
   const [saving, setSaving] = useState(false);
-  const [draggedId, setDraggedId] = useState<MobileQuickNavTabId | null>(null);
+
+  const listDrag = useSmoothListDrag(draft.length, (fromIdx, toIdx) => {
+    setDraft((prev) => moveMobileQuickNavItem(prev, fromIdx, toIdx));
+  });
 
   useEffect(() => {
     if (open) {
@@ -52,7 +55,9 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
   if (!open) return null;
 
   const selectedIds = new Set(draft.map((i) => i.id));
-  const availableOptions = MOBILE_QUICK_NAV_OPTIONS.filter((o) => !selectedIds.has(o.id) && (o.id === 'menu' || isModuleEnabled(enabledModules, o.id)));
+  const availableOptions = MOBILE_QUICK_NAV_OPTIONS.filter(
+    (o) => !selectedIds.has(o.id) && (o.id === 'menu' || isModuleEnabled(enabledModules, o.id)),
+  );
   const canAddMore = draft.length < MAX_MOBILE_QUICK_NAV_ITEMS;
 
   const handleSave = async () => {
@@ -76,9 +81,12 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
     }
   };
 
+  // Keep modal cleanly above the bottom quick-nav bar when the bar is active on mobile
+  const keepAboveBottomNav = !hidden;
+
   return createPortal(
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${keepAboveBottomNav ? ' above-mobile-nav' : ''}`}
       onClick={() => {
         if (!saving) onClose();
       }}
@@ -132,7 +140,7 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
           </label>
 
           <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
-            Chọn tối đa <strong>{MAX_MOBILE_QUICK_NAV_ITEMS} chức năng</strong> hiển thị ở thanh đáy điện thoại (nút <strong>Menu</strong> cũng là tuỳ chọn có thể bỏ hoặc sắp xếp tuỳ ý).
+            Chọn tối đa <strong>{MAX_MOBILE_QUICK_NAV_ITEMS} chức năng</strong> hiển thị ở thanh đáy điện thoại. Kéo giữ biểu tượng <strong>⋮⋮</strong> để sắp xếp mượt mà.
           </div>
 
           {/* Live Preview */}
@@ -183,35 +191,30 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
             {draft.map((item, idx) => {
               const opt = MOBILE_QUICK_NAV_OPTIONS.find((o) => o.id === item.id);
               if (!opt) return null;
+              const handleProps = listDrag.getHandleProps(idx);
               return (
                 <div
                   key={item.id}
-                  draggable
-                  onDragStart={() => setDraggedId(item.id)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (!draggedId || draggedId === item.id) return;
-                    const fromIdx = draft.findIndex((x) => x.id === draggedId);
-                    const toIdx = draft.findIndex((x) => x.id === item.id);
-                    if (fromIdx >= 0 && toIdx >= 0) {
-                      setDraft((prev) => moveMobileQuickNavItem(prev, fromIdx, toIdx));
-                    }
-                    setDraggedId(null);
-                  }}
-                  onDragEnd={() => setDraggedId(null)}
+                  ref={listDrag.setItemRef(idx)}
                   className="flat-well"
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     gap: 8,
                     padding: '8px 10px',
-                    cursor: 'grab',
                     flexWrap: 'wrap',
-                    borderColor: draggedId === item.id ? 'var(--brand-border)' : undefined,
+                    ...listDrag.getItemStyle(idx),
                   }}
                 >
-                  <GripVertical size={14} style={{ color: 'var(--ink-muted)', flexShrink: 0 }} aria-hidden="true" />
-                  <div style={{ flex: '1 1 130px', minWidth: 0 }}>
+                  <span
+                    className="drag-grip-handle"
+                    title="Kéo thả để đổi vị trí"
+                    aria-label={`Kéo thả ${opt.fullLabel}`}
+                    {...handleProps}
+                  >
+                    <GripVertical size={15} aria-hidden="true" />
+                  </span>
+                  <div style={{ flex: '1 1 120px', minWidth: 0 }}>
                     <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
                       {idx + 1}. {opt.fullLabel}
                     </div>
@@ -224,7 +227,7 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
                     value={item.alias || ''}
                     aria-label={`Tên rút gọn cho ${opt.fullLabel}`}
                     style={{
-                      width: 120,
+                      width: 118,
                       padding: '4px 8px',
                       minHeight: 30,
                       fontSize: '13px',

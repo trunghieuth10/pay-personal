@@ -965,6 +965,7 @@ async function handleApiRequest(
       google_client_id: googleClientId || null,
       app_title: resolveAppTitle(settings, env),
       enabled_modules: settings.enabled_modules,
+      sidebar_layout: settings.sidebar_layout,
       password_configured: Boolean(secrets.adminPassword),
       generated_admin_password:
         !auth.authenticated && secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed

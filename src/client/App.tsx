@@ -44,6 +44,11 @@ import {
   normalizeEnabledModules,
   type ToggleableModuleId,
 } from '../shared/modules';
+import {
+  normalizeSidebarLayout,
+  type SidebarGroupConfig,
+  type SidebarItemId,
+} from '../shared/sidebar-layout';
 import { formatVND } from '../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
@@ -253,6 +258,15 @@ function WorkspaceShell() {
   const [edgeCapabilities, setEdgeCapabilities] = useState<EdgeCapabilities | undefined>(undefined);
   const [appTitle, setAppTitle] = useState('Pay Personal');
   const [enabledModules, setEnabledModules] = useState<ToggleableModuleId[]>(ALL_MODULE_IDS);
+  const [sidebarLayout, setSidebarLayout] = useState<SidebarGroupConfig[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_sidebar_layout');
+      if (raw) return normalizeSidebarLayout(raw);
+    } catch {
+      // ignore
+    }
+    return normalizeSidebarLayout(null);
+  });
   const [passwordConfigured, setPasswordConfigured] = useState(true);
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
   const [runtimeOnline, setRuntimeOnline] = useState(true);
@@ -352,6 +366,15 @@ function WorkspaceShell() {
       setEdgeCapabilities(res.edge_capabilities);
       setAppTitle(normalizeDisplayTitle(res.app_title));
       setEnabledModules(normalizeEnabledModules(res.enabled_modules));
+      if (res.sidebar_layout) {
+        const cleanLayout = normalizeSidebarLayout(res.sidebar_layout);
+        setSidebarLayout(cleanLayout);
+        try {
+          window.localStorage.setItem('pp_sidebar_layout', JSON.stringify(cleanLayout));
+        } catch {
+          // ignore
+        }
+      }
       setPasswordConfigured(res.password_configured);
       setGeneratedPassword((prev) =>
         res.authenticated ? null : (res.generated_admin_password || prev),
@@ -582,7 +605,7 @@ function WorkspaceShell() {
     }
     const safe = VALID_TABS.includes(next as ActiveTab) ? (next as ActiveTab) : 'dashboard';
     if (!isModuleEnabled(enabledModules, safe)) {
-      notify('Module này đang tắt trong Cài đặt cửa hàng → Quản lý Module', 'info');
+      notify('Module này đang tắt trong Cài đặt cửa hàng → Quản lý Sidebar', 'info');
       return;
     }
     window.location.hash = safe;
@@ -614,7 +637,7 @@ function WorkspaceShell() {
 
   const openPrintForTransaction = (tx: TransactionRecord) => {
     if (!isModuleEnabled(enabledModules, 'billing')) {
-      notify('Module In hoá đơn đang tắt trong Cài đặt cửa hàng → Quản lý Module', 'info');
+      notify('Module In hoá đơn đang tắt trong Cài đặt cửa hàng → Quản lý Sidebar', 'info');
       return;
     }
     setPrintTx(tx);
@@ -690,41 +713,29 @@ function WorkspaceShell() {
     );
   }
 
-  const navGroups: Array<{
-    label: string;
-    items: Array<{ key: ActiveTab; label: string; icon: React.ReactNode }>;
-  }> = [
-    {
-      label: 'Bán hàng & Thu tiền',
-      items: [
-        { key: 'dashboard', label: 'Tổng quan', icon: <LayoutDashboard size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'orders', label: 'Link thu tiền', icon: <Link2 size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'vietqr', label: 'Tạo mã QR', icon: <QrCode size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'qrdisplay', label: 'QR tại quầy', icon: <Monitor size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'billing', label: 'In hoá đơn', icon: <Printer size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'voice', label: 'Loa đọc tiền về', icon: <Volume2 size={16} strokeWidth={1.85} aria-hidden="true" /> },
-      ],
-    },
-    {
-      label: 'Sổ giao dịch & Tự động',
-      items: [
-        { key: 'transactions', label: 'Lịch sử giao dịch', icon: <ListOrdered size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'finance', label: 'Tài chính & Ví', icon: <Wallet size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'precious', label: 'Sổ Vàng & Bạc', icon: <Coins size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'inbound', label: 'Kết nối nhận tin', icon: <Inbox size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'parser', label: 'Universal Parser', icon: <FlaskConical size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'mailbox', label: 'Hộp thư đến', icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'webhooks', label: 'Webhook & API Mở', icon: <Webhook size={16} strokeWidth={1.85} aria-hidden="true" /> },
-      ],
-    },
-    {
-      label: 'Hệ thống',
-      items: [
-        { key: 'mcp', label: 'Trợ lý AI (MCP)', icon: <Bot size={16} strokeWidth={1.85} aria-hidden="true" /> },
-        { key: 'settings', label: 'Cài đặt cửa hàng', icon: <Settings size={16} strokeWidth={1.85} aria-hidden="true" /> },
-      ],
-    },
-  ];
+  const navItemCatalog: Record<SidebarItemId, { key: ActiveTab; label: string; icon: React.ReactNode }> = {
+    dashboard: { key: 'dashboard', label: 'Tổng quan', icon: <LayoutDashboard size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    orders: { key: 'orders', label: 'Link thu tiền', icon: <Link2 size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    vietqr: { key: 'vietqr', label: 'Tạo mã QR', icon: <QrCode size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    qrdisplay: { key: 'qrdisplay', label: 'QR tại quầy', icon: <Monitor size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    billing: { key: 'billing', label: 'In hoá đơn', icon: <Printer size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    voice: { key: 'voice', label: 'Loa đọc tiền về', icon: <Volume2 size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    transactions: { key: 'transactions', label: 'Lịch sử giao dịch', icon: <ListOrdered size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    finance: { key: 'finance', label: 'Tài chính & Ví', icon: <Wallet size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    precious: { key: 'precious', label: 'Sổ Vàng & Bạc', icon: <Coins size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    inbound: { key: 'inbound', label: 'Kết nối nhận tin', icon: <Inbox size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    parser: { key: 'parser', label: 'Universal Parser', icon: <FlaskConical size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    mailbox: { key: 'mailbox', label: 'Hộp thư đến', icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    webhooks: { key: 'webhooks', label: 'Webhook & API Mở', icon: <Webhook size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    mcp: { key: 'mcp', label: 'Trợ lý AI (MCP)', icon: <Bot size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    settings: { key: 'settings', label: 'Cài đặt cửa hàng', icon: <Settings size={16} strokeWidth={1.85} aria-hidden="true" /> },
+  };
+
+  const navGroups = sidebarLayout.map((group) => ({
+    id: group.id,
+    label: group.label,
+    items: group.items.map((id) => navItemCatalog[id]).filter(Boolean),
+  }));
 
   const activeMeta = TAB_META[tab];
   const soundActive = voicePrefs.chimeEnabled || voicePrefs.voiceEnabled;

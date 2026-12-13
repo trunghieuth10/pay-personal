@@ -7,6 +7,7 @@ import {
 } from '@simplewebauthn/browser';
 import type { StoredMail } from '../shared/mail';
 import type { ToggleableModuleId } from '../shared/modules';
+import type { SidebarGroupConfig } from '../shared/sidebar-layout';
 import type {
   AdminAuthMethod,
   AdminPasskey,
@@ -187,6 +188,7 @@ export const api = {
       turnstile_site_key?: string | null;
       edge_capabilities?: EdgeCapabilities;
       enabled_modules?: ToggleableModuleId[];
+      sidebar_layout?: SidebarGroupConfig[];
     }>('/api/auth/me', { cache: 'no-store' }),
 
   claimBootstrapPassword: () =>
