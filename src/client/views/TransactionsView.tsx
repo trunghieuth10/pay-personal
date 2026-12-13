@@ -18,6 +18,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
+import { getParseMethodBadge } from '../parse-method';
 import { doesTransactionMatchCard } from '../../shared/credit-cards';
 import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
@@ -88,6 +89,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const [manualCustomBank, setManualCustomBank] = useState('CASH');
   const [manualCustomAcc, setManualCustomAcc] = useState('');
   const [manualDesc, setManualDesc] = useState('');
+  const [manualNote, setManualNote] = useState('');
   const [manualDate, setManualDate] = useState('');
   const [manualExclude, setManualExclude] = useState(false);
   const { notify } = useToast();
@@ -190,6 +192,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     setManualCustomBank('VCB');
     setManualCustomAcc('');
     setManualDesc('');
+    setManualNote('');
     setManualDate(nowVn);
     setManualExclude(false);
     setShowManualModal(true);
@@ -227,6 +230,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         bank_name: bankName,
         account_number: accountNumber,
         description: manualDesc.trim() || undefined,
+        note: manualNote.trim() || null,
         transaction_date: txDateIso,
         exclude_from_report: manualExclude,
       });
@@ -1278,6 +1282,19 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                             <span>{walletMap.get(tx.wallet_id)!.name}</span>
                           </span>
                         )}
+                        {(() => {
+                          const pm = getParseMethodBadge(tx.parse_method);
+                          return pm ? (
+                            <span className="tag-chip" style={{ fontSize: 10.5, ...pm.style }} title={pm.title}>
+                              {pm.label}
+                            </span>
+                          ) : null;
+                        })()}
+                        {tx.note && (
+                          <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(217,119,6,0.35)', color: '#b45309', background: 'rgba(245,158,11,0.08)' }} title={tx.note}>
+                            🗒️ {tx.note.length > 36 ? `${tx.note.slice(0, 36)}…` : tx.note}
+                          </span>
+                        )}
                         {isCreditCardTx(tx) && (
                           <span
                             className="badge badge-info"
@@ -1436,6 +1453,19 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                               >
                                 <Wallet size={10} aria-hidden="true" />
                                 <span>{walletMap.get(tx.wallet_id)!.name}</span>
+                              </span>
+                            )}
+                            {(() => {
+                              const pm = getParseMethodBadge(tx.parse_method);
+                              return pm ? (
+                                <span className="tag-chip" style={{ fontSize: 10.5, ...pm.style }} title={pm.title}>
+                                  {pm.label}
+                                </span>
+                              ) : null;
+                            })()}
+                            {tx.note && (
+                              <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(217,119,6,0.35)', color: '#b45309', background: 'rgba(245,158,11,0.08)' }} title={tx.note}>
+                                🗒️ {tx.note.length > 32 ? `${tx.note.slice(0, 32)}…` : tx.note}
                               </span>
                             )}
                             {isCreditCardTx(tx) && (
@@ -1669,12 +1699,22 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
               )}
 
               <label className="field">
-                <span className="field-label">Nội dung / Ghi chú</span>
+                <span className="field-label">Nội dung thanh toán</span>
                 <input
                   className="input"
                   placeholder="VD: Ăn trưa, thanh toán tiền điện..."
                   value={manualDesc}
                   onChange={(e) => setManualDesc(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Ghi chú thêm (tùy chọn)</span>
+                <input
+                  className="input"
+                  placeholder="VD: Mô tả thêm chi tiết để đối soát..."
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
                 />
               </label>
 

@@ -947,11 +947,18 @@ function parseGenericBankContent(
   res.amount = parsedAmt.amount;
   res.balance_after = parsedBal.amount > 0 ? parsedBal.amount : null;
 
+  const hsbcCharge =
+    code === 'HSBC' &&
+    /\b(?:thanh toan (?:bang|qua) the|the [^.;\n|]{0,100}\b(?:vua|da) (?:(?:duoc )?su dung tai|thuc hien giao dich)|card [^.;\n|]{0,80}\b(?:was|has been) charged)\b/.test(
+      strippedNoticeProbe,
+    );
   const hasCreditCue =
+    (hsbcCharge && /\b(?:refund(?:ed)?|reversed|reversal|credited)\b/.test(strippedNoticeProbe)) ||
     /(?:ghi co|\bcredit\b|(?:vua|da)\s+nhan|nhan duoc|nhan tien|cong tien|nap tien|hoan tien|tra lai|vua tang)/i.test(
       strippedNoticeProbe,
     );
   const hasDebitCue =
+    hsbcCharge ||
     /(?:ghi no|\bdebit\b|rut tien|tru tien|(?:vua|da)\s+(?:giam|tru)\b|chuyen tien di|phi dich vu|thanh toan thanh cong|(?:vua|da)\s+thanh toan|(?:ban\s+)?(?:vua|da)\s+chuyen\b|chuyen tien thanh cong|(?:da\s+)?thuc\s+hien\s+giao\s+dich|chi\s+tieu\s+the|the\s+tin\s+dung)/i.test(
       strippedNoticeProbe,
     );

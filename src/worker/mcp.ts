@@ -1611,7 +1611,7 @@ async function executeMcpTool(
     switch (name) {
       case 'get_profile': {
         const id = await getOrCreateStableProfileId(env.DB);
-        const nameLabel = settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal';
+        const nameLabel = settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Pay Personal';
         const emailRaw = settings.inbound_email_address.trim();
         let host = '';
         try {
@@ -1702,7 +1702,7 @@ async function executeMcpTool(
             accountHolder: accHolder,
             amount: qrAmount > 0 ? qrAmount : undefined,
             addInfo: report.order_code || undefined,
-            shopName: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+            shopName: settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Pay Personal',
           });
           const imgParams = new URLSearchParams({ bank: bank.code, acc: accNumber, template: 'sepay' });
           if (qrAmount > 0) imgParams.set('amount', String(qrAmount));
@@ -1805,7 +1805,7 @@ async function executeMcpTool(
           accountHolder: accHolder,
           amount: amountNum > 0 ? amountNum : undefined,
           addInfo: content || undefined,
-          shopName: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+          shopName: settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Pay Personal',
           badge: badgeText,
           dither: typeof args.dither === 'string' && args.dither.trim() ? normalizeDitherMethod(args.dither) : undefined,
           contrast:
@@ -2081,7 +2081,7 @@ async function executeMcpTool(
           accountHolder: created.account_holder,
           amount: created.expected_amount > 0 ? created.expected_amount : undefined,
           addInfo: created.order_code || undefined,
-          shopName: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+          shopName: settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Pay Personal',
         });
 
         return {

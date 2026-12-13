@@ -1,6 +1,7 @@
 import { escapeHtml } from '../shared/html';
 import type {
   AppSettings,
+  BankAccountRecord,
   TransactionTagRecord,
   TransactionRecord,
   WebhookDeliveryRecord,
@@ -8,7 +9,8 @@ import type {
 } from '../shared/types';
 import { formatVND } from '../shared/vietqr';
 import { hmacSha256Hex } from './crypto';
-import { ensureSchema, getWebhookById, listTransactionTags, listWebhooks, mapDeliveryRow } from './db';
+import { ensureSchema, getWebhookById, listBankAccounts, listTransactionTags, listWebhooks, mapDeliveryRow } from './db';
+import { listActiveWallets } from './wallets-db';
 
 const RETRY_DELAYS_SECONDS = [0, 5, 15, 45, 120, 300, 480, 780] as const;
 const MAX_ATTEMPTS = 8;
@@ -609,8 +611,11 @@ export async function dispatchTelegramAlertForTransaction(
     return { ok: false, skipped: true, description: 'Thiếu Bot Token hoặc Chat ID Telegram' };
   }
   try {
-    const tags = await listTransactionTags(db).catch(() => [] as TransactionTagRecord[]);
-    const res = await sendTelegramTransactionAlert(settings, tx, tags);
+    const [tags, channelCtx] = await Promise.all([
+      listTransactionTags(db).catch(() => [] as TransactionTagRecord[]),
+      resolveTransactionChannelContext(db),
+    ]);
+    const res = await sendTelegramTransactionAlert(settings, tx, tags, channelCtx);
     if (!res.ok) {
       console.error('[pay-personal] Telegram alert failed:', res.description || 'Unknown error');
     }
@@ -845,6 +850,40 @@ export function parseTelegramChatIds(raw: string | null | undefined): string[] {
   );
 }
 
+/**
+ * Telegram Bot API forbids `web_app` buttons inside `inline_keyboard` (and reply keyboards)
+ * in group/supergroup/channel chats (`400 Bad Request: BUTTON_TYPE_INVALID`).
+ * For non-private chats (`chatId` starting with `-` or `@`), convert `web_app: { url }` to `url`.
+ */
+export function sanitizeTelegramReplyMarkupForChat(
+  chatId: unknown,
+  replyMarkup: unknown,
+): unknown {
+  if (!replyMarkup || typeof replyMarkup !== 'object') return replyMarkup;
+  const chatStr = String(chatId ?? '').trim();
+  const isGroupOrChannel = chatStr.startsWith('-') || chatStr.startsWith('@');
+  if (!isGroupOrChannel) return replyMarkup;
+
+  const rm = replyMarkup as Record<string, unknown>;
+  if (Array.isArray(rm.inline_keyboard)) {
+    const nextInline = rm.inline_keyboard.map((row) => {
+      if (!Array.isArray(row)) return row;
+      return row.map((btn) => {
+        if (!btn || typeof btn !== 'object') return btn;
+        const b = btn as Record<string, unknown>;
+        const webApp = b.web_app as { url?: unknown } | undefined;
+        if (webApp && typeof webApp === 'object' && typeof webApp.url === 'string' && webApp.url.trim()) {
+          const { web_app: _removed, ...rest } = b;
+          return { ...rest, url: webApp.url.trim() };
+        }
+        return btn;
+      });
+    });
+    return { ...rm, inline_keyboard: nextInline };
+  }
+  return replyMarkup;
+}
+
 export async function telegramApiCall<T = unknown>(
   botToken: string,
   method: string,
@@ -854,10 +893,14 @@ export async function telegramApiCall<T = unknown>(
   if (!token || !/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token)) {
     return { ok: false, description: 'Telegram Bot Token không đúng định dạng' };
   }
+  const safePayload =
+    payload.reply_markup !== undefined
+      ? { ...payload, reply_markup: sanitizeTelegramReplyMarkupForChat(payload.chat_id, payload.reply_markup) }
+      : payload;
   const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(safePayload),
     signal: AbortSignal.timeout(7000),
   });
   const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string; result?: T };
@@ -879,7 +922,7 @@ export async function sendTelegramPhoto(
   form.append('caption', caption.slice(0, 1024));
   form.append('parse_mode', 'HTML');
   if (extra?.reply_markup) {
-    form.append('reply_markup', JSON.stringify(extra.reply_markup));
+    form.append('reply_markup', JSON.stringify(sanitizeTelegramReplyMarkupForChat(chat, extra.reply_markup)));
   }
   const ab = pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength) as ArrayBuffer;
   form.append('photo', new Blob([ab], { type: 'image/png' }), 'vietqr.png');
@@ -949,18 +992,137 @@ export async function sendTelegramMessage(
   return { ok: res.ok, description: res.description, message_id: res.result?.message_id };
 }
 
-export function formatTransactionAlertHtml(tx: TransactionRecord): string {
+export interface TransactionChannelContext {
+  accounts?: BankAccountRecord[];
+  wallets?: Array<{ id: number; name: string; wallet_type: string; provider_code?: string }>;
+}
+
+export async function resolveTransactionChannelContext(db: D1Database): Promise<TransactionChannelContext> {
+  const [accounts, wallets] = await Promise.all([
+    listBankAccounts(db).catch(() => [] as BankAccountRecord[]),
+    listActiveWallets(db).catch(() => []),
+  ]);
+  return {
+    accounts,
+    wallets: wallets.map((w) => ({
+      id: w.id,
+      name: w.name,
+      wallet_type: w.wallet_type,
+      provider_code: w.provider_code,
+    })),
+  };
+}
+
+export function resolveTransactionChannelPresentation(
+  tx: TransactionRecord,
+  ctx?: TransactionChannelContext,
+): { badge: string; accountLine: string | null } {
+  const cleanAcc = String(tx.account_number || '').trim();
+  const bankUpper = String(tx.bank_code || '').trim().toUpperCase();
+  const desc = String(tx.description || '');
+
+  // 1. Wallet / E-wallet matched via wallet_id
+  if (tx.wallet_id) {
+    const matchedWallet = ctx?.wallets?.find((w) => w.id === tx.wallet_id);
+    const wType = matchedWallet?.wallet_type || 'cash';
+    const wName = matchedWallet?.name || tx.bank_name || 'Ví tiền';
+    if (wType === 'ewallet') {
+      return {
+        badge: '📱 Ví điện tử',
+        accountLine: `📱 Ví điện tử: <b>${escapeHtml(wName)}</b>${cleanAcc ? ` (<code>${escapeHtml(cleanAcc)}</code>)` : ''}`,
+      };
+    }
+    if (wType === 'fund') {
+      return {
+        badge: '🎯 Quỹ riêng',
+        accountLine: `🎯 Quỹ: <b>${escapeHtml(wName)}</b>`,
+      };
+    }
+    return {
+      badge: '👛 Ví tiền mặt',
+      accountLine: `👛 Ví: <b>${escapeHtml(wName)}</b>`,
+    };
+  }
+
+  // 2. Credit card matched from saved bank_accounts or generic masked card pattern
+  const matchedAccount = ctx?.accounts?.find((acc) => {
+    const accNum = String(acc.account_number || '').trim();
+    if (!accNum || !cleanAcc) return false;
+    const accBank = String(acc.bank_code || '').trim().toUpperCase();
+    const bankOk = !bankUpper || !accBank || accBank === bankUpper;
+    if (!bankOk) return false;
+    if (accNum === cleanAcc) return true;
+    return accNum.length >= 4 && cleanAcc.length >= 4 && accNum.slice(-4) === cleanAcc.slice(-4);
+  });
+
+  const looksLikeCreditCardDesc =
+    /\b(?:the|thẻ)\s*(?:tin\s*dung|tín\s*dụng)?\s*[:#]?\s*\d{4}[\s*xX]+\d{4}\b/i.test(desc) ||
+    /\b(?:credit\s*card|the\s*tin\s*dung|thẻ\s*tín\s*dụng)\b/i.test(desc);
+
+  if (matchedAccount?.account_type === 'credit_card' || (!matchedAccount && looksLikeCreditCardDesc)) {
+    const displayCard = cleanAcc
+      ? cleanAcc.length === 4 && /^\d{4}$/.test(cleanAcc)
+        ? `*${cleanAcc}`
+        : cleanAcc
+      : null;
+    return {
+      badge: '💳 Thẻ tín dụng',
+      accountLine: displayCard ? `💳 Thẻ tín dụng: <code>${escapeHtml(displayCard)}</code>` : null,
+    };
+  }
+
+  // 3. Debt / Savings / Cash
+  if (tx.source === 'debt') {
+    return {
+      badge: '📒 Vay / Nợ',
+      accountLine: null,
+    };
+  }
+  if (bankUpper === 'SAVINGS') {
+    return {
+      badge: '🐷 Sổ tiết kiệm',
+      accountLine: cleanAcc ? `🐷 Mã sổ: <code>${escapeHtml(cleanAcc)}</code>` : null,
+    };
+  }
+  if (bankUpper === 'CASH') {
+    return {
+      badge: '💵 Tiền mặt',
+      accountLine: null,
+    };
+  }
+
+  // 4. Legacy e-wallet stored in bank_accounts
+  if (matchedAccount?.account_type === 'ewallet') {
+    return {
+      badge: '📱 Ví điện tử',
+      accountLine: cleanAcc ? `📱 Ví điện tử: <code>${escapeHtml(cleanAcc)}</code>` : null,
+    };
+  }
+
+  // 5. Default: regular bank account
+  return {
+    badge: '🏦 Tài khoản NH',
+    accountLine: cleanAcc ? `🏦 Tài khoản NH: <code>${escapeHtml(cleanAcc)}</code>` : null,
+  };
+}
+
+export function formatTransactionAlertHtml(
+  tx: TransactionRecord,
+  ctx?: TransactionChannelContext,
+): string {
   const sign = tx.transaction_type === 'debit' ? '🔻 -' : '💰 +';
+  const channel = resolveTransactionChannelPresentation(tx, ctx);
   const tagLabels =
     tx.tags && tx.tags.length > 0
       ? `🏷️ Thẻ: ${tx.tags.map((t) => `#${escapeHtml(t.name)}`).join(' ')}`
       : null;
   const lines = [
-    `<b>${sign}${formatVND(tx.amount)}</b> — <b>${escapeHtml(tx.bank_name || tx.bank_code || 'Ngân hàng')}</b> (<code>#${tx.id}</code>)`,
+    `<b>${sign}${formatVND(tx.amount)}</b> — <b>${escapeHtml(tx.bank_name || tx.bank_code || 'Ngân hàng')}</b> · ${channel.badge} (<code>#${tx.id}</code>)`,
     tx.order_id ? `🧾 Mã đơn: <code>${escapeHtml(tx.order_id)}</code>` : null,
-    tx.account_number ? `🏦 STK: <code>${escapeHtml(tx.account_number)}</code>` : null,
+    channel.accountLine,
     tx.sender_name ? `👤 Người gửi: ${escapeHtml(tx.sender_name)}` : null,
     `📝 Nội dung: ${escapeHtml((tx.description || '—').slice(0, 220))}`,
+    tx.note ? `🗒️ Ghi chú: ${escapeHtml(tx.note.slice(0, 220))}` : null,
     tagLabels,
     tx.exclude_from_report ? '🙈 Báo cáo: <i>Đã ẩn khỏi báo cáo thu chi</i>' : null,
     `🕒 Thời gian giao dịch: <code>${formatVietnamSqlDateTime(tx.transaction_date)}</code>`,
@@ -999,6 +1161,7 @@ export function buildTransactionInlineKeyboard(
     tagRows.push(navRow);
   }
   const actionRow1 = [
+    { text: tx.note ? '🗒️ Sửa ghi chú' : '🗒️ Ghi chú', callback_data: `tx:noteprompt:${tx.id}` },
     { text: '✏️ Sửa nội dung', callback_data: `tx:editprompt:${tx.id}` },
     { text: '➕ Thêm thẻ', callback_data: `tx:addtagprompt:${tx.id}` },
     {
@@ -1048,6 +1211,7 @@ export async function sendTelegramTransactionAlert(
   settings: AppSettings,
   tx: TransactionRecord,
   allTags: TransactionTagRecord[] = [],
+  ctx?: TransactionChannelContext,
 ): Promise<{ ok: boolean; description?: string }> {
   const token = settings.telegram_bot_token.trim();
   const chatIds = resolveTelegramTargetChatIds(settings, tx);
@@ -1056,7 +1220,7 @@ export async function sendTelegramTransactionAlert(
     return { ok: false, description: 'Telegram Bot Token không đúng định dạng' };
   }
 
-  const bodyText = formatTransactionAlertHtml(tx);
+  const bodyText = formatTransactionAlertHtml(tx, ctx);
   const replyMarkup = tx.id === 999999 ? undefined : buildTransactionInlineKeyboard(tx, allTags);
   const results = await Promise.all(
     chatIds.map(async (id) => {

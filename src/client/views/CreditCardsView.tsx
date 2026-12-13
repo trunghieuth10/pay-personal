@@ -7,6 +7,7 @@ import {
   Layers,
   Plus,
   RefreshCw,
+  Search,
   Settings2,
   Sparkles,
   Trash2,
@@ -79,6 +80,7 @@ export default function CreditCardsView({
   const [savingReminderTime, setSavingReminderTime] = useState(false);
   const [autoCreateCards, setAutoCreateCards] = useState(false);
   const [savingAutoCreate, setSavingAutoCreate] = useState(false);
+  const [scanningCards, setScanningCards] = useState(false);
   const [confirmDeleteCardId, setConfirmDeleteCardId] = useState<number | null>(null);
   const [deleteCardWithTx, setDeleteCardWithTx] = useState(false);
 
@@ -215,8 +217,8 @@ export default function CreditCardsView({
   const handleToggleAutoCreate = async (next: boolean) => {
     setSavingAutoCreate(true);
     try {
-      await api.updateSettings({ auto_create_credit_cards: next });
-      setAutoCreateCards(next);
+      const res = await api.updateSettings({ auto_create_credit_cards: next });
+      setAutoCreateCards(Boolean(res?.data?.auto_create_credit_cards ?? next));
       notify(
         next
           ? 'Đã bật tự động tạo thẻ tín dụng khi phát hiện giao dịch thẻ mới'
@@ -226,6 +228,25 @@ export default function CreditCardsView({
       notify(err instanceof Error ? err.message : 'Không lưu được cấu hình tự tạo thẻ', 'error');
     } finally {
       setSavingAutoCreate(false);
+    }
+  };
+
+  const handleScanOldTransactions = async () => {
+    setScanningCards(true);
+    try {
+      const res = await api.scanCreditCards();
+      const { scanned, created } = res.data;
+      if (created.length > 0) {
+        const labels = created.map((c) => `${c.bank_code} ${c.account_number}`).join(', ');
+        notify(`Đã quét ${scanned} giao dịch cũ và tạo mới ${created.length} thẻ: ${labels}`);
+        await loadData();
+      } else {
+        notify(`Đã quét ${scanned} giao dịch cũ — chưa phát hiện thẻ tín dụng mới nào chưa lưu`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không quét được giao dịch cũ', 'error');
+    } finally {
+      setScanningCards(false);
     }
   };
 
@@ -415,6 +436,16 @@ export default function CreditCardsView({
                 {savingReminderTime ? 'Đang lưu...' : 'Lưu giờ'}
               </button>
             </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void handleScanOldTransactions()}
+              disabled={scanningCards || loading}
+              title="Quét tối đa 1.000 giao dịch cũ gần nhất để tự phát hiện và thêm các thẻ tín dụng chưa lưu"
+            >
+              <Search size={14} aria-hidden="true" />
+              <span>{scanningCards ? 'Đang quét...' : 'Quét giao dịch cũ'}</span>
+            </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData()} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
               <span>Làm mới</span>

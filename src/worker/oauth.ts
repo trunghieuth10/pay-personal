@@ -820,7 +820,7 @@ async function handleAuthorize(
   const secrets = await resolveRuntimeSecrets(env.DB, env);
   const turnstileSecret = env.TURNSTILE_SECRET_KEY?.trim() || '';
   const turnstileSiteKey = turnstileSecret ? (env.TURNSTILE_SITE_KEY?.trim() || null) : null;
-  const appTitle = settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal';
+  const appTitle = settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Pay Personal';
   const redirectHost = new URL(redirectUri).host;
   const normalizedResource = resource ? resource.replace(/\/+$/, '') : '';
   const defaultScope: 'mcp:read' | 'mcp:read mcp:write' = requestedScope.split(/\s+/).includes('mcp:write')

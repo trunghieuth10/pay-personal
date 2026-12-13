@@ -73,7 +73,7 @@ describe('Billing Default Code & Product Catalog API', () => {
     ]);
 
     expect(formatBillCode('cafe', 'counter', 7)).toBe('CAFE0007');
-    expect(formatBillCode('hd', 'date_random', 1, new Date('2026-12-04T05:00:00.000Z'))).toMatch(/^HD0412\d{3}$/);
+    expect(formatBillCode('hd', 'date_random', 1, new Date('2026-12-04T05:00:00.000Z'))).toMatch(/^HD041226\d{3}$/);
     expect(formatBillCode('bill', 'random', 1)).toMatch(/^BILL\d{5}$/);
   });
 

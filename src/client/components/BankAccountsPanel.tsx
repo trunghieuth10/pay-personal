@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
-import type { AccountBalanceSummary, BankAccountRecord } from '../../shared/types';
+import type { AccountBalanceSummary, BankAccountRecord, TransactionRecord } from '../../shared/types';
 import { formatVND, normalizeAccountNumber } from '../../shared/vietqr';
 import { api } from '../api';
 import { useToast } from './Toast';
@@ -21,6 +21,7 @@ import { useToast } from './Toast';
 interface BankAccountsPanelProps {
   refreshTrigger?: number;
   onChanged?: () => void;
+  onInspectTransaction?: (id: number) => void;
 }
 
 type AccountTypeFilter = 'all' | 'bank' | 'ewallet';
@@ -37,9 +38,10 @@ function formatShortTxTime(iso: string | null | undefined): string {
   return `${hh}:${mi} · ${dd}/${mm}`;
 }
 
-export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccountsPanelProps) {
+export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTransaction }: BankAccountsPanelProps) {
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [accountBalances, setAccountBalances] = useState<AccountBalanceSummary[]>([]);
+  const [recentTransactions, setRecentTransactions] = useState<TransactionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterType, setFilterType] = useState<AccountTypeFilter>('all');
   const [search, setSearch] = useState('');
@@ -70,12 +72,14 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
   const loadAccounts = useCallback(async () => {
     setLoading(true);
     try {
-      const [accRes, dashRes] = await Promise.all([
+      const [accRes, dashRes, txRes] = await Promise.all([
         api.listBankAccounts(),
         api.dashboard().catch(() => null),
+        api.listTransactions({ limit: 100 }).catch(() => null),
       ]);
       setAccounts(accRes.data || []);
       setAccountBalances(dashRes?.data?.account_summaries || []);
+      setRecentTransactions(txRes?.data || []);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không tải được danh sách tài khoản', 'error');
     } finally {
@@ -121,6 +125,39 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
   const bankAccounts = useMemo(
     () => accounts.filter((a) => a.account_type !== 'credit_card'),
     [accounts],
+  );
+
+  const bankCodeCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const a of bankAccounts) {
+      const code = (a.bank_code || '').toUpperCase();
+      counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    return counts;
+  }, [bankAccounts]);
+
+  const getRecentTransactionsForAccount = useCallback(
+    (acc: BankAccountRecord): TransactionRecord[] => {
+      const code = (acc.bank_code || '').toUpperCase();
+      const num = normalizeAccountNumber(acc.account_number || '');
+      const tail = num.length >= 4 ? num.slice(-4) : '';
+      const isSoleForBank = (bankCodeCounts.get(code) || 0) === 1;
+      const matched: TransactionRecord[] = [];
+      for (const tx of recentTransactions) {
+        if ((tx.bank_code || '').toUpperCase() !== code) continue;
+        const txNum = normalizeAccountNumber(tx.account_number || '');
+        const isMatch =
+          (num && txNum && txNum === num) ||
+          (tail && txNum && (txNum.endsWith(tail) || num.endsWith(txNum))) ||
+          (!txNum && isSoleForBank);
+        if (isMatch) {
+          matched.push(tx);
+          if (matched.length >= 5) break;
+        }
+      }
+      return matched;
+    },
+    [recentTransactions, bankCodeCounts],
   );
 
   const overview = useMemo(() => {
@@ -797,6 +834,70 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged }: BankAccount
                     </button>
                   </div>
                 )}
+
+                {/* Quick Recent Transactions */}
+                {(() => {
+                  const accRecentTxs = getRecentTransactionsForAccount(a);
+                  if (accRecentTxs.length === 0) return null;
+                  return (
+                    <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 9 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 5 }}>
+                        Giao dịch gần đây
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {accRecentTxs.map((tx) => (
+                          <button
+                            key={tx.id}
+                            type="button"
+                            onClick={() => onInspectTransaction?.(tx.id)}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '5px 7px',
+                              borderRadius: 7,
+                              border: 'none',
+                              background: 'transparent',
+                              cursor: onInspectTransaction ? 'pointer' : 'default',
+                              textAlign: 'left',
+                              width: '100%',
+                              color: 'inherit',
+                            }}
+                          >
+                            <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                              <span
+                                style={{
+                                  fontSize: 12.5,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {tx.note ? `🗒️ ${tx.note}` : tx.description || '(Không có nội dung)'}
+                              </span>
+                              <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                {formatShortTxTime(tx.transaction_date)}
+                              </span>
+                            </span>
+                            <span
+                              className="mono"
+                              style={{
+                                fontSize: 12.5,
+                                fontWeight: 600,
+                                whiteSpace: 'nowrap',
+                                color: tx.transaction_type === 'debit' ? 'var(--danger)' : 'var(--emerald-ink)',
+                              }}
+                            >
+                              {tx.transaction_type === 'debit' ? '-' : '+'}
+                              {formatVND(tx.amount)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Card Footer Actions */}
                 <div

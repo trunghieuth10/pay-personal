@@ -19,6 +19,8 @@ import type { InboundEventRecord } from '../../shared/types';
 import { api } from '../api';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
 import { openBugReport } from '../error-tracker';
+import { getParseMethodBadge } from '../parse-method';
+import { formatTransactionCode } from '../../shared/display-code';
 import { formatShortDateTime, isTrustedGoogleConfirmUrl, StatusBadge } from './DashboardView';
 
 function snippet(ev: InboundEventRecord): string {
@@ -269,10 +271,10 @@ export function MailboxView({
     }
   };
 
-  const handleReparseAi = async (id: number) => {
+  const handleReparseAi = async (id: number, force = false) => {
     setReparsing(true);
     try {
-      const res = await api.reparseInboundEvent(id);
+      const res = await api.reparseInboundEvent(id, force ? { force: true } : undefined);
       notify(res.message, res.ok ? 'ok' : 'info');
       await loadMailbox();
       const refreshed = await api.getInboundEvent(id);
@@ -601,8 +603,26 @@ export function MailboxView({
                             {channelLabel(ev.channel)}
                           </span>
                           <StatusBadge status={ev.status} pendingLabel="Đang xử lý" />
+                          {(() => {
+                            const pm = getParseMethodBadge(ev.parse_method);
+                            return pm ? (
+                              <span
+                                className="tag-chip"
+                                style={{ fontSize: 10.5, ...pm.style }}
+                                title={pm.title}
+                              >
+                                {pm.label}
+                              </span>
+                            ) : null;
+                          })()}
                           {ev.transaction_id ? (
-                            <span className="badge badge-success mono">GD #{ev.transaction_id}</span>
+                            <span className="badge badge-success mono">
+                              {ev.transaction_code ||
+                                formatTransactionCode({
+                                  id: ev.transaction_id,
+                                  created_at: ev.processed_at || ev.received_at,
+                                })}
+                            </span>
                           ) : null}
                         </div>
                       </button>
@@ -666,13 +686,55 @@ export function MailboxView({
                     </div>
                     <div className="mail-item-meta">
                       <StatusBadge status={detail.status} pendingLabel="Đang xử lý" />
+                      {(() => {
+                        const pm = getParseMethodBadge(detail.parse_method);
+                        return pm ? (
+                          <span
+                            className="tag-chip"
+                            style={{ fontSize: 11, ...pm.style }}
+                            title={pm.title}
+                          >
+                            {pm.label}
+                          </span>
+                        ) : null;
+                      })()}
                       {detail.transaction_id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onInspectTransaction(detail.transaction_id as number)}
+                          >
+                            {detail.status === 'duplicate' ? 'Xem GD trùng ' : 'Xem GD '}
+                            {detail.transaction_code ||
+                              formatTransactionCode({
+                                id: detail.transaction_id,
+                                created_at: detail.processed_at || detail.received_at,
+                              })}
+                          </button>
+                          {detail.status === 'duplicate' && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() => void handleReparseAi(detail.id, true)}
+                              disabled={reparsing}
+                              title="Bỏ đánh dấu trùng lặp và ghi nhận tin này thành giao dịch thật mới"
+                            >
+                              <RefreshCw size={13} aria-hidden="true" />
+                              <span>{reparsing ? 'Đang ghi sổ...' : 'Bỏ trùng & ghi sổ'}</span>
+                            </button>
+                          )}
+                        </>
+                      ) : detail.status === 'duplicate' ? (
                         <button
                           type="button"
-                          className="btn btn-sm"
-                          onClick={() => onInspectTransaction(detail.transaction_id as number)}
+                          className="btn btn-sm btn-primary"
+                          onClick={() => void handleReparseAi(detail.id, true)}
+                          disabled={reparsing}
+                          title="Bỏ đánh dấu trùng lặp và ghi nhận tin này thành giao dịch thật mới"
                         >
-                          Xem giao dịch #{detail.transaction_id}
+                          <RefreshCw size={13} aria-hidden="true" />
+                          <span>{reparsing ? 'Đang ghi sổ...' : 'Bỏ trùng & ghi sổ'}</span>
                         </button>
                       ) : detail.status === 'skipped' || detail.status === 'pending' ? (
                         <>

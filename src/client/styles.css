@@ -179,6 +179,99 @@
   --brand-ring: rgba(153, 80, 40, 0.24);
 }
 
+[data-theme='cake'] {
+  --bg-canvas: #fdf4f8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #fef8fb;
+  --bg-hover: #fbeaf2;
+  --bg-well: #f8e5ee;
+  --rail-bg: #240c1d;
+  --rail-elevated: #36142d;
+  --rail-border: rgba(255, 168, 213, 0.16);
+  --rail-text: #f7dce9;
+  --rail-muted: #d4a6be;
+  --rail-hover-bg: rgba(255, 79, 163, 0.14);
+  --rail-active-bg: rgba(255, 46, 147, 0.28);
+  --rail-active-pill: #ff4fa3;
+  --border-subtle: #f2d9e6;
+  --border-strong: #e3b8cf;
+  --ink-primary: #27101f;
+  --ink-secondary: #4e2b42;
+  --ink-muted: #6e4a61;
+  --brand: #d91b74;
+  --brand-hover: #be1464;
+  --brand-active: #9d1153;
+  --brand-ink: #b81460;
+  --brand-soft: #fff0f7;
+  --brand-border: #fbcfe4;
+  --brand-ring: rgba(217, 27, 116, 0.24);
+  --info: #b81460;
+  --info-soft: #fff0f7;
+  --info-border: #fbcfe4;
+}
+
+[data-theme='vpbank'] {
+  --bg-canvas: #f6faf8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #fafdfb;
+  --bg-hover: #edf6f1;
+  --bg-well: #f2f7f4;
+  --rail-bg: #102a22;
+  --rail-elevated: #17382e;
+  --rail-border: rgba(148, 210, 184, 0.14);
+  --rail-text: #dceee6;
+  --rail-muted: #98bcae;
+  --rail-hover-bg: rgba(16, 185, 129, 0.1);
+  --rail-active-bg: rgba(16, 185, 129, 0.2);
+  --rail-active-pill: #34d399;
+  --border-subtle: #e0ebe5;
+  --border-strong: #c6dbd0;
+  --ink-primary: #14221d;
+  --ink-secondary: #344841;
+  --ink-muted: #5a6f67;
+  --brand: #0e9f56;
+  --brand-hover: #0b8a4a;
+  --brand-active: #09753f;
+  --brand-ink: #0c8246;
+  --brand-soft: #eefaf3;
+  --brand-border: #bfe8d1;
+  --brand-ring: rgba(14, 159, 86, 0.2);
+  --info: #0c8246;
+  --info-soft: #eefaf3;
+  --info-border: #bfe8d1;
+}
+
+[data-theme='mbbank'] {
+  --bg-canvas: #f3f5fc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f8f9fe;
+  --bg-hover: #eaeefa;
+  --bg-well: #edf0fa;
+  --rail-bg: #0c133b;
+  --rail-elevated: #141f57;
+  --rail-border: rgba(165, 180, 252, 0.16);
+  --rail-text: #dce2fc;
+  --rail-muted: #9aa7df;
+  --rail-hover-bg: rgba(99, 102, 241, 0.14);
+  --rail-active-bg: rgba(20, 30, 210, 0.36);
+  --rail-active-pill: #ff4757;
+  --border-subtle: #d9dff4;
+  --border-strong: #b8c2e8;
+  --ink-primary: #0e153a;
+  --ink-secondary: #2c3663;
+  --ink-muted: #535f8c;
+  --brand: #141ed2;
+  --brand-hover: #1018b0;
+  --brand-active: #0c138f;
+  --brand-ink: #141ed2;
+  --brand-soft: #eef0ff;
+  --brand-border: #c2c8fb;
+  --brand-ring: rgba(20, 30, 210, 0.24);
+  --info: #141ed2;
+  --info-soft: #eef0ff;
+  --info-border: #c2c8fb;
+}
+
 *,
 *::before,
 *::after {
@@ -447,7 +540,7 @@ a {
 }
 
 .nav-btn.is-active svg {
-  color: #60a5fa;
+  color: var(--rail-active-pill);
 }
 
 .sidebar-footer {

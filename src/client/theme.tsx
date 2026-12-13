@@ -1,11 +1,14 @@
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Palette } from 'lucide-react';
 
-const themes = {
+export const themes = {
   light: 'Sáng',
   dark: 'Tối',
   lavender: 'Tím oải hương',
   sand: 'Cát ấm',
+  cake: 'Cake (Hồng)',
+  vpbank: 'VPBank (Xanh ngọc)',
+  mbbank: 'MBBank (Xanh dương)',
 } as const;
 
 export type Theme = keyof typeof themes;

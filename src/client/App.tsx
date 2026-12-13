@@ -628,7 +628,7 @@ function WorkspaceShell() {
     if (pwa.canInstallNative) {
       const outcome = await pwa.triggerInstall();
       if (outcome === 'accepted') {
-        notify('Đã cài Pay Personal thành ứng dụng trên thiết bị của bạn');
+        notify(`Đã cài ${appTitle} thành ứng dụng trên thiết bị của bạn`);
       }
       return;
     }
@@ -1167,6 +1167,7 @@ function WorkspaceShell() {
       />
       <UpdateModal
         open={updateModalOpen}
+        appTitle={appTitle}
         status={versionStatus}
         checking={checkingVersion}
         onClose={() => setUpdateModalOpen(false)}

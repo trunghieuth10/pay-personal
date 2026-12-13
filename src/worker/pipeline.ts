@@ -1,11 +1,13 @@
 import PostalMime from 'postal-mime';
 import { buildStoredMailPayload, parseStoredMail } from '../shared/mail';
+import { generateDisplayCode } from '../shared/display-code';
 import type {
   AiTestMode,
   AppSettings,
   DuplicateCheckPreview,
   InboundChannel,
   NotificationPipelineStages,
+  ParseMethod,
   ParsedTransactionResult,
   TransactionRecord,
   UniversalParsedTransaction,
@@ -86,7 +88,7 @@ async function maybeRefineWithAi(params: {
   const { env, settings, sender, subject, text, parsed, customPrefixes } = params;
   if (!settings.ai_fallback_enabled || !isAiRuntimeAvailable(env, settings)) return parsed;
   if (!shouldInvokeAiFallback(parsed, subject, text)) return parsed;
-  const { result } = await classifyWithWorkersAi({
+  const { result, usedAi } = await classifyWithWorkersAi({
     ai: env.AI,
     model: settings.ai_model,
     settings,
@@ -97,7 +99,7 @@ async function maybeRefineWithAi(params: {
     customPrefixes: customPrefixes ?? settings.order_prefixes,
     fallback: parsed,
   });
-  return result;
+  return usedAi ? { ...result, parse_method: 'ai' } : result;
 }
 
 export const DEFAULT_DEDUPE_WINDOW_SECONDS = 600;
@@ -128,14 +130,21 @@ async function saveInboundEmailSnapshot(
     preview: string;
     payload: string;
     errorMessage: string | null;
+    parseMethod?: ParseMethod | null;
     nowIso: string;
   },
 ): Promise<void> {
+  const method: ParseMethod | null =
+    params.parseMethod !== undefined
+      ? params.parseMethod
+      : params.status === 'skipped' || params.status === 'rejected_spoof'
+        ? 'filter'
+        : null;
   await db
     .prepare(
       `INSERT INTO inbound_events (
-        channel, external_event_id, status, sender, recipient, subject, preview, payload_json, error_message, received_at, processed_at
-      ) VALUES ('email', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        channel, external_event_id, status, sender, recipient, subject, preview, payload_json, error_message, parse_method, received_at, processed_at
+      ) VALUES ('email', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(channel, external_event_id) DO UPDATE SET
         payload_json = CASE
           WHEN inbound_events.payload_json IS NULL OR inbound_events.payload_json = '' THEN excluded.payload_json
@@ -155,6 +164,7 @@ async function saveInboundEmailSnapshot(
       params.preview.slice(0, 400),
       params.payload,
       params.errorMessage,
+      method,
       params.nowIso,
       params.nowIso,
     )
@@ -196,13 +206,20 @@ export async function computeEventKey(
 ): Promise<string> {
   const trimmed = explicitEventId.trim();
   if (trimmed) return trimmed;
-  const timeAnchor =
-    parsed.transaction_date ||
-    (parsed.balance_after !== null && parsed.balance_after !== undefined
-      ? `bal:${parsed.balance_after}`
-      : `min:${Math.floor(Date.now() / 60000)}`);
+  const cleanRef = (parsed.reference_code || '').trim();
+  const hasStrongRef = cleanRef.length >= 4;
+  const hasBalance =
+    typeof parsed.balance_after === 'number' && Number.isFinite(parsed.balance_after) && parsed.balance_after > 0;
+  // When neither a bank reference_code nor a post-transaction balance is present,
+  // anchor to second-level timestamp + description so two distinct real transactions
+  // with identical amount/content in the same minute do not collide at Layer 1.
+  const timeAnchor = hasStrongRef
+    ? `ref:${cleanRef.toUpperCase()}`
+    : hasBalance
+      ? `bal:${Math.round(parsed.balance_after as number)}:${parsed.transaction_date || ''}`
+      : `sec:${Math.floor(Date.now() / 1000)}:${parsed.transaction_date || ''}:${(parsed.description || '').slice(0, 80)}`;
   const hash = await sha256Hex(
-    `${channel}:${parsed.bank_code}:${parsed.account_number || ''}:${parsed.transaction_type}:${parsed.amount}:${parsed.order_id || ''}:${parsed.reference_code || ''}:${parsed.balance_after ?? ''}:${timeAnchor}`,
+    `${channel}:${parsed.bank_code}:${parsed.account_number || ''}:${parsed.transaction_type}:${parsed.amount}:${parsed.order_id || ''}:${cleanRef}:${parsed.balance_after ?? ''}:${timeAnchor}`,
   );
   return `derived:${hash.slice(0, 32)}`;
 }
@@ -382,9 +399,11 @@ async function commitParsedTransaction(params: {
   rawData: string;
   parsed: ParsedTransactionResult;
   settings?: AppSettings;
+  skipDedupe?: boolean;
+  existingEventId?: number;
   waitUntil?: (promise: Promise<unknown>) => void;
 }): Promise<IngestOutcome> {
-  const { db, env, channel, sender, recipient, subject, preview, rawData, parsed, waitUntil } = params;
+  const { db, env, channel, sender, recipient, subject, preview, rawData, parsed, skipDedupe, existingEventId, waitUntil } = params;
   const settings = params.settings ?? (await (async () => {
     await ensureSchema(db);
     return getSettings(db, env);
@@ -393,28 +412,39 @@ async function commitParsedTransaction(params: {
 
   const eventKey = await computeEventKey(String(channel), params.externalEventId, parsed);
 
-  // Layer 1 Idempotency check on (channel, external_event_id): atomic claim via ON CONFLICT DO NOTHING
-  const insEv = await db
-    .prepare(
-      `INSERT INTO inbound_events (
-        channel, external_event_id, status, sender, recipient, subject, preview, payload_json, received_at
-      ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(channel, external_event_id) DO NOTHING`,
-    )
-    .bind(
-      channel,
-      eventKey,
-      sender || null,
-      recipient || null,
-      subject || null,
-      preview.slice(0, 400),
-      rawData.slice(0, STORED_PAYLOAD_LIMIT),
-      nowIso,
-    )
-    .run();
+  const parseMethod: ParseMethod = parsed.parse_method || 'regex';
 
-  let eventRowId = Number(insEv.meta.last_row_id);
-  if (Number(insEv.meta.changes || 0) === 0) {
+  let eventRowId = 0;
+  if (existingEventId && Number.isInteger(existingEventId) && existingEventId > 0) {
+    eventRowId = existingEventId;
+    await db
+      .prepare("UPDATE inbound_events SET status = 'pending', parse_method = ?, error_message = NULL WHERE id = ?")
+      .bind(parseMethod, eventRowId)
+      .run();
+  } else {
+    // Layer 1 Idempotency check on (channel, external_event_id): atomic claim via ON CONFLICT DO NOTHING
+    const insEv = await db
+      .prepare(
+        `INSERT INTO inbound_events (
+          channel, external_event_id, status, sender, recipient, subject, preview, payload_json, parse_method, received_at
+        ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(channel, external_event_id) DO NOTHING`,
+      )
+      .bind(
+        channel,
+        eventKey,
+        sender || null,
+        recipient || null,
+        subject || null,
+        preview.slice(0, 400),
+        rawData.slice(0, STORED_PAYLOAD_LIMIT),
+        parseMethod,
+        nowIso,
+      )
+      .run();
+
+    eventRowId = Number(insEv.meta.last_row_id);
+    if (Number(insEv.meta.changes || 0) === 0) {
     const existingEvent = await db
       .prepare('SELECT id, status, transaction_id FROM inbound_events WHERE channel = ? AND external_event_id = ?')
       .bind(channel, eventKey)
@@ -454,14 +484,15 @@ async function commitParsedTransaction(params: {
         parsed,
       };
     }
-    eventRowId = Number(existingEvent.id);
+      eventRowId = Number(existingEvent.id);
+    }
   }
 
   if (!parsed.is_transaction || parsed.amount <= 0) {
     const customErr = parsed.raw_fields?._validation_error?.trim();
     await db
-      .prepare("UPDATE inbound_events SET status = 'skipped', error_message = ?, processed_at = ? WHERE id = ?")
-      .bind(customErr || 'Không chứa biến động số dư hợp lệ (số tiền <= 0)', nowIso, eventRowId)
+      .prepare("UPDATE inbound_events SET status = 'skipped', parse_method = ?, error_message = ?, processed_at = ? WHERE id = ?")
+      .bind(parseMethod, customErr || 'Không chứa biến động số dư hợp lệ (số tiền <= 0)', nowIso, eventRowId)
       .run();
     return {
       status: 'skipped',
@@ -520,11 +551,33 @@ async function commitParsedTransaction(params: {
 
   const findWindowDup = async () => {
     if (!hasTimeWindow || !parsed.order_id) return null;
+    const clauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'order_id = ?',
+      'created_at >= ?',
+    ];
+    const binds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      parsed.order_id,
+      windowStartIso,
+    ];
+    if (roundedBalance !== null) {
+      clauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      binds.push(roundedBalance);
+    }
+    if (hasStrongRef) {
+      clauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      binds.push(cleanRef);
+    }
     return db
-      .prepare(
-        'SELECT * FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
-      )
-      .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
+      .prepare(`SELECT * FROM transactions WHERE ${clauses.join(' AND ')} LIMIT 1`)
+      .bind(...binds)
       .first<Record<string, unknown>>();
   };
 
@@ -581,6 +634,10 @@ async function commitParsedTransaction(params: {
       clauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
       binds.push(accTail4);
     }
+    if (roundedBalance !== null) {
+      clauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      binds.push(roundedBalance);
+    }
     if (hasStrongRef) {
       clauses.push(
         `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
@@ -597,9 +654,9 @@ async function commitParsedTransaction(params: {
     const dupTx = mapTransactionRow(dupRow);
     await db
       .prepare(
-        "UPDATE inbound_events SET status = 'duplicate', transaction_id = ?, error_message = ?, processed_at = ? WHERE id = ?",
+        "UPDATE inbound_events SET status = 'duplicate', transaction_id = ?, parse_method = ?, error_message = ?, processed_at = ? WHERE id = ?",
       )
-      .bind(dupTx.id, reason, nowIso, eventRowId)
+      .bind(dupTx.id, parseMethod, reason, nowIso, eventRowId)
       .run();
     return {
       status: 'duplicate',
@@ -621,6 +678,7 @@ async function commitParsedTransaction(params: {
 
   const notExistsClauses: string[] = [];
   const notExistsBinds: unknown[] = [];
+  if (!skipDedupe) {
   if (hasStrongRef) {
     if (accTail4) {
       notExistsClauses.push(
@@ -642,13 +700,32 @@ async function commitParsedTransaction(params: {
     }
   }
   if (hasTimeWindow && parsed.order_id) {
-    notExistsClauses.push(
-      `NOT EXISTS (
-        SELECT 1 FROM transactions
-        WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ?
-      )`,
-    );
-    notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso);
+    const winSubClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'order_id = ?',
+      'created_at >= ?',
+    ];
+    const winSubBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      parsed.order_id,
+      windowStartIso,
+    ];
+    if (roundedBalance !== null) {
+      winSubClauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      winSubBinds.push(roundedBalance);
+    }
+    if (hasStrongRef) {
+      winSubClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      winSubBinds.push(cleanRef);
+    }
+    notExistsClauses.push(`NOT EXISTS (SELECT 1 FROM transactions WHERE ${winSubClauses.join(' AND ')})`);
+    notExistsBinds.push(...winSubBinds);
   }
   if (hasTimeWindow && roundedBalance !== null) {
     const balSubClauses = [
@@ -698,6 +775,10 @@ async function commitParsedTransaction(params: {
       crossSubClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
       crossSubBinds.push(accTail4);
     }
+    if (roundedBalance !== null) {
+      crossSubClauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      crossSubBinds.push(roundedBalance);
+    }
     if (hasStrongRef) {
       crossSubClauses.push(
         `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
@@ -707,20 +788,23 @@ async function commitParsedTransaction(params: {
     notExistsClauses.push(`NOT EXISTS (SELECT 1 FROM transactions WHERE ${crossSubClauses.join(' AND ')})`);
     notExistsBinds.push(...crossSubBinds);
   }
+  } // end if (!skipDedupe)
 
+  const txCode = generateDisplayCode('GD', txDateIso);
   const txInsert =
     notExistsClauses.length > 0
       ? await db
           .prepare(
             `INSERT INTO transactions (
-              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+              parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?
             WHERE ${notExistsClauses.join(' AND ')}`,
           )
           .bind(
+            txCode,
             parsed.order_id,
             parsed.reference_code,
             roundedAmount,
@@ -732,6 +816,7 @@ async function commitParsedTransaction(params: {
             txDateIso,
             parsed.description,
             parsed.balance_after,
+            parseMethod,
             channel,
             autoExclude,
             autoWalletId,
@@ -743,12 +828,13 @@ async function commitParsedTransaction(params: {
       : await db
           .prepare(
             `INSERT INTO transactions (
-              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+              parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
           )
           .bind(
+            txCode,
             parsed.order_id,
             parsed.reference_code,
             roundedAmount,
@@ -760,6 +846,7 @@ async function commitParsedTransaction(params: {
             txDateIso,
             parsed.description,
             parsed.balance_after,
+            parseMethod,
             channel,
             autoExclude,
             autoWalletId,
@@ -806,8 +893,8 @@ async function commitParsedTransaction(params: {
   const txId = Number(txInsert.meta.last_row_id);
   const [, createdTxRes] = await db.batch([
     db
-      .prepare("UPDATE inbound_events SET status = 'processed', transaction_id = ?, processed_at = ? WHERE id = ?")
-      .bind(txId, nowIso, eventRowId),
+      .prepare("UPDATE inbound_events SET status = 'processed', transaction_id = ?, parse_method = ?, processed_at = ? WHERE id = ?")
+      .bind(txId, parseMethod, nowIso, eventRowId),
     db.prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`).bind(txId),
   ]);
 
@@ -1480,6 +1567,107 @@ export function parseWebhookPayload(
   preview: string;
 } {
   const body = unwrapNestedNotificationJson(rawInputBody);
+  // Shape A0: Cake shared-fund / statement monitor JSON
+  // { event: 'new_transaction', timestamp, source: { account_id, balance, alias_name, encoded_id, owner_name }, transaction: { tx_hash, tx_type, amount, description, detail, tx_time_str, tx_timestamp } }
+  if (
+    body.source &&
+    typeof body.source === 'object' &&
+    body.transaction &&
+    typeof body.transaction === 'object'
+  ) {
+    const s = body.source as Record<string, unknown>;
+    const t = body.transaction as Record<string, unknown>;
+    const isStatementMonitorShape =
+      t.tx_hash !== undefined ||
+      t.tx_type !== undefined ||
+      t.tx_timestamp !== undefined ||
+      t.tx_time_str !== undefined ||
+      s.account_id !== undefined ||
+      s.encoded_id !== undefined;
+    if (isStatementMonitorShape) {
+      const explicitBank = String(s.bank_code || s.bank || t.bank || '').trim();
+      const bankInfo = findBank(explicitBank || 'CAKE');
+      const rawNum = Number(t.amount ?? 0);
+      const amount = Number.isFinite(rawNum) ? Math.abs(rawNum) : 0;
+      const rawTxType = String(t.tx_type || t.direction || '').trim().toLowerCase();
+      const direction: 'credit' | 'debit' =
+        rawTxType === 'expense' || rawTxType === 'debit' || rawTxType === 'out' || rawNum < 0
+          ? 'debit'
+          : 'credit';
+
+      const detailStr = t.detail ? String(t.detail).trim() : '';
+      const rawDescStr = t.description ? String(t.description).trim() : '';
+      let combinedDesc = '';
+      if (detailStr && rawDescStr) {
+        combinedDesc = detailStr.toLowerCase().includes(rawDescStr.toLowerCase())
+          ? detailStr
+          : `${detailStr} · ${rawDescStr}`;
+      } else {
+        combinedDesc = detailStr || rawDescStr;
+      }
+
+      const counterpartyMatch = rawDescStr.match(/^(?:t[ớo]i|t[ừu]|to|from)\s+(.+)$/i);
+      const senderName = counterpartyMatch
+        ? counterpartyMatch[1].trim()
+        : (t.sender_name ? String(t.sender_name).trim() : null);
+
+      const rawAcc = s.account_id ?? s.account_number ?? t.account_number ?? null;
+      const accountNumber = rawAcc ? normalizeAccountNumber(String(rawAcc)) || null : null;
+      const rawBal = s.balance !== null && s.balance !== undefined ? Number(s.balance) : null;
+      const balanceAfter = rawBal !== null && Number.isFinite(rawBal) ? rawBal : null;
+
+      let txDateIso: string | null = null;
+      const rawTs = Number(t.tx_timestamp);
+      if (Number.isFinite(rawTs) && rawTs > 0) {
+        const ms = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+        txDateIso = new Date(ms).toISOString();
+      } else if (typeof t.tx_time_str === 'string' && t.tx_time_str.trim()) {
+        const m = t.tx_time_str
+          .trim()
+          .match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+        if (m) {
+          const [, dd, mm, yyyy, hh, mi, ss = '00'] = m;
+          txDateIso = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
+        }
+      }
+      if (!txDateIso && typeof body.timestamp === 'string' && body.timestamp.trim()) {
+        txDateIso = body.timestamp.trim();
+      }
+
+      const txHash = t.tx_hash ? String(t.tx_hash).trim() : '';
+      const orderId = extractOrderId(combinedDesc, orderPrefixes);
+      const aliasName = s.alias_name ? String(s.alias_name).trim() : '';
+      const parsed: ParsedTransactionResult = {
+        is_transaction: amount > 0,
+        bank_code: bankInfo?.code || (explicitBank || 'CAKE').toUpperCase(),
+        bank_name: bankInfo?.shortName || explicitBank || 'CAKE',
+        amount,
+        transaction_type: direction,
+        order_id: orderId,
+        reference_code: txHash ? txHash.slice(0, 64) : (t.transaction_id ? String(t.transaction_id).trim() : null),
+        account_number: accountNumber,
+        sender_name: senderName || null,
+        sender_account: null,
+        sender_bank: null,
+        transaction_date: txDateIso,
+        balance_after: balanceAfter,
+        description: combinedDesc || null,
+        parse_method: 'json',
+        raw_fields: {},
+      };
+
+      const signChar = direction === 'debit' ? '-' : '+';
+      return {
+        parsed,
+        eventKey: txHash ? `cake:${txHash}` : '',
+        sender: aliasName ? `${parsed.bank_name} (${aliasName})` : parsed.bank_name,
+        recipient: accountNumber,
+        subject: aliasName ? `Quỹ ${parsed.bank_name} · ${aliasName}` : `Sao kê ${parsed.bank_name}`,
+        preview: combinedDesc || `${parsed.bank_code} ${signChar}${amount}`,
+      };
+    }
+  }
+
   // Shape A: Nested transaction JSON format { event, transaction: {...}, email?: {...} }
   if (body.transaction && typeof body.transaction === 'object') {
     const t = body.transaction as Record<string, unknown>;
@@ -1515,6 +1703,7 @@ export function parseWebhookPayload(
       transaction_date: t.transaction_time ? String(t.transaction_time) : null,
       balance_after: rawBalance !== null && Number.isFinite(rawBalance) ? rawBalance : null,
       description: desc || null,
+      parse_method: 'json',
       raw_fields: {},
     };
 
@@ -1558,6 +1747,7 @@ export function parseWebhookPayload(
       transaction_date: body.transactionDate ? String(body.transactionDate).replace(' ', 'T') + '+07:00' : null,
       balance_after: rawAcc !== null && Number.isFinite(rawAcc) ? rawAcc : null,
       description: desc || null,
+      parse_method: 'json',
       raw_fields: {},
     };
 
@@ -1627,6 +1817,7 @@ export function parseWebhookPayload(
       transaction_date: body.occurred_at || body.transaction_date ? String(body.occurred_at || body.transaction_date) : null,
       balance_after: rawBal !== null && Number.isFinite(rawBal) ? rawBal : null,
       description: freeText || null,
+      parse_method: 'json',
       raw_fields: {},
     };
 
@@ -1884,7 +2075,7 @@ export async function tryUniversalRulesOverride(params: {
 
   if (res.matched && !res.used_builtin_fallback && res.validation.valid) {
     return {
-      parsed: universalToLegacyParsed(res, extractOrder),
+      parsed: { ...universalToLegacyParsed(res, extractOrder), parse_method: 'rule' },
       stop: true,
     };
   }
@@ -1904,6 +2095,7 @@ export async function tryUniversalRulesOverride(params: {
         ...legacy,
         is_transaction: false,
         amount: 0,
+        parse_method: 'rule',
         raw_fields: { ...legacy.raw_fields, _validation_error: skipReason },
       },
       stop: true,
@@ -2234,6 +2426,7 @@ export async function reparseInboundEventWithAi(params: {
   db: D1Database;
   env: Env;
   eventId: number;
+  forceOverrideDuplicate?: boolean;
   waitUntil?: (promise: Promise<unknown>) => void;
 }): Promise<{
   ok: boolean;
@@ -2243,18 +2436,19 @@ export async function reparseInboundEventWithAi(params: {
   transaction?: TransactionRecord | null;
   parsed?: ParsedTransactionResult;
 }> {
-  const { db, env, eventId, waitUntil } = params;
+  const { db, env, eventId, forceOverrideDuplicate, waitUntil } = params;
   await ensureSchema(db);
   const row = await getInboundEvent(db, eventId);
   if (!row) {
     throw new Error('Không tìm thấy tin đến');
   }
-  if (row.transaction_id) {
+  const overridingDup = Boolean(forceOverrideDuplicate && row.status === 'duplicate');
+  if (row.transaction_id && !overridingDup) {
     const tx = await getTransactionDetail(db, row.transaction_id);
     return {
       ok: true,
       status: 'already_linked',
-      message: `Tin này đã gắn với giao dịch #${row.transaction_id}`,
+      message: `Tin này đã gắn với giao dịch ${tx?.tx_code || `#${row.transaction_id}`}`,
       used_ai: false,
       transaction: tx,
     };
@@ -2293,12 +2487,29 @@ export async function reparseInboundEventWithAi(params: {
     }
   }
 
-  const regexParsed = parseBankNotification({
-    sender,
-    subject,
-    text,
-    customPrefixes: effectivePrefixes,
-  });
+  let structuredWebhookParsed: ParsedTransactionResult | null = null;
+  if (row.channel !== 'email' && row.payload_json) {
+    try {
+      const parsedJson = JSON.parse(row.payload_json) as Record<string, unknown>;
+      if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+        const candidate = parseWebhookPayload(parsedJson, effectivePrefixes).parsed;
+        if (candidate.is_transaction && candidate.amount > 0 && candidate.bank_code !== 'OTHER') {
+          structuredWebhookParsed = candidate;
+        }
+      }
+    } catch {
+      // Not JSON; fall through to text regex parser
+    }
+  }
+
+  const regexParsed =
+    structuredWebhookParsed ||
+    parseBankNotification({
+      sender,
+      subject,
+      text,
+      customPrefixes: effectivePrefixes,
+    });
 
   let finalParsed = regexParsed;
   let usedAi = false;
@@ -2319,7 +2530,7 @@ export async function reparseInboundEventWithAi(params: {
       customPrefixes: effectivePrefixes,
       fallback: regexParsed,
     });
-    finalParsed = aiOut.result;
+    finalParsed = aiOut.usedAi ? { ...aiOut.result, parse_method: 'ai' } : aiOut.result;
     usedAi = aiOut.usedAi;
     aiReason = aiOut.aiReason;
     aiError = aiOut.aiError;
@@ -2334,8 +2545,8 @@ export async function reparseInboundEventWithAi(params: {
           ? 'Không nhận diện được bằng regex và AI chưa được kích hoạt trên Worker'
           : 'Không nhận diện được biến động số dư hợp lệ từ nội dung tin này';
     await db
-      .prepare("UPDATE inbound_events SET status = 'skipped', error_message = ?, processed_at = ? WHERE id = ?")
-      .bind(msg, new Date().toISOString(), eventId)
+      .prepare("UPDATE inbound_events SET status = 'skipped', parse_method = ?, error_message = ?, processed_at = ? WHERE id = ?")
+      .bind(usedAi ? 'ai' : finalParsed.parse_method || 'regex', msg, new Date().toISOString(), eventId)
       .run();
     return {
       ok: false,
@@ -2363,6 +2574,8 @@ export async function reparseInboundEventWithAi(params: {
     rawData: row.payload_json || text,
     parsed: finalParsed,
     settings,
+    skipDedupe: overridingDup,
+    existingEventId: overridingDup ? eventId : undefined,
     waitUntil,
   });
 

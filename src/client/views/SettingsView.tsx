@@ -1,3 +1,11 @@
+import { PasskeySettings } from '../components/PasskeySettings';
+import { TelegramMenuCustomizer } from '../components/TelegramMenuCustomizer';
+import {
+  DEFAULT_TELEGRAM_MENU_BUTTONS,
+  normalizeTelegramMenuButtons,
+  normalizeTelegramMenuColumns,
+  type TelegramMenuButtonId,
+} from '../../shared/telegram-menu';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -314,6 +322,7 @@ function formatSessionTime(iso: string | null): string {
 }
 
 function authMethodLabel(method: AdminAuthMethod | null | undefined): string {
+  if (method === 'passkey') return 'Passkey';
   if (method === 'google') return 'Google';
   if (method === 'cf_access') return 'Cloudflare Access';
   return 'Mật khẩu quản trị';
@@ -364,6 +373,7 @@ export function SettingsView({
 
   // D1 Settings state
   const [settings, setSettings] = useState<AppSettingsWithOtter | null>(null);
+  const [appTitleInput, setAppTitleInput] = useState('');
   const [shopName, setShopName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
   const [shopAddress, setShopAddress] = useState('');
@@ -454,6 +464,8 @@ export function SettingsView({
   const [teleHiddenMode, setTeleHiddenMode] = useState<TelegramHiddenRoutingMode>('same');
   const [teleAllowedUsers, setTeleAllowedUsers] = useState('');
   const [teleQrTtl, setTeleQrTtl] = useState('10');
+  const [teleMenuButtons, setTeleMenuButtons] = useState<TelegramMenuButtonId[]>(() => [...DEFAULT_TELEGRAM_MENU_BUTTONS]);
+  const [teleMenuColumns, setTeleMenuColumns] = useState<2 | 3>(3);
   const [chartImageScale, setChartImageScale] = useState(String(DEFAULT_CHART_IMAGE_SCALE));
   const [settingUpBot, setSettingUpBot] = useState(false);
   const [teleWebhookSecret, setTeleWebhookSecret] = useState('');
@@ -570,6 +582,7 @@ export function SettingsView({
   const [adminAllowedEmailsText, setAdminAllowedEmailsText] = useState('');
   const [domainLockEnabled, setDomainLockEnabled] = useState(false);
   const [allowedDomainsText, setAllowedDomainsText] = useState('');
+  const [newDomainInput, setNewDomainInput] = useState('');
   const currentBrowserHost = useMemo(() => {
     if (typeof window === 'undefined') return '';
     return normalizeDomainHost(window.location.hostname) || '';
@@ -599,6 +612,7 @@ export function SettingsView({
       setMobileQuickNavHidden(s.mobile_quick_nav_hidden);
       try { window.localStorage.setItem('pp_mobile_quick_nav_hidden', s.mobile_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
     }
+    setAppTitleInput(s.app_title || '');
     setShopName(s.shop_name || '');
     setShopPhone(s.shop_phone || '');
     setShopAddress(s.shop_address || '');
@@ -645,6 +659,8 @@ export function SettingsView({
     setTeleHiddenMode(s.telegram_hidden_mode || 'same');
     setTeleAllowedUsers((s.telegram_allowed_users || []).join(', '));
     setTeleQrTtl(String(s.telegram_qr_ttl_minutes || 10));
+    setTeleMenuButtons(normalizeTelegramMenuButtons(s.telegram_menu_buttons));
+    setTeleMenuColumns(normalizeTelegramMenuColumns(s.telegram_menu_columns));
     setChartImageScale(String(normalizeChartImageScale(s.chart_image_scale)));
     setAiFallbackEnabled(s.ai_fallback_enabled);
     setAiModel(s.ai_model && !['@cf/meta/llama-3.1-8b-instruct-fp8', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/google/gemma-3-12b-it'].includes(s.ai_model) ? s.ai_model : '@cf/meta/llama-3.2-3b-instruct');
@@ -781,6 +797,7 @@ export function SettingsView({
   const isDirty = useMemo(() => {
     if (!settings) return false;
     return (
+      appTitleInput.trim() !== (settings.app_title || '') ||
       shopName.trim() !== (settings.shop_name || '') ||
       shopPhone.trim() !== (settings.shop_phone || '') ||
       shopAddress.trim() !== (settings.shop_address || '') ||
@@ -827,6 +844,8 @@ export function SettingsView({
         .filter((v) => /^-?\d{4,20}$/.test(v))
         .join(',') !== (settings.telegram_allowed_users || []).join(',') ||
       Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)) !== (settings.telegram_qr_ttl_minutes || 10) ||
+      JSON.stringify(teleMenuButtons) !== JSON.stringify(normalizeTelegramMenuButtons(settings.telegram_menu_buttons)) ||
+      teleMenuColumns !== normalizeTelegramMenuColumns(settings.telegram_menu_columns) ||
       (parseChartImageQualityInput(chartImageScale) ?? normalizeChartImageScale(settings.chart_image_scale)) !== normalizeChartImageScale(settings.chart_image_scale) ||
       aiFallbackEnabled !== settings.ai_fallback_enabled ||
       aiModel.trim() !== settings.ai_model ||
@@ -857,6 +876,7 @@ export function SettingsView({
     );
   }, [
     settings,
+    appTitleInput,
     shopName,
     shopPhone,
     shopAddress,
@@ -1443,6 +1463,7 @@ export function SettingsView({
     setSaving(true);
     try {
       const res = await api.updateSettings({
+        app_title: appTitleInput.trim(),
         shop_name: shopName.trim(),
         shop_phone: shopPhone.trim(),
         shop_address: shopAddress.trim(),
@@ -1483,6 +1504,8 @@ export function SettingsView({
           .map((v) => v.trim())
           .filter((v) => /^-?\d{4,20}$/.test(v)),
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
         ai_fallback_enabled: aiFallbackEnabled,
         ai_model: aiModel.trim(),
@@ -1830,6 +1853,8 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
       });
       applyLoaded(saved.data);
@@ -1856,6 +1881,8 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
       });
       applyLoaded(saved.data);
@@ -1884,6 +1911,8 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
       });
       applyLoaded(saved.data);
@@ -2211,6 +2240,19 @@ export function SettingsView({
 
             <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="form-grid">
+                <label className="field">
+                  <span className="field-label">Tên phần mềm / Giao diện</span>
+                  <input
+                    className="input"
+                    maxLength={80}
+                    placeholder="VD: Sổ Thu Chi Cá Nhân"
+                    value={appTitleInput}
+                    onChange={(e) => setAppTitleInput(e.target.value)}
+                  />
+                  <span className="field-hint">
+                    Hiển thị trên thanh tiêu đề, trang đăng nhập, tab trình duyệt và toàn bộ giao diện (để trống để dùng tên mặc định).
+                  </span>
+                </label>
                 <label className="field">
                   <span className="field-label">Tên cửa hàng / Shop</span>
                   <input
@@ -3639,6 +3681,13 @@ export function SettingsView({
                   </span>
                 </div>
 
+                <TelegramMenuCustomizer
+                  buttons={teleMenuButtons}
+                  columns={teleMenuColumns}
+                  onChangeButtons={setTeleMenuButtons}
+                  onChangeColumns={setTeleMenuColumns}
+                />
+
                 <div className="field">
                   <label htmlFor="tele-chart-scale-input" className="field-label">
                     Chất lượng ảnh biểu đồ báo cáo gửi ra
@@ -4873,13 +4922,13 @@ export function SettingsView({
             <section className="panel">
               <div className="panel-header">
                 <div>
-                  <h2>Tài khoản Quản trị &amp; Đăng nhập Google</h2>
+                  <h2>Đăng nhập quản trị</h2>
                   <p className="panel-sub">
-                    Đổi mật khẩu quản trị (lưu dạng băm PBKDF2 trong D1) và bật đăng nhập nhanh bằng tài khoản Google được cấp phép.
+                    Quản lý passkey, đổi mật khẩu quản trị (PBKDF2) và bật đăng nhập nhanh bằng tài khoản Google được cấp phép.
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span className={authMethod === 'google' || authMethod === 'cf_access' ? 'badge badge-success' : 'badge badge-brand'}>
+                  <span className={authMethod && authMethod !== 'password' ? 'badge badge-success' : 'badge badge-brand'}>
                     Đang đăng nhập: {authMethodLabel(authMethod)}
                   </span>
                   {(userEmail || accessEmail) && (
@@ -4889,6 +4938,8 @@ export function SettingsView({
               </div>
 
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <PasskeySettings defaultName={summarizeUserAgent(navigator.userAgent)} />
+                <hr className="section-divider" />
                 <div
                   className="flat-well"
                   style={{
@@ -5263,7 +5314,7 @@ export function SettingsView({
                                 )}
                               </td>
                               <td>
-                                <span className={session.auth_method === 'google' ? 'badge badge-success' : 'badge badge-brand'}>
+                                <span className={session.auth_method !== 'password' ? 'badge badge-success' : 'badge badge-brand'}>
                                   {authMethodLabel(session.auth_method)}
                                 </span>
                               </td>
@@ -5442,7 +5493,9 @@ export function SettingsView({
 
                 <div className="field">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="field-label">Danh sách tên miền được phép (mỗi dòng 1 tên miền)</span>
+                    <span className="field-label">
+                      Danh sách tên miền được phép ({parsedAllowedDomains.length}/50 — hỗ trợ nhiều tên miền)
+                    </span>
                     {currentBrowserHost && !parsedAllowedDomains.includes(currentBrowserHost) && (
                       <button
                         type="button"
@@ -5456,10 +5509,98 @@ export function SettingsView({
                       </button>
                     )}
                   </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      className="input mono"
+                      style={{ flex: '1 1 220px' }}
+                      placeholder="Nhập 1 hoặc nhiều tên miền (cách nhau bằng dấu phẩy)"
+                      value={newDomainInput}
+                      onChange={(e) => setNewDomainInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const raw = newDomainInput.trim();
+                          if (!raw) return;
+                          const bad = findInvalidDomainTokens(raw);
+                          if (bad.length > 0) {
+                            notify(`Tên miền chưa hợp lệ: ${bad.slice(0, 3).join(', ')}`, 'error');
+                            return;
+                          }
+                          const added = parseAllowedDomains(raw);
+                          if (added.length === 0) return;
+                          const merged = Array.from(new Set([...parsedAllowedDomains, ...added]));
+                          setAllowedDomainsText(merged.join('\n'));
+                          setNewDomainInput('');
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        const raw = newDomainInput.trim();
+                        if (!raw) return;
+                        const bad = findInvalidDomainTokens(raw);
+                        if (bad.length > 0) {
+                          notify(`Tên miền chưa hợp lệ: ${bad.slice(0, 3).join(', ')}`, 'error');
+                          return;
+                        }
+                        const added = parseAllowedDomains(raw);
+                        if (added.length === 0) return;
+                        const merged = Array.from(new Set([...parsedAllowedDomains, ...added]));
+                        setAllowedDomainsText(merged.join('\n'));
+                        setNewDomainInput('');
+                      }}
+                    >
+                      + Thêm tên miền
+                    </button>
+                  </div>
+                  {parsedAllowedDomains.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                      {parsedAllowedDomains.map((dom) => (
+                        <span
+                          key={dom}
+                          className="tag-chip mono"
+                          style={{
+                            fontSize: 11.5,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            borderColor: dom === currentBrowserHost ? 'var(--accent)' : undefined,
+                          }}
+                        >
+                          <span>{dom}</span>
+                          {dom === currentBrowserHost && (
+                            <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'inherit' }}>(đang mở)</span>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Xóa tên miền ${dom}`}
+                            onClick={() => {
+                              const next = parsedAllowedDomains.filter((d) => d !== dom);
+                              setAllowedDomainsText(next.join('\n'));
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--ink-muted)',
+                              cursor: 'pointer',
+                              padding: '0 2px',
+                              lineHeight: 1,
+                              fontSize: 13,
+                            }}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <textarea
                     className="input mono"
                     rows={3}
-                    placeholder="pay.tenmien-cua-ban.com"
+                    placeholder={"pay.tenmien1.com\napp.tenmien2.com"}
                     value={allowedDomainsText}
                     onChange={(e) => setAllowedDomainsText(e.target.value)}
                   />

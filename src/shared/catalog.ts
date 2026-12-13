@@ -10,16 +10,7 @@ import type {
   ReceiptTemplateId,
 } from './types';
 
-function readVietnamDateDdMm(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-  }).formatToParts(now);
-  const dd = parts.find((p) => p.type === 'day')?.value || '01';
-  const mm = parts.find((p) => p.type === 'month')?.value || '01';
-  return `${dd}${mm}`;
-}
+import { formatVietnamDdMmYy } from './display-code';
 
 export function sanitizeBillPrefix(raw: string | null | undefined, fallback = 'HD'): string {
   const cleaned = String(raw || '')
@@ -44,8 +35,8 @@ export function formatBillCode(
   if (mode === 'random') {
     return `${pfx}${Math.floor(10000 + Math.random() * 90000)}`;
   }
-  const ddmm = readVietnamDateDdMm(now);
-  return `${pfx}${ddmm}${Math.floor(100 + Math.random() * 900)}`;
+  const ddmmyy = formatVietnamDdMmYy(now);
+  return `${pfx}${ddmmyy}${Math.floor(100 + Math.random() * 900)}`;
 }
 
 export const DEFAULT_CATALOG_MAPPING: CatalogFieldMapping = {

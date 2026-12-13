@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { detectCreditCardCandidate } from '../src/worker/db';
 import {
   computeCreditCardSummary,
   doesTransactionMatchCard,
@@ -243,5 +244,50 @@ describe('Credit card transaction matching', () => {
     const shortSavedCard = { ...vpbCard, bank_code: 'HSBC', account_number: 'X1459' };
     expect(doesTransactionMatchCard({ bank_code: 'HSBC', account_number: '4567********1459' }, shortSavedCard)).toBe(true);
     expect(doesTransactionMatchCard({ bank_code: 'HSBC', account_number: 'X1459' }, shortSavedCard)).toBe(true);
+  });
+});
+
+describe('Credit card candidate auto-detection (live & historical scan)', () => {
+  it('detects credit card spending and infers credit limit from debt + available limit', () => {
+    const candidate = detectCreditCardCandidate({
+      bank_code: 'VIB',
+      bank_name: 'VIB',
+      account_number: '5138****4411',
+      description: 'Chi tieu the tin dung tai cua hang. Du no hien tai tren the 3,500,000 VND. Han muc kha dung 46,500,000 VND',
+    });
+    expect(candidate).toEqual({
+      bank_code: 'VIB',
+      bank_name: 'VIB',
+      account_number: '5138****4411',
+      inferred_limit: 50_000_000,
+    });
+  });
+
+  it('extracts card tail from legacy transaction text when account_number is null', () => {
+    const candidate = detectCreditCardCandidate({
+      bank_code: 'ACB',
+      bank_name: 'ACB',
+      account_number: null,
+      description: 'Giao dich the tin dung đuôi 7788 tai sieu thi',
+    });
+    expect(candidate?.bank_code).toBe('ACB');
+    expect(candidate?.account_number).toBe('****7788');
+  });
+
+  it('ignores normal bank transfers and credit card repayment transactions', () => {
+    expect(
+      detectCreditCardCandidate({
+        bank_code: 'VCB',
+        account_number: '1012345678',
+        description: 'Chuyen tien an trua',
+      }),
+    ).toBeNull();
+    expect(
+      detectCreditCardCandidate({
+        bank_code: 'ACB',
+        account_number: '4123****9988',
+        description: 'Thanh toan du no the tin dung 4123****9988',
+      }),
+    ).toBeNull();
   });
 });

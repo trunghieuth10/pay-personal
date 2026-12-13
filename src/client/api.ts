@@ -1,7 +1,14 @@
 import { fetchWithRetry } from './fetch-with-retry';
+import {
+  startAuthentication,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser';
 import type { StoredMail } from '../shared/mail';
 import type {
   AdminAuthMethod,
+  AdminPasskey,
   AdminPasswordSource,
   AdminSessionRecord,
   AiGeneratedRuleOutcome,
@@ -197,6 +204,44 @@ export const api = {
       body: JSON.stringify({ credential, turnstile_token: turnstileToken || undefined }),
     }),
 
+  authenticatePasskeyChallenge: async () => {
+    const optionsJSON = await requestJson<PublicKeyCredentialRequestOptionsJSON>(
+      '/api/auth/passkeys/login/options',
+      { method: 'POST', body: '{}' },
+    );
+    const credential = await startAuthentication({ optionsJSON });
+    return { challenge: optionsJSON.challenge, credential };
+  },
+
+  loginWithPasskey: async (turnstileToken?: string) => {
+    const optionsJSON = await requestJson<PublicKeyCredentialRequestOptionsJSON>(
+      '/api/auth/passkeys/login/options',
+      { method: 'POST', body: '{}' },
+    );
+    const credential = await startAuthentication({ optionsJSON });
+    return requestJson<{ ok: boolean }>('/api/auth/passkeys/login/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challenge: optionsJSON.challenge, credential, turnstile_token: turnstileToken }),
+    });
+  },
+
+  listPasskeys: () => requestJson<{ data: AdminPasskey[] }>('/api/auth/passkeys', { cache: 'no-store' }),
+
+  addPasskey: async (name: string) => {
+    const optionsJSON = await requestJson<PublicKeyCredentialCreationOptionsJSON>(
+      '/api/auth/passkeys/register/options',
+      { method: 'POST', body: '{}' },
+    );
+    const credential = await startRegistration({ optionsJSON });
+    return requestJson<{ data: AdminPasskey[] }>('/api/auth/passkeys/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challenge: optionsJSON.challenge, credential, name }),
+    });
+  },
+
+  deletePasskey: (id: number) =>
+    requestJson<{ data: AdminPasskey[] }>(`/api/auth/passkeys/${id}`, { method: 'DELETE' }),
+
   changePassword: (currentPassword: string, newPassword: string) =>
     requestJson<{ ok: boolean }>('/api/auth/password', {
       method: 'POST',
@@ -244,6 +289,7 @@ export const api = {
     bank_name?: string;
     account_number?: string | null;
     description?: string;
+    note?: string | null;
     transaction_date?: string;
     sender_name?: string | null;
     wallet_id?: number | null;
@@ -391,14 +437,17 @@ export const api = {
   markInboundEventSpam: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/inbound-events/${id}/mark-spam`, { method: 'POST' }),
 
-  reparseInboundEvent: (id: number) =>
+  reparseInboundEvent: (id: number, options?: { force?: boolean }) =>
     requestJson<{
       ok: boolean;
       status: string;
       message: string;
       used_ai: boolean;
       transaction?: TransactionRecord | null;
-    }>(`/api/inbound-events/${id}/reparse`, { method: 'POST' }),
+    }>(`/api/inbound-events/${id}/reparse`, {
+      method: 'POST',
+      ...(options?.force ? { body: JSON.stringify({ force: true }) } : {}),
+    }),
 
   dismissInboundEvent: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/inbound-events/${id}/dismiss`, { method: 'POST' }),
@@ -608,6 +657,12 @@ export const api = {
 
   listCreditCards: () =>
     requestJson<{ data: { cards: CreditCardSummary[]; payment_accounts: BankAccountRecord[] } }>('/api/credit-cards'),
+
+  scanCreditCards: () =>
+    requestJson<{
+      ok: boolean;
+      data: { scanned: number; matched_candidates: number; created: BankAccountRecord[] };
+    }>('/api/credit-cards/scan', { method: 'POST' }),
 
   repayCreditCard: (
     cardId: number,
@@ -862,7 +917,12 @@ export const api = {
     requestJson<{ ok: boolean; data: { ai_custom_api_key: string; catalog_api_key?: string } }>('/api/settings/reveal-ai-key'),
   revealTelegramWebhookSecret: () =>
     requestJson<{ ok: boolean; data: { telegram_webhook_secret: string } }>('/api/settings/reveal-telegram-webhook-secret'),
-  resetSelectedData: (payload: { scopes: string[]; reset_sequence: boolean; password: string }) =>
+  resetSelectedData: (payload: {
+    scopes: string[];
+    reset_sequence: boolean;
+    password?: string;
+    passkey?: { challenge: string; credential: unknown };
+  }) =>
     requestJson<{
       ok: boolean;
       data: { cleared_scopes: string[]; cleared_tables: string[]; reset_sequence: boolean };

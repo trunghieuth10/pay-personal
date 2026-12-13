@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Lock, Trash2 } from 'lucide-react';
+import { Fingerprint, Lock, Trash2 } from 'lucide-react';
 import {
   RESET_SCOPE_DEFINITIONS,
   getDefaultResetScopes,
@@ -8,6 +8,7 @@ import {
   type ResetScopeId,
 } from '../../shared/reset-data';
 import { api } from '../api';
+import { passkeyError, supportsPasskeys } from '../passkeys';
 import { useToast } from './Toast';
 
 interface ResetDataPanelProps {
@@ -22,6 +23,49 @@ export function ResetDataPanel({ onResetSuccess }: ResetDataPanelProps) {
   const [resetPassword, setResetPassword] = useState('');
   const [resetError, setResetError] = useState('');
   const [resettingData, setResettingData] = useState(false);
+  const [hasPasskey, setHasPasskey] = useState(false);
+  const [resetAuthMode, setResetAuthMode] = useState<'passkey' | 'password'>('password');
+
+  useEffect(() => {
+    if (!supportsPasskeys()) return;
+    let active = true;
+    void api
+      .listPasskeys()
+      .then((res) => {
+        if (!active) return;
+        const host = window.location.hostname;
+        const matched = (res.data || []).some((k) => k.rp_id === host);
+        setHasPasskey(matched);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleConfirmResetWithPasskey = async () => {
+    setResettingData(true);
+    setResetError('');
+    try {
+      const passkey = await api.authenticatePasskeyChallenge();
+      const res = await api.resetSelectedData({
+        scopes: resetScopes,
+        reset_sequence: resetSequenceFlag,
+        passkey,
+      });
+      setResetPassword('');
+      setShowResetModal(false);
+      notify(
+        `Đã xoá ${res.data.cleared_tables.length} bảng dữ liệu${res.data.reset_sequence ? ' và đặt lại ID về #1' : ''}!`,
+      );
+      await onResetSuccess?.();
+    } catch (err) {
+      setResetAuthMode('password');
+      setResetError(`${passkeyError(err)} Bạn có thể nhập mật khẩu quản trị bên dưới để tiếp tục.`);
+    } finally {
+      setResettingData(false);
+    }
+  };
 
   return (
     <>
@@ -208,6 +252,7 @@ export function ResetDataPanel({ onResetSuccess }: ResetDataPanelProps) {
               onClick={() => {
                 setResetPassword('');
                 setResetError('');
+                setResetAuthMode(hasPasskey ? 'passkey' : 'password');
                 setShowResetModal(true);
               }}
             >
@@ -228,8 +273,16 @@ export function ResetDataPanel({ onResetSuccess }: ResetDataPanelProps) {
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
             <div className="modal-header">
               <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--danger)' }}>
-                <Lock size={16} aria-hidden="true" />
-                <span>Xác nhận mật khẩu để Reset dữ liệu</span>
+                {resetAuthMode === 'passkey' ? (
+                  <Fingerprint size={16} aria-hidden="true" />
+                ) : (
+                  <Lock size={16} aria-hidden="true" />
+                )}
+                <span>
+                  {resetAuthMode === 'passkey'
+                    ? 'Xác nhận Passkey để Reset dữ liệu'
+                    : 'Xác nhận mật khẩu để Reset dữ liệu'}
+                </span>
               </h3>
             </div>
             <form
@@ -271,21 +324,44 @@ export function ResetDataPanel({ onResetSuccess }: ResetDataPanelProps) {
                 {resetSequenceFlag ? ' và đặt lại bộ đếm ID về #1' : ''}. Thao tác này không thể hoàn tác.
               </div>
 
-              <label className="field">
-                <span className="field-label">Nhập lại mật khẩu quản trị</span>
-                <input
-                  type="password"
-                  className="input"
-                  autoFocus
-                  required
-                  placeholder="Nhập mật khẩu đăng nhập..."
-                  value={resetPassword}
-                  onChange={(e) => {
-                    setResetPassword(e.target.value);
-                    if (resetError) setResetError('');
-                  }}
-                />
-              </label>
+              {resetAuthMode === 'passkey' ? (
+                <div
+                  className="flat-well"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '12.5px' }}
+                >
+                  <div style={{ color: 'var(--ink-secondary)' }}>
+                    Ưu tiên xác thực bằng <strong>Passkey</strong> đã đăng ký trên thiết bị này. Nếu xác thực Passkey thất bại hoặc bạn huỷ, hệ thống sẽ tự chuyển sang nhập mật khẩu quản trị.
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-link"
+                    style={{ alignSelf: 'flex-start', padding: 0, fontSize: '12.5px' }}
+                    disabled={resettingData}
+                    onClick={() => {
+                      setResetAuthMode('password');
+                      setResetError('');
+                    }}
+                  >
+                    Dùng mật khẩu quản trị thay thế
+                  </button>
+                </div>
+              ) : (
+                <label className="field">
+                  <span className="field-label">Nhập lại mật khẩu quản trị</span>
+                  <input
+                    type="password"
+                    className="input"
+                    autoFocus
+                    required
+                    placeholder="Nhập mật khẩu đăng nhập..."
+                    value={resetPassword}
+                    onChange={(e) => {
+                      setResetPassword(e.target.value);
+                      if (resetError) setResetError('');
+                    }}
+                  />
+                </label>
+              )}
 
               {resetError && (
                 <div style={{ fontSize: '12.5px', color: 'var(--danger)' }}>
@@ -293,23 +369,53 @@ export function ResetDataPanel({ onResetSuccess }: ResetDataPanelProps) {
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={resettingData}
-                  onClick={() => setShowResetModal(false)}
-                >
-                  Huỷ
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-danger"
-                  disabled={resettingData || !resetPassword}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  <span>{resettingData ? 'Đang xoá...' : 'Xác nhận xoá dữ liệu'}</span>
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                <div>
+                  {resetAuthMode === 'password' && hasPasskey && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={resettingData}
+                      onClick={() => {
+                        setResetAuthMode('passkey');
+                        setResetError('');
+                      }}
+                    >
+                      <Fingerprint size={14} aria-hidden="true" />
+                      <span>Thử lại Passkey</span>
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={resettingData}
+                    onClick={() => setShowResetModal(false)}
+                  >
+                    Huỷ
+                  </button>
+                  {resetAuthMode === 'passkey' ? (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={resettingData}
+                      onClick={() => void handleConfirmResetWithPasskey()}
+                    >
+                      <Fingerprint size={15} aria-hidden="true" />
+                      <span>{resettingData ? 'Đang xác thực & xoá...' : 'Xác nhận bằng Passkey'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="btn btn-danger"
+                      disabled={resettingData || !resetPassword}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      <span>{resettingData ? 'Đang xoá...' : 'Xác nhận xoá dữ liệu'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </form>
           </div>

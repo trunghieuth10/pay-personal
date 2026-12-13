@@ -9,6 +9,8 @@ import { speakVietnamese, unlockAudioEngine } from '../audio';
 import { openBugReport } from '../error-tracker';
 import { loadVoicePrefs } from '../realtime';
 import { CopyButton, CopyChip, useToast } from './Toast';
+import { getParseMethodBadge } from '../parse-method';
+import { formatTransactionCode } from '../../shared/display-code';
 import { BankBadge, formatShortDateTime, StatusBadge } from '../views/DashboardView';
 
 interface TransactionDetailDrawerProps {
@@ -31,6 +33,7 @@ interface TransactionEditDraft {
   balance_after: string;
   sender_name: string;
   description: string;
+  note: string;
 }
 
 function isoToVnDatetimeLocal(iso: string): string {
@@ -88,6 +91,8 @@ export function TransactionDetailDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [quickNote, setQuickNote] = useState('');
+  const [savingQuickNote, setSavingQuickNote] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resendWebhooks, setResendWebhooks] = useState(false);
   const [draft, setDraft] = useState<TransactionEditDraft | null>(null);
@@ -109,6 +114,10 @@ export function TransactionDetailDrawer({
   const [selectedCardId, setSelectedCardId] = useState<string>('');
   const [ccNote, setCcNote] = useState('');
   const [ccBusy, setCcBusy] = useState(false);
+
+  useEffect(() => {
+    setQuickNote(tx?.note || '');
+  }, [tx?.id, tx?.note]);
 
   useEffect(() => {
     setDebtPanelOpen(false);
@@ -454,6 +463,7 @@ export function TransactionDetailDrawer({
           : '',
       sender_name: record.sender_name || '',
       description: record.description || '',
+      note: record.note || '',
     });
     setIsEditing(true);
   };
@@ -503,6 +513,7 @@ export function TransactionDetailDrawer({
         balance_after: parsedBalance,
         sender_name: draft.sender_name.trim() || null,
         description: draft.description.trim() || null,
+        note: draft.note.trim() || null,
         resend_webhooks: resendWebhooks,
       });
       setTx(res.data);
@@ -766,7 +777,7 @@ export function TransactionDetailDrawer({
     <dialog
       ref={dialogRef}
       className="drawer"
-      aria-label={tx ? `Chi tiết giao dịch #${tx.id}` : 'Chi tiết giao dịch'}
+      aria-label={tx ? `Chi tiết giao dịch ${formatTransactionCode(tx)}` : 'Chi tiết giao dịch'}
       onClose={onClose}
       onClick={(e) => {
         if (e.target === dialogRef.current) onClose();
@@ -775,7 +786,7 @@ export function TransactionDetailDrawer({
       <div className="dialog-inner">
         <div className="dialog-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h3>Chi tiết giao dịch {tx ? `#${tx.id}` : ''}</h3>
+            <h3>Chi tiết giao dịch {tx ? <span className="mono">{formatTransactionCode(tx)}</span> : ''}</h3>
             {tx && (
               <span className={tx.transaction_type === 'debit' ? 'badge badge-danger' : 'badge badge-success'}>
                 {tx.transaction_type === 'debit' ? 'Tiền ra (-)' : 'Tiền vào (+)'}
@@ -838,8 +849,27 @@ export function TransactionDetailDrawer({
                     <Clock size={13} aria-hidden="true" />
                     {dt?.date} · {dt?.time}
                   </span>
-                  <span>
-                    Nhận từ: <strong>{tx.source === 'email' ? 'Email ngân hàng' : 'Thông báo điện thoại'}</strong>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span>
+                      Nhận từ:{' '}
+                      <strong>
+                        {tx.source === 'email'
+                          ? 'Email ngân hàng'
+                          : tx.source === 'manual'
+                            ? 'Nhập thủ công'
+                            : tx.source === 'webhook'
+                              ? 'Webhook'
+                              : 'Thông báo điện thoại'}
+                      </strong>
+                    </span>
+                    {(() => {
+                      const pm = getParseMethodBadge(tx.parse_method, { includeManual: true });
+                      return pm ? (
+                        <span className="tag-chip" style={{ fontSize: 11, ...pm.style }} title={pm.title}>
+                          {pm.label}
+                        </span>
+                      ) : null;
+                    })()}
                   </span>
                 </div>
               </div>
@@ -1132,6 +1162,20 @@ export function TransactionDetailDrawer({
                       </div>
 
                       <div style={{ gridColumn: '1 / -1' }}>
+                        <label className="field-label" htmlFor="edit-tx-note" style={{ display: 'block', marginBottom: 5 }}>
+                          Ghi chú thêm (giữ nguyên nội dung thanh toán gốc)
+                        </label>
+                        <textarea
+                          id="edit-tx-note"
+                          className="input"
+                          rows={2}
+                          placeholder="VD: Mua đồ gia dụng, chi phí nhóm, ghi chú đối soát..."
+                          value={draft.note}
+                          onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+                        />
+                      </div>
+
+                      <div style={{ gridColumn: '1 / -1' }}>
                         {renderTagPicker(true)}
                       </div>
                     </div>
@@ -1242,6 +1286,60 @@ export function TransactionDetailDrawer({
                       </div>
                       <div className="ledger-val mono" style={{ fontSize: '13px', marginTop: 2 }}>
                         {tx.description || '—'}
+                      </div>
+                    </div>
+
+                    <div className="ledger-cell span-2">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span className="ledger-label">🗒️ Ghi chú thêm (giữ nguyên nội dung gốc)</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          className="input"
+                          style={{ flex: 1, fontSize: '13px', padding: '6px 10px' }}
+                          placeholder="Thêm ghi chú mô tả cho giao dịch này..."
+                          value={quickNote}
+                          onChange={(e) => setQuickNote(e.target.value)}
+                          onKeyDown={async (e) => {
+                            if (e.key === 'Enter' && !savingQuickNote && quickNote.trim() !== (tx.note || '').trim()) {
+                              e.preventDefault();
+                              setSavingQuickNote(true);
+                              try {
+                                const res = await api.updateTransaction(tx.id, { note: quickNote.trim() || null });
+                                setTx(res.data);
+                                setQuickNote(res.data.note || '');
+                                onChanged?.();
+                                notify(res.data.note ? 'Đã lưu ghi chú giao dịch' : 'Đã xóa ghi chú giao dịch');
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Không lưu được ghi chú', 'error');
+                              } finally {
+                                setSavingQuickNote(false);
+                              }
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={savingQuickNote || quickNote.trim() === (tx.note || '').trim()}
+                          onClick={async () => {
+                            setSavingQuickNote(true);
+                            try {
+                              const res = await api.updateTransaction(tx.id, { note: quickNote.trim() || null });
+                              setTx(res.data);
+                              setQuickNote(res.data.note || '');
+                              onChanged?.();
+                              notify(res.data.note ? 'Đã lưu ghi chú giao dịch' : 'Đã xóa ghi chú giao dịch');
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Không lưu được ghi chú', 'error');
+                            } finally {
+                              setSavingQuickNote(false);
+                            }
+                          }}
+                        >
+                          {savingQuickNote ? 'Đang lưu...' : 'Lưu ghi chú'}
+                        </button>
                       </div>
                     </div>
                   </div>

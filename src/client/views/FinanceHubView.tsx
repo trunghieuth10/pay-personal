@@ -98,6 +98,7 @@ export function FinanceHubView({
         <BankAccountsPanel
           refreshTrigger={refreshTrigger}
           onChanged={onAccountsChanged}
+          onInspectTransaction={onInspectTransaction}
         />
       )}
 

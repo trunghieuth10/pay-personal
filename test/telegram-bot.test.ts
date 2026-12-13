@@ -19,6 +19,7 @@ import {
   TELEGRAM_BOT_COMMANDS,
 } from '../src/worker/telegram-bot';
 import { buildDailyBarSeries, buildPieBreakdown } from '../src/shared/report-charts';
+import { buildTelegramQuickReplyMarkup, TELEGRAM_MENU_PRESETS } from '../src/shared/telegram-menu';
 import { shouldAutoExcludeFromReport } from '../src/shared/report-exclude';
 import { renderBarChartPng, renderPieChartPng } from '../src/worker/chart-png';
 import { getSettings, updateSettings } from '../src/worker/db';
@@ -45,7 +46,7 @@ describe('Telegram multi-recipient & bot commands', () => {
     expect(cmds).toContain('tim');
     expect(cmds).toContain('the');
     expect(cmds).toContain('tag');
-    expect(QUICK_REPLY_KEYBOARD.keyboard.length).toBe(4);
+    expect(QUICK_REPLY_KEYBOARD.keyboard.length).toBe(2);
     for (const btn of QUICK_REPLY_KEYBOARD.keyboard.flat()) {
       expect(QUICK_MENU_LABELS.has(btn.text)).toBe(true);
     }
@@ -235,9 +236,18 @@ function createMockDb() {
         const txId = Number(args[args.length - 1]);
         const tx = txs.get(txId);
         if (tx) {
-          // description is at index 8 in updateTransaction
-          if (args.length >= 12) tx.description = args[8];
-          if (args.length >= 13) tx.exclude_from_report = args[11];
+          const setMatch = sql.match(/SET\s+([\s\S]+?)\s+WHERE/i);
+          if (setMatch) {
+            const cols = setMatch[1]
+              .split(',')
+              .map((part) => part.split('=')[0].trim())
+              .filter(Boolean);
+            cols.forEach((col, idx) => {
+              if (idx < args.length - 1) {
+                tx[col] = args[idx];
+              }
+            });
+          }
         }
         return { meta: { changes: tx ? 1 : 0 } };
       }
@@ -1153,7 +1163,8 @@ describe('Telegram quickmenu interactive input prompts', () => {
   });
 
   it('hiển thị nút Xuất CSV với tùy chọn Thu/Chi/Tất cả và bật/tắt giao dịch ẩn báo cáo', async () => {
-    const flatQuickButtons = QUICK_REPLY_KEYBOARD.keyboard.flat().map((b) => b.text);
+    const cashierMarkup = buildTelegramQuickReplyMarkup(TELEGRAM_MENU_PRESETS.cashier.buttons, 3);
+    const flatQuickButtons = 'keyboard' in cashierMarkup ? cashierMarkup.keyboard.flat().map((b) => b.text) : [];
     expect(flatQuickButtons).toContain('📤 Xuất CSV');
     expect(flatQuickButtons).not.toContain('📤 Xuất Excel');
 

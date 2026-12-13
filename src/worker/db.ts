@@ -1,3 +1,4 @@
+import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
 import { normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
 import { normalizeDashboardLayout } from '../shared/dashboard-layout';
@@ -7,6 +8,7 @@ import { normalizeReportExcludeRules, shouldAutoExcludeFromReport } from '../sha
 import { matchWalletForTransaction } from '../shared/wallets';
 import { listActiveWallets } from './wallets-db';
 import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
+import { generateDisplayCode } from '../shared/display-code';
 import type {
   AccountBalanceSummary,
   AdminAuthMethod,
@@ -36,6 +38,7 @@ import type {
   McpOauthClientRecord,
   McpToolGroupId,
   OrderLineItem,
+  ParseMethod,
   PaymentLinkRecord,
   PaymentLinkStatus,
   PublicPaymentCheckout,
@@ -98,7 +101,7 @@ const inFlightSchemaPromises = new WeakMap<object, Promise<void>>();
 const ftsAvailableDbs = new WeakSet<object>();
 
 export const TX_SUMMARY_COLUMNS =
-  'id, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, balance_after, source, webhook_status, exclude_from_report, wallet_id, created_at';
+  'id, tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, note, balance_after, parse_method, source, webhook_status, exclude_from_report, wallet_id, created_at';
 
 const CACHE_TTL_MS = 5000;
 const KNOWN_ACCOUNTS_CACHE_TTL_MS = 30_000;
@@ -314,6 +317,24 @@ const BOOTSTRAP_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_active ON mcp_oauth_tokens(revoked_at, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_client_active ON mcp_oauth_tokens(client_id, revoked_at, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_prev_rt ON mcp_oauth_tokens(previous_refresh_token_hash) WHERE previous_refresh_token_hash IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS admin_passkeys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rp_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+)`,
+  `CREATE TABLE IF NOT EXISTS passkey_challenges (
+  challenge TEXT PRIMARY KEY,
+  origin TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+)`,
+  `CREATE INDEX IF NOT EXISTS idx_passkey_challenges_expiry ON passkey_challenges(expires_at)`,
   `CREATE TABLE IF NOT EXISTS admin_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL UNIQUE,
@@ -843,6 +864,20 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'exclude_from_report')) {
     await db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0').run();
   }
+  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'note')) {
+    await db.prepare('ALTER TABLE transactions ADD COLUMN note TEXT').run();
+  }
+  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'parse_method')) {
+    await db.prepare('ALTER TABLE transactions ADD COLUMN parse_method TEXT').run();
+  }
+  if (txInfo.results.length > 0 && !txInfo.results.some((r) => String(r.name) === 'tx_code')) {
+    await db.prepare('ALTER TABLE transactions ADD COLUMN tx_code TEXT').run();
+  }
+  await db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_tx_code ON transactions (tx_code)').run();
+  const inboundInfo = await db.prepare('PRAGMA table_info(inbound_events)').all<{ name: string }>();
+  if (inboundInfo.results.length > 0 && !inboundInfo.results.some((r) => String(r.name) === 'parse_method')) {
+    await db.prepare('ALTER TABLE inbound_events ADD COLUMN parse_method TEXT').run();
+  }
 
   // Migrate older databases that created payment_links prior to 0004
   const { results } = await db.prepare('PRAGMA table_info(payment_links)').all<{ name: string }>();
@@ -989,6 +1024,7 @@ function mapWebhookRow(row: Record<string, unknown>): WebhookRule {
 function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
   return {
     id: Number(row.id),
+    tx_code: row.tx_code ? String(row.tx_code) : null,
     order_id: row.order_id ? String(row.order_id) : null,
     reference_code: row.reference_code ? String(row.reference_code) : null,
     amount: Number(row.amount || 0),
@@ -999,7 +1035,9 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
     transaction_type: row.transaction_type === 'debit' ? 'debit' : 'credit',
     transaction_date: String(row.transaction_date || ''),
     description: row.description ? String(row.description) : null,
+    note: row.note ? String(row.note) : null,
     balance_after: row.balance_after !== null && row.balance_after !== undefined ? Number(row.balance_after) : null,
+    parse_method: row.parse_method ? (String(row.parse_method) as ParseMethod) : null,
     source: String(row.source || 'email'),
     webhook_status: String(row.webhook_status || 'pending'),
     exclude_from_report: Boolean(Number(row.exclude_from_report || 0)),
@@ -1415,6 +1453,8 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     telegram_chat_id: map.get('telegram_chat_id') || '',
     telegram_enabled: map.get('telegram_enabled') === 'true',
     telegram_allowed_users: parseJsonArray(map.get('telegram_allowed_users')),
+    telegram_menu_buttons: normalizeTelegramMenuButtons(map.has('telegram_menu_buttons') ? map.get('telegram_menu_buttons') : null),
+    telegram_menu_columns: normalizeTelegramMenuColumns(map.get('telegram_menu_columns')),
     telegram_webhook_secret: map.get('telegram_webhook_secret') || '',
     telegram_webhook_has_secret: Boolean(map.get('telegram_webhook_secret')),
     telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(map.get('telegram_qr_ttl_minutes') || 10) || 10)),
@@ -1552,6 +1592,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     staff_viewer_enabled: map.get('staff_viewer_enabled') === 'true',
     staff_viewer_token: staffToken,
     staff_allowed_banks: staffAllowedBanks,
+    app_title: (map.get('app_title') ?? '').trim(),
     shop_name: map.get('shop_name') ?? '',
     shop_phone: map.get('shop_phone') ?? '',
     shop_address: map.get('shop_address') ?? '',
@@ -1673,6 +1714,13 @@ export async function updateSettings(
     );
     entries.push(['telegram_allowed_users', JSON.stringify(cleanUsers)]);
   }
+  if (patch.telegram_menu_buttons !== undefined) {
+    const cleanBtns = normalizeTelegramMenuButtons(patch.telegram_menu_buttons);
+    entries.push(['telegram_menu_buttons', JSON.stringify(cleanBtns)]);
+  }
+  if (patch.telegram_menu_columns !== undefined) {
+    entries.push(['telegram_menu_columns', String(normalizeTelegramMenuColumns(patch.telegram_menu_columns))]);
+  }
   if (patch.telegram_webhook_secret !== undefined) {
     const cleanSec = String(patch.telegram_webhook_secret || '').trim();
     if (cleanSec) entries.push(['telegram_webhook_secret', cleanSec]);
@@ -1713,8 +1761,7 @@ export async function updateSettings(
     patch.ai_custom_text_model !== undefined ||
     patch.ai_custom_vision_model !== undefined ||
     patch.ai_workers_fallback !== undefined ||
-    patch.ai_fallback_telegram_notify !== undefined ||
-    patch.credit_card_reminder_time !== undefined;
+    patch.ai_fallback_telegram_notify !== undefined;
   if (hasCustomAiPatch) {
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
     const currentAiSettings = await getSettings(db, env);
@@ -1783,16 +1830,6 @@ export async function updateSettings(
     if (patch.ai_fallback_telegram_notify !== undefined) {
       entries.push(['ai_fallback_telegram_notify', patch.ai_fallback_telegram_notify ? 'true' : 'false']);
     }
-    if (patch.credit_card_reminder_time !== undefined) {
-      const m = String(patch.credit_card_reminder_time || '').trim().match(/^(\d{1,2}):(\d{2})$/);
-      const hh = m ? Math.min(23, Math.max(0, Number(m[1]))) : 8;
-      const mm = m ? Math.min(59, Math.max(0, Number(m[2]))) : 0;
-      entries.push(['credit_card_reminder_time', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`]);
-    }
-    if (patch.auto_create_credit_cards !== undefined) {
-      entries.push(['auto_create_credit_cards', patch.auto_create_credit_cards ? 'true' : 'false']);
-    }
-
     if (
       nextProvider === 'openai_compatible' &&
       (patch.ai_provider !== undefined || patch.ai_custom_base_url !== undefined || patch.ai_custom_text_model !== undefined) &&
@@ -1800,6 +1837,15 @@ export async function updateSettings(
     ) {
       throw new Error('Vui lòng nhập Base URL và Tên Model trước khi lưu chế độ API AI riêng');
     }
+  }
+  if (patch.credit_card_reminder_time !== undefined) {
+    const m = String(patch.credit_card_reminder_time || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    const hh = m ? Math.min(23, Math.max(0, Number(m[1]))) : 8;
+    const mm = m ? Math.min(59, Math.max(0, Number(m[2]))) : 0;
+    entries.push(['credit_card_reminder_time', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`]);
+  }
+  if (patch.auto_create_credit_cards !== undefined) {
+    entries.push(['auto_create_credit_cards', patch.auto_create_credit_cards ? 'true' : 'false']);
   }
   if (patch.search_debounce_ms !== undefined) {
     const n = Number(patch.search_debounce_ms);
@@ -1941,6 +1987,9 @@ export async function updateSettings(
     }
     const cleanBanks = patch.staff_allowed_banks.map((b) => String(b).trim().toUpperCase()).filter(Boolean);
     entries.push(['staff_allowed_banks', JSON.stringify(cleanBanks)]);
+  }
+  if (patch.app_title !== undefined) {
+    entries.push(['app_title', String(patch.app_title).trim().slice(0, 80)]);
   }
   if (patch.shop_name !== undefined) {
     entries.push(['shop_name', String(patch.shop_name).trim().slice(0, 80)]);
@@ -2337,16 +2386,20 @@ export function buildTransactionWhere(
   if (filters.search?.trim()) {
     const rawSearch = filters.search.trim();
     const ftsQuery = useFts ? buildFtsMatchQuery(rawSearch) : null;
-    if (ftsQuery) {
+    if (/^GD\d{6}(?:-[A-Z0-9]{1,4})?$/i.test(rawSearch)) {
+      const upper = rawSearch.toUpperCase();
+      clauses.push('tx_code >= ? AND tx_code < ?');
+      params.push(upper, `${upper}\uffff`);
+    } else if (ftsQuery) {
       clauses.push('id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)');
       params.push(ftsQuery);
     } else {
       const escaped = rawSearch.replace(/[\\%_]/g, (ch) => `\\${ch}`);
       const like = `%${escaped}%`;
       clauses.push(
-        "(order_id LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR account_number LIKE ? ESCAPE '\\' OR reference_code LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\')",
+        "(tx_code LIKE ? ESCAPE '\\' OR order_id LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR account_number LIKE ? ESCAPE '\\' OR reference_code LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\')",
       );
-      params.push(like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like);
     }
   }
 
@@ -2492,7 +2545,7 @@ export async function listTransactionTags(db: D1Database): Promise<TransactionTa
        FROM transaction_tags tg
        LEFT JOIN transaction_tag_links tl ON tl.tag_id = tg.id
        GROUP BY tg.id
-       ORDER BY tg.name ASC`,
+       ORDER BY tx_count DESC, LOWER(tg.name) ASC, tg.name ASC`,
     )
     .all<Record<string, unknown>>();
   return results.map((r) => ({
@@ -2648,6 +2701,7 @@ export interface CreateManualTransactionInput {
   bank_name?: string;
   account_number?: string | null;
   description?: string;
+  note?: string | null;
   transaction_date?: string;
   sender_name?: string | null;
   exclude_from_report?: boolean;
@@ -2689,6 +2743,7 @@ export async function createManualTransaction(
   })();
 
   const description = String(input.description || '').trim().slice(0, 300) || (direction === 'credit' ? 'Thu tiền thủ công' : 'Chi tiền thủ công');
+  const note = input.note ? String(input.note).trim().slice(0, 500) || null : null;
   const senderName = input.sender_name ? String(input.sender_name).trim().slice(0, 120) : null;
   const excludeFlag = input.exclude_from_report ? 1 : 0;
   let walletId =
@@ -2704,15 +2759,17 @@ export async function createManualTransaction(
     if (autoWallet) walletId = autoWallet.id;
   }
 
+  const txCode = generateDisplayCode('GD', txDateIso);
   const ins = await db
     .prepare(
       `INSERT INTO transactions (
-        order_id, reference_code, amount, bank_code, bank_name, account_number,
-        sender_name, transaction_type, transaction_date, description, balance_after,
-        source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
-      ) VALUES (NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'manual', 'no_endpoint', ?, ?, ?, ?)`,
+        tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
+        sender_name, transaction_type, transaction_date, description, note, balance_after,
+        parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+      ) VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'manual', 'manual', 'no_endpoint', ?, ?, ?, ?)`,
     )
     .bind(
+      txCode,
       amount,
       bankCode,
       bankName,
@@ -2721,6 +2778,7 @@ export async function createManualTransaction(
       direction,
       txDateIso,
       description,
+      note,
       excludeFlag,
       walletId,
       JSON.stringify({ source: 'manual', bank_code: bankCode, account_number: accountNumber, wallet_id: walletId }),
@@ -2788,6 +2846,7 @@ export async function updateTransaction(
   const nextRef = normalizeNullableStringPatch(patch.reference_code, existing.reference_code, 80);
   const nextSender = normalizeNullableStringPatch(patch.sender_name, existing.sender_name, 120);
   const nextDescription = normalizeNullableStringPatch(patch.description, existing.description, 500);
+  const nextNote = normalizeNullableStringPatch(patch.note, existing.note ?? null, 500);
 
   let nextBalance = existing.balance_after;
   if (patch.balance_after !== undefined) {
@@ -2826,7 +2885,7 @@ export async function updateTransaction(
     .prepare(
       `UPDATE transactions
        SET amount = ?, transaction_type = ?, bank_code = ?, bank_name = ?, account_number = ?,
-           order_id = ?, reference_code = ?, sender_name = ?, description = ?, balance_after = ?, transaction_date = ?,
+           order_id = ?, reference_code = ?, sender_name = ?, description = ?, note = ?, balance_after = ?, transaction_date = ?,
            exclude_from_report = ?
        WHERE id = ?`,
     )
@@ -2840,6 +2899,7 @@ export async function updateTransaction(
       nextRef,
       nextSender,
       nextDescription,
+      nextNote,
       nextBalance,
       nextDate,
       nextExcludeFromReport ? 1 : 0,
@@ -2859,6 +2919,7 @@ export async function updateTransaction(
     reference_code: nextRef,
     sender_name: nextSender,
     description: nextDescription,
+    note: nextNote,
     balance_after: nextBalance,
     transaction_date: nextDate,
     exclude_from_report: nextExcludeFromReport,
@@ -3546,6 +3607,8 @@ function mapInboundRow(row: Record<string, unknown>, includePayload: boolean): I
           ? 'Giao dịch liên kết đã bị xóa'
           : null,
     transaction_id: orphanedTx ? null : rawTxId,
+    transaction_code: orphanedTx ? null : row.transaction_code ? String(row.transaction_code) : null,
+    parse_method: row.parse_method ? (String(row.parse_method) as ParseMethod) : null,
     received_at: String(row.received_at || ''),
     processed_at: orphanedTx ? null : row.processed_at == null ? null : String(row.processed_at),
   };
@@ -3603,8 +3666,8 @@ export async function listInboundEvents(
   const limit = Math.min(200, Math.max(1, Number(filters.limit || 50)));
   const offset = Math.max(0, Math.floor(Number(filters.offset || 0)));
   const columns = includePayload
-    ? 'e.*, CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END AS tx_exists'
-    : `e.id, e.channel, e.external_event_id, e.status, e.sender, e.recipient, e.subject, e.preview, e.error_message, e.transaction_id, e.received_at, e.processed_at,
+    ? 'e.*, t.tx_code AS transaction_code, CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END AS tx_exists'
+    : `e.id, e.channel, e.external_event_id, e.status, e.sender, e.recipient, e.subject, e.preview, e.error_message, e.transaction_id, t.tx_code AS transaction_code, e.parse_method, e.received_at, e.processed_at,
        CASE WHEN e.payload_json IS NOT NULL AND length(e.payload_json) > 2 THEN 1 ELSE 0 END AS has_body,
        CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END AS tx_exists`;
   const { results } = await db
@@ -3620,7 +3683,7 @@ export async function getInboundEvent(db: D1Database, id: number): Promise<Inbou
   await ensureSchema(db);
   const row = await db
     .prepare(
-      'SELECT e.*, CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END AS tx_exists FROM inbound_events e LEFT JOIN transactions t ON t.id = e.transaction_id WHERE e.id = ?',
+      'SELECT e.*, t.tx_code AS transaction_code, CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END AS tx_exists FROM inbound_events e LEFT JOIN transactions t ON t.id = e.transaction_id WHERE e.id = ?',
     )
     .bind(id)
     .first<Record<string, unknown>>();
@@ -4293,7 +4356,7 @@ function mapAdminSessionRow(
   const sessionId = String(row.session_id || '');
   const rawMethod = String(row.auth_method || 'password');
   const authMethod: AdminAuthMethod =
-    rawMethod === 'google' || rawMethod === 'cf_access' ? rawMethod : 'password';
+    rawMethod === 'google' || rawMethod === 'passkey' || rawMethod === 'cf_access' ? rawMethod : 'password';
   return {
     id: Number(row.id),
     session_id: sessionId,
@@ -5628,6 +5691,52 @@ function parseVndInline(raw: string | undefined): number {
   return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
 }
 
+export interface CreditCardCandidate {
+  bank_code: string;
+  bank_name: string;
+  account_number: string;
+  inferred_limit: number;
+}
+
+export function detectCreditCardCandidate(params: {
+  bank_code: string | null | undefined;
+  bank_name?: string | null;
+  account_number: string | null | undefined;
+  subject?: string | null;
+  rawData?: string | null;
+  description?: string | null;
+}): CreditCardCandidate | null {
+  const bankCode = String(params.bank_code || '').trim().toUpperCase();
+  if (!bankCode || bankCode === 'OTHER' || bankCode === 'CASH') return null;
+
+  const combinedText = [params.subject || '', params.description || '', params.rawData || ''].join(' ');
+  if (!CREDIT_CARD_TX_CUE_RE.test(combinedText)) return null;
+
+  let cleanAcc = normalizeAccountNumber(params.account_number).toUpperCase();
+  if (!cleanAcc || !/\d{4}$/.test(cleanAcc)) {
+    const inlineCard = combinedText.match(
+      /th[eẻ]\s*(?:t[ií]n\s+d[uụ]ng|td|qt|qu[oố]c\s+t[eế])?\s*[:#]?\s*(?:([0-9]{4}[\s.-]*[xX*]{2,}[\s.-]*[0-9]{4})|([xX*]{1,12}[\s.-]*[0-9]{4})|(?:(?:\.{2,}|…|[dđ]u[oô]i|s[oố]\s+cu[oố]i)\s*([0-9]{4})))/i,
+    );
+    const extracted = inlineCard?.[1] || inlineCard?.[2] || (inlineCard?.[3] ? `****${inlineCard[3]}` : '');
+    cleanAcc = normalizeAccountNumber(extracted).toUpperCase();
+  }
+  if (!cleanAcc || !/\d{4}$/.test(cleanAcc)) return null;
+  if (isCreditCardRepaymentText(combinedText)) return null;
+
+  const debtMatch = combinedText.match(/d[uư]\s+n[oợ]\s+(?:hi[eệ]n\s+t[aạ]i\s+(?:tr[eê]n\s+th[eẻ]\s+)?)?(?:l[aà]\s*)?(?:VND|vn[dđ]|đ|₫)?\s*([0-9][0-9.,]{3,})/i);
+  const availMatch = combinedText.match(/h[aạ]n\s+m[uứ]c\s+kh[aả]\s+d[uụ]ng\s*(?:l[aà]\s*)?(?:VND|vn[dđ]|đ|₫)?\s*([0-9][0-9.,]{3,})/i);
+  const debtAmt = parseVndInline(debtMatch?.[1]);
+  const availAmt = parseVndInline(availMatch?.[1]);
+  const inferredLimit = debtAmt > 0 && availAmt > 0 ? debtAmt + availAmt : 0;
+
+  return {
+    bank_code: bankCode,
+    bank_name: String(params.bank_name || '').trim() || bankCode,
+    account_number: cleanAcc,
+    inferred_limit: inferredLimit,
+  };
+}
+
 export async function maybeAutoCreateCreditCard(
   db: D1Database,
   params: {
@@ -5639,34 +5748,21 @@ export async function maybeAutoCreateCreditCard(
     description?: string | null;
   },
 ): Promise<BankAccountRecord | null> {
-  const bankCode = String(params.bank_code || '').trim().toUpperCase();
-  if (!bankCode || bankCode === 'OTHER' || bankCode === 'CASH') return null;
-
-  const cleanAcc = normalizeAccountNumber(params.account_number).toUpperCase();
-  if (!cleanAcc || !/\d{4}$/.test(cleanAcc)) return null;
-
-  const combinedText = [params.subject || '', params.description || '', params.rawData || ''].join(' ');
-  if (!CREDIT_CARD_TX_CUE_RE.test(combinedText)) return null;
-  if (isCreditCardRepaymentText(combinedText)) return null;
+  const candidate = detectCreditCardCandidate(params);
+  if (!candidate) return null;
 
   const existing = await listBankAccounts(db);
-  const already = matchSavedBankAccount(bankCode, cleanAcc, existing);
+  const already = matchSavedBankAccount(candidate.bank_code, candidate.account_number, existing);
   if (already) return null;
 
   const exactDup = existing.find(
     (a) =>
-      String(a.bank_code || '').toUpperCase() === bankCode &&
-      normalizeAccountNumber(a.account_number).toUpperCase() === cleanAcc,
+      String(a.bank_code || '').toUpperCase() === candidate.bank_code &&
+      normalizeAccountNumber(a.account_number).toUpperCase() === candidate.account_number,
   );
   if (exactDup) return null;
 
-  const debtMatch = combinedText.match(/d[uư]\s+n[oợ]\s+(?:hi[eệ]n\s+t[aạ]i\s+(?:tr[eê]n\s+th[eẻ]\s+)?)?(?:l[aà]\s*)?(?:VND|vn[dđ]|đ|₫)?\s*([0-9][0-9.,]{3,})/i);
-  const availMatch = combinedText.match(/h[aạ]n\s+m[uứ]c\s+kh[aả]\s+d[uụ]ng\s*(?:l[aà]\s*)?(?:VND|vn[dđ]|đ|₫)?\s*([0-9][0-9.,]{3,})/i);
-  const debtAmt = parseVndInline(debtMatch?.[1]);
-  const availAmt = parseVndInline(availMatch?.[1]);
-  const inferredLimit = debtAmt > 0 && availAmt > 0 ? debtAmt + availAmt : 0;
-
-  const bankMeta = findBank(bankCode);
+  const bankMeta = findBank(candidate.bank_code);
   const nowIso = new Date().toISOString();
   const ins = await db
     .prepare(
@@ -5678,13 +5774,13 @@ export async function maybeAutoCreateCreditCard(
       ) VALUES (?, ?, ?, ?, ?, ?, '[]', 'credit_card', ?, 25, 10, 0, 0, 0, 3, 0, ?)`,
     )
     .bind(
-      bankMeta?.code || bankCode,
+      bankMeta?.code || candidate.bank_code,
       bankMeta?.bin || '',
-      params.bank_name || bankMeta?.shortName || bankCode,
-      cleanAcc,
+      candidate.bank_name || bankMeta?.shortName || candidate.bank_code,
+      candidate.account_number,
       'CHU THE',
       'DH',
-      inferredLimit,
+      candidate.inferred_limit,
       nowIso,
     )
     .run();
@@ -5694,6 +5790,91 @@ export async function maybeAutoCreateCreditCard(
     .bind(Number(ins.meta.last_row_id))
     .first<Record<string, unknown>>();
   return row ? mapBankAccountRow(row) : null;
+}
+
+export async function scanAndAutoCreateCreditCards(
+  db: D1Database,
+  limit = 1000,
+): Promise<{ scanned: number; matched_candidates: number; created: BankAccountRecord[] }> {
+  await ensureSchema(db);
+  const safeLimit = Math.min(2000, Math.max(50, Math.round(limit || 1000)));
+  const txRows = await db
+    .prepare(
+      `SELECT id, bank_code, bank_name, account_number, description, raw_data
+       FROM transactions
+       ORDER BY transaction_date DESC, id DESC
+       LIMIT ?`,
+    )
+    .bind(safeLimit)
+    .all<Record<string, unknown>>();
+
+  const rows = txRows.results || [];
+  const knownAccounts = [...(await listBankAccounts(db))];
+  const created: BankAccountRecord[] = [];
+  let matchedCandidates = 0;
+
+  for (const r of rows) {
+    const candidate = detectCreditCardCandidate({
+      bank_code: String(r.bank_code || ''),
+      bank_name: String(r.bank_name || ''),
+      account_number: r.account_number ? String(r.account_number) : null,
+      description: r.description ? String(r.description) : null,
+      rawData: r.raw_data ? String(r.raw_data) : '',
+    });
+    if (!candidate) continue;
+    matchedCandidates += 1;
+
+    const already = matchSavedBankAccount(candidate.bank_code, candidate.account_number, knownAccounts);
+    if (already) continue;
+
+    const exactDup = knownAccounts.find(
+      (a) =>
+        String(a.bank_code || '').toUpperCase() === candidate.bank_code &&
+        normalizeAccountNumber(a.account_number).toUpperCase() === candidate.account_number,
+    );
+    if (exactDup) continue;
+
+    const bankMeta = findBank(candidate.bank_code);
+    const nowIso = new Date().toISOString();
+    const ins = await db
+      .prepare(
+        `INSERT INTO bank_accounts (
+          bank_code, bank_bin, bank_name, account_number, account_holder, default_prefix,
+          aliases_json, account_type, credit_limit, statement_day, payment_due_day,
+          cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before,
+          is_default, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, '[]', 'credit_card', ?, 25, 10, 0, 0, 0, 3, 0, ?)`,
+      )
+      .bind(
+        bankMeta?.code || candidate.bank_code,
+        bankMeta?.bin || '',
+        candidate.bank_name || bankMeta?.shortName || candidate.bank_code,
+        candidate.account_number,
+        'CHU THE',
+        'DH',
+        candidate.inferred_limit,
+        nowIso,
+      )
+      .run();
+    const createdRow = await db
+      .prepare('SELECT * FROM bank_accounts WHERE id = ? LIMIT 1')
+      .bind(Number(ins.meta.last_row_id))
+      .first<Record<string, unknown>>();
+    if (createdRow) {
+      const mapped = mapBankAccountRow(createdRow);
+      knownAccounts.push(mapped);
+      created.push(mapped);
+    }
+  }
+
+  if (created.length > 0) {
+    invalidateBankAccountsCache(db);
+  }
+  return {
+    scanned: rows.length,
+    matched_candidates: matchedCandidates,
+    created,
+  };
 }
 
 

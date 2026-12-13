@@ -1,6 +1,8 @@
+import type { TelegramMenuButtonId } from './telegram-menu';
 import type { MobileQuickNavItem } from './mobile-quick-nav';
 import type { DashboardLayoutConfig } from './dashboard-layout';
 export type TransactionDirection = 'credit' | 'debit';
+export type ParseMethod = 'regex' | 'rule' | 'ai' | 'json' | 'filter' | 'manual';
 export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom';
 export type WebhookAuthType = 'hmac' | 'api_key' | 'bearer' | 'none';
 export type InboundChannel = 'email' | 'webhook';
@@ -20,6 +22,7 @@ export interface ParsedTransactionResult {
   transaction_date: string | null;
   balance_after: number | null;
   description: string | null;
+  parse_method?: ParseMethod;
   raw_fields: Record<string, string>;
 }
 
@@ -40,6 +43,7 @@ export interface TransactionTagRecord {
 
 export interface TransactionRecord {
   id: number;
+  tx_code?: string | null;
   order_id: string | null;
   reference_code: string | null;
   amount: number;
@@ -50,7 +54,9 @@ export interface TransactionRecord {
   transaction_type: TransactionDirection;
   transaction_date: string;
   description: string | null;
+  note?: string | null;
   balance_after: number | null;
+  parse_method?: ParseMethod | null;
   source: string;
   webhook_status: string;
   exclude_from_report?: boolean;
@@ -80,6 +86,7 @@ export interface UpdateTransactionInput {
   reference_code?: string | null;
   sender_name?: string | null;
   description?: string | null;
+  note?: string | null;
   balance_after?: number | null;
   transaction_date?: string;
   exclude_from_report?: boolean;
@@ -100,6 +107,8 @@ export interface InboundEventRecord {
   has_body?: boolean;
   error_message: string | null;
   transaction_id: number | null;
+  transaction_code?: string | null;
+  parse_method?: ParseMethod | null;
   received_at: string;
   processed_at: string | null;
 }
@@ -387,7 +396,15 @@ export interface ReceiptStyleConfig {
   stamp_label: string;
 }
 
-export type AdminAuthMethod = 'password' | 'google' | 'cf_access';
+export type AdminAuthMethod = 'password' | 'google' | 'passkey' | 'cf_access';
+
+export interface AdminPasskey {
+  id: number;
+  name: string;
+  rp_id: string;
+  created_at: string;
+  last_used_at: string | null;
+}
 export type AdminPasswordSource = 'env' | 'custom' | 'generated';
 export type McpToolGroupId = 'ledger' | 'pos_qr' | 'studio' | 'ops';
 export type AiProviderMode = 'workers_ai' | 'openai_compatible';
@@ -426,6 +443,8 @@ export interface AppSettings {
   telegram_chat_id: string;
   telegram_enabled: boolean;
   telegram_allowed_users: string[];
+  telegram_menu_buttons?: TelegramMenuButtonId[];
+  telegram_menu_columns?: 2 | 3;
   telegram_webhook_secret?: string;
   telegram_webhook_has_secret?: boolean;
   telegram_qr_ttl_minutes: number;
@@ -476,6 +495,7 @@ export interface AppSettings {
   staff_viewer_enabled: boolean;
   staff_viewer_token: string;
   staff_allowed_banks: string[];
+  app_title: string;
   shop_name: string;
   shop_phone: string;
   shop_address: string;

@@ -6,6 +6,7 @@ import { openBugReport } from '../error-tracker';
 
 interface UpdateModalProps {
   open: boolean;
+  appTitle?: string;
   status: SystemVersionStatus | null;
   checking: boolean;
   onClose: () => void;
@@ -15,6 +16,7 @@ interface UpdateModalProps {
 
 export function UpdateModal({
   open,
+  appTitle = 'Pay Personal',
   status,
   checking,
   onClose,
@@ -54,7 +56,7 @@ export function UpdateModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <Sparkles size={16} aria-hidden="true" />
-              <span>Cập nhật phiên bản Pay Personal</span>
+              <span>Cập nhật phiên bản {appTitle}</span>
             </h3>
             {hasUpdate ? (
               <span className="badge badge-brand mono">Có bản mới v{latestVersion}</span>

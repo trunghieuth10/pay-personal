@@ -6,7 +6,7 @@
  * Local development hosts (`localhost`, `127.0.0.1`, `::1`, `*.localhost`) are always permitted.
  */
 
-const MAX_ALLOWED_DOMAINS = 20;
+const MAX_ALLOWED_DOMAINS = 50;
 const HOSTNAME_RE =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
