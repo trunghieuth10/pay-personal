@@ -31,6 +31,9 @@ export const BACKUP_TABLES_RESTORE_ORDER = [
 
 const SECRET_SETTING_KEYS = new Set([
   'admin_password_hash',
+  'internal_session_secret',
+  'generated_admin_password',
+  'vapid_private_jwk',
   'ingest_api_key',
   'ingest_hmac_secret',
   'telegram_bot_token',
@@ -61,6 +64,8 @@ export async function exportFullBackup(
     let rows = res.results || [];
     if (!includeSecrets && table === 'settings') {
       rows = rows.filter((r) => !SECRET_SETTING_KEYS.has(String(r.key || '')));
+    } else if (!includeSecrets && table === 'webhooks') {
+      rows = rows.map((r) => ({ ...r, secret_key: '', api_key: '' }));
     }
     tables[table] = rows;
     counts[table] = rows.length;
@@ -175,10 +180,10 @@ export async function restoreFullBackup(
       if (hasAdminHash) {
         deleteStmts.push(db.prepare('DELETE FROM settings'));
       } else {
+        const preservedKeys = Array.from(SECRET_SETTING_KEYS);
+        const placeholders = preservedKeys.map(() => '?').join(',');
         deleteStmts.push(
-          db.prepare(
-            "DELETE FROM settings WHERE key NOT IN ('admin_password_hash','ingest_api_key','ingest_hmac_secret','telegram_bot_token','telegram_webhook_secret','ai_custom_api_key','catalog_api_key','staff_viewer_token','mcp_api_key','backup_s3_secret_key')",
-          ),
+          db.prepare(`DELETE FROM settings WHERE key NOT IN (${placeholders})`).bind(...preservedKeys),
         );
       }
     } else if (table === 'api_keys' && payload.include_secrets === false) {
@@ -226,8 +231,8 @@ export async function restoreFullBackup(
       `INSERT INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count)
        SELECT 1,
          COUNT(*),
-         SUM(CASE WHEN webhook_status = 'success' THEN 1 ELSE 0 END),
-         SUM(CASE WHEN webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END)
+         COALESCE(SUM(CASE WHEN webhook_status = 'success' THEN 1 ELSE 0 END), 0),
+         COALESCE(SUM(CASE WHEN webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END), 0)
        FROM transactions`,
     ),
   ]);

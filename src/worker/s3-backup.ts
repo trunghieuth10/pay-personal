@@ -1,3 +1,5 @@
+import { assertAllowedWebhookUrl } from './dispatcher';
+
 export interface S3BackupConfig {
   endpoint: string;
   region: string;
@@ -5,6 +7,7 @@ export interface S3BackupConfig {
   prefix?: string;
   accessKeyId: string;
   secretAccessKey: string;
+  allowLocal?: boolean;
 }
 
 export interface S3BackupObject {
@@ -47,18 +50,14 @@ function encodeS3Path(path: string): string {
     .join('/');
 }
 
-function normalizeEndpoint(raw: string): URL {
+function normalizeEndpoint(raw: string, allowLocal = false): URL {
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) throw new Error('Thiếu S3 / R2 Endpoint URL');
-  const u = new URL(trimmed);
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-    throw new Error('Endpoint S3 / R2 phải bắt đầu bằng https://');
-  }
-  return u;
+  return assertAllowedWebhookUrl(trimmed, allowLocal);
 }
 
 export function validateS3Config(cfg: Partial<S3BackupConfig>): S3BackupConfig {
-  const endpointUrl = normalizeEndpoint(cfg.endpoint || '');
+  const endpointUrl = normalizeEndpoint(cfg.endpoint || '', Boolean(cfg.allowLocal));
   const bucket = (cfg.bucket || '').trim().replace(/^\/+|\/+$/g, '');
   if (!bucket || !/^[a-z0-9._-]+$/i.test(bucket)) {
     throw new Error('Tên Bucket S3 / R2 không hợp lệ');
@@ -77,6 +76,7 @@ export function validateS3Config(cfg: Partial<S3BackupConfig>): S3BackupConfig {
     prefix,
     accessKeyId,
     secretAccessKey,
+    allowLocal: Boolean(cfg.allowLocal),
   };
 }
 
@@ -88,7 +88,7 @@ async function signedS3Fetch(
   body?: string,
   contentType?: string,
 ): Promise<Response> {
-  const baseUrl = normalizeEndpoint(cfg.endpoint);
+  const baseUrl = normalizeEndpoint(cfg.endpoint, Boolean(cfg.allowLocal));
   const basePath = baseUrl.pathname.replace(/\/+$/, '');
   const cleanKey = objectKey.replace(/^\/+/, '');
   const rawPath = cleanKey
@@ -152,12 +152,17 @@ async function signedS3Fetch(
   };
   if (contentType) fetchHeaders['content-type'] = contentType;
 
-  return fetch(finalUrl, {
+  const resp = await fetch(finalUrl, {
     method,
     headers: fetchHeaders,
     body: method === 'PUT' ? body : undefined,
+    redirect: 'manual',
     signal: AbortSignal.timeout(20_000),
   });
+  if (resp.status >= 300 && resp.status < 400) {
+    throw new Error('Không hỗ trợ chuyển hướng (redirect) trên S3 / R2 endpoint');
+  }
+  return resp;
 }
 
 function decodeXmlEntities(text: string): string {

@@ -979,6 +979,14 @@ async function handleApiRequest(
     if (!isSameOriginMutation(request, url.origin)) {
       return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
     }
+    const claimRate = await consumeActionRateLimit(env.DB, `claim_bootstrap:${getClientIp(request)}`, 10, 60);
+    if (!claimRate.allowed) {
+      return json(
+        { error: `Quá nhiều yêu cầu. Vui lòng thử lại sau ${claimRate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(claimRate.retryAfterSec) },
+      );
+    }
     const secrets = await resolveRuntimeSecrets(env.DB, env);
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
       await markGeneratedAdminPasswordClaimed(env.DB);
@@ -1968,6 +1976,14 @@ async function handleVisionVerifyReceipt(params: {
   const adminAuth = await resolveAdminAuth(request, env, adminSecrets, waitUntil);
   if (!adminAuth.authenticated) {
     return json({ error: 'Phiên đăng nhập hết hạn hoặc chưa xác thực' }, 401);
+  }
+  if (
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    method !== 'OPTIONS' &&
+    !isSameOriginMutation(request, url.origin)
+  ) {
+    return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
   }
 
   await ensureSchema(env.DB);
@@ -5536,6 +5552,16 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const response = await worker.fetch(request, env, ctx);
     if (!request.url.startsWith('https://') || response.status === 101 || response.headers.has('Strict-Transport-Security')) {
+      return response;
+    }
+    const reqHost = (() => {
+      try {
+        return new URL(request.url).hostname.toLowerCase();
+      } catch {
+        return '';
+      }
+    })();
+    if (reqHost === 'localhost' || reqHost === '127.0.0.1' || reqHost === '[::1]') {
       return response;
     }
     const secured = new Response(response.body, response);
