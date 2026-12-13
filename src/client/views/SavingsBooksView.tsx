@@ -1146,29 +1146,34 @@ export default function SavingsBooksView({
           <div className="modal-backdrop" onClick={() => !submitting && setModalOpen(false)}>
             <div
               className="modal-card"
-              style={{ maxWidth: 580, width: '94vw', maxHeight: '90vh', overflowY: 'auto' }}
+              style={{ maxWidth: 620 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="modal-header">
-                <h3 style={{ margin: 0, fontSize: 16 }}>
-                  {editingId ? 'Cập nhật sổ tiết kiệm' : 'Mở sổ tiết kiệm mới'}
-                </h3>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>
+                    {editingId ? 'Cập nhật sổ tiết kiệm' : 'Mở sổ tiết kiệm mới'}
+                  </h3>
+                  <p className="panel-sub" style={{ margin: '2px 0 0' }}>
+                    Theo dõi tiền gốc, lãi dự kiến, ngày đáo hạn và nhắc lịch tự động qua Telegram.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="icon-btn"
                   onClick={() => !submitting && setModalOpen(false)}
                   aria-label="Đóng"
                 >
-                  <X size={15} />
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
               <form onSubmit={(e) => void handleSaveBook(e)}>
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div className="form-grid">
                     <label className="field">
-                      <span>Ngân hàng</span>
+                      <span className="field-label">Ngân hàng</span>
                       <select
-                        className="input"
+                        className="select"
                         value={form.bank_code}
                         onChange={(e) => {
                           const code = e.target.value;
@@ -1190,30 +1195,28 @@ export default function SavingsBooksView({
                     </label>
 
                     <label className="field">
-                      <span>Số sổ / Số TK tiết kiệm (tuỳ chọn)</span>
+                      <span className="field-label">Số sổ / Số TK (tuỳ chọn)</span>
                       <input
-                        className="input"
+                        className="input mono"
                         value={form.account_number}
                         onChange={(e) => setForm((prev) => ({ ...prev, account_number: e.target.value }))}
                         placeholder="VD: 1029384756"
                       />
                     </label>
-                  </div>
 
-                  <label className="field">
-                    <span>Tên sổ tiết kiệm *</span>
-                    <input
-                      className="input"
-                      required
-                      value={form.book_name}
-                      onChange={(e) => setForm((prev) => ({ ...prev, book_name: e.target.value }))}
-                      placeholder="VD: Quỹ dự phòng 6 tháng, Tiết kiệm mua nhà..."
-                    />
-                  </label>
+                    <label className="field" style={{ gridColumn: '1 / -1' }}>
+                      <span className="field-label">Tên sổ tiết kiệm *</span>
+                      <input
+                        className="input"
+                        required
+                        value={form.book_name}
+                        onChange={(e) => setForm((prev) => ({ ...prev, book_name: e.target.value }))}
+                        placeholder="VD: Quỹ dự phòng 6 tháng, Tiết kiệm mua nhà..."
+                      />
+                    </label>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
                     <label className="field">
-                      <span>Số tiền gốc (VNĐ) *</span>
+                      <span className="field-label">Số tiền gốc (VNĐ) *</span>
                       <input
                         className="input mono"
                         required
@@ -1227,7 +1230,7 @@ export default function SavingsBooksView({
                     </label>
 
                     <label className="field">
-                      <span>Lãi suất (%/năm) *</span>
+                      <span className="field-label">Lãi suất (%/năm) *</span>
                       <input
                         className="input mono"
                         type="number"
@@ -1239,13 +1242,11 @@ export default function SavingsBooksView({
                         onChange={(e) => setForm((prev) => ({ ...prev, interest_rate_pct: e.target.value }))}
                       />
                     </label>
-                  </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                     <label className="field">
-                      <span>Kỳ hạn</span>
+                      <span className="field-label">Kỳ hạn</span>
                       <select
-                        className="input"
+                        className="select"
                         value={form.term_months}
                         onChange={(e) => setForm((prev) => ({ ...prev, term_months: Number(e.target.value) }))}
                       >
@@ -1258,7 +1259,7 @@ export default function SavingsBooksView({
                     </label>
 
                     <label className="field">
-                      <span>Ngày mở sổ</span>
+                      <span className="field-label">Ngày mở sổ</span>
                       <input
                         className="input"
                         type="date"
@@ -1294,11 +1295,11 @@ export default function SavingsBooksView({
                     </span>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 10 }}>
+                  <div className="form-grid">
                     <label className="field">
-                      <span>Phương thức đáo hạn</span>
+                      <span className="field-label">Phương thức đáo hạn</span>
                       <select
-                        className="input"
+                        className="select"
                         value={form.rollover_mode}
                         onChange={(e) =>
                           setForm((prev) => ({ ...prev, rollover_mode: e.target.value as SavingsRolloverMode }))
@@ -1311,7 +1312,7 @@ export default function SavingsBooksView({
                     </label>
 
                     <label className="field">
-                      <span>Lãi rút trước hạn (%/năm)</span>
+                      <span className="field-label">Lãi rút trước hạn (%/năm)</span>
                       <input
                         className="input mono"
                         type="number"
@@ -1426,7 +1427,7 @@ export default function SavingsBooksView({
                   </div>
 
                   <label className="field">
-                    <span>Ghi chú</span>
+                    <span className="field-label">Ghi chú</span>
                     <input
                       className="input"
                       value={form.note}
@@ -1456,18 +1457,18 @@ export default function SavingsBooksView({
           <div className="modal-backdrop" onClick={() => !settling && setSettleTarget(null)}>
             <div
               className="modal-card"
-              style={{ maxWidth: 520, width: '94vw', maxHeight: '90vh', overflowY: 'auto' }}
+              style={{ maxWidth: 520 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="modal-header">
                 <h3 style={{ margin: 0, fontSize: 16 }}>Tất toán sổ tiết kiệm</h3>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="icon-btn"
                   onClick={() => !settling && setSettleTarget(null)}
                   aria-label="Đóng"
                 >
-                  <X size={15} />
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
               <form onSubmit={(e) => void handleConfirmSettle(e)}>

@@ -880,7 +880,7 @@ export default function WalletsView({
           <div className="modal-backdrop" onClick={() => !savingWallet && setWalletModalOpen(false)}>
             <div
               className="modal-card"
-              style={{ maxWidth: 520, width: '94vw', maxHeight: '90vh', overflowY: 'auto' }}
+              style={{ maxWidth: 540 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="modal-header">
@@ -889,11 +889,11 @@ export default function WalletsView({
                 </h3>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="icon-btn"
                   onClick={() => !savingWallet && setWalletModalOpen(false)}
                   aria-label="Đóng"
                 >
-                  <X size={15} />
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
               <form onSubmit={(e) => void handleSaveWallet(e)}>
@@ -1040,18 +1040,18 @@ export default function WalletsView({
           <div className="modal-backdrop" onClick={() => !submittingTransfer && setTransferModalOpen(false)}>
             <div
               className="modal-card"
-              style={{ maxWidth: 520, width: '94vw', maxHeight: '90vh', overflowY: 'auto' }}
+              style={{ maxWidth: 540 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="modal-header">
                 <h3 style={{ margin: 0, fontSize: 16 }}>Điều chuyển tiền nội bộ</h3>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="icon-btn"
                   onClick={() => !submittingTransfer && setTransferModalOpen(false)}
                   aria-label="Đóng"
                 >
-                  <X size={15} />
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
               <form onSubmit={(e) => void handleSubmitTransfer(e)}>
@@ -1215,18 +1215,18 @@ export default function WalletsView({
       {quickTxWallet &&
         createPortal(
           <div className="modal-backdrop" onClick={() => !savingQuickTx && setQuickTxWallet(null)}>
-            <div className="modal-card" style={{ maxWidth: 460, width: '92vw' }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <h3 style={{ margin: 0, fontSize: 16 }}>
                   Ghi giao dịch — {quickTxWallet.wallet.name}
                 </h3>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="icon-btn"
                   onClick={() => !savingQuickTx && setQuickTxWallet(null)}
                   aria-label="Đóng"
                 >
-                  <X size={15} />
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
               <form onSubmit={(e) => void handleSubmitQuickTx(e)}>
@@ -1312,7 +1312,7 @@ export default function WalletsView({
           <div className="modal-backdrop" onClick={() => setLedgerWallet(null)}>
             <div
               className="modal-card"
-              style={{ maxWidth: 680, width: '95vw', maxHeight: '90vh', overflowY: 'auto' }}
+              style={{ maxWidth: 680 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="modal-header">
@@ -1328,8 +1328,8 @@ export default function WalletsView({
                     · {ledgerWallet.tx_count} giao dịch đang gắn
                   </div>
                 </div>
-                <button type="button" className="btn btn-sm" onClick={() => setLedgerWallet(null)} aria-label="Đóng">
-                  <X size={15} />
+                <button type="button" className="icon-btn" onClick={() => setLedgerWallet(null)} aria-label="Đóng">
+                  <X size={16} aria-hidden="true" />
                 </button>
               </div>
 

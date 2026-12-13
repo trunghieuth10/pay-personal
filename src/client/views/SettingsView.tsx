@@ -101,6 +101,12 @@ import {
   resolveEffectiveStyle,
   type ReceiptTemplateMeta,
 } from '../receipt-templates';
+import {
+  describeBackupSchedule,
+  validateCronExpression,
+  type BackupAutoTarget,
+  type BackupScheduleMode,
+} from '../../shared/backup-schedule';
 import { formatVND } from '../../shared/vietqr';
 import { ResetDataPanel } from '../components/ResetDataPanel';
 import { normalizeMobileQuickNav, resolveMobileQuickNavLabel, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
@@ -430,6 +436,9 @@ export function SettingsView({
   const [s3HasSecret, setS3HasSecret] = useState(false);
   const [showS3Secret, setShowS3Secret] = useState(false);
   const [s3Saving, setS3Saving] = useState(false);
+  const [r2ApiToken, setR2ApiToken] = useState('');
+  const [r2AutoBucket, setR2AutoBucket] = useState('pay-personal-backups');
+  const [r2AutoBusy, setR2AutoBusy] = useState(false);
   const [s3Uploading, setS3Uploading] = useState(false);
   const [s3LoadingList, setS3LoadingList] = useState(false);
   const [s3Items, setS3Items] = useState<S3BackupItem[]>([]);
@@ -437,6 +446,18 @@ export function SettingsView({
   const [r2Uploading, setR2Uploading] = useState(false);
   const [r2LoadingList, setR2LoadingList] = useState(false);
   const [r2Items, setR2Items] = useState<S3BackupItem[]>([]);
+  const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
+  const [autoBackupTarget, setAutoBackupTarget] = useState<BackupAutoTarget>('s3');
+  const [autoBackupMode, setAutoBackupMode] = useState<BackupScheduleMode>('daily');
+  const [autoBackupInterval, setAutoBackupInterval] = useState('1');
+  const [autoBackupTime, setAutoBackupTime] = useState('02:00');
+  const [autoBackupDow, setAutoBackupDow] = useState(1);
+  const [autoBackupDom, setAutoBackupDom] = useState(1);
+  const [autoBackupCron, setAutoBackupCron] = useState('0 2 * * *');
+  const [autoBackupIncludeSecrets, setAutoBackupIncludeSecrets] = useState(true);
+  const [autoBackupLastRunAt, setAutoBackupLastRunAt] = useState('');
+  const [autoBackupLastStatus, setAutoBackupLastStatus] = useState('');
+  const [autoBackupSaving, setAutoBackupSaving] = useState(false);
   const [r2RestoringKey, setR2RestoringKey] = useState<string | null>(null);
   const [receiptFooter, setReceiptFooter] = useState('Cảm ơn Quý khách và hẹn gặp lại!');
   const [qrSubtitle, setQrSubtitle] = useState('Quét mã VietQR để thanh toán');
@@ -654,6 +675,17 @@ export function SettingsView({
     setS3AccessKey(s.backup_s3_access_key || '');
     setS3SecretKey(s.backup_s3_secret_key || '');
     setS3HasSecret(Boolean(s.backup_s3_has_secret));
+    setAutoBackupEnabled(Boolean(s.backup_auto_enabled));
+    setAutoBackupTarget((s.backup_auto_target as BackupAutoTarget) || 's3');
+    setAutoBackupMode((s.backup_auto_mode as BackupScheduleMode) || 'daily');
+    setAutoBackupInterval(String(s.backup_auto_interval || 1));
+    setAutoBackupTime(s.backup_auto_time || '02:00');
+    setAutoBackupDow(typeof s.backup_auto_dow === 'number' ? s.backup_auto_dow : 1);
+    setAutoBackupDom(typeof s.backup_auto_dom === 'number' ? s.backup_auto_dom : 1);
+    setAutoBackupCron(s.backup_auto_cron || '0 2 * * *');
+    setAutoBackupIncludeSecrets(s.backup_auto_include_secrets !== false);
+    setAutoBackupLastRunAt(s.backup_auto_last_run_at || '');
+    setAutoBackupLastStatus(s.backup_auto_last_status || '');
     setSearchDebounceMs(
       typeof s.search_debounce_ms === 'number' && Number.isFinite(s.search_debounce_ms)
         ? String(Math.min(5000, Math.max(0, Math.round(s.search_debounce_ms))))
@@ -1383,6 +1415,36 @@ export function SettingsView({
     }
   };
 
+  const handleSaveAutoBackup = async () => {
+    if (autoBackupMode === 'cron') {
+      const check = validateCronExpression(autoBackupCron);
+      if (!check.valid) {
+        notify(check.error || 'Biểu thức Cron không hợp lệ', 'error');
+        return;
+      }
+    }
+    setAutoBackupSaving(true);
+    try {
+      const res = await api.updateSettings({
+        backup_auto_enabled: autoBackupEnabled,
+        backup_auto_target: autoBackupTarget,
+        backup_auto_mode: autoBackupMode,
+        backup_auto_interval: Math.max(1, Math.min(1440, Number(autoBackupInterval) || 1)),
+        backup_auto_time: autoBackupTime.trim() || '02:00',
+        backup_auto_dow: autoBackupDow,
+        backup_auto_dom: autoBackupDom,
+        backup_auto_cron: autoBackupCron.trim() || '0 2 * * *',
+        backup_auto_include_secrets: autoBackupIncludeSecrets,
+      });
+      setSettings(res.data);
+      notify('Đã lưu lịch sao lưu tự động');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu lịch sao lưu tự động thất bại', 'error');
+    } finally {
+      setAutoBackupSaving(false);
+    }
+  };
+
   const handleSaveS3Config = async () => {
     setS3Saving(true);
     try {
@@ -1400,6 +1462,45 @@ export function SettingsView({
       notify(err instanceof Error ? err.message : 'Lưu cấu hình S3 / R2 thất bại', 'error');
     } finally {
       setS3Saving(false);
+    }
+  };
+
+  const handleAutoSetupR2 = async () => {
+    const token = r2ApiToken.trim();
+    if (!token) {
+      notify('Vui lòng dán Cloudflare API Token trước', 'error');
+      return;
+    }
+    setR2AutoBusy(true);
+    try {
+      const res = await api.autoSetupR2Backup({
+        api_token: token,
+        bucket: r2AutoBucket.trim() || s3Bucket.trim() || 'pay-personal-backups',
+        prefix: s3Prefix.trim() || 'pay-personal/',
+      });
+      const d = res.data;
+      setS3Endpoint(d.endpoint);
+      setS3Region(d.region);
+      setS3Bucket(d.bucket);
+      setS3Prefix(d.prefix);
+      if (d.access_key_id) setS3AccessKey(d.access_key_id);
+      if (d.has_secret) {
+        setS3HasSecret(true);
+        setS3SecretKey('');
+      }
+      setR2ApiToken('');
+      onSettingsSaved?.();
+      if (d.warning) {
+        notify(d.warning, 'info');
+      } else {
+        notify(
+          `Đã tự động cấu hình Cloudflare R2 (${d.bucket_created ? 'tạo mới' : 'kết nối'} bucket "${d.bucket}") và xác thực thành công`,
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Tự động cấu hình R2 thất bại', 'error');
+    } finally {
+      setR2AutoBusy(false);
     }
   };
 
@@ -6016,6 +6117,51 @@ export function SettingsView({
                     Hỗ trợ Cloudflare R2 (<code className="mono">https://&lt;account_id&gt;.r2.cloudflarestorage.com</code>, region <code className="mono">auto</code>), AWS S3, MinIO hoặc dịch vụ chuẩn S3.
                   </p>
 
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-well)',
+                      border: '1px solid var(--border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '12.5px' }}>⚡ Tự động cấu hình Cloudflare R2 (chỉ cần 1 API Token)</strong>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        Tự lấy Account ID, Endpoint, tạo Bucket &amp; S3 Key
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="password"
+                        className="input mono"
+                        style={{ flex: '2 1 220px' }}
+                        placeholder="Dán Cloudflare User API Token (quyền Workers R2 Storage:Edit)..."
+                        value={r2ApiToken}
+                        onChange={(e) => setR2ApiToken(e.target.value)}
+                      />
+                      <input
+                        className="input mono"
+                        style={{ flex: '1 1 150px' }}
+                        placeholder="Tên bucket (VD: pay-personal-backups)"
+                        value={r2AutoBucket}
+                        onChange={(e) => setR2AutoBucket(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={r2AutoBusy || !r2ApiToken.trim()}
+                        onClick={() => void handleAutoSetupR2()}
+                      >
+                        <Cloud size={14} aria-hidden="true" />
+                        <span>{r2AutoBusy ? 'Đang cấu hình...' : 'Tự động cấu hình R2'}</span>
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="form-grid">
                     <label className="field">
                       <span className="field-label">S3 / R2 Endpoint URL</span>
@@ -6222,6 +6368,180 @@ export function SettingsView({
                     )}
                   </div>
                 )}
+
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div>
+                      <strong style={{ fontSize: '13.5px' }}>Lịch sao lưu tự động lên S3 / Cloudflare R2</strong>
+                      <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
+                        {describeBackupSchedule({
+                          enabled: autoBackupEnabled,
+                          target: autoBackupTarget,
+                          mode: autoBackupMode,
+                          interval: Math.max(1, Number(autoBackupInterval) || 1),
+                          timeHm: autoBackupTime,
+                          dayOfWeek: autoBackupDow,
+                          dayOfMonth: autoBackupDom,
+                          cronExpr: autoBackupCron,
+                        })}
+                      </div>
+                    </div>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
+                      <input
+                        type="checkbox"
+                        checked={autoBackupEnabled}
+                        onChange={(e) => setAutoBackupEnabled(e.target.checked)}
+                      />
+                      <span>{autoBackupEnabled ? 'Đang BẬT' : 'Đang TẮT'}</span>
+                    </label>
+                  </div>
+
+                  <div className="form-grid">
+                    <label className="field">
+                      <span className="field-label">Đích sao lưu</span>
+                      <select
+                        className="select"
+                        value={autoBackupTarget}
+                        onChange={(e) => setAutoBackupTarget(e.target.value as BackupAutoTarget)}
+                      >
+                        <option value="s3">S3 / R2 (qua Access Key)</option>
+                        <option value="r2">Cloudflare R2 Binding (BACKUP_BUCKET)</option>
+                        <option value="both">Cả hai (S3 + R2 Binding)</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Chu kỳ tự động</span>
+                      <select
+                        className="select"
+                        value={autoBackupMode}
+                        onChange={(e) => setAutoBackupMode(e.target.value as BackupScheduleMode)}
+                      >
+                        <option value="every_minute">Mỗi X phút</option>
+                        <option value="hourly">Mỗi X giờ</option>
+                        <option value="daily">Hàng ngày</option>
+                        <option value="weekly">Hàng tuần</option>
+                        <option value="monthly">Hàng tháng</option>
+                        <option value="cron">Cron tùy chỉnh (5 trường)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {(autoBackupMode === 'every_minute' || autoBackupMode === 'hourly') && (
+                    <div className="form-grid">
+                      <label className="field">
+                        <span className="field-label">
+                          {autoBackupMode === 'every_minute' ? 'Khoảng cách (phút)' : 'Khoảng cách (giờ)'}
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={autoBackupMode === 'every_minute' ? 1440 : 24}
+                          className="input mono"
+                          value={autoBackupInterval}
+                          onChange={(e) => setAutoBackupInterval(e.target.value)}
+                        />
+                      </label>
+                      {autoBackupMode === 'hourly' && (
+                        <label className="field">
+                          <span className="field-label">Phút chạy trong giờ (lấy phần :mm)</span>
+                          <input
+                            type="time"
+                            className="input mono"
+                            value={autoBackupTime}
+                            onChange={(e) => setAutoBackupTime(e.target.value)}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {(autoBackupMode === 'daily' || autoBackupMode === 'weekly' || autoBackupMode === 'monthly') && (
+                    <div className="form-grid">
+                      {autoBackupMode === 'weekly' && (
+                        <label className="field">
+                          <span className="field-label">Thứ trong tuần</span>
+                          <select
+                            className="select"
+                            value={autoBackupDow}
+                            onChange={(e) => setAutoBackupDow(Number(e.target.value))}
+                          >
+                            <option value={1}>Thứ 2</option>
+                            <option value={2}>Thứ 3</option>
+                            <option value={3}>Thứ 4</option>
+                            <option value={4}>Thứ 5</option>
+                            <option value={5}>Thứ 6</option>
+                            <option value={6}>Thứ 7</option>
+                            <option value={0}>Chủ nhật</option>
+                          </select>
+                        </label>
+                      )}
+                      {autoBackupMode === 'monthly' && (
+                        <label className="field">
+                          <span className="field-label">Ngày trong tháng (1–31)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={31}
+                            className="input mono"
+                            value={autoBackupDom}
+                            onChange={(e) => setAutoBackupDom(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
+                          />
+                        </label>
+                      )}
+                      <label className="field">
+                        <span className="field-label">Giờ chạy (Giờ Việt Nam UTC+7)</span>
+                        <input
+                          type="time"
+                          className="input mono"
+                          value={autoBackupTime}
+                          onChange={(e) => setAutoBackupTime(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {autoBackupMode === 'cron' && (
+                    <label className="field">
+                      <span className="field-label">Biểu thức Cron (5 trường theo giờ VN: phút giờ ngày tháng thứ)</span>
+                      <input
+                        className="input mono"
+                        placeholder="0 2 * * *"
+                        value={autoBackupCron}
+                        onChange={(e) => setAutoBackupCron(e.target.value)}
+                      />
+                      <span className="field-hint">
+                        Ví dụ: <code className="mono">*/5 * * * *</code> (mỗi 5 phút) · <code className="mono">0 */6 * * *</code> (mỗi 6 giờ) · <code className="mono">30 23 * * 0</code> (23:30 Chủ nhật)
+                      </span>
+                    </label>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={autoBackupIncludeSecrets}
+                        onChange={(e) => setAutoBackupIncludeSecrets(e.target.checked)}
+                      />
+                      <span>Bao gồm secret (token, API key)</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={autoBackupSaving}
+                      onClick={() => void handleSaveAutoBackup()}
+                    >
+                      <Save size={14} aria-hidden="true" />
+                      <span>{autoBackupSaving ? 'Đang lưu...' : 'Lưu lịch sao lưu tự động'}</span>
+                    </button>
+                  </div>
+
+                  {autoBackupLastRunAt && (
+                    <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+                      Lần chạy tự động gần nhất: <strong>{new Date(autoBackupLastRunAt).toLocaleString('vi-VN')}</strong>
+                      {autoBackupLastStatus ? ` — ${autoBackupLastStatus}` : ''}
+                    </div>
+                  )}
+                </div>
 
                 {restorePreview && (
                   <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>

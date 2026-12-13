@@ -1,3 +1,4 @@
+import { validateCronExpression } from '../shared/backup-schedule';
 import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
 import { normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
@@ -1617,6 +1618,19 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     backup_s3_access_key: map.get('backup_s3_access_key') ?? '',
     backup_s3_secret_key: map.get('backup_s3_secret_key') ?? '',
     backup_s3_has_secret: Boolean(map.get('backup_s3_secret_key')),
+    backup_auto_enabled: map.get('backup_auto_enabled') === 'true',
+    backup_auto_target: (map.get('backup_auto_target') === 'r2' || map.get('backup_auto_target') === 'both' ? map.get('backup_auto_target') : 's3') as 's3' | 'r2' | 'both',
+    backup_auto_mode: (['every_minute', 'hourly', 'daily', 'weekly', 'monthly', 'cron'].includes(String(map.get('backup_auto_mode') || ''))
+      ? map.get('backup_auto_mode')
+      : 'daily') as 'every_minute' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron',
+    backup_auto_interval: Math.max(1, Math.min(1440, Number(map.get('backup_auto_interval') || '1') || 1)),
+    backup_auto_time: map.get('backup_auto_time') || '02:00',
+    backup_auto_dow: Math.max(0, Math.min(6, Number(map.get('backup_auto_dow') ?? '1') || 0)),
+    backup_auto_dom: Math.max(1, Math.min(31, Number(map.get('backup_auto_dom') || '1') || 1)),
+    backup_auto_cron: map.get('backup_auto_cron') || '0 2 * * *',
+    backup_auto_include_secrets: map.get('backup_auto_include_secrets') !== 'false',
+    backup_auto_last_run_at: map.get('backup_auto_last_run_at') || '',
+    backup_auto_last_status: map.get('backup_auto_last_status') || '',
     staff_viewer_enabled: map.get('staff_viewer_enabled') === 'true',
     staff_viewer_token: staffToken,
     staff_allowed_banks: staffAllowedBanks,
@@ -2002,6 +2016,54 @@ export async function updateSettings(
     } else if (rawSecret === '') {
       entries.push(['backup_s3_secret_key', '']);
     }
+  }
+  if (patch.backup_auto_enabled !== undefined) {
+    entries.push(['backup_auto_enabled', patch.backup_auto_enabled ? 'true' : 'false']);
+  }
+  if (patch.backup_auto_target !== undefined) {
+    const t = patch.backup_auto_target === 'r2' || patch.backup_auto_target === 'both' ? patch.backup_auto_target : 's3';
+    entries.push(['backup_auto_target', t]);
+  }
+  if (patch.backup_auto_mode !== undefined) {
+    const m = ['every_minute', 'hourly', 'daily', 'weekly', 'monthly', 'cron'].includes(patch.backup_auto_mode)
+      ? patch.backup_auto_mode
+      : 'daily';
+    entries.push(['backup_auto_mode', m]);
+  }
+  if (patch.backup_auto_interval !== undefined) {
+    const iv = Math.max(1, Math.min(1440, Math.round(Number(patch.backup_auto_interval) || 1)));
+    entries.push(['backup_auto_interval', String(iv)]);
+  }
+  if (patch.backup_auto_time !== undefined) {
+    const tm = String(patch.backup_auto_time || '').trim();
+    if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(tm)) {
+      throw new Error('Giờ sao lưu phải có định dạng HH:mm (VD: 02:00)');
+    }
+    const [hh, mm] = tm.split(':');
+    entries.push(['backup_auto_time', `${hh.padStart(2, '0')}:${mm}`]);
+  }
+  if (patch.backup_auto_dow !== undefined) {
+    entries.push(['backup_auto_dow', String(Math.max(0, Math.min(6, Math.round(Number(patch.backup_auto_dow) || 0))))]);
+  }
+  if (patch.backup_auto_dom !== undefined) {
+    entries.push(['backup_auto_dom', String(Math.max(1, Math.min(31, Math.round(Number(patch.backup_auto_dom) || 1))))]);
+  }
+  if (patch.backup_auto_cron !== undefined) {
+    const expr = String(patch.backup_auto_cron || '').trim();
+    const check = validateCronExpression(expr);
+    if (!check.valid) {
+      throw new Error(check.error || 'Biểu thức Cron sao lưu không hợp lệ');
+    }
+    entries.push(['backup_auto_cron', expr]);
+  }
+  if (patch.backup_auto_include_secrets !== undefined) {
+    entries.push(['backup_auto_include_secrets', patch.backup_auto_include_secrets ? 'true' : 'false']);
+  }
+  if (patch.backup_auto_last_run_at !== undefined) {
+    entries.push(['backup_auto_last_run_at', String(patch.backup_auto_last_run_at || '').slice(0, 64)]);
+  }
+  if (patch.backup_auto_last_status !== undefined) {
+    entries.push(['backup_auto_last_status', String(patch.backup_auto_last_status || '').slice(0, 300)]);
   }
   if (patch.staff_viewer_enabled !== undefined) {
     entries.push(['staff_viewer_enabled', patch.staff_viewer_enabled ? 'true' : 'false']);

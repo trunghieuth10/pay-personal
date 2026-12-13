@@ -494,6 +494,17 @@ export interface AppSettings {
   backup_s3_access_key?: string;
   backup_s3_secret_key?: string;
   backup_s3_has_secret?: boolean;
+  backup_auto_enabled?: boolean;
+  backup_auto_target?: 's3' | 'r2' | 'both';
+  backup_auto_mode?: 'every_minute' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
+  backup_auto_interval?: number;
+  backup_auto_time?: string;
+  backup_auto_dow?: number;
+  backup_auto_dom?: number;
+  backup_auto_cron?: string;
+  backup_auto_include_secrets?: boolean;
+  backup_auto_last_run_at?: string;
+  backup_auto_last_status?: string;
   staff_viewer_enabled: boolean;
   staff_viewer_token: string;
   staff_allowed_banks: string[];

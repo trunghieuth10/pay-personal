@@ -1,4 +1,5 @@
 import { passkeyRequest } from './passkeys';
+import { autoSetupCloudflareR2 } from './r2-auto';
 import { expireDueTelegramQrSessions, getTelegramWebhookInfo, handleTelegramWebhookUpdate, setupTelegramBotWebhook } from './telegram-bot';
 import QRCode from 'qrcode';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
@@ -55,6 +56,7 @@ import {
 import { inspectCatalogPayload } from '../shared/catalog';
 import { fetchRemoteCatalogPayload, loadMergedCatalog, readResponseBytesBounded } from './catalog-fetcher';
 import { renderVietQrPng } from './qr-png';
+import { shouldRunAutoBackup } from '../shared/backup-schedule';
 import { s3GetBackupObject, s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
 import {
   exportBankAccountsCsv,
@@ -3941,6 +3943,50 @@ async function handleVisionVerifyReceipt(params: {
     }
   }
 
+  if (method === 'POST' && path === '/api/backup/r2/auto-setup') {
+    try {
+      const body = await readJsonBody<{ api_token?: string; bucket?: string; prefix?: string }>(request);
+      const apiToken = String(body?.api_token || '').trim();
+      const bucketName = typeof body?.bucket === 'string' ? body.bucket.trim() : '';
+      const prefix = typeof body?.prefix === 'string' ? body.prefix.trim() : 'pay-personal/';
+      const result = await autoSetupCloudflareR2({
+        apiToken,
+        bucketName: bucketName || undefined,
+        prefix,
+      });
+      await updateSettings(env.DB, {
+        backup_s3_endpoint: result.endpoint,
+        backup_s3_region: result.region,
+        backup_s3_bucket: result.bucket,
+        backup_s3_prefix: result.prefix,
+        ...(result.access_key_id && result.secret_access_key
+          ? {
+              backup_s3_access_key: result.access_key_id,
+              backup_s3_secret_key: result.secret_access_key,
+            }
+          : {}),
+      }, env);
+      return json({
+        ok: true,
+        data: {
+          account_id: result.account_id,
+          account_name: result.account_name,
+          endpoint: result.endpoint,
+          region: result.region,
+          bucket: result.bucket,
+          prefix: result.prefix,
+          access_key_id: result.access_key_id,
+          has_secret: Boolean(result.secret_access_key),
+          bucket_created: result.bucket_created,
+          verified: result.verified,
+          warning: result.warning,
+        },
+      });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Tự động cấu hình R2 thất bại' }, 400);
+    }
+  }
+
   if (method === 'POST' && path === '/api/backup/validate') {
     try {
       const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request);
@@ -5524,6 +5570,7 @@ const worker = {
     }
   },
 
+
   async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
     await ensureSchema(env.DB);
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
@@ -5580,6 +5627,10 @@ const worker = {
           await sendPreciousTelegramAlertIfDue(env.DB, env, schedDate.getTime(), false);
         },
       },
+      {
+        name: 'autoBackup',
+        run: async () => runAutoBackupIfDue(env, schedDate, await sharedSettingsPromise, allowLocal),
+      },
     ];
     const results = await Promise.allSettled(tasks.map((t) => t.run()));
     for (let i = 0; i < results.length; i++) {
@@ -5595,6 +5646,100 @@ const worker = {
     }
   },
 } satisfies ExportedHandler<Env>;
+
+async function runAutoBackupIfDue(
+  env: Env,
+  schedDate: Date,
+  settings: Awaited<ReturnType<typeof getSettings>>,
+  allowLocal: boolean,
+): Promise<void> {
+  const due = shouldRunAutoBackup(
+    {
+      enabled: Boolean(settings.backup_auto_enabled),
+      target: settings.backup_auto_target || 's3',
+      mode: settings.backup_auto_mode || 'daily',
+      interval: settings.backup_auto_interval || 1,
+      timeHm: settings.backup_auto_time || '02:00',
+      dayOfWeek: settings.backup_auto_dow ?? 1,
+      dayOfMonth: settings.backup_auto_dom || 1,
+      cronExpr: settings.backup_auto_cron || '0 2 * * *',
+      lastRunAt: settings.backup_auto_last_run_at || null,
+    },
+    schedDate.getTime(),
+  );
+  if (!due) return;
+
+  const target = settings.backup_auto_target || 's3';
+  const wantS3 = target === 's3' || target === 'both';
+  const wantR2 = target === 'r2' || target === 'both';
+
+  const nowIso = schedDate.toISOString();
+  const vnTs = new Date(schedDate.getTime() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const fileName = `pay-personal-auto-${vnTs}.json`;
+  const includeSecrets = settings.backup_auto_include_secrets !== false;
+  const backup = await exportFullBackup(env.DB, { includeSecrets });
+  const bodyText = JSON.stringify(backup, null, 2);
+
+  const outcomes: string[] = [];
+  const errors: string[] = [];
+
+  if (wantS3) {
+    if (!settings.backup_s3_bucket?.trim()) {
+      errors.push('S3 chưa cấu hình bucket');
+    } else {
+      try {
+        const up = await s3PutBackupObject(
+          {
+            endpoint: settings.backup_s3_endpoint,
+            region: settings.backup_s3_region,
+            bucket: settings.backup_s3_bucket,
+            prefix: settings.backup_s3_prefix,
+            accessKeyId: settings.backup_s3_access_key,
+            secretAccessKey: settings.backup_s3_secret_key,
+            allowLocal,
+          },
+          fileName,
+          bodyText,
+        );
+        outcomes.push(`S3 (${Math.max(1, Math.round(up.size / 1024))} KB)`);
+      } catch (err) {
+        errors.push(`S3: ${err instanceof Error ? err.message : 'lỗi upload'}`);
+      }
+    }
+  }
+
+  if (wantR2) {
+    if (!env.BACKUP_BUCKET) {
+      errors.push('R2 chưa gắn BACKUP_BUCKET');
+    } else {
+      try {
+        await env.BACKUP_BUCKET.put(`backups/${fileName}`, bodyText, {
+          httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        });
+        outcomes.push(`R2 (${Math.max(1, Math.round(bodyText.length / 1024))} KB)`);
+      } catch (err) {
+        errors.push(`R2: ${err instanceof Error ? err.message : 'lỗi upload'}`);
+      }
+    }
+  }
+
+  const statusText =
+    errors.length === 0
+      ? `Thành công: ${outcomes.join(' + ')}`
+      : outcomes.length > 0
+        ? `Một phần (${outcomes.join(', ')}) · Lỗi: ${errors.join('; ')}`
+        : `Lỗi: ${errors.join('; ')}`;
+
+  await updateSettings(
+    env.DB,
+    {
+      backup_auto_last_run_at: nowIso,
+      backup_auto_last_status: statusText,
+    },
+    env,
+  );
+}
+
 
 export default {
   ...worker,

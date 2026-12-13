@@ -1365,6 +1365,27 @@ export const api = {
       body: JSON.stringify({ key, password: password || undefined }),
     }),
 
+  autoSetupR2Backup: (payload: { api_token: string; bucket?: string; prefix?: string }) =>
+    requestJson<{
+      ok: boolean;
+      data: {
+        account_id: string;
+        account_name: string;
+        endpoint: string;
+        region: 'auto';
+        bucket: string;
+        prefix: string;
+        access_key_id: string;
+        has_secret: boolean;
+        bucket_created: boolean;
+        verified: boolean;
+        warning?: string;
+      };
+    }>('/api/backup/r2/auto-setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   verifyTransferReceipt: (payload: {
     image_data_url: string;
     expected_order_code?: string;
