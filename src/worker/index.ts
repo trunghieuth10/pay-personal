@@ -56,6 +56,16 @@ import { inspectCatalogPayload } from '../shared/catalog';
 import { fetchRemoteCatalogPayload, loadMergedCatalog, readResponseBytesBounded } from './catalog-fetcher';
 import { renderVietQrPng } from './qr-png';
 import { s3GetBackupObject, s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
+import {
+  exportBankAccountsCsv,
+  exportCreditCardsCsv,
+  exportSavingsBooksCsv,
+  exportWalletsCsv,
+  importBankAccountsCsv,
+  importCreditCardsCsv,
+  importSavingsBooksCsv,
+  importWalletsCsv,
+} from './finance-csv';
 import { decryptBackupPayload, encryptBackupPayload, isEncryptedBackupEnvelope } from '../shared/backup-crypto';
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../shared/sql-backup';
 import { formatVND, generateVietQRPayload, normalizeAccountNumber, parseAccountAliases } from '../shared/vietqr';
@@ -2299,6 +2309,94 @@ async function handleVisionVerifyReceipt(params: {
       q: url.searchParams.get('q') || undefined,
     });
     return json(data);
+  }
+
+  if (method === 'GET' && path === '/api/bank-accounts/export.csv') {
+    const csv = await exportBankAccountsCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="tai-khoan-ngan-hang-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/bank-accounts/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importBankAccountsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV tài khoản ngân hàng' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/credit-cards/export.csv') {
+    const csv = await exportCreditCardsCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="the-tin-dung-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/credit-cards/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importCreditCardsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV thẻ tín dụng' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/wallets/export.csv') {
+    const csv = await exportWalletsCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="vi-tien-mat-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/wallets/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importWalletsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV ví' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/savings-books/export.csv') {
+    const csv = await exportSavingsBooksCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="so-tiet-kiem-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/savings-books/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importSavingsBooksCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV sổ tiết kiệm' }, 400);
+    }
   }
 
   if (method === 'POST' && path === '/api/debts/import.csv') {

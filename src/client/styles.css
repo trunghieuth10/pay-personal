@@ -5519,16 +5519,26 @@ dialog.modal-dialog {
   }
 }
 
-/* Keep MobileQuickNavModal cleanly above the bottom quick-nav bar when enabled */
+/* Keep ALL popup modals cleanly above the bottom quick-nav bar on mobile when enabled */
 @media (max-width: 900px) {
-  .modal-backdrop.above-mobile-nav {
+  body.has-mobile-quick-nav .modal-backdrop {
     bottom: calc(64px + env(safe-area-inset-bottom, 0px));
     padding: 10px 10px 8px;
     align-items: flex-end;
   }
-  .modal-backdrop.above-mobile-nav .modal-card {
+  body.has-mobile-quick-nav .modal-backdrop .modal-card {
     max-height: calc(100dvh - 86px - env(safe-area-inset-bottom, 0px));
     border-radius: 16px;
+  }
+  body.has-mobile-quick-nav dialog.modal-box,
+  body.has-mobile-quick-nav dialog.modal-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 86px - env(safe-area-inset-bottom, 0px));
+    margin: auto 8px calc(72px + env(safe-area-inset-bottom, 0px)) 8px;
+    border-radius: 16px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px;
   }
 }
 

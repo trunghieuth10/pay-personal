@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   CalendarClock,
@@ -12,8 +13,10 @@ import {
   Sparkles,
   Trash2,
   Wallet,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
+import { CsvImportExportButtons } from '../components/CsvImportExportButtons';
 import type { ToastTone } from '../components/Toast';
 import type { BankAccountRecord, CreditCardSummary } from '../../shared/types';
 import { VIETQR_BANKS } from '../../shared/banks';
@@ -446,13 +449,19 @@ export default function CreditCardsView({
               <Search size={14} aria-hidden="true" />
               <span>{scanningCards ? 'Đang quét...' : 'Quét giao dịch cũ'}</span>
             </button>
+            <CsvImportExportButtons
+              exportUrl={api.exportCreditCardsCsvUrl()}
+              onImportCsv={api.importCreditCardsCsv}
+              onImported={() => void loadData()}
+              entityLabel="thẻ tín dụng"
+            />
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData()} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
               <span>Làm mới</span>
             </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddCard((v) => !v)}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddCard(true)}>
               <Plus size={14} aria-hidden="true" />
-              <span>{showAddCard ? 'Đóng form' : 'Thêm thẻ tín dụng'}</span>
+              <span>Thêm thẻ tín dụng</span>
             </button>
           </div>
         </div>
@@ -508,15 +517,29 @@ export default function CreditCardsView({
       </section>
 
 
-      {showAddCard && (
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h3 style={{ margin: 0, fontSize: 15 }}>Thêm thẻ tín dụng mới</h3>
-              <p className="panel-sub">Nhập 4 số cuối thẻ (VD: X9999 hoặc 4895) và alias để hệ thống tự khớp giao dịch.</p>
+      {showAddCard && createPortal(
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thêm thẻ tín dụng mới"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddCard(false);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 660 }}>
+            <div className="modal-header">
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Thêm thẻ tín dụng mới</h3>
+                <p className="panel-sub" style={{ margin: '2px 0 0' }}>
+                  Nhập 4 số cuối thẻ (VD: X9999 hoặc 4895) và alias để hệ thống tự khớp giao dịch.
+                </p>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setShowAddCard(false)} aria-label="Đóng">
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
-          </div>
-          <div className="panel-body">
+            <div className="modal-body">
             <form onSubmit={(e) => void handleAddCard(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="form-grid">
                 <label className="field">
@@ -619,8 +642,10 @@ export default function CreditCardsView({
                 </button>
               </div>
             </form>
+            </div>
           </div>
-        </section>
+        </div>,
+        document.body,
       )}
 
       {!loading && cards.length === 0 ? (
@@ -656,7 +681,6 @@ export default function CreditCardsView({
                   ? 'var(--warning)'
                   : 'var(--success)';
             const isRepaying = repayingCardId === card.id;
-            const isEditing = editingCardId === card.id;
             const isAddingInst = addingInstCardId === card.id;
             const dueWarning = item.billed_amount > 0 && item.days_until_due >= 0 && item.days_until_due <= 5;
 
@@ -684,7 +708,7 @@ export default function CreditCardsView({
                       type="button"
                       className="btn btn-secondary btn-sm"
                       title="Chỉnh thông số thẻ"
-                      onClick={() => (isEditing ? setEditingCardId(null) : openEditCard(item))}
+                      onClick={() => openEditCard(item)}
                     >
                       <Settings2 size={13} aria-hidden="true" />
                     </button>
@@ -830,73 +854,7 @@ export default function CreditCardsView({
                     </span>
                   </div>
 
-                  {isEditing && (
-                    <form
-                      onSubmit={(e) => void handleSaveCardEdit(e, card.id)}
-                      style={{
-                        border: '1px solid var(--border-subtle, rgba(148,163,184,0.28))',
-                        borderRadius: 10,
-                        padding: 12,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 10,
-                      }}
-                    >
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>Cấu hình thẻ &amp; Hoàn tiền</div>
-                      <div className="form-grid">
-                        <label className="field">
-                          <span className="field-label">Hạn mức (VNĐ)</span>
-                          <input className="input mono" type="number" min="0" step="100000" value={editLimit} onChange={(e) => setEditLimit(e.target.value)} />
-                        </label>
-                        <label className="field">
-                          <span className="field-label">Ngày chốt sao kê</span>
-                          <input className="input mono" type="number" min="1" max="31" value={editStmtDay} onChange={(e) => setEditStmtDay(e.target.value)} />
-                        </label>
-                        <label className="field">
-                          <span className="field-label">Ngày hạn thanh toán</span>
-                          <input className="input mono" type="number" min="1" max="31" value={editDueDay} onChange={(e) => setEditDueDay(e.target.value)} />
-                        </label>
-                        <label className="field">
-                          <span className="field-label">Hoàn tiền (%)</span>
-                          <input className="input mono" type="number" min="0" max="100" step="0.1" value={editCashbackRate} onChange={(e) => setEditCashbackRate(e.target.value)} />
-                        </label>
-                        <label className="field">
-                          <span className="field-label">Trần hoàn tiền / kỳ</span>
-                          <input className="input mono" type="number" min="0" step="50000" value={editCashbackCap} onChange={(e) => setEditCashbackCap(e.target.value)} />
-                        </label>
-                        <label className="field">
-                          <span className="field-label">Nhắc hạn qua Telegram</span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 38 }}>
-                            <input
-                              type="checkbox"
-                              checked={editReminderEnabled}
-                              onChange={(e) => setEditReminderEnabled(e.target.checked)}
-                            />
-                            <span style={{ fontSize: 13 }}>Bật nhắc hẹn cho thẻ này</span>
-                          </div>
-                        </label>
-                        {editReminderEnabled && (
-                          <label className="field">
-                            <span className="field-label">Nhắc trước hạn (ngày)</span>
-                            <input
-                              className="input mono"
-                              type="number"
-                              min="0"
-                              max="30"
-                              value={editReminderDays}
-                              onChange={(e) => setEditReminderDays(e.target.value)}
-                            />
-                          </label>
-                        )}
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingCardId(null)}>Hủy</button>
-                        <button type="submit" className="btn btn-primary btn-sm" disabled={savingCardEdit}>
-                          {savingCardEdit ? 'Đang lưu...' : 'Lưu thông số'}
-                        </button>
-                      </div>
-                    </form>
-                  )}
+
 
                   {isRepaying && (
                     <form
@@ -1142,6 +1100,95 @@ export default function CreditCardsView({
           })}
         </div>
       )}
+
+      {(() => {
+        const editingCardItem = editingCardId !== null ? cards.find((c) => c.card.id === editingCardId) || null : null;
+        if (!editingCardItem) return null;
+        return createPortal(
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Chỉnh thông số thẻ tín dụng"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setEditingCardId(null);
+            }}
+          >
+            <div className="modal-card" style={{ maxWidth: 620 }}>
+              <div className="modal-header">
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>
+                    Cấu hình thẻ {editingCardItem.card.bank_name} · *{editingCardItem.card.account_number.slice(-4)}
+                  </h3>
+                </div>
+                <button type="button" className="icon-btn" onClick={() => setEditingCardId(null)} aria-label="Đóng">
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="modal-body">
+                <form
+                  onSubmit={(e) => void handleSaveCardEdit(e, editingCardItem.card.id)}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                >
+                  <div className="form-grid">
+                    <label className="field">
+                      <span className="field-label">Hạn mức (VNĐ)</span>
+                      <input className="input mono" type="number" min="0" step="100000" value={editLimit} onChange={(e) => setEditLimit(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Ngày chốt sao kê</span>
+                      <input className="input mono" type="number" min="1" max="31" value={editStmtDay} onChange={(e) => setEditStmtDay(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Ngày hạn thanh toán</span>
+                      <input className="input mono" type="number" min="1" max="31" value={editDueDay} onChange={(e) => setEditDueDay(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Hoàn tiền (%)</span>
+                      <input className="input mono" type="number" min="0" max="100" step="0.1" value={editCashbackRate} onChange={(e) => setEditCashbackRate(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Trần hoàn tiền / kỳ</span>
+                      <input className="input mono" type="number" min="0" step="50000" value={editCashbackCap} onChange={(e) => setEditCashbackCap(e.target.value)} />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Nhắc hạn qua Telegram</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 38 }}>
+                        <input
+                          type="checkbox"
+                          checked={editReminderEnabled}
+                          onChange={(e) => setEditReminderEnabled(e.target.checked)}
+                        />
+                        <span style={{ fontSize: 13 }}>Bật nhắc hẹn cho thẻ này</span>
+                      </div>
+                    </label>
+                    {editReminderEnabled && (
+                      <label className="field">
+                        <span className="field-label">Nhắc trước hạn (ngày)</span>
+                        <input
+                          className="input mono"
+                          type="number"
+                          min="0"
+                          max="30"
+                          value={editReminderDays}
+                          onChange={(e) => setEditReminderDays(e.target.value)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingCardId(null)}>Hủy</button>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingCardEdit}>
+                      {savingCardEdit ? 'Đang lưu...' : 'Lưu thông số'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        );
+      })()}
     </div>
   );
 }

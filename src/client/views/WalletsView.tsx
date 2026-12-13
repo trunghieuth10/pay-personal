@@ -34,6 +34,7 @@ import {
   findWalletProvider,
 } from '../../shared/wallets';
 import { api } from '../api';
+import { CsvImportExportButtons } from '../components/CsvImportExportButtons';
 import type { ToastTone } from '../components/Toast';
 
 interface WalletsViewProps {
@@ -450,6 +451,12 @@ export default function WalletsView({
             </p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <CsvImportExportButtons
+              exportUrl={api.exportWalletsCsvUrl()}
+              onImportCsv={api.importWalletsCsv}
+              onImported={() => void load()}
+              entityLabel="ví"
+            />
             <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
               <span>Làm mới</span>

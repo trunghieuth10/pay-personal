@@ -26,16 +26,22 @@ import { api } from '../api';
 import { useSmoothListDrag } from '../hooks/useSmoothListDrag';
 import { useToast } from './Toast';
 
-interface MobileQuickNavModalProps {
-  open: boolean;
+export interface MobileQuickNavEditorProps {
   items: MobileQuickNavItem[];
   hidden: boolean;
   enabledModules?: readonly ToggleableModuleId[];
-  onClose: () => void;
   onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
+  onCancel?: () => void;
+  savingExternal?: boolean;
 }
 
-export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClose, onSaved }: MobileQuickNavModalProps) {
+export function MobileQuickNavEditor({
+  items,
+  hidden,
+  enabledModules,
+  onSaved,
+  onCancel,
+}: MobileQuickNavEditorProps) {
   const { notify } = useToast();
   const [draft, setDraft] = useState<MobileQuickNavItem[]>(() => normalizeMobileQuickNav(items));
   const [draftHidden, setDraftHidden] = useState<boolean>(hidden);
@@ -46,13 +52,9 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
   });
 
   useEffect(() => {
-    if (open) {
-      setDraft(normalizeMobileQuickNav(items));
-      setDraftHidden(hidden);
-    }
-  }, [open, items, hidden]);
-
-  if (!open) return null;
+    setDraft(normalizeMobileQuickNav(items));
+    setDraftHidden(hidden);
+  }, [items, hidden]);
 
   const selectedIds = new Set(draft.map((i) => i.id));
   const availableOptions = MOBILE_QUICK_NAV_OPTIONS.filter(
@@ -72,8 +74,12 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
       }
       await api.updateSettings({ mobile_quick_nav: clean, mobile_quick_nav_hidden: draftHidden });
       onSaved(clean, draftHidden);
-      onClose();
-      notify(draftHidden ? 'Đã ẩn thanh điều hướng nhanh (đồng bộ đa thiết bị)' : 'Đã lưu thanh điều hướng nhanh (đồng bộ đa thiết bị)');
+      onCancel?.();
+      notify(
+        draftHidden
+          ? 'Đã ẩn thanh điều hướng nhanh (đồng bộ đa thiết bị)'
+          : 'Đã lưu thanh điều hướng nhanh (đồng bộ đa thiết bị)',
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không thể lưu thanh điều hướng nhanh', 'error');
     } finally {
@@ -81,15 +87,242 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
     }
   };
 
-  // Keep modal cleanly above the bottom quick-nav bar when the bar is active on mobile
-  const keepAboveBottomNav = !hidden;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <label
+        className="flat-well"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          padding: '10px 12px',
+          cursor: 'pointer',
+          borderColor: draftHidden ? 'var(--warning)' : undefined,
+          background: draftHidden ? 'var(--warning-bg)' : undefined,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink-primary)' }}>
+            Ẩn thanh truy cập nhanh dưới đáy màn hình
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
+            Tắt thanh này để mở rộng không gian xem trên điện thoại (vẫn mở Menu bằng nút ≡ ở góc trên trái).
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          checked={draftHidden}
+          onChange={(e) => setDraftHidden(e.target.checked)}
+          style={{ width: 18, height: 18, flexShrink: 0, cursor: 'pointer' }}
+        />
+      </label>
+
+      <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+        Chọn tối đa <strong>{MAX_MOBILE_QUICK_NAV_ITEMS} chức năng</strong> hiển thị ở thanh đáy điện thoại. Kéo giữ tay cầm <strong>⋮⋮</strong> để sắp xếp mượt mà.
+      </div>
+
+      {!draftHidden && (
+        <div
+          className="flat-well"
+          style={{
+            padding: '8px 10px',
+            display: 'grid',
+            gridTemplateColumns: `repeat(${Math.max(1, draft.length)}, minmax(0, 1fr))`,
+            gap: 4,
+            textAlign: 'center',
+            background: 'var(--bg-surface)',
+          }}
+          aria-label="Xem trước thanh điều hướng nhanh"
+        >
+          {draft.map((item) => (
+            <div
+              key={item.id}
+              style={{
+                fontSize: '11px',
+                fontWeight: 600,
+                color: item.id === 'menu' ? 'var(--ink-secondary)' : 'var(--brand-ink)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                padding: '4px 2px',
+                borderRadius: 6,
+                background: item.id === 'menu' ? 'var(--bg-well)' : 'var(--brand-soft)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 3,
+              }}
+            >
+              {item.id === 'menu' && <Menu size={11} aria-hidden="true" />}
+              <span>{resolveMobileQuickNavLabel(item)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
+          Đang hiển thị ({draft.length}/{MAX_MOBILE_QUICK_NAV_ITEMS})
+        </div>
+        {draft.map((item, idx) => {
+          const opt = MOBILE_QUICK_NAV_OPTIONS.find((o) => o.id === item.id);
+          if (!opt) return null;
+          const handleProps = listDrag.getHandleProps(idx);
+          return (
+            <div
+              key={item.id}
+              ref={listDrag.setItemRef(idx)}
+              className="flat-well"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '8px 10px',
+                flexWrap: 'wrap',
+                ...listDrag.getItemStyle(idx),
+              }}
+            >
+              <span
+                className="drag-grip-handle"
+                title="Kéo thả để đổi vị trí"
+                aria-label={`Kéo thả ${opt.fullLabel}`}
+                {...handleProps}
+              >
+                <GripVertical size={15} aria-hidden="true" />
+              </span>
+              <div style={{ flex: '1 1 120px', minWidth: 0 }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
+                  {idx + 1}. {opt.fullLabel}
+                </div>
+              </div>
+              <input
+                type="text"
+                className="input"
+                maxLength={MAX_MOBILE_QUICK_NAV_ALIAS_LEN}
+                placeholder={opt.defaultAlias}
+                value={item.alias || ''}
+                aria-label={`Tên rút gọn cho ${opt.fullLabel}`}
+                style={{
+                  width: 118,
+                  padding: '4px 8px',
+                  minHeight: 30,
+                  fontSize: '13px',
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDraft((prev) =>
+                    prev.map((x) => (x.id === item.id ? { ...x, alias: val } : x)),
+                  );
+                }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '4px 6px' }}
+                  disabled={idx === 0}
+                  title="Đưa lên"
+                  onClick={() => setDraft((prev) => moveMobileQuickNavItem(prev, idx, idx - 1))}
+                >
+                  <ArrowUp size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '4px 6px' }}
+                  disabled={idx === draft.length - 1}
+                  title="Đưa xuống"
+                  onClick={() => setDraft((prev) => moveMobileQuickNavItem(prev, idx, idx + 1))}
+                >
+                  <ArrowDown size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '4px 6px', color: 'var(--danger)' }}
+                  disabled={draft.length <= 1}
+                  title={draft.length <= 1 ? 'Cần giữ ít nhất 1 mục' : 'Bỏ khỏi thanh nhanh'}
+                  onClick={() => setDraft((prev) => prev.filter((x) => x.id !== item.id))}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
+          Thêm chức năng khác
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {availableOptions.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className="btn btn-sm"
+              disabled={!canAddMore}
+              onClick={() => {
+                if (!canAddMore) return;
+                setDraft((prev) => [...prev, { id: opt.id }]);
+              }}
+            >
+              <Plus size={12} aria-hidden="true" />
+              <span>{opt.fullLabel}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={saving}
+          onClick={() => setDraft(DEFAULT_MOBILE_QUICK_NAV.map((i) => ({ ...i })))}
+        >
+          <RotateCcw size={13} aria-hidden="true" />
+          <span>Mặc định</span>
+        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {onCancel && (
+            <button type="button" className="btn btn-sm" disabled={saving} onClick={onCancel}>
+              Huỷ
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={saving || draft.length === 0}
+            onClick={() => void handleSave()}
+          >
+            <Check size={14} aria-hidden="true" />
+            <span>{saving ? 'Đang lưu...' : 'Lưu thanh nhanh'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface MobileQuickNavModalProps {
+  open: boolean;
+  items: MobileQuickNavItem[];
+  hidden: boolean;
+  enabledModules?: readonly ToggleableModuleId[];
+  onClose: () => void;
+  onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
+}
+
+export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClose, onSaved }: MobileQuickNavModalProps) {
+  if (!open) return null;
 
   return createPortal(
     <div
-      className={`modal-backdrop${keepAboveBottomNav ? ' above-mobile-nav' : ''}`}
-      onClick={() => {
-        if (!saving) onClose();
-      }}
+      className="modal-backdrop"
+      onClick={onClose}
     >
       <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
         <div className="modal-header">
@@ -100,7 +333,6 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            disabled={saving}
             onClick={onClose}
             aria-label="Đóng"
           >
@@ -108,223 +340,14 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
           </button>
         </div>
 
-        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {/* Toggle hide entire mobile quick nav */}
-          <label
-            className="flat-well"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              padding: '10px 12px',
-              cursor: 'pointer',
-              borderColor: draftHidden ? 'var(--warning)' : undefined,
-              background: draftHidden ? 'var(--warning-bg)' : undefined,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-                Ẩn thanh truy cập nhanh dưới đáy màn hình
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-                Tắt thanh này để mở rộng không gian xem trên điện thoại (vẫn mở Menu bằng nút ≡ ở góc trên trái).
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={draftHidden}
-              onChange={(e) => setDraftHidden(e.target.checked)}
-              style={{ width: 18, height: 18, flexShrink: 0, cursor: 'pointer' }}
-            />
-          </label>
-
-          <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
-            Chọn tối đa <strong>{MAX_MOBILE_QUICK_NAV_ITEMS} chức năng</strong> hiển thị ở thanh đáy điện thoại. Kéo giữ biểu tượng <strong>⋮⋮</strong> để sắp xếp mượt mà.
-          </div>
-
-          {/* Live Preview */}
-          {!draftHidden && (
-            <div
-              className="flat-well"
-              style={{
-                padding: '8px 10px',
-                display: 'grid',
-                gridTemplateColumns: `repeat(${Math.max(1, draft.length)}, minmax(0, 1fr))`,
-                gap: 4,
-                textAlign: 'center',
-                background: 'var(--bg-surface)',
-              }}
-              aria-label="Xem trước thanh điều hướng nhanh"
-            >
-              {draft.map((item) => (
-                <div
-                  key={item.id}
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    color: item.id === 'menu' ? 'var(--ink-secondary)' : 'var(--brand-ink)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    padding: '4px 2px',
-                    borderRadius: 6,
-                    background: item.id === 'menu' ? 'var(--bg-well)' : 'var(--brand-soft)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 3,
-                  }}
-                >
-                  {item.id === 'menu' && <Menu size={11} aria-hidden="true" />}
-                  <span>{resolveMobileQuickNavLabel(item)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Selected items list */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-              Đang hiển thị ({draft.length}/{MAX_MOBILE_QUICK_NAV_ITEMS})
-            </div>
-            {draft.map((item, idx) => {
-              const opt = MOBILE_QUICK_NAV_OPTIONS.find((o) => o.id === item.id);
-              if (!opt) return null;
-              const handleProps = listDrag.getHandleProps(idx);
-              return (
-                <div
-                  key={item.id}
-                  ref={listDrag.setItemRef(idx)}
-                  className="flat-well"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '8px 10px',
-                    flexWrap: 'wrap',
-                    ...listDrag.getItemStyle(idx),
-                  }}
-                >
-                  <span
-                    className="drag-grip-handle"
-                    title="Kéo thả để đổi vị trí"
-                    aria-label={`Kéo thả ${opt.fullLabel}`}
-                    {...handleProps}
-                  >
-                    <GripVertical size={15} aria-hidden="true" />
-                  </span>
-                  <div style={{ flex: '1 1 120px', minWidth: 0 }}>
-                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-                      {idx + 1}. {opt.fullLabel}
-                    </div>
-                  </div>
-                  <input
-                    type="text"
-                    className="input"
-                    maxLength={MAX_MOBILE_QUICK_NAV_ALIAS_LEN}
-                    placeholder={opt.defaultAlias}
-                    value={item.alias || ''}
-                    aria-label={`Tên rút gọn cho ${opt.fullLabel}`}
-                    style={{
-                      width: 118,
-                      padding: '4px 8px',
-                      minHeight: 30,
-                      fontSize: '13px',
-                    }}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setDraft((prev) =>
-                        prev.map((x) => (x.id === item.id ? { ...x, alias: val } : x)),
-                      );
-                    }}
-                  />
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ padding: '4px 6px' }}
-                      disabled={idx === 0}
-                      title="Đưa lên"
-                      onClick={() => setDraft((prev) => moveMobileQuickNavItem(prev, idx, idx - 1))}
-                    >
-                      <ArrowUp size={13} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ padding: '4px 6px' }}
-                      disabled={idx === draft.length - 1}
-                      title="Đưa xuống"
-                      onClick={() => setDraft((prev) => moveMobileQuickNavItem(prev, idx, idx + 1))}
-                    >
-                      <ArrowDown size={13} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ padding: '4px 6px', color: 'var(--danger)' }}
-                      disabled={draft.length <= 1}
-                      title={draft.length <= 1 ? 'Cần giữ ít nhất 1 mục' : 'Bỏ khỏi thanh nhanh'}
-                      onClick={() => setDraft((prev) => prev.filter((x) => x.id !== item.id))}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Available options to add */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-              Thêm chức năng khác
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {availableOptions.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={!canAddMore}
-                  onClick={() => {
-                    if (!canAddMore) return;
-                    setDraft((prev) => [...prev, { id: opt.id }]);
-                  }}
-                >
-                  <Plus size={12} aria-hidden="true" />
-                  <span>{opt.fullLabel}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={saving}
-              onClick={() => setDraft(DEFAULT_MOBILE_QUICK_NAV.map((i) => ({ ...i })))}
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>Mặc định</span>
-            </button>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="btn btn-sm" disabled={saving} onClick={onClose}>
-                Huỷ
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={saving || draft.length === 0}
-                onClick={() => void handleSave()}
-              >
-                <Check size={14} aria-hidden="true" />
-                <span>{saving ? 'Đang lưu...' : 'Lưu thanh nhanh'}</span>
-              </button>
-            </div>
-          </div>
+        <div className="modal-body">
+          <MobileQuickNavEditor
+            items={items}
+            hidden={hidden}
+            enabledModules={enabledModules}
+            onSaved={onSaved}
+            onCancel={onClose}
+          />
         </div>
       </div>
     </div>,

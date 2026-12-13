@@ -820,6 +820,34 @@ export const api = {
       body: JSON.stringify({ csv }),
     }),
 
+  exportBankAccountsCsvUrl: () => '/api/bank-accounts/export.csv',
+  importBankAccountsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/bank-accounts/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  exportCreditCardsCsvUrl: () => '/api/credit-cards/export.csv',
+  importCreditCardsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/credit-cards/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  exportWalletsCsvUrl: () => '/api/wallets/export.csv',
+  importWalletsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/wallets/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  exportSavingsBooksCsvUrl: () => '/api/savings-books/export.csv',
+  importSavingsBooksCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/savings-books/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
   importPreciousHoldingsCsv: (csv: string) =>
     requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/precious/holdings/import.csv', {
       method: 'POST',

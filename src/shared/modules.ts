@@ -1,10 +1,16 @@
 export type ToggleableModuleId =
+  | 'dashboard'
+  | 'transactions'
+  | 'finance'
   | 'precious'
   | 'orders'
   | 'vietqr'
   | 'qrdisplay'
   | 'billing'
   | 'voice'
+  | 'inbound'
+  | 'parser'
+  | 'mailbox'
   | 'webhooks'
   | 'mcp';
 
@@ -16,9 +22,9 @@ export interface ToggleableModuleMeta {
 
 export const TOGGLEABLE_MODULES: ToggleableModuleMeta[] = [
   {
-    id: 'precious',
-    label: 'Sổ Vàng, Bạc & Ngoại tệ',
-    description: 'Theo dõi tích lũy vàng, bạc, ngoại tệ và tỷ giá thời gian thực.',
+    id: 'dashboard',
+    label: 'Tổng quan',
+    description: 'Biểu đồ thu chi, số dư tổng hợp và các chỉ số hoạt động nhanh.',
   },
   {
     id: 'orders',
@@ -44,6 +50,36 @@ export const TOGGLEABLE_MODULES: ToggleableModuleMeta[] = [
     id: 'voice',
     label: 'Loa đọc tiền về',
     description: 'Chuông báo và giọng đọc số tiền tiếng Việt tự động trên trang quản trị.',
+  },
+  {
+    id: 'transactions',
+    label: 'Lịch sử giao dịch',
+    description: 'Sổ giao dịch thu chi, lọc nâng cao, nhập/xuất sao kê và gắn nhãn.',
+  },
+  {
+    id: 'finance',
+    label: 'Tài chính & Ví',
+    description: 'Quản lý tài khoản ngân hàng, ví, thẻ tín dụng, sổ tiết kiệm và vay nợ.',
+  },
+  {
+    id: 'precious',
+    label: 'Sổ Vàng, Bạc & Ngoại tệ',
+    description: 'Theo dõi tích lũy vàng, bạc, ngoại tệ và tỷ giá thời gian thực.',
+  },
+  {
+    id: 'inbound',
+    label: 'Kết nối nhận tin',
+    description: 'Cấu hình nhận biến động số dư qua iPhone Shortcuts, MacroDroid và Email.',
+  },
+  {
+    id: 'parser',
+    label: 'Universal Parser',
+    description: 'Tự định nghĩa quy tắc tách thông báo ngân hàng và kiểm thử mẫu.',
+  },
+  {
+    id: 'mailbox',
+    label: 'Hộp thư đến',
+    description: 'Xem và giải cứu email ngân hàng gửi qua Cloudflare Email Routing.',
   },
   {
     id: 'webhooks',
@@ -94,6 +130,8 @@ export function isModuleEnabled(
   enabledModules: readonly ToggleableModuleId[] | null | undefined,
   tabOrModuleId: string,
 ): boolean {
+  // Only 'settings' is permanently locked on; all other sidebar items are toggleable
+  if (tabOrModuleId === 'settings') return true;
   if (!MODULE_ID_SET.has(tabOrModuleId)) return true;
   if (!Array.isArray(enabledModules)) return true;
   return enabledModules.includes(tabOrModuleId as ToggleableModuleId);

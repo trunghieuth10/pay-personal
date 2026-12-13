@@ -532,6 +532,23 @@ function WorkspaceShell() {
   }, [sidebarOpen]);
 
   useEffect(() => {
+    document.body.classList.toggle('has-mobile-quick-nav', !mobileQuickNavHidden);
+    return () => {
+      document.body.classList.remove('has-mobile-quick-nav');
+    };
+  }, [mobileQuickNavHidden]);
+
+  useEffect(() => {
+    if (!isModuleEnabled(enabledModules, tab)) {
+      const firstEnabled =
+        sidebarLayout
+          .flatMap((g) => g.items)
+          .find((id) => isModuleEnabled(enabledModules, id)) || 'settings';
+      setTab(firstEnabled);
+    }
+  }, [enabledModules, sidebarLayout, tab]);
+
+  useEffect(() => {
     const meta = TAB_META[tab];
     document.title = authenticated ? `${meta.label} — ${appTitle}` : `Đăng nhập — ${appTitle}`;
   }, [tab, appTitle, authenticated]);
@@ -1118,7 +1135,12 @@ function WorkspaceShell() {
                   void checkSession(true);
                 }}
                 onNavigate={navigate}
-                onOpenQuickNavModal={() => setShowQuickNavModal(true)}
+                onOpenQuickNavModal={() => openSettings('navigation')}
+                onQuickNavSaved={(next, nextHidden) => {
+                  setMobileQuickNav(next);
+                  setMobileQuickNavHidden(nextHidden);
+                  setRefreshTick((n) => n + 1);
+                }}
               />
             )}
             </Suspense>

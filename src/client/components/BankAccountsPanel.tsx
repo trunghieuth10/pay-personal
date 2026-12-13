@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   CheckCircle2,
   Landmark,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -16,6 +18,7 @@ import { VIETQR_BANKS } from '../../shared/banks';
 import type { AccountBalanceSummary, BankAccountRecord, TransactionRecord } from '../../shared/types';
 import { formatVND, normalizeAccountNumber } from '../../shared/vietqr';
 import { api } from '../api';
+import { CsvImportExportButtons } from './CsvImportExportButtons';
 import { useToast } from './Toast';
 
 interface BankAccountsPanelProps {
@@ -288,16 +291,36 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
     }
   };
 
-  const handleSaveAliases = async (id: number) => {
-    setSavingAliasId(id);
+  const [editHolder, setEditHolder] = useState('');
+  const [editPrefix, setEditPrefix] = useState('');
+
+  const openEditAccount = (acc: BankAccountRecord) => {
+    setEditingAliasAccId(acc.id);
+    setEditHolder(acc.account_holder || '');
+    setEditPrefix(acc.default_prefix || 'DH');
+    setEditingAliasInput((acc.aliases || []).join(', '));
+  };
+
+  const handleSaveAccountEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingAliasAccId === null) return;
+    if (!editHolder.trim()) {
+      notify('Vui lòng nhập tên chủ tài khoản', 'error');
+      return;
+    }
+    setSavingAliasId(editingAliasAccId);
     try {
-      const res = await api.updateBankAccount(id, { aliases: editingAliasInput });
+      const res = await api.updateBankAccount(editingAliasAccId, {
+        account_holder: editHolder.trim().toUpperCase(),
+        default_prefix: editPrefix.trim().toUpperCase() || 'DH',
+        aliases: editingAliasInput,
+      });
       setAccounts(res.data);
       setEditingAliasAccId(null);
       onChanged?.();
-      notify('Đã cập nhật alias cho tài khoản ngân hàng');
+      notify('Đã cập nhật thông tin tài khoản ngân hàng');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Cập nhật alias thất bại', 'error');
+      notify(err instanceof Error ? err.message : 'Cập nhật tài khoản thất bại', 'error');
     } finally {
       setSavingAliasId(null);
     }
@@ -322,7 +345,10 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
     }
   };
 
-  const isAddFormVisible = showAddForm || (!loading && accounts.length === 0);
+  const editingAccount = useMemo(
+    () => (editingAliasAccId !== null ? accounts.find((a) => a.id === editingAliasAccId) || null : null),
+    [accounts, editingAliasAccId],
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -339,6 +365,15 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <CsvImportExportButtons
+              exportUrl={api.exportBankAccountsCsvUrl()}
+              onImportCsv={api.importBankAccountsCsv}
+              onImported={() => {
+                void loadAccounts();
+                onChanged?.();
+              }}
+              entityLabel="tài khoản ngân hàng"
+            />
             <button type="button" className="btn btn-sm" onClick={() => void loadAccounts()} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
               <span>Làm mới</span>
@@ -346,19 +381,10 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => setShowAddForm((v) => !v)}
+              onClick={() => setShowAddForm(true)}
             >
-              {isAddFormVisible && bankAccounts.length > 0 ? (
-                <>
-                  <X size={14} aria-hidden="true" />
-                  <span>Đóng form</span>
-                </>
-              ) : (
-                <>
-                  <Plus size={14} aria-hidden="true" />
-                  <span>Thêm tài khoản</span>
-                </>
-              )}
+              <Plus size={14} aria-hidden="true" />
+              <span>Thêm tài khoản</span>
             </button>
           </div>
         </div>
@@ -472,18 +498,30 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
         </div>
       </section>
 
-      {/* Collapsible Add Account Form */}
-      {isAddFormVisible && (
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h3 className="panel-title">Thêm tài khoản ngân hàng / ví mới</h3>
-              <p className="panel-subtitle" style={{ margin: '2px 0 0' }}>
-                Thiết lập 1 lần — QR Quầy, Link thanh toán và VietQR sẽ tự chọn tài khoản mặc định.
-              </p>
+      {/* Add Account Popup Modal */}
+      {showAddForm && createPortal(
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thêm tài khoản ngân hàng mới"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddForm(false);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 640 }}>
+            <div className="modal-header">
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Thêm tài khoản ngân hàng mới</h3>
+                <p className="panel-subtitle" style={{ margin: '2px 0 0' }}>
+                  Thiết lập 1 lần — QR Quầy, Link thanh toán và VietQR sẽ tự chọn tài khoản mặc định.
+                </p>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setShowAddForm(false)} aria-label="Đóng">
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
-          </div>
-          <div className="panel-body">
+            <div className="modal-body">
             <form onSubmit={handleAddAccount} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="form-grid">
                 <label className="field">
@@ -654,11 +692,9 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                   <span>Đặt làm tài khoản mặc định ngay khi thêm</span>
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  {accounts.length > 0 && (
-                    <button type="button" className="btn btn-sm" onClick={() => setShowAddForm(false)}>
-                      Huỷ
-                    </button>
-                  )}
+                  <button type="button" className="btn btn-sm" onClick={() => setShowAddForm(false)}>
+                    Huỷ
+                  </button>
                   <button type="submit" className="btn btn-primary btn-sm" disabled={savingAcc}>
                     <Plus size={14} aria-hidden="true" />
                     <span>{savingAcc ? 'Đang lưu...' : 'Lưu tài khoản'}</span>
@@ -666,8 +702,10 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                 </div>
               </div>
             </form>
+            </div>
           </div>
-        </section>
+        </div>,
+        document.body,
       )}
 
       {/* Accounts Responsive Grid */}
@@ -679,9 +717,13 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
         <div className="panel" style={{ padding: 28, textAlign: 'center' }}>
           <Landmark size={34} strokeWidth={1.6} style={{ color: 'var(--ink-muted)', marginBottom: 8 }} />
           <div style={{ fontWeight: 600, marginBottom: 4 }}>Chưa có tài khoản ngân hàng nào</div>
-          <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-            Thêm ít nhất 1 tài khoản ở biểu mẫu phía trên để dùng QR Quầy, Link thanh toán và theo dõi biến động số dư.
+          <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 14 }}>
+            Thêm ít nhất 1 tài khoản để dùng QR Quầy, Link thanh toán và theo dõi biến động số dư.
           </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowAddForm(true)}>
+            <Plus size={14} aria-hidden="true" />
+            <span>Thêm tài khoản ngay</span>
+          </button>
         </div>
       ) : filteredAccounts.length === 0 ? (
         <div className="panel" style={{ padding: 24, textAlign: 'center', color: 'var(--ink-muted)' }}>
@@ -785,55 +827,17 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                 </div>
 
                 {/* Alias Section */}
-                {editingAliasAccId === a.id ? (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <input
-                      className="input"
-                      style={{ minWidth: 160, flex: 1, fontSize: '12.5px', padding: '5px 9px', height: 30 }}
-                      placeholder="VD: Vi chinh, Quy chung"
-                      value={editingAliasInput}
-                      onChange={(e) => setEditingAliasInput(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      disabled={savingAliasId === a.id}
-                      onClick={() => void handleSaveAliases(a.id)}
-                    >
-                      {savingAliasId === a.id ? 'Lưu...' : 'Lưu'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => setEditingAliasAccId(null)}
-                    >
-                      Huỷ
-                    </button>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                    {a.aliases && a.aliases.length > 0 ? (
-                      a.aliases.map((al) => (
-                        <span key={al} className="badge badge-neutral" style={{ fontSize: '11px' }}>
-                          Alias: {al}
-                        </span>
-                      ))
-                    ) : (
-                      <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>Chưa gắn alias</span>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ padding: '2px 7px', fontSize: '11.5px', height: 24 }}
-                      onClick={() => {
-                        setEditingAliasAccId(a.id);
-                        setEditingAliasInput((a.aliases || []).join(', '));
-                      }}
-                    >
-                      Sửa alias
-                    </button>
-                  </div>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  {a.aliases && a.aliases.length > 0 ? (
+                    a.aliases.map((al) => (
+                      <span key={al} className="badge badge-neutral" style={{ fontSize: '11px' }}>
+                        Alias: {al}
+                      </span>
+                    ))
+                  ) : (
+                    <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>Chưa gắn alias</span>
+                  )}
+                </div>
 
                 {/* Quick Recent Transactions */}
                 {(() => {
@@ -930,6 +934,16 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                   </div>
 
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => openEditAccount(a)}
+                      title="Sửa tài khoản"
+                      aria-label={`Sửa tài khoản ${a.account_number}`}
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                      <span>Sửa</span>
+                    </button>
                     {confirmDelId !== a.id ? (
                       <button
                         type="button"
@@ -977,6 +991,74 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
             );
           })}
         </div>
+      )}
+
+      {/* Edit Account Popup Modal */}
+      {editingAccount && createPortal(
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sửa tài khoản ngân hàng"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingAliasAccId(null);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 520 }}>
+            <div className="modal-header">
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>
+                  Sửa tài khoản {editingAccount.bank_name} · {editingAccount.account_number}
+                </h3>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setEditingAliasAccId(null)} aria-label="Đóng">
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="modal-body">
+              <form onSubmit={(e) => void handleSaveAccountEdit(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label className="field">
+                  <span className="field-label">Tên chủ tài khoản (viết hoa không dấu)</span>
+                  <input
+                    className="input"
+                    placeholder="NGUYEN VAN A"
+                    value={editHolder}
+                    onChange={(e) => setEditHolder(e.target.value.toUpperCase())}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Tiền tố mã đơn cho TK này</span>
+                  <input
+                    className="input mono"
+                    placeholder="DH"
+                    value={editPrefix}
+                    onChange={(e) => setEditPrefix(e.target.value.toUpperCase())}
+                    maxLength={12}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Alias / Tên gọi tắt (cách nhau bằng dấu phẩy)</span>
+                  <input
+                    className="input"
+                    placeholder="VD: Vi chinh, Quy chung, Chi tieu"
+                    value={editingAliasInput}
+                    onChange={(e) => setEditingAliasInput(e.target.value)}
+                  />
+                </label>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button type="button" className="btn btn-sm" onClick={() => setEditingAliasAccId(null)}>
+                    Huỷ
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={savingAliasId === editingAccount.id}>
+                    {savingAliasId === editingAccount.id ? 'Đang lưu...' : 'Lưu thay đổi'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

@@ -31,18 +31,18 @@ export interface SidebarGroupConfig {
 }
 
 export const SIDEBAR_ITEMS: readonly SidebarItemMeta[] = [
-  { id: 'dashboard', label: 'Tổng quan', defaultGroupId: 'sales' },
+  { id: 'dashboard', label: 'Tổng quan', defaultGroupId: 'sales', toggleableModuleId: 'dashboard' },
   { id: 'orders', label: 'Link thu tiền', defaultGroupId: 'sales', toggleableModuleId: 'orders' },
   { id: 'vietqr', label: 'Tạo mã QR', defaultGroupId: 'sales', toggleableModuleId: 'vietqr' },
   { id: 'qrdisplay', label: 'QR tại quầy', defaultGroupId: 'sales', toggleableModuleId: 'qrdisplay' },
   { id: 'billing', label: 'In hoá đơn', defaultGroupId: 'sales', toggleableModuleId: 'billing' },
   { id: 'voice', label: 'Loa đọc tiền về', defaultGroupId: 'sales', toggleableModuleId: 'voice' },
-  { id: 'transactions', label: 'Lịch sử giao dịch', defaultGroupId: 'ledger' },
-  { id: 'finance', label: 'Tài chính & Ví', defaultGroupId: 'ledger' },
+  { id: 'transactions', label: 'Lịch sử giao dịch', defaultGroupId: 'ledger', toggleableModuleId: 'transactions' },
+  { id: 'finance', label: 'Tài chính & Ví', defaultGroupId: 'ledger', toggleableModuleId: 'finance' },
   { id: 'precious', label: 'Sổ Vàng & Bạc', defaultGroupId: 'ledger', toggleableModuleId: 'precious' },
-  { id: 'inbound', label: 'Kết nối nhận tin', defaultGroupId: 'ledger' },
-  { id: 'parser', label: 'Universal Parser', defaultGroupId: 'ledger' },
-  { id: 'mailbox', label: 'Hộp thư đến', defaultGroupId: 'ledger' },
+  { id: 'inbound', label: 'Kết nối nhận tin', defaultGroupId: 'ledger', toggleableModuleId: 'inbound' },
+  { id: 'parser', label: 'Universal Parser', defaultGroupId: 'ledger', toggleableModuleId: 'parser' },
+  { id: 'mailbox', label: 'Hộp thư đến', defaultGroupId: 'ledger', toggleableModuleId: 'mailbox' },
   { id: 'webhooks', label: 'Webhook & API Mở', defaultGroupId: 'ledger', toggleableModuleId: 'webhooks' },
   { id: 'mcp', label: 'Trợ lý AI (MCP)', defaultGroupId: 'system', toggleableModuleId: 'mcp' },
   { id: 'settings', label: 'Cài đặt cửa hàng', defaultGroupId: 'system' },
@@ -132,7 +132,6 @@ export function normalizeSidebarLayout(raw: unknown): SidebarGroupConfig[] {
     return cloneDefaultSidebarLayout();
   }
 
-  // Ensure every known sidebar item exists in some group (append missing ones to their default group or last group)
   for (const meta of SIDEBAR_ITEMS) {
     if (seenItems.has(meta.id)) continue;
     const target = groups.find((g) => g.id === meta.defaultGroupId) || groups[groups.length - 1];

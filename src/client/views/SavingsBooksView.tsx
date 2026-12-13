@@ -35,6 +35,7 @@ import type {
 } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
+import { CsvImportExportButtons } from '../components/CsvImportExportButtons';
 import type { ToastTone } from '../components/Toast';
 
 interface SavingsBooksViewProps {
@@ -677,6 +678,12 @@ export default function SavingsBooksView({
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <CsvImportExportButtons
+              exportUrl={api.exportSavingsBooksCsvUrl()}
+              onImportCsv={api.importSavingsBooksCsv}
+              onImported={() => void load()}
+              entityLabel="sổ tiết kiệm"
+            />
             <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
               <span>Làm mới</span>

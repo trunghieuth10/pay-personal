@@ -32,6 +32,7 @@ import {
   Save,
   Send,
   Shield,
+  SlidersHorizontal,
   ShoppingBag,
   Sparkles,
   Star,
@@ -57,6 +58,7 @@ import {
   normalizeSidebarLayout,
   type SidebarGroupConfig,
 } from '../../shared/sidebar-layout';
+import { MobileQuickNavEditor } from '../components/MobileQuickNavModal';
 import { SidebarManagerPanel } from '../components/SidebarManagerPanel';
 import type {
   AiProviderMode,
@@ -137,6 +139,7 @@ import {
 
 export type SettingsSection =
   | 'store'
+  | 'navigation'
   | 'receipt'
   | 'telegram'
   | 'voice'
@@ -150,7 +153,7 @@ export type SettingsSection =
   | 'alerts'
   | 'parser';
 
-type NormalizedSettingsTab = 'store' | 'receipt' | 'telegram' | 'voice' | 'inbound' | 'ai' | 'staff' | 'backup' | 'reset' | 'security';
+type NormalizedSettingsTab = 'store' | 'navigation' | 'receipt' | 'telegram' | 'voice' | 'inbound' | 'ai' | 'staff' | 'backup' | 'reset' | 'security';
 
 function normalizeSettingsSection(sec?: SettingsSection): NormalizedSettingsTab {
   if (sec === 'accounts' || sec === 'store' || !sec) return 'store';
@@ -365,6 +368,7 @@ export function SettingsView({
   onSettingsSaved,
   onNavigate,
   onOpenQuickNavModal,
+  onQuickNavSaved,
 }: {
   refreshTrigger?: number;
   edgeCapabilities?: EdgeCapabilities;
@@ -376,6 +380,7 @@ export function SettingsView({
   onSettingsSaved?: () => void;
   onNavigate?: (tab: string) => void;
   onOpenQuickNavModal?: () => void;
+  onQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean) => void;
 }) {
   const [subTab, setSubTab] = useState<NormalizedSettingsTab>(() => normalizeSettingsSection(initialSection));
 
@@ -2164,6 +2169,17 @@ export function SettingsView({
           <button
             type="button"
             role="tab"
+            aria-selected={subTab === 'navigation'}
+            className={subTab === 'navigation' ? 'is-active' : ''}
+            onClick={() => setSubTab('navigation')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>Sidebar &amp; Điều hướng</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={subTab === 'receipt'}
             className={subTab === 'receipt' ? 'is-active' : ''}
             onClick={() => setSubTab('receipt')}
@@ -2263,30 +2279,27 @@ export function SettingsView({
         </div>
       </div>
 
-      {subTab === 'store' && (
+      {subTab === 'navigation' && (
         <section className="panel" style={{ marginBottom: 18 }}>
           <div className="panel-header">
             <div>
               <h2>Thanh điều hướng nhanh (Điện thoại)</h2>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                {mobileQuickNavHidden ? (
-                  <span className="badge badge-warning">Đang ẩn thanh truy cập nhanh</span>
-                ) : (
-                  mobileQuickNav.map((item) => (
-                    <span key={item.id} className="badge badge-neutral">
-                      {resolveMobileQuickNavLabel(item)}
-                    </span>
-                  ))
-                )}
-              </div>
+              <p className="panel-sub">
+                Tuỳ chỉnh trực tiếp các nút truy cập nhanh dưới đáy màn hình điện thoại — không cần mở popup.
+              </p>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => onOpenQuickNavModal?.()}
-            >
-              <span>Tuỳ chỉnh thanh nhanh</span>
-            </button>
+          </div>
+          <div className="panel-body">
+            <MobileQuickNavEditor
+              items={mobileQuickNav}
+              hidden={mobileQuickNavHidden}
+              enabledModules={enabledModules}
+              onSaved={(next, nextHidden) => {
+                setMobileQuickNav(next);
+                setMobileQuickNavHidden(nextHidden);
+                onQuickNavSaved?.(next, nextHidden);
+              }}
+            />
           </div>
         </section>
       )}
@@ -2575,14 +2588,16 @@ export function SettingsView({
             </div>
           </section>
 
+          </>
+        )}
+
+        {subTab === 'navigation' && (
           <SidebarManagerPanel
             layout={sidebarLayout}
             enabledModules={enabledModules}
             onChangeLayout={setSidebarLayout}
             onChangeEnabledModules={setEnabledModules}
           />
-
-          </>
         )}
 
         {subTab === 'receipt' && (

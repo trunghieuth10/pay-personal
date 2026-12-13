@@ -31,12 +31,12 @@ describe('modules toggle helpers', () => {
     expect(normalizeEnabledModules([])).toEqual([]);
   });
 
-  it('always keeps core tabs enabled while gating toggleable modules', () => {
+  it('keeps only settings permanently enabled while all other sidebar items are toggleable', () => {
     const enabled = ['orders', 'vietqr'] as const;
-    expect(isModuleEnabled(enabled, 'dashboard')).toBe(true);
-    expect(isModuleEnabled(enabled, 'transactions')).toBe(true);
     expect(isModuleEnabled(enabled, 'settings')).toBe(true);
     expect(isModuleEnabled(enabled, 'orders')).toBe(true);
+    expect(isModuleEnabled(enabled, 'dashboard')).toBe(false);
+    expect(isModuleEnabled(enabled, 'transactions')).toBe(false);
     expect(isModuleEnabled(enabled, 'precious')).toBe(false);
     expect(isModuleEnabled(enabled, 'mcp')).toBe(false);
   });
