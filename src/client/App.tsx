@@ -847,10 +847,10 @@ function WorkspaceShell() {
             type="button"
             className="nav-btn"
             onClick={openGettingStartedGuide}
-            title="Xem hướng dẫn thiết lập nhanh 3 bước"
+            title="Xem hướng dẫn sử dụng"
           >
             <HelpCircle size={16} strokeWidth={1.85} aria-hidden="true" />
-            <span>Hướng dẫn 3 bước</span>
+            <span>Hướng dẫn</span>
           </button>
           <button
             type="button"
@@ -961,8 +961,8 @@ function WorkspaceShell() {
               type="button"
               className="btn btn-sm"
               onClick={openGettingStartedGuide}
-              aria-label="Hướng dẫn thiết lập 3 bước"
-              title="Hướng dẫn thiết lập 3 bước"
+              aria-label="Hướng dẫn sử dụng"
+              title="Hướng dẫn sử dụng"
             >
               <HelpCircle size={14} aria-hidden="true" />
             </button>
@@ -1212,8 +1212,10 @@ function WorkspaceShell() {
 
       <QuickGuideModal
         open={showQuickGuideModal}
+        appTitle={appTitle}
         onClose={() => setShowQuickGuideModal(false)}
         onNavigate={(nextTab) => navigate(nextTab)}
+        onOpenSettings={(section) => openSettings(section)}
       />
 
       <Suspense fallback={null}>
