@@ -2712,6 +2712,9 @@ export interface CreateManualTransactionInput {
   account_number?: string | null;
   description?: string;
   note?: string | null;
+  order_id?: string | null;
+  reference_code?: string | null;
+  balance_after?: number | null;
   transaction_date?: string;
   sender_name?: string | null;
   exclude_from_report?: boolean;
@@ -2769,6 +2772,13 @@ export async function createManualTransaction(
     if (autoWallet) walletId = autoWallet.id;
   }
 
+  const orderId = input.order_id ? String(input.order_id).trim().slice(0, 80) || null : null;
+  const referenceCode = input.reference_code ? String(input.reference_code).trim().slice(0, 120) || null : null;
+  const balanceAfter =
+    input.balance_after !== null && input.balance_after !== undefined && Number.isFinite(Number(input.balance_after))
+      ? Math.round(Number(input.balance_after))
+      : null;
+
   const txCode = generateDisplayCode('GD', txDateIso);
   const ins = await db
     .prepare(
@@ -2776,10 +2786,12 @@ export async function createManualTransaction(
         tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
         sender_name, transaction_type, transaction_date, description, note, balance_after,
         parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
-      ) VALUES (?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'manual', 'manual', 'no_endpoint', ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 'manual', 'no_endpoint', ?, ?, ?, ?)`,
     )
     .bind(
       txCode,
+      orderId,
+      referenceCode,
       amount,
       bankCode,
       bankName,
@@ -2789,6 +2801,7 @@ export async function createManualTransaction(
       txDateIso,
       description,
       note,
+      balanceAfter,
       excludeFlag,
       walletId,
       JSON.stringify({ source: 'manual', bank_code: bankCode, account_number: accountNumber, wallet_id: walletId }),
@@ -5910,7 +5923,9 @@ export async function importTransactionsCsv(
   const idxAmount = mapped.amount >= 0 ? mapped.amount : colIdx('so tien', 'amount');
   const idxCredit = mapped.credit;
   const idxDebit = mapped.debit;
+  const idxOrder = colIdx('ma don', 'order id');
   const idxRef = mapped.ref >= 0 ? mapped.ref : colIdx('ma tham chieu', 'reference code');
+  const idxBalance = mapped.balance >= 0 ? mapped.balance : colIdx('so du', 'balance');
   const idxSender = mapped.sender >= 0 ? mapped.sender : colIdx('nguoi gui', 'sender');
   const idxDesc = mapped.memo >= 0 ? mapped.memo : colIdx('noi dung', 'description', 'ghi chu');
   const idxExclude = mapped.hidden >= 0 ? mapped.hidden : colIdx('an bao cao', 'exclude');
@@ -5982,6 +5997,9 @@ export async function importTransactionsCsv(
     const excludeFromReport = rawExcl === 'có' || rawExcl === 'co' || rawExcl === '1' || rawExcl === 'true';
 
     try {
+      const orderCode = idxOrder >= 0 ? (r[idxOrder] || '').trim() : '';
+      const rawBal = idxBalance >= 0 ? (r[idxBalance] || '').trim() : '';
+      const parsedBal = rawBal ? parseStatementMoney(rawBal) : null;
       await createManualTransaction(db, {
         amount: Math.round(amt),
         transaction_type: txType,
@@ -5990,6 +6008,9 @@ export async function importTransactionsCsv(
         account_number: idxAcc >= 0 ? r[idxAcc] || undefined : undefined,
         sender_name: idxSender >= 0 ? r[idxSender] || undefined : undefined,
         description: (idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ sao kê',
+        order_id: orderCode || undefined,
+        reference_code: refCode || undefined,
+        balance_after: parsedBal !== null && Number.isFinite(parsedBal) ? parsedBal : undefined,
         transaction_date: txDate,
         exclude_from_report: excludeFromReport,
       });

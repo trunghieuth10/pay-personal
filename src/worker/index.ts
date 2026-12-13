@@ -3756,9 +3756,9 @@ async function handleVisionVerifyReceipt(params: {
       .map((obj) => ({
         key: obj.key,
         size: obj.size,
-        last_modified: obj.uploaded ? obj.uploaded.toISOString() : '',
+        lastModified: obj.uploaded ? obj.uploaded.toISOString() : '',
       }))
-      .sort((a, b) => b.last_modified.localeCompare(a.last_modified));
+      .sort((a, b) => b.lastModified.localeCompare(a.lastModified));
     return json({ ok: true, data: items });
   }
 

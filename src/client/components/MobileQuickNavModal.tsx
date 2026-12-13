@@ -22,6 +22,7 @@ import {
   type MobileQuickNavItem,
   type MobileQuickNavTabId,
 } from '../../shared/mobile-quick-nav';
+import { isModuleEnabled, type ToggleableModuleId } from '../../shared/modules';
 import { api } from '../api';
 import { useToast } from './Toast';
 
@@ -29,11 +30,12 @@ interface MobileQuickNavModalProps {
   open: boolean;
   items: MobileQuickNavItem[];
   hidden: boolean;
+  enabledModules?: readonly ToggleableModuleId[];
   onClose: () => void;
   onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
 }
 
-export function MobileQuickNavModal({ open, items, hidden, onClose, onSaved }: MobileQuickNavModalProps) {
+export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClose, onSaved }: MobileQuickNavModalProps) {
   const { notify } = useToast();
   const [draft, setDraft] = useState<MobileQuickNavItem[]>(() => normalizeMobileQuickNav(items));
   const [draftHidden, setDraftHidden] = useState<boolean>(hidden);
@@ -50,7 +52,7 @@ export function MobileQuickNavModal({ open, items, hidden, onClose, onSaved }: M
   if (!open) return null;
 
   const selectedIds = new Set(draft.map((i) => i.id));
-  const availableOptions = MOBILE_QUICK_NAV_OPTIONS.filter((o) => !selectedIds.has(o.id));
+  const availableOptions = MOBILE_QUICK_NAV_OPTIONS.filter((o) => !selectedIds.has(o.id) && (o.id === 'menu' || isModuleEnabled(enabledModules, o.id)));
   const canAddMore = draft.length < MAX_MOBILE_QUICK_NAV_ITEMS;
 
   const handleSave = async () => {

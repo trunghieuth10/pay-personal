@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_MODULE_IDS, isModuleEnabled, normalizeEnabledModules } from '../src/shared/modules';
 import { autoMapStatementHeaders, parseStatementDate, parseStatementMoney } from '../src/shared/statement';
-import { validateBackupPayload } from '../src/worker/db-maintenance';
+import { exportFullBackup, validateBackupPayload } from '../src/worker/db-maintenance';
+import { importTransactionsCsv } from '../src/worker/db';
+import { createMemoryD1 } from './helpers/d1-sqlite';
 import type { FullBackupPayload } from '../src/shared/types';
 
 async function sha256Hex(input: string): Promise<string> {
@@ -77,6 +79,59 @@ describe('smart bank statement import helpers', () => {
     expect(parseStatementMoney('-500,000')).toBe(-500000);
     expect(parseStatementMoney(250000)).toBe(250000);
     expect(parseStatementMoney('')).toBe(0);
+  });
+
+  it('persists reference_code, balance_after, order_id and deduplicates on re-import', async () => {
+    const db = createMemoryD1();
+    const csv = [
+      'Ngày giao dịch,Ngân hàng,Mã giao dịch,Mã đơn,Tiền vào,Tiền ra,Số dư sau GD,Nội dung giao dịch',
+      '45658.5,VCB,FT25001001,DH101,500000,,10500000,Thanh toan don DH101',
+      '15/06/2025 09:30:00,MB,FT25001002,,0,120000,10380000,Mua van phong pham',
+    ].join('\n');
+
+    const first = await importTransactionsCsv(db, csv);
+    expect(first.imported).toBe(2);
+    expect(first.skipped).toBe(0);
+
+    const rows = await db
+      .prepare('SELECT tx_code, order_id, reference_code, amount, transaction_type, balance_after FROM transactions ORDER BY id ASC')
+      .all<{
+        tx_code: string | null;
+        order_id: string | null;
+        reference_code: string | null;
+        amount: number;
+        transaction_type: string;
+        balance_after: number | null;
+      }>();
+
+    expect(rows.results).toHaveLength(2);
+    expect(rows.results[0]).toMatchObject({
+      order_id: 'DH101',
+      reference_code: 'FT25001001',
+      amount: 500000,
+      transaction_type: 'credit',
+      balance_after: 10500000,
+    });
+    expect(rows.results[0].tx_code).toMatch(/^GD\d{6}-/);
+    expect(rows.results[1]).toMatchObject({
+      reference_code: 'FT25001002',
+      amount: 120000,
+      transaction_type: 'debit',
+      balance_after: 10380000,
+    });
+
+    // Re-importing the exact same statement must skip both rows by reference_code
+    const second = await importTransactionsCsv(db, csv);
+    expect(second.imported).toBe(0);
+    expect(second.skipped).toBe(2);
+
+    // Exported backup includes a verifiable SHA-256 checksum
+    const exported = await exportFullBackup(db, { includeSecrets: false });
+    expect(exported.checksum).toMatch(/^[a-f0-9]{64}$/);
+    const check = await validateBackupPayload(exported);
+    expect(check.valid).toBe(true);
+    expect(check.checksum_status).toBe('verified');
+    expect(check.counts.transactions).toBe(2);
   });
 });
 

@@ -1165,10 +1165,12 @@ function WorkspaceShell() {
         open={showQuickNavModal}
         items={mobileQuickNav}
         hidden={mobileQuickNavHidden}
+        enabledModules={enabledModules}
         onClose={() => setShowQuickNavModal(false)}
         onSaved={(next, nextHidden) => {
           setMobileQuickNav(next);
           setMobileQuickNavHidden(nextHidden);
+          setRefreshTick((n) => n + 1);
         }}
       />
 

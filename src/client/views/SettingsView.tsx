@@ -45,7 +45,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { findInvalidDomainTokens, isLocalDevHost, normalizeDomainHost, parseAllowedDomains, validateDomainLockConfig } from '../../shared/allowed-domains';
+import { findInvalidDomainTokens, isLocalDevHost, isRequestHostAllowed, normalizeDomainHost, parseAllowedDomains, validateDomainLockConfig } from '../../shared/allowed-domains';
 import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/backup-crypto';
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
 import {
@@ -1160,6 +1160,8 @@ export function SettingsView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setRestoreValidation(null);
+    setValidatingRestore(false);
     try {
       const compactUrl = await downscaleImageToLogoDataUrl(file);
       setActivePresetEmblem(null);
@@ -1515,6 +1517,7 @@ export function SettingsView({
         restorePreview.encrypted ? restorePassword.trim() : undefined,
       );
       setRestorePreview(null);
+      setRestoreValidation(null);
       setRestorePassword('');
       await load();
       onSettingsSaved?.();
@@ -5697,7 +5700,16 @@ export function SettingsView({
                   </div>
                   {parsedAllowedDomains.length > 0 && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
-                      {parsedAllowedDomains.map((dom) => (
+                      {parsedAllowedDomains.map((dom) => {
+                        const isExactCurrent = Boolean(currentBrowserHost && dom === currentBrowserHost);
+                        const isWildcardMatch = Boolean(
+                          currentBrowserHost &&
+                          !isExactCurrent &&
+                          dom.startsWith('*.') &&
+                          !isLocalDevHost(currentBrowserHost) &&
+                          isRequestHostAllowed(currentBrowserHost, [dom], true),
+                        );
+                        return (
                         <span
                           key={dom}
                           className="tag-chip mono"
@@ -5706,12 +5718,15 @@ export function SettingsView({
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 5,
-                            borderColor: dom === currentBrowserHost ? 'var(--accent)' : undefined,
+                            borderColor: isExactCurrent || isWildcardMatch ? 'var(--accent)' : undefined,
                           }}
                         >
                           <span>{dom}</span>
-                          {dom === currentBrowserHost && (
+                          {isExactCurrent && (
                             <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'inherit' }}>(đang mở)</span>
+                          )}
+                          {isWildcardMatch && (
+                            <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'inherit' }}>(khớp tên miền đang mở)</span>
                           )}
                           <button
                             type="button"
@@ -5733,7 +5748,8 @@ export function SettingsView({
                             ×
                           </button>
                         </span>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   <textarea
@@ -6324,7 +6340,7 @@ export function SettingsView({
                         type="button"
                         className="btn btn-sm"
                         disabled={restoring}
-                        onClick={() => setRestorePreview(null)}
+                        onClick={() => { setRestorePreview(null); setRestoreValidation(null); }}
                       >
                         Huỷ
                       </button>
@@ -6396,6 +6412,7 @@ export function SettingsView({
         open={showQuickNavModal}
         items={mobileQuickNav}
         hidden={mobileQuickNavHidden}
+        enabledModules={enabledModules}
         onClose={() => setShowQuickNavModal(false)}
         onSaved={(next, nextHidden) => {
           setMobileQuickNav(next);
