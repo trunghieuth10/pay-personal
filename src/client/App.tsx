@@ -38,6 +38,12 @@ import type {
   TransactionRecord,
 } from '../shared/types';
 import { APP_VERSION } from '../shared/version';
+import {
+  ALL_MODULE_IDS,
+  isModuleEnabled,
+  normalizeEnabledModules,
+  type ToggleableModuleId,
+} from '../shared/modules';
 import { formatVND } from '../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
@@ -236,6 +242,7 @@ function WorkspaceShell() {
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
   const [edgeCapabilities, setEdgeCapabilities] = useState<EdgeCapabilities | undefined>(undefined);
   const [appTitle, setAppTitle] = useState('Pay Personal');
+  const [enabledModules, setEnabledModules] = useState<ToggleableModuleId[]>(ALL_MODULE_IDS);
   const [passwordConfigured, setPasswordConfigured] = useState(true);
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
   const [runtimeOnline, setRuntimeOnline] = useState(true);
@@ -334,6 +341,7 @@ function WorkspaceShell() {
       setTurnstileSiteKey(res.turnstile_site_key || null);
       setEdgeCapabilities(res.edge_capabilities);
       setAppTitle(normalizeDisplayTitle(res.app_title));
+      setEnabledModules(normalizeEnabledModules(res.enabled_modules));
       setPasswordConfigured(res.password_configured);
       setGeneratedPassword((prev) =>
         res.authenticated ? null : (res.generated_admin_password || prev),
@@ -739,7 +747,13 @@ function WorkspaceShell() {
         </div>
 
         <nav className="sidebar-nav" aria-label="Danh mục chức năng">
-          {navGroups.map((group) => (
+          {navGroups
+            .map((group) => ({
+              ...group,
+              items: group.items.filter((item) => isModuleEnabled(enabledModules, item.key)),
+            }))
+            .filter((group) => group.items.length > 0)
+            .map((group) => (
             <div key={group.label} className="nav-group" role="group" aria-label={group.label}>
               <div className="nav-group-label">{group.label}</div>
               {group.items.map((item) => {
@@ -1102,14 +1116,18 @@ function WorkspaceShell() {
           settings: <Settings size={18} strokeWidth={1.9} aria-hidden="true" />,
           menu: <Menu size={18} strokeWidth={1.9} aria-hidden="true" />,
         };
-        const isCurrentInQuickBar = mobileQuickNav.some((item) => item.id !== 'menu' && item.id === tab);
+        const visibleMobileQuickNav = mobileQuickNav.filter(
+          (item) => item.id === 'menu' || isModuleEnabled(enabledModules, item.id),
+        );
+        if (visibleMobileQuickNav.length === 0) return null;
+        const isCurrentInQuickBar = visibleMobileQuickNav.some((item) => item.id !== 'menu' && item.id === tab);
         return (
           <nav
             className="mobile-bottom-nav no-print"
             aria-label="Điều hướng nhanh trên điện thoại"
-            style={{ gridTemplateColumns: `repeat(${mobileQuickNav.length}, minmax(0, 1fr))` }}
+            style={{ gridTemplateColumns: `repeat(${visibleMobileQuickNav.length}, minmax(0, 1fr))` }}
           >
-            {mobileQuickNav.map((item) => {
+            {visibleMobileQuickNav.map((item) => {
               if (item.id === 'menu') {
                 return (
                   <button

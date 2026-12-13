@@ -180,6 +180,7 @@ import {
   updateCustomAdminPassword,
   exportFullBackup,
   restoreFullBackup,
+  validateBackupPayload,
   resetSelectedData,
   updateSettings,
   createManualTransaction,
@@ -720,6 +721,7 @@ function getEdgeCapabilities(env: Env): EdgeCapabilities {
     access_configured: Boolean(env.CF_ACCESS_TEAM_DOMAIN?.trim() && env.CF_ACCESS_AUD?.trim()),
     google_tts_configured: Boolean(env.GOOGLE_TTS_API_KEY?.trim()),
     smart_placement: true,
+    r2_backup: Boolean(env.BACKUP_BUCKET),
   };
 }
 
@@ -962,6 +964,7 @@ async function handleApiRequest(
       google_auth_enabled: Boolean(settings.google_auth_enabled && googleClientId),
       google_client_id: googleClientId || null,
       app_title: resolveAppTitle(settings, env),
+      enabled_modules: settings.enabled_modules,
       password_configured: Boolean(secrets.adminPassword),
       generated_admin_password:
         !auth.authenticated && secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed
@@ -3561,6 +3564,18 @@ async function handleVisionVerifyReceipt(params: {
     if (method === 'PUT') {
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {
+        if (typeof body.expected_revision === 'string' && body.expected_revision.trim()) {
+          const currentForRev = await getSettings(env.DB, env);
+          if (currentForRev.settings_revision && currentForRev.settings_revision !== body.expected_revision.trim()) {
+            return json(
+              {
+                error: 'Cài đặt vừa được cập nhật từ tab hoặc thiết bị khác. Vui lòng bấm Làm mới trước khi lưu.',
+                code: 'SETTINGS_CONFLICT',
+              },
+              409,
+            );
+          }
+        }
         if (body.domain_lock_enabled !== undefined || body.allowed_domains !== undefined) {
           const current = await getSettings(env.DB, env);
           const nextEnabled =
@@ -3729,6 +3744,104 @@ async function handleVisionVerifyReceipt(params: {
       return json({ ok: true, data: result });
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : 'Khôi phục dữ liệu từ S3/R2 thất bại' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/backup/r2/list') {
+    if (!env.BACKUP_BUCKET) {
+      return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
+    }
+    const listed = await env.BACKUP_BUCKET.list({ prefix: 'backups/', limit: 50 });
+    const items = (listed.objects || [])
+      .map((obj) => ({
+        key: obj.key,
+        size: obj.size,
+        last_modified: obj.uploaded ? obj.uploaded.toISOString() : '',
+      }))
+      .sort((a, b) => b.last_modified.localeCompare(a.last_modified));
+    return json({ ok: true, data: items });
+  }
+
+  if (method === 'POST' && path === '/api/backup/r2/upload') {
+    if (!isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+    }
+    if (!env.BACKUP_BUCKET) {
+      return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
+    }
+    try {
+      const body: { include_secrets?: boolean; password?: string } = await readJsonBody<{ include_secrets?: boolean; password?: string }>(request).catch(() => ({}));
+      const includeSecrets = Boolean(body?.include_secrets);
+      const password = typeof body?.password === 'string' ? body.password.trim() : '';
+      const backup = await exportFullBackup(env.DB, { includeSecrets });
+      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const key = password ? `backups/pay-personal-backup-${ts}.enc.json` : `backups/pay-personal-backup-${ts}.json`;
+      const payloadToStore = password ? await encryptBackupPayload(backup, password) : backup;
+      const bodyText = JSON.stringify(payloadToStore, null, 2);
+      await env.BACKUP_BUCKET.put(key, bodyText, {
+        httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      });
+      return json({
+        ok: true,
+        data: {
+          key,
+          size: bodyText.length,
+          encrypted: Boolean(password),
+          exported_at: backup.exported_at,
+          checksum: backup.checksum,
+          counts: backup.counts,
+        },
+      });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Đẩy sao lưu lên R2 thất bại' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/r2/restore') {
+    if (!isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+    }
+    if (!env.BACKUP_BUCKET) {
+      return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
+    }
+    try {
+      const body = await readJsonBody<{ key?: string; password?: string }>(request);
+      const key = String(body?.key || '').trim();
+      const password = typeof body?.password === 'string' ? body.password.trim() : '';
+      if (!key || !key.startsWith('backups/')) {
+        return json({ error: 'Key sao lưu R2 không hợp lệ' }, 400);
+      }
+      const obj = await env.BACKUP_BUCKET.get(key);
+      if (!obj) return json({ error: 'Không tìm thấy bản sao lưu trên R2' }, 404);
+      const rawJson = await obj.text();
+      const parsed = JSON.parse(rawJson);
+      const plainBackup = isEncryptedBackupEnvelope(parsed)
+        ? await decryptBackupPayload(parsed, password)
+        : parsed;
+      const result = await restoreFullBackup(env.DB, plainBackup);
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Khôi phục từ R2 thất bại' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/validate') {
+    try {
+      const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request);
+      let plainBackup: unknown;
+      if (body && typeof body === 'object' && typeof body.sql === 'string') {
+        plainBackup = parseSqlBackupToPayload(body.sql);
+      } else {
+        const raw = body && typeof body === 'object' && 'backup' in body ? body.backup : body;
+        const password = typeof body?.password === 'string' ? body.password.trim() : '';
+        plainBackup = isEncryptedBackupEnvelope(raw)
+          ? await decryptBackupPayload(raw, password)
+          : raw;
+      }
+      const validation = await validateBackupPayload(plainBackup);
+      return json({ ok: validation.valid, data: validation });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Kiểm tra file sao lưu thất bại' }, 400);
     }
   }
 

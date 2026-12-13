@@ -51,8 +51,13 @@ function stripHostPort(raw: string): string {
 
 export function normalizeDomainHost(raw: string): string | null {
   const clean = stripHostPort(raw);
-  if (!clean || clean.length > 253) return null;
-  if (clean.includes('*') || clean.includes(' ')) return null;
+  if (!clean || clean.length > 253 || clean.includes(' ')) return null;
+  if (clean.startsWith('*.')) {
+    const base = clean.slice(2);
+    if (!base || base.includes('*')) return null;
+    return HOSTNAME_RE.test(base) ? `*.${base}` : null;
+  }
+  if (clean.includes('*')) return null;
   if (HOSTNAME_RE.test(clean)) return clean;
   return null;
 }
@@ -120,7 +125,15 @@ export function isRequestHostAllowed(
   const cleanReq = stripHostPort(requestHost);
   if (!cleanReq) return false;
   if (isLocalDevHost(cleanReq)) return true;
-  return allowedDomains.some((d) => stripHostPort(d) === cleanReq);
+  return allowedDomains.some((d) => {
+    const entry = stripHostPort(d);
+    if (!entry) return false;
+    if (entry.startsWith('*.')) {
+      const suffix = entry.slice(1); // '.example.com'
+      return cleanReq.endsWith(suffix) && cleanReq.length > suffix.length;
+    }
+    return entry === cleanReq;
+  });
 }
 
 export function validateDomainLockConfig(params: {
@@ -137,7 +150,7 @@ export function validateDomainLockConfig(params: {
   }
   const cleanCurrent = stripHostPort(params.currentHost);
   if (cleanCurrent && !isLocalDevHost(cleanCurrent)) {
-    const included = params.allowedDomains.some((d) => stripHostPort(d) === cleanCurrent);
+    const included = isRequestHostAllowed(cleanCurrent, params.allowedDomains, true);
     if (!included) {
       return {
         ok: false,

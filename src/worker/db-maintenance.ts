@@ -1,4 +1,5 @@
-import type { FullBackupPayload, RestoreBackupResult } from '../shared/types';
+import type { BackupValidationResult, FullBackupPayload, RestoreBackupResult } from '../shared/types';
+import { sha256Hex } from './crypto';
 import {
   RESET_SCOPE_DEFINITIONS,
   resolveResetScopesWithDependencies,
@@ -65,13 +66,74 @@ export async function exportFullBackup(
     counts[table] = rows.length;
   }
 
+  const checksum = await sha256Hex(JSON.stringify(tables));
   return {
     format: 'pay-personal-backup',
     version: 1,
     exported_at: new Date().toISOString(),
     include_secrets: includeSecrets,
+    checksum,
     counts,
     tables,
+  };
+}
+
+export async function validateBackupPayload(rawPayload: unknown): Promise<BackupValidationResult> {
+  if (!rawPayload || typeof rawPayload !== 'object') {
+    throw new Error('Dữ liệu sao lưu không hợp lệ');
+  }
+  const payload = rawPayload as Partial<FullBackupPayload>;
+  if (
+    payload.format !== 'pay-personal-backup' ||
+    payload.version !== 1 ||
+    !payload.tables ||
+    typeof payload.tables !== 'object'
+  ) {
+    throw new Error('File sao lưu không đúng định dạng pay-personal-backup v1');
+  }
+  const incomingTables = payload.tables as Record<string, unknown>;
+  const counts: Record<string, number> = {};
+  let totalRows = 0;
+  let txCreditTotal = 0;
+  let txDebitTotal = 0;
+  const warnings: string[] = [];
+
+  for (const table of BACKUP_TABLES_RESTORE_ORDER) {
+    const rows = Array.isArray(incomingTables[table]) ? incomingTables[table] : [];
+    counts[table] = rows.length;
+    totalRows += rows.length;
+    if (table === 'transactions') {
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') continue;
+        const r = row as Record<string, unknown>;
+        const amt = Math.abs(Number(r.amount || 0));
+        if (!Number.isFinite(amt)) continue;
+        if (r.transaction_type === 'debit') txDebitTotal += amt;
+        else txCreditTotal += amt;
+      }
+    }
+  }
+
+  let checksumStatus: 'verified' | 'mismatch' | 'missing' = 'missing';
+  if (typeof payload.checksum === 'string' && payload.checksum.trim()) {
+    const expected = await sha256Hex(JSON.stringify(payload.tables));
+    checksumStatus = expected.toLowerCase() === payload.checksum.trim().toLowerCase() ? 'verified' : 'mismatch';
+    if (checksumStatus === 'mismatch') {
+      warnings.push('Mã kiểm tra toàn vẹn SHA-256 không khớp — file có thể đã bị chỉnh sửa hoặc hỏng.');
+    }
+  } else {
+    warnings.push('Bản sao lưu cũ chưa có mã kiểm tra SHA-256 (vẫn có thể khôi phục bình thường).');
+  }
+
+  return {
+    valid: checksumStatus !== 'mismatch',
+    checksum_status: checksumStatus,
+    exported_at: typeof payload.exported_at === 'string' ? payload.exported_at : null,
+    total_rows: totalRows,
+    tx_credit_total: Math.round(txCreditTotal),
+    tx_debit_total: Math.round(txDebitTotal),
+    counts,
+    warnings,
   };
 }
 
@@ -91,6 +153,13 @@ export async function restoreFullBackup(
     typeof payload.tables !== 'object'
   ) {
     throw new Error('File sao lưu không đúng định dạng pay-personal-backup v1');
+  }
+
+  if (typeof payload.checksum === 'string' && payload.checksum.trim()) {
+    const expectedChecksum = await sha256Hex(JSON.stringify(payload.tables));
+    if (expectedChecksum.toLowerCase() !== payload.checksum.trim().toLowerCase()) {
+      throw new Error('Mã kiểm tra toàn vẹn (SHA-256 checksum) không khớp — file sao lưu có thể đã bị hỏng hoặc chỉnh sửa');
+    }
   }
 
   const incomingTables = payload.tables as Record<string, unknown>;

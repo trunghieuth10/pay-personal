@@ -9,6 +9,8 @@ import { matchWalletForTransaction } from '../shared/wallets';
 import { listActiveWallets } from './wallets-db';
 import { DEFAULT_CHART_IMAGE_SCALE, normalizeChartImageScale } from '../shared/report-charts';
 import { generateDisplayCode } from '../shared/display-code';
+import { normalizeEnabledModules } from '../shared/modules';
+import { autoMapStatementHeaders, parseStatementDate, parseStatementMoney } from '../shared/statement';
 import type {
   AccountBalanceSummary,
   AdminAuthMethod,
@@ -1627,6 +1629,8 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     email_backup_forward_to: map.get('email_backup_forward_to') ?? '',
     domain_lock_enabled: map.get('domain_lock_enabled') === 'true',
     allowed_domains: parseAllowedDomains(map.get('allowed_domains') ?? ''),
+    enabled_modules: normalizeEnabledModules(map.get('enabled_modules')),
+    settings_revision: (map.get('settings_revision') ?? '').trim(),
   };
 
   let mapForDb = cachedByEnv;
@@ -2222,6 +2226,12 @@ export async function updateSettings(
   }
   if (patch.domain_lock_enabled !== undefined) {
     entries.push(['domain_lock_enabled', patch.domain_lock_enabled ? 'true' : 'false']);
+  }
+  if (patch.enabled_modules !== undefined) {
+    entries.push(['enabled_modules', JSON.stringify(normalizeEnabledModules(patch.enabled_modules))]);
+  }
+  if (entries.length > 0) {
+    entries.push(['settings_revision', `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`]);
   }
 
   if (entries.length > 0) {
@@ -5677,6 +5687,7 @@ export {
   BACKUP_TABLES_RESTORE_ORDER,
   exportFullBackup,
   restoreFullBackup,
+  validateBackupPayload,
   resetSelectedData,
   type ResetSelectedDataResult,
 } from './db-maintenance';
@@ -5888,22 +5899,24 @@ export async function importTransactionsCsv(
     throw new Error('File CSV trống hoặc không có dòng dữ liệu hợp lệ');
   }
 
+  const mapped = autoMapStatementHeaders(normalizedHeaders);
   const colIdx = (...candidates: string[]): number =>
     normalizedHeaders.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
 
-  const idxDate = colIdx('thoi gian', 'ngay', 'transaction date', 'date');
-  const idxBank = colIdx('ngan hang', 'bank code', 'bank');
-  const idxAcc = colIdx('so tai khoan', 'account number', 'tai khoan');
-  const idxType = colIdx('loai', 'transaction type', 'type');
-  const idxAmount = colIdx('so tien', 'amount');
-  const idxOrder = colIdx('ma don', 'order id');
-  const idxRef = colIdx('ma tham chieu', 'reference code');
-  const idxSender = colIdx('nguoi gui', 'sender');
-  const idxDesc = colIdx('noi dung', 'description', 'ghi chu');
-  const idxExclude = colIdx('an bao cao', 'exclude');
+  const idxDate = mapped.date >= 0 ? mapped.date : colIdx('thoi gian', 'ngay', 'transaction date', 'date');
+  const idxBank = mapped.bank >= 0 ? mapped.bank : colIdx('ngan hang', 'bank code', 'bank');
+  const idxAcc = mapped.account >= 0 ? mapped.account : colIdx('so tai khoan', 'account number', 'tai khoan');
+  const idxType = mapped.type >= 0 ? mapped.type : colIdx('loai', 'transaction type', 'type');
+  const idxAmount = mapped.amount >= 0 ? mapped.amount : colIdx('so tien', 'amount');
+  const idxCredit = mapped.credit;
+  const idxDebit = mapped.debit;
+  const idxRef = mapped.ref >= 0 ? mapped.ref : colIdx('ma tham chieu', 'reference code');
+  const idxSender = mapped.sender >= 0 ? mapped.sender : colIdx('nguoi gui', 'sender');
+  const idxDesc = mapped.memo >= 0 ? mapped.memo : colIdx('noi dung', 'description', 'ghi chu');
+  const idxExclude = mapped.hidden >= 0 ? mapped.hidden : colIdx('an bao cao', 'exclude');
 
-  if (idxAmount < 0) {
-    throw new Error('Thiếu cột Số tiền (VND) trong file CSV');
+  if (idxAmount < 0 && idxCredit < 0 && idxDebit < 0) {
+    throw new Error('Thiếu cột Số tiền (VND) hoặc cặp cột Tiền vào / Tiền ra trong file sao kê');
   }
 
   let imported = 0;
@@ -5912,30 +5925,56 @@ export async function importTransactionsCsv(
 
   for (let i = 0; i < Math.min(rows.length, 500); i += 1) {
     const r = rows[i];
-    const amt = Math.abs(parseCsvNumber(r[idxAmount]));
+    let amt = 0;
+    let txType: 'credit' | 'debit' = 'credit';
+
+    if (idxCredit >= 0 || idxDebit >= 0) {
+      const creditVal = idxCredit >= 0 ? Math.abs(parseStatementMoney(r[idxCredit])) : 0;
+      const debitVal = idxDebit >= 0 ? Math.abs(parseStatementMoney(r[idxDebit])) : 0;
+      if (creditVal > 0 && debitVal <= 0) {
+        amt = creditVal;
+        txType = 'credit';
+      } else if (debitVal > 0 && creditVal <= 0) {
+        amt = debitVal;
+        txType = 'debit';
+      } else if (idxAmount >= 0) {
+        const signed = parseStatementMoney(r[idxAmount]);
+        amt = Math.abs(signed || parseCsvNumber(r[idxAmount]));
+        const rawType = idxType >= 0 ? (r[idxType] || '').toLowerCase() : '';
+        txType =
+          signed < 0 || rawType.includes('chi') || rawType.includes('debit') || rawType.includes('-')
+            ? 'debit'
+            : 'credit';
+      }
+    } else {
+      const signed = parseStatementMoney(r[idxAmount]);
+      amt = Math.abs(signed || parseCsvNumber(r[idxAmount]));
+      const rawType = idxType >= 0 ? (r[idxType] || '').toLowerCase() : '';
+      txType =
+        signed < 0 || rawType.includes('chi') || rawType.includes('debit') || rawType.includes('-')
+          ? 'debit'
+          : 'credit';
+    }
+
     if (!Number.isFinite(amt) || amt <= 0) {
       skipped += 1;
       continue;
     }
 
-    const rawType = idxType >= 0 ? (r[idxType] || '').toLowerCase() : '';
-    const txType: 'credit' | 'debit' =
-      rawType.includes('chi') || rawType.includes('debit') || rawType.includes('-') ? 'debit' : 'credit';
-
     const rawDate = idxDate >= 0 ? (r[idxDate] || '').trim() : '';
-    let txDate = new Date().toISOString();
-    if (/^\d{4}-\d{2}-\d{2}/.test(rawDate)) {
-      txDate = rawDate.includes('T') ? rawDate : `${rawDate.slice(0, 10)}T12:00:00+07:00`;
-    } else {
-      const dm = rawDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-      if (dm) {
-        const yyyy = dm[3];
-        const mm = dm[2].padStart(2, '0');
-        const dd = dm[1].padStart(2, '0');
-        const hh = (dm[4] || '12').padStart(2, '0');
-        const mi = (dm[5] || '00').padStart(2, '0');
-        const ss = (dm[6] || '00').padStart(2, '0');
-        txDate = `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
+    const txDate = parseStatementDate(rawDate) || new Date().toISOString();
+
+    const refCode = idxRef >= 0 ? (r[idxRef] || '').trim() : '';
+    if (refCode.length >= 4) {
+      const existingDup = await db
+        .prepare(
+          "SELECT id FROM transactions WHERE transaction_type = ? AND amount = ? AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?) LIMIT 1",
+        )
+        .bind(txType, Math.round(amt), refCode)
+        .first<{ id: number }>();
+      if (existingDup) {
+        skipped += 1;
+        continue;
       }
     }
 
@@ -5947,10 +5986,10 @@ export async function importTransactionsCsv(
         amount: Math.round(amt),
         transaction_type: txType,
         bank_code: (idxBank >= 0 ? r[idxBank] : '') || 'CASH',
-        bank_name: (idxBank >= 0 ? r[idxBank] : '') || 'Tiền mặt / CSV',
+        bank_name: (idxBank >= 0 ? r[idxBank] : '') || 'Tiền mặt / Sao kê',
         account_number: idxAcc >= 0 ? r[idxAcc] || undefined : undefined,
         sender_name: idxSender >= 0 ? r[idxSender] || undefined : undefined,
-        description: (idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ CSV',
+        description: (idxDesc >= 0 ? r[idxDesc] : '') || 'Nhập từ sao kê',
         transaction_date: txDate,
         exclude_from_report: excludeFromReport,
       });

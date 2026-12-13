@@ -4,6 +4,7 @@ export interface Env {
   DB: D1Database;
   ASSETS?: Fetcher;
   AI?: Ai;
+  BACKUP_BUCKET?: R2Bucket;
   REALTIME_HUB?: DurableObjectNamespace<RealtimeHub>;
   ADMIN_PASSWORD?: string;
   SESSION_SECRET?: string;

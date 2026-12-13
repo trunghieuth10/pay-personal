@@ -48,6 +48,12 @@ import {
 import { findInvalidDomainTokens, isLocalDevHost, normalizeDomainHost, parseAllowedDomains, validateDomainLockConfig } from '../../shared/allowed-domains';
 import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/backup-crypto';
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
+import {
+  ALL_MODULE_IDS,
+  TOGGLEABLE_MODULES,
+  normalizeEnabledModules,
+  type ToggleableModuleId,
+} from '../../shared/modules';
 import type {
   AiProviderMode,
   BankAccountRecord,
@@ -57,6 +63,7 @@ import type {
   CatalogMappingPreset,
   EdgeCapabilities,
   ParsedTransactionResult,
+  BackupValidationResult,
   FullBackupPayload,
   ReceiptDividerStyle,
   S3BackupItem,
@@ -374,6 +381,7 @@ export function SettingsView({
   // D1 Settings state
   const [settings, setSettings] = useState<AppSettingsWithOtter | null>(null);
   const [appTitleInput, setAppTitleInput] = useState('');
+  const [enabledModules, setEnabledModules] = useState<ToggleableModuleId[]>(ALL_MODULE_IDS);
   const [shopName, setShopName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
   const [shopAddress, setShopAddress] = useState('');
@@ -399,6 +407,8 @@ export function SettingsView({
     counts: Record<string, number>;
   } | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [restoreValidation, setRestoreValidation] = useState<BackupValidationResult | null>(null);
+  const [validatingRestore, setValidatingRestore] = useState(false);
   const restoreFileInputRef = useRef<HTMLInputElement>(null);
   const [s3Endpoint, setS3Endpoint] = useState('');
   const [s3Region, setS3Region] = useState('auto');
@@ -413,6 +423,10 @@ export function SettingsView({
   const [s3LoadingList, setS3LoadingList] = useState(false);
   const [s3Items, setS3Items] = useState<S3BackupItem[]>([]);
   const [s3RestoringKey, setS3RestoringKey] = useState<string | null>(null);
+  const [r2Uploading, setR2Uploading] = useState(false);
+  const [r2LoadingList, setR2LoadingList] = useState(false);
+  const [r2Items, setR2Items] = useState<S3BackupItem[]>([]);
+  const [r2RestoringKey, setR2RestoringKey] = useState<string | null>(null);
   const [receiptFooter, setReceiptFooter] = useState('Cảm ơn Quý khách và hẹn gặp lại!');
   const [qrSubtitle, setQrSubtitle] = useState('Quét mã VietQR để thanh toán');
   const [qrPresetTags, setQrPresetTags] = useState<string[]>(DEFAULT_QR_TAGS);
@@ -613,6 +627,7 @@ export function SettingsView({
       try { window.localStorage.setItem('pp_mobile_quick_nav_hidden', s.mobile_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
     }
     setAppTitleInput(s.app_title || '');
+    setEnabledModules(normalizeEnabledModules(s.enabled_modules));
     setShopName(s.shop_name || '');
     setShopPhone(s.shop_phone || '');
     setShopAddress(s.shop_address || '');
@@ -798,6 +813,7 @@ export function SettingsView({
     if (!settings) return false;
     return (
       appTitleInput.trim() !== (settings.app_title || '') ||
+      enabledModules.join(',') !== normalizeEnabledModules(settings.enabled_modules).join(',') ||
       shopName.trim() !== (settings.shop_name || '') ||
       shopPhone.trim() !== (settings.shop_phone || '') ||
       shopAddress.trim() !== (settings.shop_address || '') ||
@@ -877,6 +893,7 @@ export function SettingsView({
   }, [
     settings,
     appTitleInput,
+    enabledModules,
     shopName,
     shopPhone,
     shopAddress,
@@ -1339,8 +1356,15 @@ export function SettingsView({
         exported_at: plain.exported_at,
         counts: plain.counts || {},
       });
+      setRestoreValidation(null);
+      setValidatingRestore(true);
+      api.validateBackup(plain)
+        .then((res) => setRestoreValidation(res.data))
+        .catch(() => setRestoreValidation(null))
+        .finally(() => setValidatingRestore(false));
     } catch (err) {
       setRestorePreview(null);
+      setRestoreValidation(null);
       notify(err instanceof Error ? err.message : 'Không đọc được file sao lưu (.json hoặc .sql)', 'error');
     }
   };
@@ -1417,6 +1441,58 @@ export function SettingsView({
     }
   };
 
+  const handleLoadR2List = async () => {
+    setR2LoadingList(true);
+    try {
+      const res = await api.listR2Backups();
+      setR2Items(res.data || []);
+      if (!res.data?.length) notify('Chưa có file sao lưu .json nào trong R2 Bucket Binding', 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không đọc được danh sách R2 Binding', 'error');
+    } finally {
+      setR2LoadingList(false);
+    }
+  };
+
+  const handleUploadR2Backup = async () => {
+    setR2Uploading(true);
+    try {
+      const pass = backupPassword.trim() || undefined;
+      const res = await api.uploadR2Backup(backupIncludeSecrets, pass);
+      notify(
+        res.data.encrypted
+          ? `Đã sao lưu (đã mã hoá) lên R2 Binding: ${res.data.key}`
+          : `Đã sao lưu lên R2 Binding: ${res.data.key}`,
+      );
+      void handleLoadR2List();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Tải sao lưu lên R2 Binding thất bại', 'error');
+    } finally {
+      setR2Uploading(false);
+    }
+  };
+
+  const handleRestoreFromR2 = async (key: string) => {
+    if (key.endsWith('.enc.json') && !backupPassword.trim()) {
+      notify('File này đã mã hoá — vui lòng nhập mật khẩu mã hoá / giải mã ở ô phía trên trước khi khôi phục', 'error');
+      return;
+    }
+    if (!window.confirm(`Khôi phục toàn bộ dữ liệu từ file "${key}" trên Cloudflare R2? Dữ liệu hiện tại sẽ bị thay thế.`)) {
+      return;
+    }
+    setR2RestoringKey(key);
+    try {
+      const res = await api.restoreR2Backup(key, backupPassword.trim() || undefined);
+      await load();
+      onSettingsSaved?.();
+      notify(`Đã khôi phục từ R2 Binding (${res.data.counts?.transactions ?? 0} giao dịch)`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khôi phục từ R2 Binding thất bại', 'error');
+    } finally {
+      setR2RestoringKey(null);
+    }
+  };
+
   const handleConfirmRestore = async () => {
     if (!restorePreview) return;
     if (restorePreview.encrypted && !restorePassword.trim()) {
@@ -1463,7 +1539,9 @@ export function SettingsView({
     setSaving(true);
     try {
       const res = await api.updateSettings({
+        expected_revision: settings?.settings_revision,
         app_title: appTitleInput.trim(),
+        enabled_modules: enabledModules,
         shop_name: shopName.trim(),
         shop_phone: shopPhone.trim(),
         shop_address: shopAddress.trim(),
@@ -2502,6 +2580,67 @@ export function SettingsView({
                   </button>
                 </div>
               )}
+            </div>
+          </section>
+
+          <section className="panel" style={{ marginTop: 18 }}>
+            <div className="panel-header">
+              <div>
+                <h2>Quản lý Module (Bật / Tắt tính năng)</h2>
+                <p className="panel-sub">
+                  Ẩn các module chưa dùng khỏi thanh điều hướng và menu điện thoại để giao diện gọn gàng hơn. Dữ liệu đã lưu không bị xóa khi tắt.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setEnabledModules([...ALL_MODULE_IDS])}
+                >
+                  Bật tất cả
+                </button>
+              </div>
+            </div>
+            <div className="panel-body">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
+                {TOGGLEABLE_MODULES.map((mod) => {
+                  const checked = enabledModules.includes(mod.id);
+                  return (
+                    <label
+                      key={mod.id}
+                      className="flat-well"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 10,
+                        padding: '10px 12px',
+                        cursor: 'pointer',
+                        borderColor: checked ? 'var(--accent)' : undefined,
+                        opacity: checked ? 1 : 0.72,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        style={{ marginTop: 3 }}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setEnabledModules((prev) =>
+                              prev.includes(mod.id) ? prev : [...prev, mod.id],
+                            );
+                          } else {
+                            setEnabledModules((prev) => prev.filter((id) => id !== mod.id));
+                          }
+                        }}
+                      />
+                      <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <strong style={{ fontSize: 13 }}>{mod.label}</strong>
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>{mod.description}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
           </section>
 
@@ -5600,7 +5739,7 @@ export function SettingsView({
                   <textarea
                     className="input mono"
                     rows={3}
-                    placeholder={"pay.tenmien1.com\napp.tenmien2.com"}
+                    placeholder={"pay.tenmien1.com\n*.tenmien2.com"}
                     value={allowedDomainsText}
                     onChange={(e) => setAllowedDomainsText(e.target.value)}
                   />
@@ -5615,7 +5754,7 @@ export function SettingsView({
                     </span>
                   )}
                   <span className="field-hint">
-                    Lưu ý: Nếu Telegram Webhook hoặc MacroDroid / iPhone Shortcut đang trỏ về link <code className="mono">*.workers.dev</code>, hãy cập nhật sang tên miền mới trước khi bật khoá. Nếu tên miền gặp sự cố DNS sau này, chạy <code className="mono">DELETE FROM settings WHERE key = &apos;domain_lock_enabled&apos;;</code> trong Cloudflare D1 Console để mở khoá khẩn cấp.
+                    Hỗ trợ wildcard subdomain dạng <code className="mono">*.tenmien.com</code> (khớp mọi tên miền con cấp 1 trở xuống). Lưu ý: Nếu Telegram Webhook hoặc MacroDroid / iPhone Shortcut đang trỏ về link <code className="mono">*.workers.dev</code>, hãy cập nhật sang tên miền mới trước khi bật khoá. Nếu tên miền gặp sự cố DNS sau này, chạy <code className="mono">DELETE FROM settings WHERE key = &apos;domain_lock_enabled&apos;;</code> trong Cloudflare D1 Console để mở khoá khẩn cấp.
                   </span>
                 </div>
               </div>
@@ -6049,6 +6188,72 @@ export function SettingsView({
                   )}
                 </div>
 
+                {edgeCapabilities?.r2_backup && (
+                  <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '13.5px' }}>Cloudflare R2 Binding (BACKUP_BUCKET)</strong>
+                      <span className="badge badge-success">Đã gắn trực tiếp trên Worker</span>
+                    </div>
+                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                      Sao lưu và khôi phục trực tiếp vào R2 Bucket được khai báo trong <code className="mono">wrangler.toml</code> mà không cần nhập Access Key / Secret Key.
+                    </p>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={r2Uploading}
+                        onClick={() => void handleUploadR2Backup()}
+                      >
+                        <Cloud size={14} aria-hidden="true" />
+                        <span>{r2Uploading ? 'Đang đẩy lên R2...' : 'Sao lưu lên R2 ngay'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={r2LoadingList}
+                        onClick={() => void handleLoadR2List()}
+                      >
+                        <RefreshCw size={14} className={r2LoadingList ? 'spin-icon' : ''} aria-hidden="true" />
+                        <span>{r2LoadingList ? 'Đang tải...' : 'Tải danh sách R2'}</span>
+                      </button>
+                    </div>
+                    {r2Items.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {r2Items.map((item) => (
+                          <div
+                            key={item.key}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                              flexWrap: 'wrap',
+                              paddingTop: 6,
+                              borderTop: '1px solid var(--border)',
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div className="mono" style={{ fontSize: '12px', wordBreak: 'break-all' }}>{item.key}</div>
+                              <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+                                {item.lastModified ? new Date(item.lastModified).toLocaleString('vi-VN') : '—'} · {Math.max(1, Math.round(item.size / 1024))} KB
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              disabled={r2RestoringKey !== null}
+                              onClick={() => void handleRestoreFromR2(item.key)}
+                            >
+                              <RotateCw size={13} aria-hidden="true" />
+                              <span>{r2RestoringKey === item.key ? 'Đang khôi phục...' : 'Khôi phục'}</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {restorePreview && (
                   <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -6072,6 +6277,27 @@ export function SettingsView({
                       <span>Webhook: <strong>{restorePreview.counts?.webhooks ?? 0}</strong></span>
                       <span>Cài đặt: <strong>{restorePreview.counts?.settings ?? 0}</strong></span>
                     </div>
+                    {!restorePreview.encrypted && (
+                      <div style={{ fontSize: '12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {validatingRestore && (
+                          <span className="badge badge-info">Đang kiểm tra toàn vẹn SHA-256...</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.checksum_status === 'verified' && (
+                          <span className="badge badge-success">✓ Khớp chữ ký toàn vẹn SHA-256</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.checksum_status === 'mismatch' && (
+                          <span className="badge badge-danger">✕ Sai chữ ký toàn vẹn SHA-256</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.checksum_status === 'missing' && (
+                          <span className="badge badge-warning">⚠ File cũ không có chữ ký SHA-256</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.warnings?.length ? (
+                          <span style={{ color: 'var(--ink-secondary)' }}>
+                            {restoreValidation.warnings.join(' · ')}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
                     {restorePreview.encrypted && (
                       <label className="field" style={{ maxWidth: 380 }}>
                         <span className="field-label">Mật khẩu giải mã file sao lưu</span>
@@ -6088,7 +6314,7 @@ export function SettingsView({
                       <button
                         type="button"
                         className="btn btn-danger btn-sm"
-                        disabled={restoring}
+                        disabled={restoring || validatingRestore || Boolean(restoreValidation && !restoreValidation.valid)}
                         onClick={() => void handleConfirmRestore()}
                       >
                         <RotateCw size={14} aria-hidden="true" />

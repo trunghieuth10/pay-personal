@@ -1,6 +1,7 @@
 import type { TelegramMenuButtonId } from './telegram-menu';
 import type { MobileQuickNavItem } from './mobile-quick-nav';
 import type { DashboardLayoutConfig } from './dashboard-layout';
+import type { ToggleableModuleId } from './modules';
 export type TransactionDirection = 'credit' | 'debit';
 export type ParseMethod = 'regex' | 'rule' | 'ai' | 'json' | 'filter' | 'manual';
 export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom';
@@ -528,6 +529,8 @@ export interface AppSettings {
   email_backup_forward_to: string;
   domain_lock_enabled: boolean;
   allowed_domains: string[];
+  enabled_modules?: ToggleableModuleId[];
+  settings_revision?: string;
 }
 
 export interface EdgeCapabilities {
@@ -537,6 +540,7 @@ export interface EdgeCapabilities {
   access_configured: boolean;
   google_tts_configured: boolean;
   smart_placement: boolean;
+  r2_backup?: boolean;
 }
 
 export interface PublicPaymentLinkRealtimeSnapshot {
@@ -1022,8 +1026,20 @@ export interface FullBackupPayload {
   version: 1;
   exported_at: string;
   include_secrets: boolean;
+  checksum?: string;
   counts: Record<string, number>;
   tables: Record<string, Array<Record<string, unknown>>>;
+}
+
+export interface BackupValidationResult {
+  valid: boolean;
+  checksum_status: 'verified' | 'mismatch' | 'missing';
+  exported_at: string | null;
+  total_rows: number;
+  tx_credit_total: number;
+  tx_debit_total: number;
+  counts: Record<string, number>;
+  warnings: string[];
 }
 
 export interface S3BackupItem {

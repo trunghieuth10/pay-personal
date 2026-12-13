@@ -6,6 +6,7 @@ import {
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
 import type { StoredMail } from '../shared/mail';
+import type { ToggleableModuleId } from '../shared/modules';
 import type {
   AdminAuthMethod,
   AdminPasskey,
@@ -47,6 +48,7 @@ import type {
   DashboardSummary,
   DebtRecord,
   DebtSummary,
+  BackupValidationResult,
   FullBackupPayload,
   RestoreBackupResult,
   S3BackupItem,
@@ -184,6 +186,7 @@ export const api = {
       generated_admin_password: string | null;
       turnstile_site_key?: string | null;
       edge_capabilities?: EdgeCapabilities;
+      enabled_modules?: ToggleableModuleId[];
     }>('/api/auth/me', { cache: 'no-store' }),
 
   claimBootstrapPassword: () =>
@@ -931,7 +934,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  updateSettings: (patch: Partial<AppSettingsWithOtter>) =>
+  updateSettings: (patch: Partial<AppSettingsWithOtter> & { expected_revision?: string }) =>
     requestJson<{ data: AppSettingsWithOtter }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(patch),
@@ -1307,6 +1310,29 @@ export const api = {
     requestJson<{ ok: boolean; data: RestoreBackupResult }>('/api/restore', {
       method: 'POST',
       body: JSON.stringify({ backup, password: password || undefined }),
+    }),
+
+  validateBackup: (backup: FullBackupPayload | Record<string, unknown>) =>
+    requestJson<{ ok: boolean; data: BackupValidationResult }>('/api/backup/validate', {
+      method: 'POST',
+      body: JSON.stringify({ backup }),
+    }),
+
+  listR2Backups: () => requestJson<{ data: S3BackupItem[] }>('/api/backup/r2/list'),
+
+  uploadR2Backup: (includeSecrets = true, password?: string) =>
+    requestJson<{
+      ok: boolean;
+      data: { key: string; size: number; encrypted?: boolean; exported_at: string; counts: Record<string, number> };
+    }>('/api/backup/r2/upload', {
+      method: 'POST',
+      body: JSON.stringify({ include_secrets: includeSecrets, password: password || undefined }),
+    }),
+
+  restoreR2Backup: (key: string, password?: string) =>
+    requestJson<{ ok: boolean; data: RestoreBackupResult }>('/api/backup/r2/restore', {
+      method: 'POST',
+      body: JSON.stringify({ key, password: password || undefined }),
     }),
 
   verifyTransferReceipt: (payload: {
