@@ -16,6 +16,7 @@ import {
   Check,
   ChevronDown,
   Wallet,
+  Camera,
 } from 'lucide-react';
 import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
 import { getParseMethodBadge } from '../parse-method';
@@ -24,6 +25,7 @@ import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { parseXlsxSheets, sheetToGenericCsv } from '../xlsx-reader';
+import { fileToBoundedDataUrl } from '../push';
 import { CopyChip, useToast } from '../components/Toast';
 import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
 
@@ -83,6 +85,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const [creditCards, setCreditCards] = useState<BankAccountRecord[]>([]);
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualSaving, setManualSaving] = useState(false);
+  const [receiptScanning, setReceiptScanning] = useState(false);
+  const receiptInputRef = React.useRef<HTMLInputElement | null>(null);
   const [manualType, setManualType] = useState<'debit' | 'credit'>('debit');
   const [manualAmount, setManualAmount] = useState('');
   const [manualAccountKey, setManualAccountKey] = useState('CASH');
@@ -196,6 +200,47 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     setManualDate(nowVn);
     setManualExclude(false);
     setShowManualModal(true);
+  };
+
+  const scanReceiptBlobIntoManual = async (blob: Blob) => {
+    setReceiptScanning(true);
+    try {
+      const dataUrl = await fileToBoundedDataUrl(blob);
+      const res = await api.extractReceiptTransaction({ image_data_url: dataUrl });
+      const ext = res.data;
+      if (!ext.is_receipt || !ext.amount || ext.amount <= 0) {
+        notify('Ảnh này không phải hoá đơn/biên lai có số tiền rõ ràng', 'info');
+        return;
+      }
+      setManualType(ext.transaction_type);
+      setManualAmount(String(ext.amount));
+      if (ext.description || ext.merchant_or_counterparty) {
+        setManualDesc(ext.description || ext.merchant_or_counterparty || '');
+      }
+      if (ext.reference_code) {
+        setManualNote((prev) => prev.trim() || `Mã GD: ${ext.reference_code}`);
+      }
+      if (ext.transaction_date) {
+        const ms = Date.parse(ext.transaction_date);
+        if (!Number.isNaN(ms)) {
+          setManualDate(new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 16));
+        }
+      }
+      if (ext.bank_code) {
+        const matched = savedAccounts.find((a) => a.bank_code.toUpperCase() === ext.bank_code!.toUpperCase());
+        if (matched) {
+          setManualAccountKey(matched.id);
+        } else {
+          setManualAccountKey('CUSTOM');
+          setManualCustomBank(ext.bank_code.toUpperCase());
+        }
+      }
+      notify(`Đã điền thông tin từ hoá đơn (${formatVND(ext.amount)}) — kiểm tra rồi bấm Lưu`, 'ok');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không quét được ảnh hoá đơn', 'error');
+    } finally {
+      setReceiptScanning(false);
+    }
   };
 
   const handleSaveManual = async (e: React.FormEvent) => {
@@ -452,6 +497,17 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           <button type="button" className="btn btn-primary" onClick={openManualModal}>
             <Plus size={15} aria-hidden="true" />
             <span>Ghi tay</span>
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              openManualModal();
+              setTimeout(() => receiptInputRef.current?.click(), 50);
+            }}
+          >
+            <Camera size={15} aria-hidden="true" />
+            <span>Quét hoá đơn</span>
           </button>
           <input
             ref={csvInputRef}
@@ -1608,6 +1664,15 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
             style={{ width: '100%', maxWidth: 460, maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto', margin: 0 }}
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveManual}
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items || []);
+              const imgItem = items.find((item) => item.type.startsWith('image/'));
+              const blob = imgItem?.getAsFile();
+              if (blob) {
+                e.preventDefault();
+                void scanReceiptBlobIntoManual(blob);
+              }
+            }}
           >
             <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 id="manual-tx-title" style={{ margin: 0, fontSize: '16px' }}>Ghi giao dịch thủ công</h2>
@@ -1621,6 +1686,43 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
               </button>
             </div>
             <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: '1px dashed var(--line-strong)',
+                  background: 'var(--bg-subtle)',
+                }}
+              >
+                <input
+                  ref={receiptInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void scanReceiptBlobIntoManual(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={receiptScanning}
+                  onClick={() => receiptInputRef.current?.click()}
+                >
+                  <Camera size={14} aria-hidden="true" />
+                  <span>{receiptScanning ? 'Đang đọc hoá đơn AI...' : 'Quét ảnh hoá đơn (AI)'}</span>
+                </button>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  Chọn ảnh hoặc Ctrl+V dán bill
+                </span>
+              </div>
               <div className="segmented" role="group" aria-label="Loại giao dịch">
                 <button
                   type="button"

@@ -1381,6 +1381,26 @@ export const api = {
       body: JSON.stringify({ image_data_url }),
     }),
 
+  extractReceiptTransaction: (payload: { image_data_url: string; hint?: string }) =>
+    requestJson<{
+      data: {
+        is_receipt: boolean;
+        amount: number | null;
+        transaction_type: 'debit' | 'credit';
+        description: string | null;
+        bank_code: string | null;
+        bank_name: string | null;
+        reference_code: string | null;
+        transaction_date: string | null;
+        merchant_or_counterparty: string | null;
+        model_used: string;
+        confidence: number;
+      };
+    }>('/api/vision/extract-receipt', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getSystemVersion: (force = false) =>
     requestJson<{ data: SystemVersionStatus }>(
       force ? '/api/system/version?force=1' : '/api/system/version',

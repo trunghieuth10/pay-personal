@@ -15,11 +15,12 @@ import {
   QUICK_MENU_LABELS,
   QUICK_REPLY_KEYBOARD,
   buildExportCsvMenu,
+  buildDetailedHelpText,
   buildReportMessage,
   TELEGRAM_BOT_COMMANDS,
 } from '../src/worker/telegram-bot';
 import { buildDailyBarSeries, buildPieBreakdown } from '../src/shared/report-charts';
-import { buildTelegramQuickReplyMarkup, TELEGRAM_MENU_PRESETS } from '../src/shared/telegram-menu';
+import { buildTelegramQuickReplyMarkup, TELEGRAM_MENU_ITEMS, TELEGRAM_MENU_PRESETS } from '../src/shared/telegram-menu';
 import { shouldAutoExcludeFromReport } from '../src/shared/report-exclude';
 import { renderBarChartPng, renderPieChartPng } from '../src/worker/chart-png';
 import { getSettings, updateSettings } from '../src/worker/db';
@@ -1567,6 +1568,60 @@ describe('Telegram receipt image scanning with zero-token gatekeeping & caching'
       expect(aiRun).toHaveBeenCalledTimes(1);
       const cachedMsg = calls.filter((c) => c.method === 'sendMessage').pop();
       expect(String(cachedMsg?.body.text)).toContain('từ cache');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});
+
+describe('Complete Telegram commands, detailed /help & scan_receipt quick menu button', () => {
+  it('registers full command list and scan_receipt quick menu item', () => {
+    const cmds = TELEGRAM_BOT_COMMANDS.map((c) => c.command);
+    expect(new Set(cmds).size).toBe(cmds.length);
+    for (const expected of ['scan', 'chi', 'thu', 'ghichu', 'spam', 'help']) {
+      expect(cmds).toContain(expected);
+    }
+    expect(TELEGRAM_MENU_ITEMS.some((item) => item.id === 'scan_receipt' && item.label === '📷 Quét hoá đơn')).toBe(true);
+    expect(TELEGRAM_MENU_PRESETS.full.buttons).toContain('scan_receipt');
+  });
+
+  it('serves detailed /help guide and handles 📷 Quét hoá đơn quick menu tap', async () => {
+    const { db } = createMockDb();
+    const env = { DB: db } as Env;
+    const sent: Array<Record<string, unknown>> = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      sent.push(body);
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 901 } }), { status: 200 });
+    });
+
+    try {
+      await handleTelegramWebhookUpdate(env, {
+        message: {
+          message_id: 1,
+          from: { id: 100001001 },
+          chat: { id: -100100200300, type: 'group' },
+          text: '/help',
+        },
+      });
+      expect(sent.length).toBe(1);
+      const helpMsg = String(sent[0].text);
+      expect(helpMsg).toBe(buildDetailedHelpText());
+      expect(helpMsg).toContain('/scan');
+      expect(helpMsg).toContain('/ghichu');
+      expect(helpMsg).toContain('/spam');
+      expect(helpMsg).toContain('/bieudo');
+
+      await handleTelegramWebhookUpdate(env, {
+        message: {
+          message_id: 2,
+          from: { id: 100001001 },
+          chat: { id: -100100200300, type: 'group' },
+          text: '📷 Quét hoá đơn',
+        },
+      });
+      const scanPrompt = sent.find((m) => String(m.text || '').includes('Gửi ảnh hoá đơn kèm chú thích'));
+      expect(scanPrompt).toBeDefined();
     } finally {
       fetchSpy.mockRestore();
     }

@@ -12,7 +12,8 @@ export type TelegramMenuButtonId =
   | 'precious'
   | 'report_month'
   | 'tags'
-  | 'export_csv';
+  | 'export_csv'
+  | 'scan_receipt';
 
 export interface TelegramMenuItemDef {
   id: TelegramMenuButtonId;
@@ -111,6 +112,12 @@ export const TELEGRAM_MENU_ITEMS: readonly TelegramMenuItemDef[] = [
     description: 'Xuất file CSV giao dịch gửi ngay vào đoạn chat',
     legacyLabels: ['📤 Xuất Excel'],
   },
+  {
+    id: 'scan_receipt',
+    label: '📷 Quét hoá đơn',
+    shortLabel: 'Quét hoá đơn',
+    description: 'Quét ảnh hoá đơn / biên lai bằng AI để nhập nhanh giao dịch',
+  },
 ] as const;
 
 export const TELEGRAM_MENU_ITEM_MAP: Record<TelegramMenuButtonId, TelegramMenuItemDef> =
@@ -143,7 +150,7 @@ export const TELEGRAM_MENU_PRESETS: Record<
     columns: 3,
   },
   full: {
-    label: 'Đầy đủ (14 nút)',
+    label: 'Đầy đủ (15 nút)',
     buttons: TELEGRAM_MENU_ITEMS.map((item) => item.id),
     columns: 3,
   },

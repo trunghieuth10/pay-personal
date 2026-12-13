@@ -97,10 +97,13 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'tietkiem', description: 'Sổ tiết kiệm & đáo hạn (/savings)' },
   { command: 'ghinhanh', description: 'Ghi thu / chi chọn tài khoản (/add)' },
   { command: 'scan', description: 'Quét hoá đơn từ ảnh (/hoadon, /bill)' },
+  { command: 'chi', description: 'Quét ảnh hoá đơn & ép loại Chi tiền' },
+  { command: 'thu', description: 'Quét ảnh hoá đơn & ép loại Thu tiền' },
   { command: 'ganday', description: 'Xem các giao dịch gần nhất (/recent)' },
   { command: 'tim', description: 'Tìm giao dịch (/tim hoặc /search từ khoá)' },
   { command: 'gd', description: 'Xem / sửa giao dịch (/gd hoặc /tx 12)' },
   { command: 'sua', description: 'Sửa GD (/sua hoặc /edit 12 200k | Nội dung)' },
+  { command: 'ghichu', description: 'Thêm / sửa ghi chú GD (/note 12 nội dung)' },
   { command: 'homnay', description: 'Báo cáo thu chi hôm nay (/today)' },
   { command: 'thang', description: 'Báo cáo thu chi tháng này (/month)' },
   { command: 'nam', description: 'Báo cáo thu chi năm nay (/year)' },
@@ -112,7 +115,8 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: 'no', description: 'Quản lý Vay / Nợ & công nợ (/debts)' },
   { command: 'qr', description: 'Tạo ảnh VietQR (/qr 150k Don A)' },
   { command: 'link', description: 'Tạo hoặc xem link thanh toán (/paylink)' },
-  { command: 'hopthu', description: 'Xem Hộp thư đến & Spam (/inbox)' },
+  { command: 'hopthu', description: 'Xem Hộp thư đến (/inbox)' },
+  { command: 'spam', description: 'Xem thư bị lọc Spam' },
   { command: 'xuat', description: 'Xuất file CSV (/export)' },
   { command: 'caidat', description: 'Cài đặt hệ thống & sao lưu (/settings)' },
   { command: 'members', description: 'Thành viên nhóm & cấp quyền' },
@@ -2663,6 +2667,51 @@ function buildMainMenuText(): string {
     '• /qr <i>số_tiền nội_dung</i> · /link — VietQR & link thanh toán',
     '• /hopthu · /spam · /xuat — Hộp thư & xuất file CSV',
     '• /caidat · /members · /id · /cancel — Cài đặt, quyền & ID',
+  ].join('\n');
+}
+
+export function buildDetailedHelpText(): string {
+  return [
+    '📖 <b>HƯỚNG DẪN & BẢNG LỆNH ĐẦY ĐỦ</b>',
+    '',
+    '<b>1. Ghi giao dịch & Quét hoá đơn (AI)</b>',
+    '• Nhắn tự do: <code>ăn phở 55k</code>, <code>185k ăn tối lúc 8h tối</code>, <code>nhận lương 15tr</code>',
+    '• Forward SMS / thông báo biến động ngân hàng vào đây để tự nhận diện.',
+    '• <code>/ghinhanh</code> (<i>/ghitay, /add, /log</i>) — Ghi thu/chi có chọn tài khoản từng bước',
+    '• <code>/scan</code> (<i>/quet, /hoadon, /bill</i>) — Gửi kèm ảnh hoặc reply ảnh để AI đọc hoá đơn',
+    '• <code>/chi</code> · <code>/thu</code> — Quét ảnh hoá đơn và ép loại Chi tiền hoặc Thu tiền (kèm ghi chú sau lệnh nếu cần)',
+    '<i>Mẹo tiết kiệm token: Chat riêng gửi ảnh sẽ hỏi xác nhận 0-token trước; trong nhóm chỉ quét khi kèm lệnh.</i>',
+    '',
+    '<b>2. Tra cứu & Chỉnh sửa giao dịch</b>',
+    '• <code>/ganday</code> (<i>/recent, /txs</i>) — Danh sách giao dịch gần nhất',
+    '• <code>/tim &lt;từ_khoá&gt;</code> (<i>/search, /find</i>) — Tìm giao dịch theo nội dung/ngân hàng',
+    '• <code>/gd &lt;id&gt;</code> (<i>/tx</i>) — Xem chi tiết, đổi Thu/Chi, gắn thẻ, ẩn báo cáo',
+    '• <code>/sua &lt;id&gt; &lt;tiền&gt; | &lt;nội_dung&gt;</code> (<i>/edit</i>) — Sửa nhanh số tiền & mô tả',
+    '• <code>/ghichu &lt;id&gt; &lt;ghi_chú&gt;</code> (<i>/note</i>) — Thêm/xoá ghi chú (gõ <code>/empty</code> để xoá)',
+    '',
+    '<b>3. Báo cáo & Biểu đồ</b>',
+    '• <code>/homnay</code> (<i>/today, /baocao, /report</i>) — Báo cáo thu chi hôm nay',
+    '• <code>/thang</code> (<i>/month</i>) · <code>/nam</code> (<i>/year</i>) — Báo cáo tháng & năm nay',
+    '• <code>/bieudo [homnay|7|thang|nam]</code> (<i>/chart</i>) — Vẽ ảnh biểu đồ tròn & cột',
+    '',
+    '<b>4. Tài sản, Ví, Tiết kiệm, Thẻ, Nợ & Vàng bạc</b>',
+    '• <code>/taisan</code> (<i>/sodu, /assets, /balance</i>) — Tổng quan tài sản ròng',
+    '• <code>/vi</code> (<i>/wallets</i>) · <code>/tietkiem</code> (<i>/savings</i>) — Ví tiền & sổ tiết kiệm',
+    '• <code>/the</code> (<i>/cards, /credit</i>) — Thẻ tín dụng, sao kê, trả góp & trả nợ',
+    '• <code>/no</code> (<i>/vayno, /debts</i>) — Quản lý Vay / Nợ & ghi nhận thanh toán',
+    '• <code>/vang</code> (<i>/giavang, /gold, /precious</i>) — Sổ Vàng, Bạc, Ngoại tệ & giá thị trường',
+    '',
+    '<b>5. Thẻ phân loại, VietQR & Link thu tiền</b>',
+    '• <code>/tag</code> (<i>/tags</i>) — Lọc GD theo thẻ · <code>/taothe &lt;tên&gt;</code> (<i>/newtag</i>) — Tạo thẻ mới',
+    '• <code>/qr &lt;tiền&gt; &lt;nội_dung&gt;</code> (<i>/vietqr</i>) — Tạo ảnh mã VietQR 1 chạm',
+    '• <code>/link [tiền nội_dung]</code> (<i>/paylink</i>) — Tạo hoặc xem link thanh toán',
+    '',
+    '<b>6. Hộp thư, Xuất file & Hệ thống</b>',
+    '• <code>/hopthu</code> (<i>/inbox</i>) · <code>/spam</code> — Xem Hộp thư đến & thư bị lọc Spam',
+    '• <code>/xuat</code> (<i>/export, /csv</i>) — Xuất file CSV giao dịch gửi vào chat',
+    '• <code>/caidat</code> (<i>/settings</i>) — Cấu hình bot, tài khoản mặc định & Menu nhanh',
+    '• <code>/members</code> (<i>/thanhvien, /user</i>) · <code>/id</code> — Thành viên nhóm & xem User/Chat ID',
+    '• <code>/cancel</code> (<i>/huy</i>) · <code>/empty</code> — Huỷ thao tác đang nhập / xoá trống trường',
   ].join('\n');
 }
 
@@ -5617,8 +5666,8 @@ export async function handleTelegramWebhookUpdate(
 
   if (!rawText) return;
 
-  // Handle /scan, /hoadon, /bill command (optionally replying to a photo)
-  if (isTelegramScanCommand(cmd)) {
+  // Handle /scan, /hoadon, /bill command or quick menu tap (optionally replying to a photo)
+  if (isTelegramScanCommand(cmd) || rawText === '📷 Quét hoá đơn') {
     const replySource = message.reply_to_message;
     const replyMedia = replySource ? pickBestTelegramReceiptImage(replySource) : null;
     if (replySource && replyMedia) {
@@ -6281,7 +6330,14 @@ export async function handleTelegramWebhookUpdate(
     }
   }
 
-    if (cmd === '/start' || cmd === '/menu' || cmd === '/help' || rawText === '❓ Hướng dẫn') {
+  if (cmd === '/help' || rawText === '❓ Hướng dẫn') {
+    await sendTelegramMessage(token, chatId, buildDetailedHelpText(), {
+      reply_markup: getQuickReplyKeyboard(settings),
+    });
+    return;
+  }
+
+  if (cmd === '/start' || cmd === '/menu') {
     await sendTelegramMessage(token, chatId, buildMainMenuText(), {
       reply_markup: getQuickReplyKeyboard(settings),
     });
