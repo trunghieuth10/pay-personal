@@ -94,8 +94,7 @@ export function TotpMfaSettings({
     setBusy(true);
     setError('');
     try {
-      const isOtpOrRecovery = /^\d{6}$/.test(val.replace(/[\s-]+/g, '')) || /^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/.test(val);
-      const payload = isOtpOrRecovery ? { code: val } : { password: val };
+      const payload = { code: val };
       if (actionMode === 'disable') {
         await api.disableMfaTotp(payload);
         setEnabled(false);
@@ -304,14 +303,14 @@ export function TotpMfaSettings({
               <label className="field" style={{ flex: '1 1 220px', minWidth: 0 }}>
                 <span className="field-label">
                   {actionMode === 'disable'
-                    ? 'Nhập mã OTP 6 số, mã khôi phục hoặc mật khẩu quản trị để tắt 2FA'
-                    : 'Nhập mã OTP 6 số hoặc mật khẩu quản trị để tạo bộ mã mới'}
+                    ? 'Nhập mã OTP 6 số hoặc mã khôi phục để tắt 2FA'
+                    : 'Nhập mã OTP 6 số hoặc mã khôi phục để tạo bộ mã mới'}
                 </span>
                 <input
                   className="input mono"
-                  type="password"
+                  type="text"
                   autoComplete="one-time-code"
-                  placeholder="Mã OTP 6 số hoặc mật khẩu..."
+                  placeholder="VD: 123456 hoặc ABCD-EFGH"
                   value={verifySecret}
                   onChange={(e) => setVerifySecret(e.target.value)}
                   onKeyDown={(e) => {

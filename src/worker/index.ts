@@ -2169,19 +2169,31 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/mfa/recovery-codes') {
-    const body = await readJsonBody<{ code?: string; password?: string }>(request, 4096);
-    const [mfaConfig, secrets] = await Promise.all([
-      getMfaConfig(env.DB),
-      resolveRuntimeSecrets(env.DB, env),
-    ]);
+    const clientIp = getClientIp(request);
+    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    if (!rate.allowed) {
+      return json(
+        { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ code?: string }>(request, 4096);
+    const mfaConfig = await getMfaConfig(env.DB);
     if (!mfaConfig.enabled || !mfaConfig.secret) {
       return json({ error: 'Xác thực 2 lớp chưa được bật.' }, 400);
     }
-    const codeOk = body.code ? await verifyTotpCode(mfaConfig.secret, String(body.code)) : false;
-    const passOk = body.password ? await verifyAdminPasswordInput(String(body.password), secrets) : false;
-    if (!codeOk && !passOk) {
-      return json({ error: 'Vui lòng nhập đúng mã OTP 6 số hoặc mật khẩu quản trị để tạo lại mã khôi phục.' }, 401);
+    const rawCode = String(body.code || '').trim();
+    const codeOk = rawCode ? await verifyTotpCode(mfaConfig.secret, rawCode) : false;
+    const recoveryOk =
+      !codeOk && rawCode
+        ? (await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes)).matched
+        : false;
+    if (!codeOk && !recoveryOk) {
+      await recordLoginFailure(env.DB, clientIp);
+      return json({ error: 'Vui lòng nhập đúng mã OTP 6 số hoặc mã khôi phục để tạo lại bộ mã mới.' }, 401);
     }
+    await clearLoginFailures(env.DB, clientIp);
     const recoveryCodes = generateRecoveryCodes(8);
     const recoveryHashes = await hashRecoveryCodes(recoveryCodes);
     await updateMfaRecoveryHashes(env.DB, recoveryHashes);
@@ -2193,21 +2205,29 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/mfa/disable') {
-    const body = await readJsonBody<{ code?: string; password?: string }>(request, 4096);
-    const [mfaConfig, secrets] = await Promise.all([
-      getMfaConfig(env.DB),
-      resolveRuntimeSecrets(env.DB, env),
-    ]);
+    const clientIp = getClientIp(request);
+    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    if (!rate.allowed) {
+      return json(
+        { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ code?: string }>(request, 4096);
+    const mfaConfig = await getMfaConfig(env.DB);
     if (mfaConfig.enabled && mfaConfig.secret) {
-      const codeOk = body.code ? await verifyTotpCode(mfaConfig.secret, String(body.code)) : false;
+      const rawCode = String(body.code || '').trim();
+      const codeOk = rawCode ? await verifyTotpCode(mfaConfig.secret, rawCode) : false;
       const recoveryOk =
-        !codeOk && body.code
-          ? (await verifyAndConsumeRecoveryCode(String(body.code), mfaConfig.recoveryHashes)).matched
+        !codeOk && rawCode
+          ? (await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes)).matched
           : false;
-      const passOk = body.password ? await verifyAdminPasswordInput(String(body.password), secrets) : false;
-      if (!codeOk && !recoveryOk && !passOk) {
-        return json({ error: 'Vui lòng nhập đúng mã OTP 6 số, mã khôi phục hoặc mật khẩu quản trị để tắt 2FA.' }, 401);
+      if (!codeOk && !recoveryOk) {
+        await recordLoginFailure(env.DB, clientIp);
+        return json({ error: 'Vui lòng nhập đúng mã OTP 6 số hoặc mã khôi phục để tắt 2FA.' }, 401);
       }
+      await clearLoginFailures(env.DB, clientIp);
     }
     await disableMfaConfig(env.DB);
     return json({ ok: true, enabled: false });

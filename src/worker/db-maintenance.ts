@@ -5,7 +5,7 @@ import {
   resolveResetScopesWithDependencies,
   type ResetScopeId,
 } from '../shared/reset-data';
-import { ensureSchema, invalidateTransactionCaches } from './db';
+import { ensureSchema, invalidateSettingsCache, invalidateTransactionCaches } from './db';
 
 export const BACKUP_TABLES_RESTORE_ORDER = [
   'settings',
@@ -241,6 +241,7 @@ export async function restoreFullBackup(
     ),
   ]);
 
+  invalidateSettingsCache(db);
   invalidateTransactionCaches(db);
   return {
     restored_at: new Date().toISOString(),
@@ -384,6 +385,7 @@ export async function resetSelectedData(
     }
   }
 
+  invalidateSettingsCache(db);
   invalidateTransactionCaches(db);
   return {
     cleared_scopes: resolved,
