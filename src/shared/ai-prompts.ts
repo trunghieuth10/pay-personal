@@ -1,5 +1,5 @@
 export const DEFAULT_RECEIPT_SCAN_PROMPT =
-  'Extract Vietnamese bank transfer receipt or store bill JSON only: {"is_receipt":boolean,"amount":number|null,"transaction_type":"debit"|"credit","description":string|null,"bank_name":string|null,"reference_code":string|null,"transaction_date":string|null,"merchant_or_counterparty":string|null,"confidence":0-1}. amount=integer VND. debit=expense/transfer out, credit=money received.';
+  'Extract Vietnamese bank transfer or POS/restaurant receipt JSON only: {"is_receipt":boolean,"amount":number|null,"transaction_type":"debit"|"credit","description":string|null,"bank_name":string|null,"reference_code":string|null,"transaction_date":string|null,"merchant_or_counterparty":string|null,"confidence":0-1}. Rules: amount=integer VND; debit=expense/transfer out, credit=money received; description=specific store/restaurant name, items, or transfer content (NEVER generic "Store bill"/"Receipt"/"Bill"/"Hoá đơn"); merchant_or_counterparty=shop name or recipient/sender name on receipt.';
 
 export const MAX_RECEIPT_SCAN_PROMPT_LEN = 2000;
 export const MAX_AI_PROMPT_LEN = 4000;

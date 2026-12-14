@@ -21,6 +21,7 @@ export function renderThemedErrorHtml(params: {
   const subtitle = params.message?.trim() ? params.message.trim() : info.subtitle;
   const pathText = params.path ? escapeHtml(params.path) : '/';
   const methodText = params.method ? escapeHtml(params.method.toUpperCase()) : 'GET';
+  const showHomeAction = info.status === 404;
 
   return `<!doctype html>
 <html lang="vi" data-theme="light">
@@ -36,14 +37,14 @@ export function renderThemedErrorHtml(params: {
         light:'#f4f7fb', dark:'#09101d', lavender:'#f3f0f8',
         sand:'#f6f1e8', cake:'#fdf4f8', vpbank:'#f6faf8', mbbank:'#f3f5fc'
       };
-      try {
-        var t = localStorage.getItem('pp_theme');
-        if (t && valid.indexOf(t) !== -1) {
-          document.documentElement.dataset.theme = t;
-          var m = document.querySelector('meta[name="theme-color"]');
-          if (m && colors[t]) m.setAttribute('content', colors[t]);
-        }
-      } catch (e) {}
+      var t = null;
+      try { t = localStorage.getItem('pp_theme'); } catch (e) {}
+      if (!t || valid.indexOf(t) === -1) {
+        t = valid[Math.floor(Math.random() * valid.length)];
+      }
+      document.documentElement.dataset.theme = t;
+      var m = document.querySelector('meta[name="theme-color"]');
+      if (m && colors[t]) m.setAttribute('content', colors[t]);
     })();
   </script>
   <style>
@@ -114,44 +115,25 @@ export function renderThemedErrorHtml(params: {
       background: var(--bg-canvas);
       color: var(--ink-primary);
       display: flex;
-      flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 24px;
       transition: background 0.2s ease, color 0.2s ease;
-    }
-    .topbar {
-      position: fixed;
-      top: 16px;
-      right: 16px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .theme-select {
-      appearance: none;
-      background: var(--bg-surface);
-      color: var(--ink-primary);
-      border: 1px solid var(--border-strong);
-      border-radius: 8px;
-      padding: 7px 12px;
-      font: inherit;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
     }
     .card {
       width: 100%;
-      max-width: 520px;
+      max-width: 480px;
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
-      border-radius: 16px;
+      border-radius: 18px;
       box-shadow: var(--shadow-lg);
-      padding: 28px 26px;
+      padding: 36px 28px;
+      text-align: center;
     }
     .badge {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
       padding: 5px 12px;
       border-radius: 999px;
@@ -163,28 +145,28 @@ export function renderThemedErrorHtml(params: {
       font-weight: 700;
     }
     .code {
-      margin: 14px 0 4px;
+      margin: 16px 0 6px;
       font-family: var(--font-mono);
-      font-size: 54px;
+      font-size: 60px;
       line-height: 1;
       font-weight: 800;
       letter-spacing: -0.03em;
       color: var(--brand);
     }
     h1 {
-      margin: 6px 0 8px;
+      margin: 8px 0 10px;
       font-size: 22px;
       line-height: 1.3;
     }
     .subtitle {
-      margin: 0 0 12px;
+      margin: 0 0 14px;
       font-size: 14.5px;
-      line-height: 1.55;
+      line-height: 1.6;
       color: var(--ink-secondary);
     }
     .hint {
       margin: 0 0 18px;
-      padding: 10px 12px;
+      padding: 10px 14px;
       border-radius: 10px;
       background: var(--bg-subtle);
       border: 1px solid var(--border-subtle);
@@ -195,8 +177,8 @@ export function renderThemedErrorHtml(params: {
     .meta {
       display: flex;
       flex-wrap: wrap;
+      justify-content: center;
       gap: 8px;
-      margin-bottom: 20px;
       font-family: var(--font-mono);
       font-size: 12px;
       color: var(--ink-muted);
@@ -212,47 +194,30 @@ export function renderThemedErrorHtml(params: {
       white-space: nowrap;
     }
     .actions {
+      margin-top: 22px;
       display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
+      justify-content: center;
     }
-    .btn {
+    .btn-primary {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      padding: 9px 16px;
-      border-radius: 9px;
+      padding: 10px 20px;
+      border-radius: 10px;
       font: inherit;
-      font-size: 13.5px;
+      font-size: 14px;
       font-weight: 600;
       text-decoration: none;
       cursor: pointer;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-surface);
-      color: var(--ink-primary);
-    }
-    .btn:hover { background: var(--bg-subtle); }
-    .btn-primary {
+      border: 1px solid var(--brand);
       background: var(--brand);
-      border-color: var(--brand);
       color: #ffffff;
     }
     .btn-primary:hover { background: var(--brand-hover); }
   </style>
 </head>
 <body>
-  <div class="topbar">
-    <select id="pp-err-theme" class="theme-select" aria-label="Chọn giao diện">
-      <option value="light">Giao diện: Sáng</option>
-      <option value="dark">Giao diện: Tối</option>
-      <option value="lavender">Giao diện: Tím oải hương</option>
-      <option value="sand">Giao diện: Cát ấm</option>
-      <option value="cake">Giao diện: Cake (Hồng)</option>
-      <option value="vpbank">Giao diện: VPBank (Xanh ngọc)</option>
-      <option value="mbbank">Giao diện: MBBank (Xanh dương)</option>
-    </select>
-  </div>
   <main class="card" role="main">
     <span class="badge">HTTP ${info.status}</span>
     <div class="code">${info.status}</div>
@@ -262,39 +227,15 @@ export function renderThemedErrorHtml(params: {
     <div class="meta">
       <span>${methodText}</span>
       <span title="${pathText}">${pathText}</span>
-    </div>
+    </div>${
+      showHomeAction
+        ? `
     <div class="actions">
-      <a class="btn btn-primary" href="/">Về trang chủ</a>
-      <button type="button" class="btn" id="pp-err-back">Quay lại</button>
-      <button type="button" class="btn" id="pp-err-reload">Tải lại</button>
-    </div>
+      <a class="btn-primary" href="/">Về trang chủ</a>
+    </div>`
+        : ''
+    }
   </main>
-  <script>
-    (function(){
-      var sel = document.getElementById('pp-err-theme');
-      var colors = {
-        light:'#f4f7fb', dark:'#09101d', lavender:'#f3f0f8',
-        sand:'#f6f1e8', cake:'#fdf4f8', vpbank:'#f6faf8', mbbank:'#f3f5fc'
-      };
-      if (sel) {
-        sel.value = document.documentElement.dataset.theme || 'light';
-        sel.addEventListener('change', function(){
-          var v = sel.value;
-          document.documentElement.dataset.theme = v;
-          try { localStorage.setItem('pp_theme', v); } catch (e) {}
-          var m = document.querySelector('meta[name="theme-color"]');
-          if (m && colors[v]) m.setAttribute('content', colors[v]);
-        });
-      }
-      var backBtn = document.getElementById('pp-err-back');
-      if (backBtn) backBtn.addEventListener('click', function(){
-        if (window.history.length > 1) window.history.back();
-        else window.location.href = '/';
-      });
-      var reloadBtn = document.getElementById('pp-err-reload');
-      if (reloadBtn) reloadBtn.addEventListener('click', function(){ window.location.reload(); });
-    })();
-  </script>
 </body>
 </html>`;
 }

@@ -695,10 +695,34 @@ export async function extractReceiptTransactionWithVision(params: {
     typeof parsed.merchant_or_counterparty === 'string' && parsed.merchant_or_counterparty.trim()
       ? parsed.merchant_or_counterparty.trim().slice(0, 100)
       : null;
-  const rawDesc =
+  const GENERIC_RECEIPT_DESCS = new Set([
+    'store bill',
+    'receipt',
+    'bill',
+    'payment receipt',
+    'bank transfer receipt',
+    'hoa don',
+    'hoá đơn',
+    'hóa đơn',
+    'phieu tam tinh',
+    'phiếu tạm tính',
+    'bien lai',
+    'biên lai',
+    'giao dich',
+    'giao dịch',
+  ]);
+  const cleanedParsedDesc =
     typeof parsed.description === 'string' && parsed.description.trim()
       ? parsed.description.trim().slice(0, 160)
-      : merchant;
+      : null;
+  const isGenericDesc =
+    cleanedParsedDesc !== null && GENERIC_RECEIPT_DESCS.has(cleanedParsedDesc.toLowerCase());
+  const rawDesc =
+    cleanedParsedDesc && !isGenericDesc
+      ? cleanedParsedDesc
+      : merchant && !GENERIC_RECEIPT_DESCS.has(merchant.toLowerCase())
+        ? merchant
+        : null;
   const refCode =
     typeof parsed.reference_code === 'string' && parsed.reference_code.trim()
       ? parsed.reference_code.trim().slice(0, 64)

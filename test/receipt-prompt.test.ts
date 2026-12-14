@@ -134,4 +134,28 @@ describe('Receipt scan AI prompt (Web & Telegram shared)', () => {
     expect(resCustom.is_receipt).toBe(true);
     expect(seenPrompts[1]).toBe(customPrompt);
   });
+
+  it('replaces generic placeholder descriptions like "Store bill" with merchant_or_counterparty', async () => {
+    const mockAi = {
+      run: vi.fn(async () => ({
+        response: JSON.stringify({
+          is_receipt: true,
+          amount: 280000,
+          transaction_type: 'debit',
+          description: 'Store bill',
+          bank_name: 'BIDV',
+          reference_code: '#345EV',
+          transaction_date: '2026-12-14T01:26:00+07:00',
+          merchant_or_counterparty: 'Mischief and Mayhem Burgers',
+          confidence: 0.92,
+        }),
+      })),
+    };
+    const res = await extractReceiptTransactionWithVision({
+      ai: mockAi,
+      imageDataUrl: TINY_PNG_DATA_URL,
+    });
+    expect(res.description).toBe('Mischief and Mayhem Burgers');
+    expect(res.merchant_or_counterparty).toBe('Mischief and Mayhem Burgers');
+  });
 });
