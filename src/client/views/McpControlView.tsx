@@ -2031,10 +2031,10 @@ export function McpControlView({
 
               <div
                 style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                  maxHeight: 380,
+                  display: 'grid',
+                  gridAutoRows: 'max-content',
+                  gap: 8,
+                  maxHeight: 400,
                   overflowY: 'auto',
                   paddingRight: 4,
                 }}
@@ -2049,9 +2049,11 @@ export function McpControlView({
                       onClick={() => selectTool(t.name)}
                       className="flat-well"
                       style={{
+                        width: '100%',
+                        flexShrink: 0,
                         textAlign: 'left',
                         cursor: 'pointer',
-                        padding: '9px 12px',
+                        padding: '10px 12px',
                         border: active ? '1.5px solid var(--brand)' : '1px solid var(--border-subtle)',
                         background: active ? 'var(--brand-soft)' : undefined,
                       }}
