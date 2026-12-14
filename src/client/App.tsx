@@ -340,7 +340,6 @@ function WorkspaceShell() {
   const [pendingTxAction, setPendingTxAction] = useState<{ kind: 'manual' | 'scan_bill'; seq: number } | null>(null);
   const [showQuickNavModal, setShowQuickNavModal] = useState(false);
   const [showQuickGuideModal, setShowQuickGuideModal] = useState(false);
-  const [guideAction, setGuideAction] = useState<{ mode: 'open' | 'toggle'; seq: number }>({ mode: 'open', seq: 0 });
   const [inspectTxId, setInspectTxId] = useState<number | null>(null);
   const [printTx, setPrintTx] = useState<TransactionRecord | null>(null);
   const [counterDraft, setCounterDraft] = useState<CounterOrderDraft | null>(null);
@@ -1089,7 +1088,6 @@ function WorkspaceShell() {
             {tab === 'dashboard' && (
               <DashboardView
                 refreshTrigger={refreshTick}
-                guideAction={guideAction}
                 onNavigate={navigate}
                 onInspectTransaction={(id) => setInspectTxId(id)}
               />

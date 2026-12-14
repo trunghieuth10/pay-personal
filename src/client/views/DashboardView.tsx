@@ -66,7 +66,6 @@ interface DashboardViewProps {
   onNavigate: (tab: string) => void;
   onInspectTransaction: (id: number) => void;
   refreshTrigger?: number;
-  guideAction?: { mode: 'open' | 'toggle'; seq: number };
   enabledModules?: readonly ToggleableModuleId[];
 }
 
@@ -208,7 +207,6 @@ export function DashboardView({
   onNavigate,
   onInspectTransaction,
   refreshTrigger = 0,
-  guideAction,
   enabledModules,
 }: DashboardViewProps) {
   const [data, setData] = useState<DashboardSummary | null>(null);
@@ -221,40 +219,6 @@ export function DashboardView({
   const [debtSummary, setDebtSummary] = useState<DebtSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-  const [hideGuide, setHideGuide] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('pp_hide_onboarding') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [showGuideWhenConfigured, setShowGuideWhenConfigured] = useState(false);
-
-  useEffect(() => {
-    if (!guideAction || guideAction.seq === 0) return;
-    if (guideAction.mode === 'toggle') {
-      const currentlyVisible = accounts.length === 0 ? !hideGuide : showGuideWhenConfigured;
-      if (currentlyVisible) {
-        if (accounts.length > 0) setShowGuideWhenConfigured(false);
-        else {
-          setHideGuide(true);
-          try {
-            window.localStorage.setItem('pp_hide_onboarding', '1');
-          } catch {
-            // ignore storage errors
-          }
-        }
-        return;
-      }
-    }
-    setShowGuideWhenConfigured(true);
-    setHideGuide(false);
-    try {
-      window.localStorage.setItem('pp_hide_onboarding', '0');
-    } catch {
-      // ignore storage errors
-    }
-  }, [guideAction]);
   const [dashboardLayout, setDashboardLayout] = useState<DashboardLayoutConfig>(() => {
     try {
       const raw = window.localStorage.getItem('pp_dashboard_layout');
@@ -332,15 +296,6 @@ export function DashboardView({
   useEffect(() => {
     void load();
   }, [load, refreshTrigger]);
-
-  const toggleGuideVisibility = (hide: boolean) => {
-    setHideGuide(hide);
-    try {
-      window.localStorage.setItem('pp_hide_onboarding', hide ? '1' : '0');
-    } catch {
-      // ignore
-    }
-  };
 
   const openLayoutModal = () => {
     setDraftLayout({
@@ -468,13 +423,8 @@ export function DashboardView({
       ? pieBreakdown.slices[activeSliceIdx]
       : null;
 
-  const activeHooks = data?.active_webhooks_count ?? 0;
 
-  const step1Done = (data?.total_count ?? 0) > 0;
-  const step2Done = accounts.length > 0;
-  const step3Done = activeHooks > 0 || Boolean(settings?.telegram_enabled && settings?.telegram_bot_token);
-  const completedSteps = [step1Done, step2Done, step3Done].filter(Boolean).length;
-  const isGuideVisible = !loading && (accounts.length === 0 ? !hideGuide : showGuideWhenConfigured);
+  const activeHooks = data?.active_webhooks_count ?? 0;
 
   return (
     <div>
@@ -604,100 +554,6 @@ export function DashboardView({
           </div>
         );
       })}
-
-      {/* Guided 3-Step Getting Started Checklist (auto-collapsed once a bank account is configured) */}
-      {isGuideVisible && (
-        <section className="panel" style={{ marginBottom: 18 }} aria-label="Các bước thiết lập nhanh">
-          <div className="panel-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <h2>Bắt đầu nhanh trong 3 bước</h2>
-              <span className={completedSteps === 3 ? 'badge badge-success' : 'badge badge-brand'}>
-                Hoàn tất {completedSteps}/3
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => {
-                if (accounts.length > 0) setShowGuideWhenConfigured(false);
-                else toggleGuideVisibility(true);
-              }}
-              aria-label="Ẩn bảng hướng dẫn bắt đầu"
-            >
-              <X size={14} aria-hidden="true" />
-              <span>Ẩn hướng dẫn</span>
-            </button>
-          </div>
-
-          <div className="onboarding-grid">
-            <div className={`onboarding-step${step1Done ? ' is-done' : ''}`}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className={`step-badge-circle${step1Done ? ' is-done' : ''}`} aria-hidden="true">
-                    {step1Done ? <Check size={13} /> : '1'}
-                  </span>
-                  <strong style={{ fontSize: '13.5px' }}>Kết nối điện thoại hoặc Gmail</strong>
-                </div>
-                <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  {step1Done
-                    ? `Đã kết nối thành công và ghi nhận ${(data?.total_count ?? 0).toLocaleString('vi-VN')} giao dịch.`
-                    : 'Cài Phím tắt iPhone, MacroDroid hoặc chuyển tiếp Email ngân hàng vào cổng nhận.'}
-                </span>
-              </div>
-              <button type="button" className="link-btn" onClick={() => onNavigate('inbound')}>
-                <span>{step1Done ? 'Xem hướng dẫn & cổng nhận' : 'Cài đặt nguồn nhận ngay'}</span>
-                <ArrowRight size={13} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className={`onboarding-step${step2Done ? ' is-done' : ''}`}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className={`step-badge-circle${step2Done ? ' is-done' : ''}`} aria-hidden="true">
-                    {step2Done ? <Check size={13} /> : '2'}
-                  </span>
-                  <strong style={{ fontSize: '13.5px' }}>Lưu tài khoản ngân hàng tạo QR</strong>
-                </div>
-                <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  {step2Done
-                    ? `Đã lưu ${accounts.length} tài khoản thụ hưởng để tạo mã VietQR 1 chạm.`
-                    : 'Lưu số tài khoản cá nhân để tạo nhanh ảnh mã VietQR gửi cho khách thanh toán.'}
-                </span>
-              </div>
-              <button type="button" className="link-btn" onClick={() => onNavigate('vietqr')}>
-                <span>{step2Done ? 'Mở trình tạo VietQR' : 'Thêm tài khoản nhận tiền'}</span>
-                <ArrowRight size={13} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className={`onboarding-step${step3Done ? ' is-done' : ''}`}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className={`step-badge-circle${step3Done ? ' is-done' : ''}`} aria-hidden="true">
-                    {step3Done ? <Check size={13} /> : '3'}
-                  </span>
-                  <strong style={{ fontSize: '13.5px' }}>Bật báo tin Telegram / Web bán hàng</strong>
-                </div>
-                <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  {step3Done
-                    ? `Đang bật ${activeHooks > 0 ? `${activeHooks} kênh nhận báo đơn` : 'báo tin Telegram tức thì'}.`
-                    : 'Nhận thông báo thu chi ngay trên Telegram hoặc tự xác nhận đơn trên Website.'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                <button type="button" className="link-btn" onClick={() => onNavigate('settings')}>
-                  <Bell size={13} aria-hidden="true" />
-                  <span>Cài Telegram</span>
-                </button>
-                <button type="button" className="link-btn" onClick={() => onNavigate('webhooks')}>
-                  <span>Thêm nơi nhận báo đơn</span>
-                  <ArrowRight size={13} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
 
       {(() => {
         const hiddenSet = new Set<DashboardWidgetId>(dashboardLayout.hidden);
