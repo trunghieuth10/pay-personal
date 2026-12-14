@@ -260,8 +260,8 @@ describe('TOTP MFA HTTP lifecycle', () => {
     );
     expect(recRes2.status).toBe(401);
 
-    // 8. Disable MFA with admin password
-    const disableRes = await worker.fetch(
+    // 8. Password alone must NOT disable MFA; require valid OTP or recovery code
+    const disableByPassRes = await worker.fetch(
       new Request('https://pay.example.com/api/auth/mfa/disable', {
         method: 'POST',
         headers: {
@@ -270,6 +270,21 @@ describe('TOTP MFA HTTP lifecycle', () => {
           Origin: 'https://pay.example.com',
         },
         body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
+      }),
+      env,
+    );
+    expect(disableByPassRes.status).toBe(401);
+
+    const disableOtp = await generateTotpCode(setupBody.secret);
+    const disableRes = await worker.fetch(
+      new Request('https://pay.example.com/api/auth/mfa/disable', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: mfaCookie,
+          Origin: 'https://pay.example.com',
+        },
+        body: JSON.stringify({ code: disableOtp }),
       }),
       env,
     );
