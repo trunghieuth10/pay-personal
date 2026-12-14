@@ -639,7 +639,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   return initPromise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-13-v2';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-14-v1';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
