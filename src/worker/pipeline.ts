@@ -2187,6 +2187,7 @@ export async function evaluateNotificationPipeline(params: {
     sender: effectiveSender,
     subject: effectiveSubject,
     text: envelope.normalizedText,
+    customSystemPrompt: settings.ai_classifier_prompt,
   });
   const ruleGenPrompt = buildAiRuleGeneratorPrompt({
     sampleText: envelope.normalizedText,

@@ -464,6 +464,11 @@ export interface AppSettings {
   ai_workers_fallback: boolean;
   ai_fallback_telegram_notify?: boolean;
   ai_receipt_prompt?: string;
+  ai_classifier_prompt?: string;
+  ai_rule_generator_prompt?: string;
+  ai_verify_receipt_prompt?: string;
+  ai_scan_menu_prompt?: string;
+  ai_savings_book_prompt?: string;
   credit_card_reminder_time?: string;
   auto_create_credit_cards?: boolean;
   search_debounce_ms?: number;

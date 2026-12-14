@@ -1233,6 +1233,7 @@ export const api = {
       ai_custom_vision_model?: string;
       ai_workers_fallback?: boolean;
       ai_fallback_telegram_notify?: boolean;
+      ai_classifier_prompt?: string;
     };
   }) =>
     requestJson<{

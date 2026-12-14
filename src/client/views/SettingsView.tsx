@@ -51,11 +51,11 @@ import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/ba
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
 import { gzipCompress, gzipDecompressText, isGzipBytes } from '../../shared/backup-compression';
 import {
-  DEFAULT_RECEIPT_SCAN_PROMPT,
-  MAX_RECEIPT_SCAN_PROMPT_LEN,
-  resolveReceiptScanPrompt,
-  sanitizeReceiptScanPrompt,
-} from '../../shared/receipt-prompt';
+  AI_PROMPT_DEFINITIONS,
+  resolveAiPrompt,
+  sanitizeAiPromptByKey,
+  type AiPromptKey,
+} from '../../shared/ai-prompts';
 import {
   ALL_MODULE_IDS,
   normalizeEnabledModules,
@@ -548,7 +548,15 @@ export function SettingsView({
   const [aiCustomVisionModel, setAiCustomVisionModel] = useState('');
   const [aiWorkersFallback, setAiWorkersFallback] = useState(true);
   const [aiFallbackTelegramNotify, setAiFallbackTelegramNotify] = useState(false);
-  const [aiReceiptPrompt, setAiReceiptPrompt] = useState(DEFAULT_RECEIPT_SCAN_PROMPT);
+  const [activeAiPromptKey, setActiveAiPromptKey] = useState<AiPromptKey>('receipt_scan');
+  const [aiSystemPrompts, setAiSystemPrompts] = useState<Record<AiPromptKey, string>>(() => ({
+    receipt_scan: resolveAiPrompt('receipt_scan'),
+    classifier: resolveAiPrompt('classifier'),
+    rule_generator: resolveAiPrompt('rule_generator'),
+    verify_receipt: resolveAiPrompt('verify_receipt'),
+    scan_menu: resolveAiPrompt('scan_menu'),
+    savings_book: resolveAiPrompt('savings_book'),
+  }));
   const [showCustomAiKey, setShowCustomAiKey] = useState(false);
   const [revealingAiKey, setRevealingAiKey] = useState(false);
   const [revealedAiKeyValue, setRevealedAiKeyValue] = useState<string | null>(null);
@@ -805,7 +813,14 @@ export function SettingsView({
     setAiCustomVisionModel(s.ai_custom_vision_model || '');
     setAiWorkersFallback(s.ai_workers_fallback !== false);
     setAiFallbackTelegramNotify(Boolean(s.ai_fallback_telegram_notify));
-    setAiReceiptPrompt(resolveReceiptScanPrompt(s.ai_receipt_prompt));
+    setAiSystemPrompts({
+      receipt_scan: resolveAiPrompt('receipt_scan', s.ai_receipt_prompt),
+      classifier: resolveAiPrompt('classifier', s.ai_classifier_prompt),
+      rule_generator: resolveAiPrompt('rule_generator', s.ai_rule_generator_prompt),
+      verify_receipt: resolveAiPrompt('verify_receipt', s.ai_verify_receipt_prompt),
+      scan_menu: resolveAiPrompt('scan_menu', s.ai_scan_menu_prompt),
+      savings_book: resolveAiPrompt('savings_book', s.ai_savings_book_prompt),
+    });
     setShowCustomAiKey(false);
     setRevealedAiKeyValue(null);
     setShowCatalogKey(false);
@@ -1023,7 +1038,9 @@ export function SettingsView({
       aiCustomVisionModel.trim() !== (settings.ai_custom_vision_model || '') ||
       aiWorkersFallback !== (settings.ai_workers_fallback !== false) ||
       aiFallbackTelegramNotify !== Boolean(settings.ai_fallback_telegram_notify) ||
-      sanitizeReceiptScanPrompt(aiReceiptPrompt) !== sanitizeReceiptScanPrompt(settings.ai_receipt_prompt) ||
+      AI_PROMPT_DEFINITIONS.some(
+        (def) => sanitizeAiPromptByKey(def.key, aiSystemPrompts[def.key]) !== sanitizeAiPromptByKey(def.key, settings[def.settingKey]),
+      ) ||
       staffViewerEnabled !== settings.staff_viewer_enabled ||
       staffAllowedBanks.join(',') !== (settings.staff_allowed_banks || []).join(',') ||
       receiptLogo !== (settings.receipt_logo || '') ||
@@ -1099,7 +1116,7 @@ export function SettingsView({
     aiCustomVisionModel,
     aiWorkersFallback,
     aiFallbackTelegramNotify,
-    aiReceiptPrompt,
+    aiSystemPrompts,
     staffViewerEnabled,
     staffAllowedBanks,
     receiptLogo,
@@ -1850,7 +1867,12 @@ export function SettingsView({
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
         ai_fallback_telegram_notify: aiFallbackTelegramNotify,
-        ai_receipt_prompt: sanitizeReceiptScanPrompt(aiReceiptPrompt),
+        ai_receipt_prompt: sanitizeAiPromptByKey('receipt_scan', aiSystemPrompts.receipt_scan),
+        ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
+        ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', aiSystemPrompts.rule_generator),
+        ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', aiSystemPrompts.verify_receipt),
+        ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', aiSystemPrompts.scan_menu),
+        ai_savings_book_prompt: sanitizeAiPromptByKey('savings_book', aiSystemPrompts.savings_book),
         staff_viewer_enabled: staffViewerEnabled,
         staff_allowed_banks: staffAllowedBanks,
         backup_s3_endpoint: s3Endpoint.trim(),
@@ -2115,7 +2137,12 @@ export function SettingsView({
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
         ai_fallback_telegram_notify: aiFallbackTelegramNotify,
-        ai_receipt_prompt: sanitizeReceiptScanPrompt(aiReceiptPrompt),
+        ai_receipt_prompt: sanitizeAiPromptByKey('receipt_scan', aiSystemPrompts.receipt_scan),
+        ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
+        ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', aiSystemPrompts.rule_generator),
+        ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', aiSystemPrompts.verify_receipt),
+        ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', aiSystemPrompts.scan_menu),
+        ai_savings_book_prompt: sanitizeAiPromptByKey('savings_book', aiSystemPrompts.savings_book),
       });
       applyLoaded(res.data);
       onSettingsSaved?.();
@@ -2147,6 +2174,7 @@ export function SettingsView({
           ai_custom_vision_model: aiCustomVisionModel.trim(),
           ai_workers_fallback: aiWorkersFallback,
           ai_fallback_telegram_notify: aiFallbackTelegramNotify,
+          ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
         },
       });
       setAiTestResult(res.data);
@@ -4997,44 +5025,137 @@ export function SettingsView({
 
                 <hr className="section-divider" />
 
-                <div className="field">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span>Prompt quét bill / hoá đơn AI (dùng chung Web &amp; Telegram)</span>
-                      <span
-                        className={`pill ${sanitizeReceiptScanPrompt(aiReceiptPrompt) ? 'pill-info' : 'pill-muted'}`}
-                        style={{ fontSize: 11 }}
+                {(() => {
+                  const customCount = AI_PROMPT_DEFINITIONS.filter((d) =>
+                    Boolean(sanitizeAiPromptByKey(d.key, aiSystemPrompts[d.key])),
+                  ).length;
+                  const activeDef =
+                    AI_PROMPT_DEFINITIONS.find((d) => d.key === activeAiPromptKey) || AI_PROMPT_DEFINITIONS[0];
+                  const activeVal = aiSystemPrompts[activeDef.key] ?? activeDef.defaultPrompt;
+                  const isActiveCustom = Boolean(sanitizeAiPromptByKey(activeDef.key, activeVal));
+                  return (
+                    <div className="field">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span>Tuỳ chỉnh Prompt AI hệ thống</span>
+                          <span className={`pill ${customCount > 0 ? 'pill-info' : 'pill-muted'}`} style={{ fontSize: 11 }}>
+                            {customCount > 0 ? `${customCount}/${AI_PROMPT_DEFINITIONS.length} tuỳ chỉnh` : 'Tất cả mặc định'}
+                          </span>
+                        </span>
+                        {customCount > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              setAiSystemPrompts({
+                                receipt_scan: resolveAiPrompt('receipt_scan'),
+                                classifier: resolveAiPrompt('classifier'),
+                                rule_generator: resolveAiPrompt('rule_generator'),
+                                verify_receipt: resolveAiPrompt('verify_receipt'),
+                                scan_menu: resolveAiPrompt('scan_menu'),
+                                savings_book: resolveAiPrompt('savings_book'),
+                              })
+                            }
+                          >
+                            <RotateCcw size={13} /> Khôi phục tất cả mặc định
+                          </button>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '6px 0 10px' }}>
+                        {AI_PROMPT_DEFINITIONS.map((def) => {
+                          const isSelected = def.key === activeDef.key;
+                          const isCustom = Boolean(sanitizeAiPromptByKey(def.key, aiSystemPrompts[def.key]));
+                          return (
+                            <button
+                              key={def.key}
+                              type="button"
+                              className={`btn btn-sm ${isSelected ? 'btn-primary' : ''}`}
+                              onClick={() => setActiveAiPromptKey(def.key)}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                            >
+                              <span>{def.shortLabel}</span>
+                              {isCustom && (
+                                <span
+                                  style={{
+                                    width: 6,
+                                    height: 6,
+                                    borderRadius: '50%',
+                                    background: isSelected ? '#fff' : 'var(--emerald-ink, #10b981)',
+                                    display: 'inline-block',
+                                  }}
+                                  title="Đang dùng prompt tuỳ chỉnh"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div
+                        style={{
+                          padding: '12px',
+                          borderRadius: 10,
+                          border: '1px solid var(--border-subtle, #dde5e0)',
+                          background: 'var(--surface-muted, #f8faf9)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
                       >
-                        {sanitizeReceiptScanPrompt(aiReceiptPrompt) ? 'Tuỳ chỉnh' : 'Mặc định'}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!sanitizeReceiptScanPrompt(aiReceiptPrompt)}
-                      onClick={() => setAiReceiptPrompt(DEFAULT_RECEIPT_SCAN_PROMPT)}
-                    >
-                      <RotateCcw size={13} /> Khôi phục mặc định
-                    </button>
-                  </div>
-                  <textarea
-                    className="input mono"
-                    rows={5}
-                    maxLength={MAX_RECEIPT_SCAN_PROMPT_LEN}
-                    placeholder={DEFAULT_RECEIPT_SCAN_PROMPT}
-                    value={aiReceiptPrompt}
-                    onChange={(e) => setAiReceiptPrompt(e.target.value)}
-                    style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
-                  />
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="field-hint" style={{ flex: 1 }}>
-                      Áp dụng đồng bộ cho cả <strong>Quét bill trên Web</strong> và <strong>gửi ảnh bill qua Telegram Bot</strong>. Giữ nguyên các khoá JSON (<code>is_receipt</code>, <code>amount</code>, <code>transaction_type</code>, <code>description</code>, <code>bank_name</code>, <code>reference_code</code>, <code>transaction_date</code>, <code>merchant_or_counterparty</code>, <code>confidence</code>) để hệ thống bóc tách chính xác. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
-                    </span>
-                    <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
-                      {aiReceiptPrompt.length}/{MAX_RECEIPT_SCAN_PROMPT_LEN}
-                    </span>
-                  </div>
-                </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 13.5 }}>{activeDef.label}</strong>
+                            <span
+                              className={`pill ${isActiveCustom ? 'pill-info' : 'pill-muted'}`}
+                              style={{ fontSize: 11 }}
+                            >
+                              {isActiveCustom ? 'Tuỳ chỉnh' : 'Mặc định'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={!isActiveCustom}
+                            onClick={() =>
+                              setAiSystemPrompts((prev) => ({
+                                ...prev,
+                                [activeDef.key]: activeDef.defaultPrompt,
+                              }))
+                            }
+                          >
+                            <RotateCcw size={13} /> Khôi phục mặc định
+                          </button>
+                        </div>
+
+                        <textarea
+                          className="input mono"
+                          rows={activeDef.rows}
+                          maxLength={activeDef.maxLen}
+                          placeholder={activeDef.defaultPrompt}
+                          value={activeVal}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAiSystemPrompts((prev) => ({
+                              ...prev,
+                              [activeDef.key]: val,
+                            }));
+                          }}
+                          style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
+                        />
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="field-hint" style={{ flex: 1 }}>
+                            {activeDef.description} Giữ nguyên các khoá JSON (<code>{activeDef.jsonKeysHint}</code>) để hệ thống bóc tách chính xác. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
+                          </span>
+                          <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
+                            {activeVal.length}/{activeDef.maxLen}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <hr className="section-divider" />
 

@@ -1,3 +1,4 @@
+import { resolveAiPrompt } from '../shared/ai-prompts';
 import { findBank } from '../shared/banks';
 import type { AiGeneratedRuleOutcome, AppSettings, ParsedTransactionResult, ParserAiStatus } from '../shared/types';
 import {
@@ -270,18 +271,9 @@ export function buildAiClassifierPrompts(params: {
   sender: string;
   subject?: string;
   text: string;
+  customSystemPrompt?: string;
 }): { system: string; user: string } {
-  const system = [
-    'You are a strict Vietnamese banking & e-wallet notification classifier (including iOS/iPhone Lock Screen & Shortcuts push notifications, SMS, and Email).',
-    'Decide whether a notification represents an ACTUAL COMPLETED balance change (money received or money spent/transferred).',
-    'Return ONLY a JSON object with keys:',
-    '{"is_transaction":boolean,"transaction_type":"credit"|"debit","amount":number,"bank_code":string|null,"bank_name":string|null,"account_number":string|null,"order_id":string|null,"reference_code":string|null,"sender_name":string|null,"description":string|null,"reason":string}',
-    'Rules:',
-    '- Mark is_transaction=false for bill-due reminders (hóa đơn đến kỳ, chưa thanh toán, chạm để thanh toán), payment requests (yêu cầu chuyển tiền), promos/cashback/card ads (tặng quà, hoàn X% tối đa ...đ/tháng, hoàn tiền lên đến, ưu đãi, xài/mở thẻ Visa Debit nhận ưu đãi, khám phá ngay), OTP, or failed/cancelled transactions.',
-    '- Only mark is_transaction=true when money actually entered ("credit") or left ("debit") an account/wallet.',
-    '- Extract VietQR/Napas reference codes (e.g. FT..., SO GD, Ma tham chieu, Ref) into "reference_code" and merchant order codes (e.g. DH1024, ORD..., PAY...) into "order_id".',
-    '- "amount" must be a positive integer in VND (no dots/commas).',
-  ].join('\n');
+  const system = resolveAiPrompt('classifier', params.customSystemPrompt);
 
   const user = [
     `Sender: ${params.sender || 'Unknown'}`,
@@ -341,6 +333,7 @@ export async function classifyWithWorkersAi(params: {
     sender: params.sender,
     subject: params.subject,
     text: params.text,
+    customSystemPrompt: params.settings?.ai_classifier_prompt,
   });
 
   // Also protect the direct/diagnostic classifier, not just the automatic gate.
@@ -546,8 +539,7 @@ export async function generateRegexRuleWithWorkersAi(params: {
     };
   }
 
-  const ruleGenSystem =
-    'Return ONLY one valid JSON block matching {"rules":[...]} with ReDoS-safe linear regex (no lookarounds, no backreferences, named group (?<amount>...)).';
+  const ruleGenSystem = resolveAiPrompt('rule_generator', params.settings?.ai_rule_generator_prompt);
 
   let rawReply = '';
   let providerUsed: AiClassifierProviderUsed = 'none';

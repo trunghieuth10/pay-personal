@@ -4672,6 +4672,7 @@ async function handleVisionVerifyReceipt(params: {
         ai_custom_vision_model?: string;
         ai_workers_fallback?: boolean;
         ai_fallback_telegram_notify?: boolean;
+        ai_classifier_prompt?: string;
       };
     }>(request, 32 * 1024);
 
@@ -4728,6 +4729,10 @@ async function handleVisionVerifyReceipt(params: {
           typeof draft.ai_fallback_telegram_notify === 'boolean'
             ? draft.ai_fallback_telegram_notify
             : settings.ai_fallback_telegram_notify,
+        ai_classifier_prompt:
+          typeof draft.ai_classifier_prompt === 'string'
+            ? draft.ai_classifier_prompt
+            : settings.ai_classifier_prompt,
       };
     }
 
