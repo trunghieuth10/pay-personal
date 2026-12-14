@@ -507,6 +507,8 @@ export interface AppSettings {
   backup_auto_last_status?: string;
   backup_retention_count?: number;
   backup_retention_days?: number;
+  backup_auto_password?: string;
+  backup_auto_has_password?: boolean;
   staff_viewer_enabled: boolean;
   staff_viewer_token: string;
   staff_allowed_banks: string[];

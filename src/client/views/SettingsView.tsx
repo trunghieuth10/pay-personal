@@ -458,8 +458,11 @@ export function SettingsView({
   const [autoBackupLastRunAt, setAutoBackupLastRunAt] = useState('');
   const [autoBackupLastStatus, setAutoBackupLastStatus] = useState('');
   const [autoBackupSaving, setAutoBackupSaving] = useState(false);
-  const [retentionCount, setRetentionCount] = useState('0');
-  const [retentionDays, setRetentionDays] = useState('0');
+  const [retentionCount, setRetentionCount] = useState('7');
+  const [retentionDays, setRetentionDays] = useState('7');
+  const [autoBackupPassword, setAutoBackupPassword] = useState('');
+  const [autoBackupHasPassword, setAutoBackupHasPassword] = useState(false);
+  const [showAutoBackupPassword, setShowAutoBackupPassword] = useState(false);
   const [r2RestoringKey, setR2RestoringKey] = useState<string | null>(null);
   const [receiptFooter, setReceiptFooter] = useState('Cảm ơn Quý khách và hẹn gặp lại!');
   const [qrSubtitle, setQrSubtitle] = useState('Quét mã VietQR để thanh toán');
@@ -688,8 +691,10 @@ export function SettingsView({
     setAutoBackupIncludeSecrets(s.backup_auto_include_secrets !== false);
     setAutoBackupLastRunAt(s.backup_auto_last_run_at || '');
     setAutoBackupLastStatus(s.backup_auto_last_status || '');
-    setRetentionCount(String(s.backup_retention_count ?? 0));
-    setRetentionDays(String(s.backup_retention_days ?? 0));
+    setRetentionCount(String(s.backup_retention_count ?? 7));
+    setRetentionDays(String(s.backup_retention_days ?? 7));
+    setAutoBackupHasPassword(Boolean(s.backup_auto_has_password));
+    setAutoBackupPassword('');
     setSearchDebounceMs(
       typeof s.search_debounce_ms === 'number' && Number.isFinite(s.search_debounce_ms)
         ? String(Math.min(5000, Math.max(0, Math.round(s.search_debounce_ms))))
@@ -1441,6 +1446,7 @@ export function SettingsView({
         backup_auto_include_secrets: autoBackupIncludeSecrets,
         backup_retention_count: Math.max(0, Math.min(500, Math.round(Number(retentionCount) || 0))),
         backup_retention_days: Math.max(0, Math.min(3650, Math.round(Number(retentionDays) || 0))),
+        ...(autoBackupPassword.trim() ? { backup_auto_password: autoBackupPassword.trim() } : {}),
       });
       setSettings(res.data);
       notify('Đã lưu lịch sao lưu tự động');
@@ -6573,6 +6579,53 @@ export function SettingsView({
                         : 'Đang đặt 0 — giữ toàn bộ bản sao lưu, không tự động xóa.'}
                     </span>
                   </div>
+
+                  <label className="field">
+                    <span className="field-label">
+                      Mật khẩu mã hoá bản sao lưu tự động (AES-256-GCM, tùy chọn) {autoBackupHasPassword ? '· đã đặt' : ''}
+                    </span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <div className="input-with-action" style={{ flex: 1 }}>
+                        <input
+                          type={showAutoBackupPassword ? 'text' : 'password'}
+                          className="input mono"
+                          style={{ paddingRight: 34 }}
+                          placeholder={autoBackupHasPassword ? 'Để trống nếu giữ nguyên mật khẩu hiện tại' : 'Nhập mật khẩu để mã hoá .enc.json (tối thiểu 4 ký tự)'}
+                          value={autoBackupPassword}
+                          onChange={(e) => setAutoBackupPassword(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="input-trailing-btn"
+                          onClick={() => setShowAutoBackupPassword((v) => !v)}
+                          aria-label={showAutoBackupPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        >
+                          {showAutoBackupPassword ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                        </button>
+                      </div>
+                      {autoBackupHasPassword && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={autoBackupSaving}
+                          onClick={async () => {
+                            setAutoBackupSaving(true);
+                            try {
+                              const res = await api.updateSettings({ backup_auto_password: '' });
+                              applyLoaded(res.data);
+                              notify('Đã gỡ mật khẩu mã hoá sao lưu tự động');
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Gỡ mật khẩu thất bại', 'error');
+                            } finally {
+                              setAutoBackupSaving(false);
+                            }
+                          }}
+                        >
+                          Gỡ mật khẩu
+                        </button>
+                      )}
+                    </div>
+                  </label>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>

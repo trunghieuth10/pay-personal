@@ -97,6 +97,8 @@ export function redactSettingsForClient(settings: AppSettings): AppSettings {
     telegram_webhook_secret: '',
     backup_s3_has_secret: Boolean(settings.backup_s3_secret_key),
     backup_s3_secret_key: maskSecretPreview(settings.backup_s3_secret_key),
+    backup_auto_has_password: Boolean(settings.backup_auto_password),
+    backup_auto_password: maskSecretPreview(settings.backup_auto_password),
   };
 }
 
@@ -1631,8 +1633,14 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     backup_auto_include_secrets: map.get('backup_auto_include_secrets') !== 'false',
     backup_auto_last_run_at: map.get('backup_auto_last_run_at') || '',
     backup_auto_last_status: map.get('backup_auto_last_status') || '',
-    backup_retention_count: Math.max(0, Math.min(500, Math.round(Number(map.get('backup_retention_count') || '0') || 0))),
-    backup_retention_days: Math.max(0, Math.min(3650, Math.round(Number(map.get('backup_retention_days') || '0') || 0))),
+    backup_retention_count: map.has('backup_retention_count')
+      ? Math.max(0, Math.min(500, Math.round(Number(map.get('backup_retention_count') || '0') || 0)))
+      : 7,
+    backup_retention_days: map.has('backup_retention_days')
+      ? Math.max(0, Math.min(3650, Math.round(Number(map.get('backup_retention_days') || '0') || 0)))
+      : 7,
+    backup_auto_password: map.get('backup_auto_password') ?? '',
+    backup_auto_has_password: Boolean(map.get('backup_auto_password')),
     staff_viewer_enabled: map.get('staff_viewer_enabled') === 'true',
     staff_viewer_token: staffToken,
     staff_allowed_banks: staffAllowedBanks,
@@ -2074,6 +2082,14 @@ export async function updateSettings(
   if (patch.backup_retention_days !== undefined) {
     const rd = Math.max(0, Math.min(3650, Math.round(Number(patch.backup_retention_days) || 0)));
     entries.push(['backup_retention_days', String(rd)]);
+  }
+  if (patch.backup_auto_password !== undefined) {
+    const rawPass = String(patch.backup_auto_password || '').trim();
+    if (rawPass && !isMaskedSecretPlaceholder(rawPass)) {
+      entries.push(['backup_auto_password', rawPass.slice(0, 200)]);
+    } else if (rawPass === '') {
+      entries.push(['backup_auto_password', '']);
+    }
   }
   if (patch.staff_viewer_enabled !== undefined) {
     entries.push(['staff_viewer_enabled', patch.staff_viewer_enabled ? 'true' : 'false']);

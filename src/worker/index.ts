@@ -5730,10 +5730,12 @@ async function runAutoBackupIfDue(
 
   const nowIso = schedDate.toISOString();
   const vnTs = new Date(schedDate.getTime() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const fileName = `pay-personal-auto-${vnTs}.json`;
+  const autoPassword = (settings.backup_auto_password || '').trim();
+  const fileName = autoPassword ? `pay-personal-auto-${vnTs}.enc.json` : `pay-personal-auto-${vnTs}.json`;
   const includeSecrets = settings.backup_auto_include_secrets !== false;
   const backup = await exportFullBackup(env.DB, { includeSecrets });
-  const bodyText = JSON.stringify(backup, null, 2);
+  const payloadToStore = autoPassword ? await encryptBackupPayload(backup, autoPassword) : backup;
+  const bodyText = JSON.stringify(payloadToStore, null, 2);
 
   const outcomes: string[] = [];
   const errors: string[] = [];

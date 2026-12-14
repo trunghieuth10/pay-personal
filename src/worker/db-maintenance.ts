@@ -43,6 +43,7 @@ const SECRET_SETTING_KEYS = new Set([
   'staff_viewer_token',
   'mcp_api_key',
   'backup_s3_secret_key',
+  'backup_auto_password',
 ]);
 
 export async function exportFullBackup(
