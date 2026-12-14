@@ -176,137 +176,168 @@ export function FloatingQuickButton({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const isNarrow = vw <= 768;
+  const bottomSafe = hasBottomBar && isNarrow ? 108 : 54;
+  const topSafe = 68;
+
   const centerX = pos.x + FAB_SIZE / 2;
   const centerY = pos.y + FAB_SIZE / 2;
-  const openLeft = centerX > vw / 2;
+  const openLeft = centerX >= vw / 2;
   const openUp = centerY > vh * 0.44;
+  const isRadial = layout === 'arc' || layout === 'circle';
 
-  // Radial (arc 180° / circle 360°) nodes including quick configure button
-  const renderRadialMenu = () => {
-    const isCircle = layout === 'circle';
-    const allNodes: Array<
-      | { kind: 'item'; item: MobileQuickNavItem }
-      | { kind: 'config' }
-    > = [
-      ...items.map((item) => ({ kind: 'item' as const, item })),
-      { kind: 'config' as const },
-    ];
-    const count = allNodes.length;
-    const radius = isCircle
-      ? Math.max(82, Math.min(112, 62 + count * 6))
-      : Math.max(88, Math.min(126, 66 + count * 7));
+  const radialNodes: Array<{ kind: 'item'; item: MobileQuickNavItem } | { kind: 'config' }> = [
+    ...items.map((item) => ({ kind: 'item' as const, item })),
+    { kind: 'config' as const },
+  ];
+  const radialCount = radialNodes.length;
+  const radialRadius =
+    layout === 'circle'
+      ? Math.max(92, Math.min(120, 74 + radialCount * 6))
+      : Math.max(98, Math.min(130, 78 + radialCount * 7));
 
-    // Anchor center (shifted slightly inward when near edges so no radial node clips)
-    let anchorX = centerX;
-    let anchorY = centerY;
-    const margin = radius + 34;
+  // Compute safe radial anchor so the X orb and all surrounding nodes stay centered & unclipped
+  let displayX = pos.x;
+  let displayY = pos.y;
+  let anchorX = centerX;
+  let anchorY = centerY;
 
-    if (isCircle) {
-      anchorX = Math.max(margin, Math.min(vw - margin, centerX));
-      anchorY = Math.max(margin, Math.min(vh - margin, centerY));
+  if (open && isRadial) {
+    if (layout === 'circle') {
+      const padX = Math.min(radialRadius + 50, vw / 2 - 4);
+      const padTop = radialRadius + topSafe;
+      const padBot = radialRadius + bottomSafe;
+      anchorX = Math.max(padX, Math.min(vw - padX, centerX));
+      anchorY = Math.max(padTop, Math.min(vh - padBot, centerY));
     } else {
-      // For 180° arc, keep enough room along the perpendicular axis
-      const sidePad = Math.min(margin, vw * 0.35);
-      const vertPad = Math.min(margin, vh * 0.35);
-      if (centerX < vw * 0.28 || centerX > vw * 0.72) {
-        anchorY = Math.max(vertPad, Math.min(vh - vertPad, centerY));
+      // 180° semicircle sweeping strictly left (when on right half) or right (when on left half)
+      const padTop = radialRadius + topSafe;
+      const padBot = radialRadius + bottomSafe;
+      anchorY = Math.max(padTop, Math.min(vh - padBot, centerY));
+      if (openLeft) {
+        anchorX = Math.max(radialRadius + 52, Math.min(vw - 44, centerX));
       } else {
-        anchorX = Math.max(sidePad, Math.min(vw - sidePad, centerX));
+        anchorX = Math.min(vw - radialRadius - 52, Math.max(44, centerX));
       }
     }
+    displayX = anchorX - FAB_SIZE / 2;
+    displayY = anchorY - FAB_SIZE / 2;
+  }
 
-    // Choose 180° arc mid-angle pointing toward screen interior
-    const baseAngle = isCircle
-      ? -Math.PI / 2
-      : Math.atan2(vh / 2 - anchorY, vw / 2 - anchorX);
+  const renderRadialMenu = () => {
+    const isCircle = layout === 'circle';
+    const haloSize = radialRadius * 2 + 66;
 
     return (
-      <div
-        role="menu"
-        aria-label="Chức năng truy cập nhanh"
-        style={{
-          position: 'fixed',
-          inset: 0,
-          pointerEvents: 'none',
-          zIndex: 1149,
-        }}
-      >
-        {allNodes.map((node, idx) => {
-          const angle = isCircle
-            ? baseAngle + (idx / count) * Math.PI * 2
-            : count === 1
-              ? baseAngle
-              : baseAngle - Math.PI / 2 + (idx / (count - 1)) * Math.PI;
-          const rawX = anchorX + Math.cos(angle) * radius;
-          const rawY = anchorY + Math.sin(angle) * radius;
-          const nx = Math.max(38, Math.min(vw - 38, rawX));
-          const ny = Math.max(38, Math.min(vh - 38, rawY));
+      <>
+        <div
+          className="pp-fab-scrim"
+          aria-hidden="true"
+          onClick={() => setOpen(false)}
+        />
+        {isCircle && (
+          <div
+            className="pp-fab-radial-halo"
+            aria-hidden="true"
+            style={{
+              left: anchorX - haloSize / 2,
+              top: anchorY - haloSize / 2,
+              width: haloSize,
+              height: haloSize,
+              zIndex: 1149,
+            }}
+          />
+        )}
+        <div
+          role="menu"
+          aria-label="Chức năng truy cập nhanh"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 1150,
+          }}
+        >
+          {radialNodes.map((node, idx) => {
+            const angle = isCircle
+              ? -Math.PI / 2 + (idx / radialCount) * Math.PI * 2
+              : radialCount === 1
+                ? openLeft
+                  ? Math.PI
+                  : 0
+                : openLeft
+                  ? -Math.PI / 2 - (idx / (radialCount - 1)) * Math.PI
+                  : -Math.PI / 2 + (idx / (radialCount - 1)) * Math.PI;
 
-          if (node.kind === 'config') {
+            const nx = anchorX + Math.cos(angle) * radialRadius;
+            const ny = anchorY + Math.sin(angle) * radialRadius;
+
+            if (node.kind === 'config') {
+              return (
+                <button
+                  key="__config"
+                  type="button"
+                  role="menuitem"
+                  className="pp-fab-radial-node"
+                  style={{
+                    position: 'fixed',
+                    left: nx - 34,
+                    top: ny - 23,
+                    width: 68,
+                    pointerEvents: 'auto',
+                    animationDelay: `${idx * 24}ms`,
+                  }}
+                  onClick={() => {
+                    setOpen(false);
+                    onConfigure();
+                  }}
+                  title="Tuỳ chỉnh nút nổi"
+                >
+                  <span className="pp-fab-radial-circle">
+                    <SlidersHorizontal size={18} aria-hidden="true" />
+                  </span>
+                  <span className="pp-fab-radial-label">Tuỳ chỉnh</span>
+                </button>
+              );
+            }
+
+            const { item } = node;
+            const isAction = isQuickActionNavId(item.id);
+            const isActive = !isAction && item.id !== 'menu' && activeTab === item.id;
             return (
               <button
-                key="__config"
+                key={item.id}
                 type="button"
                 role="menuitem"
                 className="pp-fab-radial-node"
                 style={{
                   position: 'fixed',
-                  left: nx - 28,
-                  top: ny - 28,
-                  width: 56,
+                  left: nx - 36,
+                  top: ny - 23,
+                  width: 72,
                   pointerEvents: 'auto',
                   animationDelay: `${idx * 24}ms`,
                 }}
                 onClick={() => {
                   setOpen(false);
-                  onConfigure();
+                  onSelect(item.id);
                 }}
-                title="Tuỳ chỉnh nút nổi"
               >
-                <span className="pp-fab-radial-circle">
-                  <SlidersHorizontal size={17} aria-hidden="true" />
+                <span className={`pp-fab-radial-circle${isAction || isActive ? ' is-accent' : ''}`}>
+                  {iconMap[item.id]}
                 </span>
-                <span className="pp-fab-radial-label">Tuỳ chỉnh</span>
+                <span className="pp-fab-radial-label">{resolveMobileQuickNavLabel(item)}</span>
               </button>
             );
-          }
-
-          const { item } = node;
-          const isAction = isQuickActionNavId(item.id);
-          const isActive = !isAction && item.id !== 'menu' && activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="menuitem"
-              className="pp-fab-radial-node"
-              style={{
-                position: 'fixed',
-                left: nx - 32,
-                top: ny - 28,
-                width: 64,
-                pointerEvents: 'auto',
-                animationDelay: `${idx * 24}ms`,
-              }}
-              onClick={() => {
-                setOpen(false);
-                onSelect(item.id);
-              }}
-            >
-              <span className={`pp-fab-radial-circle${isAction || isActive ? ' is-accent' : ''}`}>
-                {iconMap[item.id]}
-              </span>
-              <span className="pp-fab-radial-label">{resolveMobileQuickNavLabel(item)}</span>
-            </button>
-          );
-        })}
-      </div>
+          })}
+        </div>
+      </>
     );
   };
 
   // Horizontal pill strip opening left or right
   const renderHorizontalMenu = () => {
-    const maxW = Math.max(180, (openLeft ? pos.x - 16 : vw - (pos.x + FAB_SIZE) - 16));
+    const maxW = Math.max(180, openLeft ? pos.x - 16 : vw - (pos.x + FAB_SIZE) - 16);
     const useStackedHoriz = maxW < 190;
     return (
       <div
@@ -518,15 +549,18 @@ export function FloatingQuickButton({
       className="no-print"
       style={{
         position: 'fixed',
-        left: pos.x,
-        top: pos.y,
-        zIndex: 1150,
+        left: displayX,
+        top: displayY,
+        zIndex: 1151,
         touchAction: 'none',
         userSelect: 'none',
+        transition: dragging
+          ? 'none'
+          : 'left 220ms cubic-bezier(0.22, 1, 0.36, 1), top 220ms cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
       {open &&
-        (layout === 'arc' || layout === 'circle'
+        (isRadial
           ? renderRadialMenu()
           : layout === 'horizontal'
             ? renderHorizontalMenu()
@@ -542,7 +576,7 @@ export function FloatingQuickButton({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        style={{ cursor: dragging ? 'grabbing' : 'grab', zIndex: 1151 }}
+        style={{ cursor: dragging ? 'grabbing' : 'grab', zIndex: 1152 }}
       >
         <span
           style={{
