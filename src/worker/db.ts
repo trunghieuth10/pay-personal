@@ -1641,6 +1641,8 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
       : 7,
     backup_auto_password: map.get('backup_auto_password') ?? '',
     backup_auto_has_password: Boolean(map.get('backup_auto_password')),
+    mfa_totp_enabled: map.get('mfa_totp_enabled') === 'true' && Boolean(map.get('mfa_totp_secret')),
+    mfa_recovery_remaining: parseJsonArray(map.get('mfa_recovery_hashes')).length,
     staff_viewer_enabled: map.get('staff_viewer_enabled') === 'true',
     staff_viewer_token: staffToken,
     staff_allowed_banks: staffAllowedBanks,
@@ -6384,6 +6386,66 @@ export async function importDebtsCsv(
   }
 
   return { imported, skipped, errors };
+}
+
+
+export interface MfaStoredConfig {
+  enabled: boolean;
+  secret: string;
+  recoveryHashes: string[];
+}
+
+export async function getMfaConfig(db: D1Database): Promise<MfaStoredConfig> {
+  await ensureSchema(db);
+  const rows = await db
+    .prepare("SELECT key, value FROM settings WHERE key IN ('mfa_totp_enabled', 'mfa_totp_secret', 'mfa_recovery_hashes')")
+    .all<{ key: string; value: string }>();
+  const map = new Map<string, string>();
+  for (const r of rows.results || []) {
+    map.set(r.key, r.value);
+  }
+  const secret = (map.get('mfa_totp_secret') ?? '').trim();
+  const enabled = map.get('mfa_totp_enabled') === 'true' && Boolean(secret);
+  const recoveryHashes = parseJsonArray(map.get('mfa_recovery_hashes'));
+  return { enabled, secret, recoveryHashes };
+}
+
+export async function saveMfaConfig(
+  db: D1Database,
+  params: { secret: string; recoveryHashes: string[] },
+): Promise<void> {
+  await ensureSchema(db);
+  const now = new Date().toISOString();
+  await db.batch([
+    db
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+      .bind('mfa_totp_enabled', 'true', now),
+    db
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+      .bind('mfa_totp_secret', params.secret, now),
+    db
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+      .bind('mfa_recovery_hashes', JSON.stringify(params.recoveryHashes), now),
+  ]);
+  settingsCache.delete(db);
+}
+
+export async function updateMfaRecoveryHashes(db: D1Database, recoveryHashes: string[]): Promise<void> {
+  await ensureSchema(db);
+  const now = new Date().toISOString();
+  await db
+    .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+    .bind('mfa_recovery_hashes', JSON.stringify(recoveryHashes), now)
+    .run();
+  settingsCache.delete(db);
+}
+
+export async function disableMfaConfig(db: D1Database): Promise<void> {
+  await ensureSchema(db);
+  await db
+    .prepare("DELETE FROM settings WHERE key IN ('mfa_totp_enabled', 'mfa_totp_secret', 'mfa_recovery_hashes')")
+    .run();
+  settingsCache.delete(db);
 }
 
 export * from './savings-db';

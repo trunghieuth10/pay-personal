@@ -91,6 +91,8 @@ export function LoginView({
   const [usingPasskey, setUsingPasskey] = useState(false);
   const [googleReady, setGoogleReady] = useState(false);
   const [error, setError] = useState('');
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const widgetContainerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef = useRef<string | undefined>(undefined);
   const googleBtnRef = useRef<HTMLDivElement>(null);
@@ -286,8 +288,16 @@ export function LoginView({
     setUsingPasskey(withPasskey);
     setError('');
     try {
-      if (withPasskey) await api.loginWithPasskey(turnstileToken || undefined);
-      else await api.login(password, turnstileToken || undefined);
+      if (withPasskey) {
+        await api.loginWithPasskey(turnstileToken || undefined);
+      } else {
+        const res = await api.login(password, turnstileToken || undefined);
+        if (res.requires_mfa && res.mfa_token) {
+          setMfaToken(res.mfa_token);
+          setMfaCode('');
+          return;
+        }
+      }
       notify('Đăng nhập thành công');
       onSuccess();
     } catch (err) {
@@ -303,6 +313,30 @@ export function LoginView({
     } finally {
       setLoading(false);
       setUsingPasskey(false);
+    }
+  };
+
+  const submitMfa = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (loading || !mfaToken || !mfaCode.trim()) return;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.verifyMfaLogin(mfaToken, mfaCode.trim());
+      if (res.used_recovery_code) {
+        notify(`Đăng nhập thành công (còn ${res.recovery_remaining ?? 0} mã khôi phục)`);
+      } else {
+        notify('Đăng nhập thành công');
+      }
+      onSuccess();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Mã xác thực 2 lớp không chính xác hoặc đã hết hạn.',
+      );
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -465,6 +499,70 @@ export function LoginView({
             </div>
           )}
 
+          {mfaToken ? (
+            <form
+              onSubmit={(event) => void submitMfa(event)}
+              style={{ display: 'flex', flexDirection: 'column', gap: 15 }}
+            >
+              <div className="notice notice-info" style={{ marginBottom: 0 }}>
+                <span style={{ fontSize: '13px', lineHeight: 1.45 }}>
+                  Nhập mã 6 số từ ứng dụng Authenticator (hoặc 1 mã khôi phục dạng <code className="mono">XXXX-XXXX</code>).
+                </span>
+              </div>
+
+              <div className="field">
+                <label htmlFor="admin-mfa-input" className="field-label">
+                  Mã xác thực 2 lớp (OTP / Khôi phục)
+                </label>
+                <div className="input-with-action">
+                  <ShieldCheck size={15} className="input-leading-icon" aria-hidden="true" />
+                  <input
+                    id="admin-mfa-input"
+                    name="mfa_code"
+                    type="text"
+                    autoComplete="one-time-code"
+                    className="input mono"
+                    style={{ paddingLeft: 34 }}
+                    placeholder="123456 hoặc XXXX-XXXX"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    autoFocus
+                    required
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <div role="alert" className="notice notice-danger" style={{ marginBottom: 0, padding: '10px 12px' }}>
+                  <span style={{ fontSize: '13px', fontWeight: 500 }}>{error}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                style={{ width: '100%', height: 42 }}
+                disabled={loading || !mfaCode.trim()}
+              >
+                <span>{loading ? 'Đang xác minh...' : 'Xác nhận & Đăng nhập'}</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ width: '100%', height: 38 }}
+                disabled={loading}
+                onClick={() => {
+                  setMfaToken('');
+                  setMfaCode('');
+                  setError('');
+                }}
+              >
+                Quay lại nhập mật khẩu
+              </button>
+            </form>
+          ) : (
           <form
             onSubmit={(event) => { event.preventDefault(); void signIn(false); }}
             autoComplete="on"
@@ -558,6 +656,7 @@ export function LoginView({
               </button>
             )}
           </form>
+          )}
 
           {showForgotHelp && (
             <div

@@ -25,7 +25,7 @@ export const SQL_BACKUP_TABLES_ORDER = [
 const ALLOWED_SQL_TABLES = new Set<string>(SQL_BACKUP_TABLES_ORDER);
 
 const SECRET_SETTING_KEYS_SQL =
-  "'admin_password_hash','ingest_api_key','ingest_hmac_secret','telegram_bot_token','telegram_webhook_secret','ai_custom_api_key','catalog_api_key','staff_viewer_token','mcp_api_key','backup_s3_secret_key'";
+  "'admin_password_hash','ingest_api_key','ingest_hmac_secret','telegram_bot_token','telegram_webhook_secret','ai_custom_api_key','catalog_api_key','staff_viewer_token','mcp_api_key','backup_s3_secret_key','backup_auto_password','mfa_totp_enabled','mfa_totp_secret','mfa_recovery_hashes'";
 
 export function formatSqlLiteral(val: unknown): string {
   if (val === null || val === undefined) return 'NULL';

@@ -181,6 +181,7 @@ export const api = {
       user_email?: string | null;
       password_source?: AdminPasswordSource;
       google_auth_enabled?: boolean;
+      mfa_totp_enabled?: boolean;
       google_client_id?: string | null;
       app_title: string;
       password_configured: boolean;
@@ -198,9 +199,44 @@ export const api = {
     }),
 
   login: (password: string, turnstileToken?: string) =>
-    requestJson<{ ok: boolean }>('/api/auth/login', {
+    requestJson<{ ok: boolean; requires_mfa?: boolean; mfa_token?: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ password, turnstile_token: turnstileToken || undefined }),
+    }),
+
+  verifyMfaLogin: (mfaToken: string, code: string) =>
+    requestJson<{ ok: boolean; used_recovery_code?: boolean; recovery_remaining?: number }>('/api/auth/mfa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ mfa_token: mfaToken, code }),
+    }),
+
+  getMfaStatus: () =>
+    requestJson<{ enabled: boolean; recovery_remaining: number }>('/api/auth/mfa/status', {
+      cache: 'no-store',
+    }),
+
+  setupMfaTotp: () =>
+    requestJson<{ secret: string; otpauth_uri: string; qr_data_url: string; setup_token: string }>(
+      '/api/auth/mfa/setup',
+      { method: 'POST', body: '{}' },
+    ),
+
+  enableMfaTotp: (setupToken: string, code: string) =>
+    requestJson<{ ok: boolean; enabled: boolean; recovery_codes: string[]; recovery_remaining: number }>(
+      '/api/auth/mfa/enable',
+      { method: 'POST', body: JSON.stringify({ setup_token: setupToken, code }) },
+    ),
+
+  regenerateMfaRecoveryCodes: (payload: { code?: string; password?: string }) =>
+    requestJson<{ ok: boolean; recovery_codes: string[]; recovery_remaining: number }>(
+      '/api/auth/mfa/recovery-codes',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  disableMfaTotp: (payload: { code?: string; password?: string }) =>
+    requestJson<{ ok: boolean; enabled: boolean }>('/api/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   loginWithGoogle: (credential: string, turnstileToken?: string) =>

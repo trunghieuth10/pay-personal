@@ -60,6 +60,7 @@ import {
 } from '../../shared/sidebar-layout';
 import { MobileQuickNavEditor } from '../components/MobileQuickNavModal';
 import { SidebarManagerPanel } from '../components/SidebarManagerPanel';
+import { TotpMfaSettings } from '../components/TotpMfaSettings';
 import type {
   AiProviderMode,
   BankAccountRecord,
@@ -5145,6 +5146,8 @@ export function SettingsView({
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <PasskeySettings defaultName={summarizeUserAgent(navigator.userAgent)} />
                 <hr className="section-divider" />
+                <TotpMfaSettings />
+                <hr className="section-divider" />
                 <div
                   className="flat-well"
                   style={{
@@ -5992,38 +5995,52 @@ export function SettingsView({
 
                 <div className="ledger-table">
                   <div className="ledger-cell">
-                    <span className="ledger-label">Tối ưu tốc độ phản hồi</span>
-                    <div className="ledger-val">
-                      <span className="badge badge-success">Đã bật</span>
-                    </div>
-                  </div>
-                  <div className="ledger-cell">
-                    <span className="ledger-label">Nhận thông báo tiền về tức thì</span>
-                    <div className="ledger-val">
-                      <span className={edgeCapabilities?.realtime_bound ? 'badge badge-success' : 'badge badge-neutral'}>
-                        {edgeCapabilities?.realtime_bound ? 'Đang hoạt động' : 'Chưa bật'}
+                    <span className="ledger-label">Cloudflare Cache API — Tối ưu tốc độ phản hồi</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <span className="badge badge-success">Đã bật mặc định</span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Lưu đệm phản hồi tại Edge của Cloudflare. Tự động hoạt động trên mọi tên miền Cloudflare.
                       </span>
                     </div>
                   </div>
                   <div className="ledger-cell">
-                    <span className="ledger-label">Chống dò mật khẩu tự động</span>
-                    <div className="ledger-val">
+                    <span className="ledger-label">Cloudflare Durable Objects (RealtimeHub) — Thông báo tức thì</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <span className={edgeCapabilities?.realtime_bound ? 'badge badge-success' : 'badge badge-neutral'}>
+                        {edgeCapabilities?.realtime_bound ? 'Đang hoạt động' : 'Chưa gắn binding'}
+                      </span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Đẩy giao dịch mới qua WebSocket theo thời gian thực. Cấu hình binding <code className="mono">REALTIME_HUB</code> trong <code className="mono">wrangler.toml</code>.
+                      </span>
+                    </div>
+                  </div>
+                  <div className="ledger-cell">
+                    <span className="ledger-label">Cloudflare Turnstile — Chống dò mật khẩu tự động</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                       <span className={edgeCapabilities?.turnstile_configured ? 'badge badge-success' : 'badge badge-neutral'}>
                         {edgeCapabilities?.turnstile_configured
                           ? 'Đang bật ô xác minh'
                           : 'Chưa bật xác minh bổ sung'}
                       </span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Chống bot thử mật khẩu tại màn hình đăng nhập. Bật bằng <code className="mono">TURNSTILE_SITE_KEY</code> &amp; <code className="mono">TURNSTILE_SECRET_KEY</code> trên Worker.
+                      </span>
                     </div>
                   </div>
                   <div className="ledger-cell">
-                    <span className="ledger-label">Bảo vệ đăng nhập hai lớp</span>
-                    <div className="ledger-val">
-                      <span className={edgeCapabilities?.access_configured ? 'badge badge-success' : 'badge badge-neutral'}>
+                    <span className="ledger-label">Cloudflare Zero Trust Access &amp; TOTP MFA — Bảo vệ 2 lớp</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <span className={edgeCapabilities?.access_configured || settings?.mfa_totp_enabled ? 'badge badge-success' : 'badge badge-neutral'}>
                         {edgeCapabilities?.access_configured
                           ? accessEmail
-                            ? `Đang bật (${accessEmail})`
-                            : 'Đang bật'
-                          : 'Dùng mật khẩu quản lý'}
+                            ? `Zero Trust (${accessEmail})`
+                            : 'Đang bật Zero Trust'
+                          : settings?.mfa_totp_enabled
+                            ? 'Đang bật TOTP 6 số'
+                            : 'Chưa bật 2FA (chỉ dùng mật khẩu)'}
+                      </span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Bật trực tiếp <strong>TOTP 6 số (QR)</strong> trong tab <strong>Bảo mật → Đăng nhập quản trị</strong>, hoặc gắn <code className="mono">ACCESS_AUD</code> &amp; <code className="mono">ACCESS_TEAM_DOMAIN</code> để dùng Cloudflare Zero Trust.
                       </span>
                     </div>
                   </div>

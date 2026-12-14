@@ -1,4 +1,14 @@
 import { passkeyRequest } from './passkeys';
+import {
+  buildOtpAuthUri,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCodes,
+  signMfaToken,
+  verifyAndConsumeRecoveryCode,
+  verifyMfaToken,
+  verifyTotpCode,
+} from './totp';
 import { autoSetupCloudflareR2 } from './r2-auto';
 import { expireDueTelegramQrSessions, getTelegramWebhookInfo, handleTelegramWebhookUpdate, setupTelegramBotWebhook } from './telegram-bot';
 import QRCode from 'qrcode';
@@ -127,7 +137,11 @@ import {
   getDashboardSummary,
   getInboundEvent,
   getPublicPaymentLinkBySlug,
+  getMfaConfig,
   getSettings,
+  saveMfaConfig,
+  updateMfaRecoveryHashes,
+  disableMfaConfig,
   getTransactionDetail,
   getUniversalParserConfig,
   getWebhookById,
@@ -974,6 +988,7 @@ async function handleApiRequest(
       user_email: auth.accessEmail,
       password_source: auth.passwordSource,
       google_auth_enabled: Boolean(settings.google_auth_enabled && googleClientId),
+      mfa_totp_enabled: Boolean(settings.mfa_totp_enabled),
       google_client_id: googleClientId || null,
       app_title: resolveAppTitle(settings, env),
       enabled_modules: settings.enabled_modules,
@@ -1063,6 +1078,16 @@ async function handleApiRequest(
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
       await markGeneratedAdminPasswordClaimed(env.DB);
     }
+    if (!passkeyLogin) {
+      const mfaConfig = await getMfaConfig(env.DB);
+      if (mfaConfig.enabled && mfaConfig.secret) {
+        const mfaToken = await signMfaToken(
+          { purpose: 'mfa_login', exp: Date.now() + 5 * 60_000 },
+          secrets.sessionSecret,
+        );
+        return json({ ok: false, requires_mfa: true, mfa_token: mfaToken }, 200);
+      }
+    }
     const issued = await issueTrackedAdminSession({
       request,
       env,
@@ -1071,6 +1096,65 @@ async function handleApiRequest(
       method: passkeyLogin ? 'passkey' : 'password',
     });
     return json({ ok: true }, 200, { 'Set-Cookie': issued.cookie });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/verify') {
+    if (!isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu đăng nhập chéo nguồn bị từ chối' }, 403);
+    }
+    const secrets = await resolveRuntimeSecrets(env.DB, env);
+    const clientIp = getClientIp(request);
+    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    if (!rate.allowed) {
+      return json(
+        { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ mfa_token?: string; code?: string }>(request, 4096);
+    const tokenPayload = await verifyMfaToken(
+      String(body.mfa_token || ''),
+      'mfa_login',
+      secrets.sessionSecret,
+    );
+    if (!tokenPayload) {
+      return json({ error: 'Phiên xác thực 2 lớp đã hết hạn. Vui lòng đăng nhập lại bằng mật khẩu.' }, 401);
+    }
+    const mfaConfig = await getMfaConfig(env.DB);
+    if (!mfaConfig.enabled || !mfaConfig.secret) {
+      return json({ error: 'Xác thực 2 lớp chưa được bật.' }, 400);
+    }
+    const rawCode = String(body.code || '').trim();
+    let matched = await verifyTotpCode(mfaConfig.secret, rawCode);
+    let usedRecovery = false;
+    let recoveryRemaining = mfaConfig.recoveryHashes.length;
+    if (!matched) {
+      const recovery = await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes);
+      if (recovery.matched) {
+        matched = true;
+        usedRecovery = true;
+        recoveryRemaining = recovery.remainingHashes.length;
+        await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+      }
+    }
+    if (!matched) {
+      await recordLoginFailure(env.DB, clientIp);
+      return json({ error: 'Mã OTP 6 số hoặc mã khôi phục không chính xác.' }, 401);
+    }
+    await clearLoginFailures(env.DB, clientIp);
+    const issued = await issueTrackedAdminSession({
+      request,
+      env,
+      url,
+      sessionSecret: secrets.sessionSecret,
+      method: 'password',
+    });
+    return json(
+      { ok: true, used_recovery_code: usedRecovery, recovery_remaining: recoveryRemaining },
+      200,
+      { 'Set-Cookie': issued.cookie },
+    );
   }
 
   if (method === 'POST' && path === '/api/auth/google') {
@@ -2012,6 +2096,116 @@ async function handleVisionVerifyReceipt(params: {
       body: method === 'POST' ? await readJsonBody<Record<string, unknown>>(request, 65536) : {},
     });
     return json(data, status);
+  }
+
+  if (method === 'GET' && path === '/api/auth/mfa/status') {
+    const mfaConfig = await getMfaConfig(env.DB);
+    return json({
+      enabled: mfaConfig.enabled,
+      recovery_remaining: mfaConfig.recoveryHashes.length,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/setup') {
+    const [settings, secrets] = await Promise.all([
+      getSettings(env.DB, env),
+      resolveRuntimeSecrets(env.DB, env),
+    ]);
+    const secret = generateTotpSecret(20);
+    const issuer = resolveAppTitle(settings, env) || 'Pay Personal';
+    const accountName = adminAuth.accessEmail || url.hostname || 'admin';
+    const otpauthUri = buildOtpAuthUri({ secret, issuer, accountName });
+    const svg = await QRCode.toString(otpauthUri, {
+      type: 'svg',
+      margin: 2,
+      width: 220,
+      errorCorrectionLevel: 'M',
+    });
+    const qrDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    const setupToken = await signMfaToken(
+      { purpose: 'mfa_setup', exp: Date.now() + 10 * 60_000, secret },
+      secrets.sessionSecret,
+    );
+    return json({
+      secret,
+      otpauth_uri: otpauthUri,
+      qr_data_url: qrDataUrl,
+      setup_token: setupToken,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/enable') {
+    const body = await readJsonBody<{ setup_token?: string; code?: string }>(request, 4096);
+    const secrets = await resolveRuntimeSecrets(env.DB, env);
+    const setupPayload = await verifyMfaToken(
+      String(body.setup_token || ''),
+      'mfa_setup',
+      secrets.sessionSecret,
+    );
+    if (!setupPayload || !setupPayload.secret) {
+      return json({ error: 'Phiên thiết lập QR đã hết hạn. Vui lòng tạo mã QR mới.' }, 400);
+    }
+    const validOtp = await verifyTotpCode(setupPayload.secret, String(body.code || ''));
+    if (!validOtp) {
+      return json({ error: 'Mã OTP 6 số chưa khớp. Hãy kiểm tra đồng hồ thiết bị và thử lại.' }, 400);
+    }
+    const recoveryCodes = generateRecoveryCodes(8);
+    const recoveryHashes = await hashRecoveryCodes(recoveryCodes);
+    await saveMfaConfig(env.DB, {
+      secret: setupPayload.secret,
+      recoveryHashes,
+    });
+    return json({
+      ok: true,
+      enabled: true,
+      recovery_codes: recoveryCodes,
+      recovery_remaining: recoveryCodes.length,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/recovery-codes') {
+    const body = await readJsonBody<{ code?: string; password?: string }>(request, 4096);
+    const [mfaConfig, secrets] = await Promise.all([
+      getMfaConfig(env.DB),
+      resolveRuntimeSecrets(env.DB, env),
+    ]);
+    if (!mfaConfig.enabled || !mfaConfig.secret) {
+      return json({ error: 'Xác thực 2 lớp chưa được bật.' }, 400);
+    }
+    const codeOk = body.code ? await verifyTotpCode(mfaConfig.secret, String(body.code)) : false;
+    const passOk = body.password ? await verifyAdminPasswordInput(String(body.password), secrets) : false;
+    if (!codeOk && !passOk) {
+      return json({ error: 'Vui lòng nhập đúng mã OTP 6 số hoặc mật khẩu quản trị để tạo lại mã khôi phục.' }, 401);
+    }
+    const recoveryCodes = generateRecoveryCodes(8);
+    const recoveryHashes = await hashRecoveryCodes(recoveryCodes);
+    await updateMfaRecoveryHashes(env.DB, recoveryHashes);
+    return json({
+      ok: true,
+      recovery_codes: recoveryCodes,
+      recovery_remaining: recoveryCodes.length,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/disable') {
+    const body = await readJsonBody<{ code?: string; password?: string }>(request, 4096);
+    const [mfaConfig, secrets] = await Promise.all([
+      getMfaConfig(env.DB),
+      resolveRuntimeSecrets(env.DB, env),
+    ]);
+    if (mfaConfig.enabled && mfaConfig.secret) {
+      const codeOk = body.code ? await verifyTotpCode(mfaConfig.secret, String(body.code)) : false;
+      const recoveryOk =
+        !codeOk && body.code
+          ? (await verifyAndConsumeRecoveryCode(String(body.code), mfaConfig.recoveryHashes)).matched
+          : false;
+      const passOk = body.password ? await verifyAdminPasswordInput(String(body.password), secrets) : false;
+      if (!codeOk && !recoveryOk && !passOk) {
+        return json({ error: 'Vui lòng nhập đúng mã OTP 6 số, mã khôi phục hoặc mật khẩu quản trị để tắt 2FA.' }, 401);
+      }
+    }
+    await disableMfaConfig(env.DB);
+    return json({ ok: true, enabled: false });
   }
 
   if (method === 'GET' && path === '/api/system/version') {

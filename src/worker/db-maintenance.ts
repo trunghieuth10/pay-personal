@@ -44,6 +44,9 @@ const SECRET_SETTING_KEYS = new Set([
   'mcp_api_key',
   'backup_s3_secret_key',
   'backup_auto_password',
+  'mfa_totp_enabled',
+  'mfa_totp_secret',
+  'mfa_recovery_hashes',
 ]);
 
 export async function exportFullBackup(
