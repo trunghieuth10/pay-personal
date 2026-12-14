@@ -36,12 +36,20 @@ import { reorderArray, normalizeViSearchText } from '../../shared/precious-asset
 import { api } from '../api';
 import { parseXlsxSheets, sheetsToPreciousCsv } from '../xlsx-reader';
 import { useToast } from '../components/Toast';
+import {
+  MobileTableSortBar,
+  SortableFilterHeader,
+  toggleSortState,
+  type SortState,
+} from '../components/TableHeaderControl';
 
 type PreciousSubTab = 'ledger' | 'market' | 'sources';
 type MarketFilter = 'all' | 'gold' | 'silver' | 'world_fx';
 type MarketSortMode = 'default' | 'buy_desc' | 'buy_asc' | 'sell_asc' | 'sell_desc' | 'spread_asc';
 type TgQuoteGroup = 'all' | 'gold' | 'silver' | 'fx' | 'world';
 type CronUnit = 'minutes' | 'hours';
+type HoldingSortKey = 'date' | 'action' | 'brand' | 'qty' | 'unit_price' | 'total';
+type QuoteSortKey = 'name' | 'unit' | 'buy' | 'sell' | 'source' | 'updated';
 
 function assetTypeLabel(t: PreciousAssetType): string {
   if (t === 'gold') return 'Vàng';
@@ -158,6 +166,10 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   const [marketSearch, setMarketSearch] = useState('');
   const [marketSource, setMarketSource] = useState('');
   const [marketSort, setMarketSort] = useState<MarketSortMode>('default');
+  const [holdingSort, setHoldingSort] = useState<SortState<HoldingSortKey> | null>(null);
+  const [holdingFilters, setHoldingFilters] = useState<{ action: string; brand: string }>({ action: '', brand: '' });
+  const [quoteSort, setQuoteSort] = useState<SortState<QuoteSortKey> | null>(null);
+  const [quoteFilters, setQuoteFilters] = useState<{ name: string; source: string }>({ name: '', source: '' });
   const [showQuoteModal, setShowQuoteModal] = useState(false);
   const [qCode, setQCode] = useState('');
   const [qAssetType, setQAssetType] = useState<PreciousAssetType>('gold');
@@ -1049,25 +1061,166 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                 <div style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--ink-secondary)' }}>
                   Chưa có giao dịch tích lũy nào ở mục này. Bấm <strong>Thêm giao dịch</strong> để ghi nhận lô mua/bán đầu tiên.
                 </div>
-              ) : (
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Ngày</th>
-                        <th>Loại</th>
-                        <th>Thương hiệu / Sản phẩm</th>
-                        <th className="align-right">Số lượng</th>
-                        <th className="align-right">{ledgerAsset === 'fx' ? 'Tỷ giá mua/bán' : 'Đơn giá mua/bán'}</th>
-                        <th className="align-right">{ledgerAsset === 'fx' ? 'Tỷ giá hiện tại' : 'Giá hiện tại'}</th>
-                        <th className="align-right">Thành tiền</th>
-                        <th className="align-right">Tạm tính hiện tại</th>
-                        <th>Ghi chú</th>
-                        <th className="align-right">Thao tác</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredHoldings.map((h) => {
+              ) : (() => {
+                const actF = holdingFilters.action.trim();
+                const brF = holdingFilters.brand.trim().toLowerCase();
+                let list = filteredHoldings;
+                if (actF || brF) {
+                  list = filteredHoldings.filter((h) => {
+                    if (actF && h.action !== actF) return false;
+                    if (brF && !`${h.brand_name} ${h.note || ''}`.toLowerCase().includes(brF)) return false;
+                    return true;
+                  });
+                }
+                if (holdingSort) {
+                  const mul = holdingSort.dir === 'asc' ? 1 : -1;
+                  list = [...list].sort((a, b) => {
+                    switch (holdingSort.key) {
+                      case 'date':
+                        return a.trade_date.localeCompare(b.trade_date) * mul;
+                      case 'action':
+                        return a.action.localeCompare(b.action) * mul;
+                      case 'brand':
+                        return a.brand_name.localeCompare(b.brand_name, 'vi') * mul;
+                      case 'qty':
+                        return (a.quantity - b.quantity) * mul;
+                      case 'unit_price':
+                        return (a.unit_price - b.unit_price) * mul;
+                      case 'total':
+                        return (a.total_amount - b.total_amount) * mul;
+                    }
+                  });
+                }
+                const holdingFilterCount = (actF ? 1 : 0) + (brF ? 1 : 0);
+                return (
+                  <>
+                    <MobileTableSortBar
+                      options={[
+                        { key: 'date', label: 'Ngày' },
+                        { key: 'total', label: 'Thành tiền' },
+                        { key: 'qty', label: 'Số lượng' },
+                        { key: 'brand', label: 'Sản phẩm' },
+                      ]}
+                      sort={holdingSort}
+                      onSort={(k) => setHoldingSort((prev) => toggleSortState(prev, k))}
+                      activeFilterCount={holdingFilterCount}
+                      onClearFilters={() => setHoldingFilters({ action: '', brand: '' })}
+                    />
+
+                    <div className="mobile-tx-list">
+                      {list.map((h) => {
+                        const q = quoteMap.get(h.quote_code);
+                        const curUnit = q && q.buy_price > 0 ? q.buy_price : h.unit_price;
+                        const curTotal = Math.round(h.quantity * curUnit);
+                        const diff = curTotal - h.total_amount;
+                        return (
+                          <div key={h.id} className="mobile-tx-item" style={{ flexDirection: 'column', gap: 8, opacity: h.is_hidden ? 0.5 : 1 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, width: '100%' }}>
+                              <div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <span className={`badge ${h.action === 'buy' ? 'badge-info' : 'badge-warning'}`}>
+                                    {h.action === 'buy' ? 'Mua' : 'Bán'}
+                                  </span>
+                                  <strong style={{ fontSize: '13.5px' }}>{h.brand_name}</strong>
+                                </div>
+                                <div className="mono" style={{ fontSize: '12px', color: 'var(--ink-muted)', marginTop: 3 }}>
+                                  {h.trade_date} · {h.quantity.toLocaleString('vi-VN')} {h.unit} × {formatVND(h.unit_price)}
+                                </div>
+                              </div>
+                              <div className="align-right mono">
+                                <div style={{ fontWeight: 700 }}>{formatVND(h.total_amount)}</div>
+                                {h.action === 'buy' && (
+                                  <div style={{ fontSize: '11.5px', color: diff >= 0 ? 'var(--emerald-ink)' : 'var(--danger)' }}>
+                                    {diff >= 0 ? '+' : ''}{formatVND(diff)}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, width: '100%' }}>
+                              <span style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>{h.note || ''}</span>
+                              <div style={{ display: 'inline-flex', gap: 4 }}>
+                                {h.image_data_url && (
+                                  <button type="button" className="btn btn-sm" onClick={() => setPreviewImageUrl(h.image_data_url || null)}>
+                                    <ImageIcon size={13} />
+                                  </button>
+                                )}
+                                <button type="button" className="btn btn-sm" onClick={() => openEditHolding(h)}>
+                                  <Edit3 size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-danger"
+                                  onClick={() => void api.deletePreciousHolding(h.id).then(() => loadOverview())}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="table-wrap desktop-table-only">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <SortableFilterHeader
+                              label="Ngày"
+                              sortKey="date"
+                              sort={holdingSort}
+                              onSort={(k) => setHoldingSort((prev) => toggleSortState(prev, k))}
+                            />
+                            <SortableFilterHeader
+                              label="Loại"
+                              sortKey="action"
+                              sort={holdingSort}
+                              onSort={(k) => setHoldingSort((prev) => toggleSortState(prev, k, 'asc'))}
+                              filterValue={holdingFilters.action}
+                              filterOptions={[
+                                { value: 'buy', label: 'Mua' },
+                                { value: 'sell', label: 'Bán' },
+                              ]}
+                              onFilterChange={(v) => setHoldingFilters((prev) => ({ ...prev, action: v }))}
+                            />
+                            <SortableFilterHeader
+                              label="Thương hiệu / Sản phẩm"
+                              sortKey="brand"
+                              sort={holdingSort}
+                              onSort={(k) => setHoldingSort((prev) => toggleSortState(prev, k, 'asc'))}
+                              filterValue={holdingFilters.brand}
+                              filterPlaceholder="Lọc tên, ghi chú..."
+                              onFilterChange={(v) => setHoldingFilters((prev) => ({ ...prev, brand: v }))}
+                            />
+                            <SortableFilterHeader
+                              label="Số lượng"
+                              align="right"
+                              sortKey="qty"
+                              sort={holdingSort}
+                              onSort={(k) => setHoldingSort((prev) => toggleSortState(prev, k))}
+                            />
+                            <SortableFilterHeader
+                              label={ledgerAsset === 'fx' ? 'Tỷ giá mua/bán' : 'Đơn giá mua/bán'}
+                              align="right"
+                              sortKey="unit_price"
+                              sort={holdingSort}
+                              onSort={(k) => setHoldingSort((prev) => toggleSortState(prev, k))}
+                            />
+                            <th className="align-right">{ledgerAsset === 'fx' ? 'Tỷ giá hiện tại' : 'Giá hiện tại'}</th>
+                            <SortableFilterHeader
+                              label="Thành tiền"
+                              align="right"
+                              sortKey="total"
+                              sort={holdingSort}
+                              onSort={(k) => setHoldingSort((prev) => toggleSortState(prev, k))}
+                            />
+                            <th className="align-right">Tạm tính hiện tại</th>
+                            <th>Ghi chú</th>
+                            <th className="align-right">Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {list.map((h) => {
                         const q = quoteMap.get(h.quote_code);
                         const curUnit = q && q.buy_price > 0 ? q.buy_price : h.unit_price;
                         const curTotal = Math.round(h.quantity * curUnit);
@@ -1180,7 +1333,9 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                     </tbody>
                   </table>
                 </div>
-              )}
+                  </>
+                );
+              })()}
             </div>
           </section>
         </>
@@ -1333,22 +1488,136 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
               <div style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--ink-secondary)' }}>
                 Chưa có dữ liệu giá. Bấm <strong>Cập nhật giá ngay</strong> ở phía trên để lấy giá mới nhất hoặc thêm giá thủ công.
               </div>
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Sản phẩm / Tỷ giá</th>
-                      <th>Đơn vị</th>
-                      <th className="align-right">Giá mua</th>
-                      <th className="align-right">Giá bán</th>
-                      <th>Nguồn &amp; Trạng thái</th>
-                      <th>Cập nhật</th>
-                      <th className="align-right">Tuỳ chỉnh</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredQuotes.map((q) => (
+            ) : (() => {
+              const nq = quoteFilters.name.trim().toLowerCase();
+              const sq = quoteFilters.source.trim().toLowerCase();
+              let qList = filteredQuotes;
+              if (nq || sq) {
+                qList = filteredQuotes.filter((q) => {
+                  if (nq && !`${q.name} ${q.code}`.toLowerCase().includes(nq)) return false;
+                  if (sq && !q.source_name.toLowerCase().includes(sq)) return false;
+                  return true;
+                });
+              }
+              if (quoteSort) {
+                const mul = quoteSort.dir === 'asc' ? 1 : -1;
+                qList = [...qList].sort((a, b) => {
+                  switch (quoteSort.key) {
+                    case 'name':
+                      return a.name.localeCompare(b.name, 'vi') * mul;
+                    case 'unit':
+                      return a.unit.localeCompare(b.unit, 'vi') * mul;
+                    case 'buy':
+                      return (a.buy_price - b.buy_price) * mul;
+                    case 'sell':
+                      return (a.sell_price - b.sell_price) * mul;
+                    case 'source':
+                      return a.source_name.localeCompare(b.source_name, 'vi') * mul;
+                    case 'updated':
+                      return (Date.parse(a.updated_at || '') - Date.parse(b.updated_at || '')) * mul;
+                  }
+                });
+              }
+              const qFilterCount = (nq ? 1 : 0) + (sq ? 1 : 0);
+              return (
+                <>
+                  <MobileTableSortBar
+                    options={[
+                      { key: 'name', label: 'Sản phẩm' },
+                      { key: 'buy', label: 'Giá mua' },
+                      { key: 'sell', label: 'Giá bán' },
+                      { key: 'updated', label: 'Cập nhật' },
+                    ]}
+                    sort={quoteSort}
+                    onSort={(k) => setQuoteSort((prev) => toggleSortState(prev, k))}
+                    activeFilterCount={qFilterCount}
+                    onClearFilters={() => setQuoteFilters({ name: '', source: '' })}
+                  />
+
+                  <div className="mobile-tx-list">
+                    {qList.map((q) => (
+                      <div key={q.code} className="mobile-tx-item" style={{ flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, width: '100%' }}>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '13.5px' }}>{q.name}</div>
+                            <div className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+                              {q.code} · {q.unit} · {q.source_name}
+                            </div>
+                          </div>
+                          <div style={{ display: 'inline-flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className={`btn btn-sm${pinnedQuoteCodes.includes(q.code) ? ' btn-primary' : ''}`}
+                              onClick={() => handleTogglePinQuote(q.code, true)}
+                            >
+                              <Star size={13} fill={pinnedQuoteCodes.includes(q.code) ? 'currentColor' : 'none'} />
+                            </button>
+                            <button type="button" className="btn btn-sm" onClick={() => openQuoteEditor(q)}>
+                              <Edit3 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '12.5px' }} className="mono">
+                          <span style={{ color: 'var(--danger)', fontWeight: 600 }}>Mua: {formatPriceNumber(q.buy_price, q.unit)}</span>
+                          <span style={{ color: 'var(--emerald-ink)', fontWeight: 600 }}>Bán: {formatPriceNumber(q.sell_price, q.unit)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="table-wrap desktop-table-only">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <SortableFilterHeader
+                            label="Sản phẩm / Tỷ giá"
+                            sortKey="name"
+                            sort={quoteSort}
+                            onSort={(k) => setQuoteSort((prev) => toggleSortState(prev, k, 'asc'))}
+                            filterValue={quoteFilters.name}
+                            filterPlaceholder="Lọc sản phẩm, mã..."
+                            onFilterChange={(v) => setQuoteFilters((prev) => ({ ...prev, name: v }))}
+                          />
+                          <SortableFilterHeader
+                            label="Đơn vị"
+                            sortKey="unit"
+                            sort={quoteSort}
+                            onSort={(k) => setQuoteSort((prev) => toggleSortState(prev, k, 'asc'))}
+                          />
+                          <SortableFilterHeader
+                            label="Giá mua"
+                            align="right"
+                            sortKey="buy"
+                            sort={quoteSort}
+                            onSort={(k) => setQuoteSort((prev) => toggleSortState(prev, k))}
+                          />
+                          <SortableFilterHeader
+                            label="Giá bán"
+                            align="right"
+                            sortKey="sell"
+                            sort={quoteSort}
+                            onSort={(k) => setQuoteSort((prev) => toggleSortState(prev, k))}
+                          />
+                          <SortableFilterHeader
+                            label="Nguồn &amp; Trạng thái"
+                            sortKey="source"
+                            sort={quoteSort}
+                            onSort={(k) => setQuoteSort((prev) => toggleSortState(prev, k, 'asc'))}
+                            filterValue={quoteFilters.source}
+                            filterPlaceholder="Lọc nguồn giá..."
+                            onFilterChange={(v) => setQuoteFilters((prev) => ({ ...prev, source: v }))}
+                          />
+                          <SortableFilterHeader
+                            label="Cập nhật"
+                            sortKey="updated"
+                            sort={quoteSort}
+                            onSort={(k) => setQuoteSort((prev) => toggleSortState(prev, k))}
+                          />
+                          <th className="align-right">Tuỳ chỉnh</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {qList.map((q) => (
                       <tr key={q.code}>
                         <td>
                           <div style={{ fontWeight: 600 }}>{q.name}</div>
@@ -1435,7 +1704,9 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                   </tbody>
                 </table>
               </div>
-            )}
+                </>
+              );
+            })()}
           </div>
         </section>
       )}

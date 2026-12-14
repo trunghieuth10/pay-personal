@@ -15,6 +15,12 @@ import { formatVND, getSmartVndSuggestions } from '../../shared/vietqr';
 import { amountToVietnameseWords } from '../../shared/vn-speech';
 import { api } from '../api';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
+import {
+  MobileTableSortBar,
+  SortableFilterHeader,
+  toggleSortState,
+  type SortState,
+} from '../components/TableHeaderControl';
 import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
 import type { SettingsSection } from './SettingsView';
 
@@ -41,6 +47,12 @@ export function PaymentLinksView({
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [tableSort, setTableSort] = useState<SortState<'order' | 'account' | 'amount' | 'status'> | null>(null);
+  const [colFilters, setColFilters] = useState<{ order: string; account: string; status: string }>({
+    order: '',
+    account: '',
+    status: '',
+  });
 
   // Form
   const [title, setTitle] = useState('Thanh toán đơn hàng');
@@ -181,6 +193,37 @@ export function PaymentLinksView({
     }
     window.open('https://chat.zalo.me/', '_blank', 'noopener,noreferrer');
   };
+
+  const plHeaderFilterCount = Object.values(colFilters).filter((v) => v.trim()).length;
+
+  const displayLinks = useMemo(() => {
+    const oq = colFilters.order.trim().toLowerCase();
+    const aq = colFilters.account.trim().toLowerCase();
+    const sq = colFilters.status.trim();
+    let list = links;
+    if (oq || aq || sq) {
+      list = links.filter((lk) => {
+        if (oq && !`${lk.title} ${lk.order_code} ${lk.customer_name || ''}`.toLowerCase().includes(oq)) return false;
+        if (aq && !`${lk.bank_code} ${lk.bank_name} ${lk.account_number}`.toLowerCase().includes(aq)) return false;
+        if (sq && lk.status !== sq) return false;
+        return true;
+      });
+    }
+    if (!tableSort) return list;
+    const mul = tableSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      switch (tableSort.key) {
+        case 'order':
+          return (Date.parse(a.created_at) - Date.parse(b.created_at)) * mul;
+        case 'account':
+          return `${a.bank_code} ${a.account_number}`.localeCompare(`${b.bank_code} ${b.account_number}`) * mul;
+        case 'amount':
+          return ((a.expected_amount || a.paid_amount) - (b.expected_amount || b.paid_amount)) * mul;
+        case 'status':
+          return a.status.localeCompare(b.status) * mul;
+      }
+    });
+  }, [links, colFilters, tableSort]);
 
   return (
     <div>
@@ -413,29 +456,126 @@ export function PaymentLinksView({
           </div>
         </div>
 
-        <div className="table-wrap">
-          {links.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-state-icon" aria-hidden="true">
-                <Link2 size={20} />
-              </div>
-              <h3>Chưa có Link thanh toán nào</h3>
-              <p>Tạo link ở biểu mẫu phía trên để gửi cho khách và theo dõi đối soát tự động.</p>
+        {links.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-state-icon" aria-hidden="true">
+              <Link2 size={20} />
             </div>
-          ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Đơn hàng</th>
-                  <th>Tài khoản</th>
-                  <th>Cần thu / Đã nhận</th>
-                  <th>Trạng thái</th>
-                  <th>Link gửi khách</th>
-                  <th className="align-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {links.map((lk) => {
+            <h3>Chưa có Link thanh toán nào</h3>
+            <p>Tạo link ở biểu mẫu phía trên để gửi cho khách và theo dõi đối soát tự động.</p>
+          </div>
+        ) : (
+          <>
+            <MobileTableSortBar
+              options={[
+                { key: 'order', label: 'Ngày tạo' },
+                { key: 'amount', label: 'Số tiền' },
+                { key: 'account', label: 'Ngân hàng' },
+                { key: 'status', label: 'Trạng thái' },
+              ]}
+              sort={tableSort}
+              onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+              activeFilterCount={plHeaderFilterCount}
+              onClearFilters={() => setColFilters({ order: '', account: '', status: '' })}
+            />
+
+            <div className="mobile-tx-list">
+              {displayLinks.map((lk) => {
+                const payUrl = `${origin}/pay/${lk.slug}`;
+                const dt = formatShortDateTime(lk.created_at);
+                const diff = lk.expected_amount > 0 ? lk.paid_amount - lk.expected_amount : 0;
+                return (
+                  <div key={lk.id} className="mobile-tx-item" style={{ flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, width: '100%' }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 700, fontSize: '14px' }}>{lk.title}</div>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
+                          <CopyChip value={lk.order_code} label="mã đơn" />
+                          <BankBadge code={lk.bank_code} name={lk.bank_name} />
+                          <span className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>{dt.date}</span>
+                        </div>
+                      </div>
+                      <StatusBadge status={lk.status} pendingLabel="Chờ thanh toán" />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, width: '100%', flexWrap: 'wrap' }}>
+                      <div className="mono" style={{ fontSize: '12.5px' }}>
+                        <span>Cần: <strong>{lk.expected_amount > 0 ? formatVND(lk.expected_amount) : 'Tuỳ ý'}</strong></span>
+                        <span style={{ marginLeft: 8 }} className={lk.paid_amount > 0 ? 'amount-credit' : ''}>
+                          Đã nhận: {formatVND(lk.paid_amount)}
+                          {lk.status === 'underpaid' && ` (Thiếu ${formatVND(Math.abs(diff))})`}
+                          {lk.status === 'overpaid' && ` (Dư ${formatVND(diff)})`}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <CopyButton value={payUrl} label="link thanh toán" text="Chép Link" size="sm" />
+                        <a href={`/pay/${lk.slug}`} target="_blank" rel="noopener noreferrer" className="btn btn-sm">
+                          <ExternalLink size={13} aria-hidden="true" />
+                        </a>
+                        {(lk.status === 'pending' || lk.status === 'underpaid') && (
+                          <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleShareZalo(lk)}>
+                            <Send size={13} aria-hidden="true" />
+                          </button>
+                        )}
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => void handleDelete(lk.id)} title="Xoá">
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="table-wrap desktop-table-only">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <SortableFilterHeader
+                      label="Đơn hàng"
+                      sortKey="order"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+                      filterValue={colFilters.order}
+                      filterPlaceholder="Tìm mã đơn, khách..."
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, order: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Tài khoản"
+                      sortKey="account"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.account}
+                      filterPlaceholder="Lọc ngân hàng, STK..."
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, account: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Cần thu / Đã nhận"
+                      sortKey="amount"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+                    />
+                    <SortableFilterHeader
+                      label="Trạng thái"
+                      sortKey="status"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.status}
+                      filterOptions={[
+                        { value: 'pending', label: 'Chờ thanh toán' },
+                        { value: 'paid', label: 'Đã đủ' },
+                        { value: 'underpaid', label: 'Thiếu' },
+                        { value: 'overpaid', label: 'Dư' },
+                        { value: 'cancelled', label: 'Đã huỷ' },
+                        { value: 'expired', label: 'Hết hạn' },
+                      ]}
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, status: v }))}
+                    />
+                    <th>Link gửi khách</th>
+                    <th className="align-right">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayLinks.map((lk) => {
                   const payUrl = `${origin}/pay/${lk.slug}`;
                   const dt = formatShortDateTime(lk.created_at);
                   const diff = lk.expected_amount > 0 ? lk.paid_amount - lk.expected_amount : 0;
@@ -521,10 +661,11 @@ export function PaymentLinksView({
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
-          )}
-        </div>
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
     </div>
   );

@@ -5938,3 +5938,174 @@ dialog.modal-box > form > .modal-footer {
     animation: none !important;
   }
 }
+
+/* ─── Table Header Sort & Filter Controls + Mobile Sort Bar ─────────────────── */
+.pp-th-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.pp-th-inner.is-right {
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.pp-th-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.pp-th-sort-btn:hover {
+  background: var(--bg-well, rgba(15, 23, 42, 0.05));
+  color: var(--ink-primary);
+}
+
+.pp-th-sort-btn.is-active {
+  color: var(--brand-ink, var(--brand));
+}
+
+.pp-th-sort-idle {
+  opacity: 0.45;
+}
+
+.pp-th-sort-btn:hover .pp-th-sort-idle {
+  opacity: 0.9;
+}
+
+.pp-th-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.pp-th-filter-btn:hover {
+  background: var(--bg-well, rgba(15, 23, 42, 0.06));
+  color: var(--ink-primary);
+}
+
+.pp-th-filter-btn.is-active {
+  background: var(--brand-soft);
+  color: var(--brand-ink, var(--brand));
+}
+
+.pp-th-popover {
+  position: fixed;
+  z-index: 1200;
+  width: 228px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-strong, var(--border));
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pp-th-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.pp-th-popover-options {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.pp-th-opt {
+  text-align: left;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.pp-th-opt:hover {
+  background: var(--bg-subtle);
+}
+
+.pp-th-opt.is-selected {
+  background: var(--brand-soft);
+  color: var(--brand-ink, var(--brand));
+  font-weight: 700;
+}
+
+.mobile-only-flex {
+  display: none;
+}
+
+.pp-mobile-sort-bar {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.pp-mobile-sort-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.pp-mobile-sort-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pp-mobile-sort-pill.is-active {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-ink, var(--brand));
+}
+
+@media (max-width: 768px) {
+  .mobile-only-flex {
+    display: flex;
+  }
+}

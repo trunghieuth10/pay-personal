@@ -27,6 +27,12 @@ import { api } from '../api';
 import { parseXlsxSheets, sheetToGenericCsv } from '../xlsx-reader';
 import { fileToBoundedDataUrl } from '../push';
 import { CopyChip, useToast } from '../components/Toast';
+import {
+  MobileTableSortBar,
+  SortableFilterHeader,
+  toggleSortState,
+  type SortState,
+} from '../components/TableHeaderControl';
 import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
 
 export interface TransactionsPendingAction {
@@ -53,6 +59,14 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [tableSort, setTableSort] = useState<SortState<'date' | 'bank' | 'account' | 'desc' | 'amount' | 'source' | 'status'> | null>(null);
+  const [colFilters, setColFilters] = useState<{
+    bank: string;
+    account: string;
+    desc: string;
+    source: string;
+    status: string;
+  }>({ bank: '', account: '', desc: '', source: '', status: '' });
   const [exporting, setExporting] = useState(false);
 
   const [period, setPeriod] = useState<QuickPeriod>('all');
@@ -502,6 +516,72 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
     { key: '30d', label: '30 ngày' },
     { key: 'year', label: 'Năm nay' },
   ];
+
+  const headerFilterCount = Object.values(colFilters).filter((v) => v.trim()).length;
+
+  const bankFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const tx of items) {
+      if (tx.bank_code) map.set(tx.bank_code, tx.bank_name || tx.bank_code);
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [items]);
+
+  const sourceFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const tx of items) {
+      const pm = getParseMethodBadge(tx.parse_method);
+      if (tx.parse_method) map.set(tx.parse_method, pm?.label || tx.parse_method);
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [items]);
+
+  const displayItems = useMemo(() => {
+    const bFilter = colFilters.bank.trim();
+    const aFilter = colFilters.account.trim().toLowerCase();
+    const dFilter = colFilters.desc.trim().toLowerCase();
+    const sFilter = colFilters.source.trim();
+    const stFilter = colFilters.status.trim();
+
+    let list = items;
+    if (bFilter || aFilter || dFilter || sFilter || stFilter) {
+      list = items.filter((tx) => {
+        if (bFilter && tx.bank_code !== bFilter) return false;
+        if (aFilter && !(tx.account_number || '').toLowerCase().includes(aFilter)) return false;
+        if (dFilter) {
+          const hay = `${tx.order_id || ''} ${tx.description || ''} ${tx.note || ''} ${tx.sender_name || ''}`.toLowerCase();
+          if (!hay.includes(dFilter)) return false;
+        }
+        if (sFilter && (tx.parse_method || '') !== sFilter) return false;
+        if (stFilter && (tx.webhook_status || '') !== stFilter) return false;
+        return true;
+      });
+    }
+
+    if (!tableSort) return list;
+    const dirMul = tableSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      switch (tableSort.key) {
+        case 'date':
+          return (Date.parse(a.transaction_date || '') - Date.parse(b.transaction_date || '')) * dirMul;
+        case 'bank':
+          return (a.bank_name || a.bank_code || '').localeCompare(b.bank_name || b.bank_code || '', 'vi') * dirMul;
+        case 'account':
+          return (a.account_number || '').localeCompare(b.account_number || '') * dirMul;
+        case 'desc':
+          return (a.order_id || a.description || '').localeCompare(b.order_id || b.description || '', 'vi') * dirMul;
+        case 'amount': {
+          const av = a.transaction_type === 'debit' ? -a.amount : a.amount;
+          const bv = b.transaction_type === 'debit' ? -b.amount : b.amount;
+          return (av - bv) * dirMul;
+        }
+        case 'source':
+          return (a.parse_method || '').localeCompare(b.parse_method || '') * dirMul;
+        case 'status':
+          return (a.webhook_status || '').localeCompare(b.webhook_status || '') * dirMul;
+      }
+    });
+  }, [items, colFilters, tableSort]);
 
   return (
     <div>
@@ -1266,6 +1346,19 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
           </div>
         ) : (
           <>
+            <MobileTableSortBar
+              options={[
+                { key: 'date', label: 'Thời gian' },
+                { key: 'amount', label: 'Số tiền' },
+                { key: 'bank', label: 'Ngân hàng' },
+                { key: 'status', label: 'Trạng thái' },
+              ]}
+              sort={tableSort}
+              onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+              activeFilterCount={headerFilterCount}
+              onClearFilters={() => setColFilters({ bank: '', account: '', desc: '', source: '', status: '' })}
+            />
+
             {/* Mobile Activity Rows */}
             <div className="mobile-tx-list">
               <label
@@ -1304,7 +1397,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                   </span>
                 ) : null}
               </label>
-              {items.map((tx) => {
+              {displayItems.map((tx) => {
                 const dt = formatShortDateTime(tx.transaction_date);
                 const checked = selectedIds.includes(tx.id);
                 return (
@@ -1451,17 +1544,74 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                         }}
                       />
                     </th>
-                    <th>Thời gian</th>
-                    <th>Ngân hàng</th>
-                    <th>Số tài khoản</th>
-                    <th>Mã đơn &amp; Nội dung chuyển khoản</th>
-                    <th className="align-right">Số tiền</th>
-                    <th>Nguồn</th>
-                    <th>Trạng thái</th>
+                    <SortableFilterHeader
+                      label="Thời gian"
+                      sortKey="date"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+                    />
+                    <SortableFilterHeader
+                      label="Ngân hàng"
+                      sortKey="bank"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.bank}
+                      filterOptions={bankFilterOptions}
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, bank: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Số tài khoản"
+                      sortKey="account"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.account}
+                      filterPlaceholder="Tìm số tài khoản..."
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, account: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Mã đơn &amp; Nội dung"
+                      sortKey="desc"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.desc}
+                      filterPlaceholder="Tìm mã đơn, nội dung..."
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, desc: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Số tiền"
+                      align="right"
+                      sortKey="amount"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+                    />
+                    <SortableFilterHeader
+                      label="Nguồn"
+                      sortKey="source"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.source}
+                      filterOptions={sourceFilterOptions}
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, source: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Trạng thái"
+                      sortKey="status"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.status}
+                      filterOptions={[
+                        { value: 'success', label: 'Thành công' },
+                        { value: 'pending', label: 'Đang chờ' },
+                        { value: 'failed', label: 'Thất bại' },
+                        { value: 'dead', label: 'Lỗi hẳn' },
+                        { value: 'none', label: 'Không webhook' },
+                      ]}
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, status: v }))}
+                    />
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((tx) => {
+                  {displayItems.map((tx) => {
                     const dt = formatShortDateTime(tx.transaction_date);
                     const checked = selectedIds.includes(tx.id);
                     return (

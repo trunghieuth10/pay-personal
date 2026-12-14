@@ -20,6 +20,12 @@ import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
+import {
+  MobileTableSortBar,
+  SortableFilterHeader,
+  toggleSortState,
+  type SortState,
+} from '../components/TableHeaderControl';
 import { formatShortDateTime, StatusBadge } from './DashboardView';
 import { OpenApiPanel } from './OpenApiPanel';
 
@@ -113,6 +119,8 @@ export function WebhooksView({ refreshTrigger = 0, onOpenTelegramSettings }: { r
   const [loading, setLoading] = useState(true);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [retryingDeliveryId, setRetryingDeliveryId] = useState<number | null>(null);
+  const [delSort, setDelSort] = useState<SortState<'date' | 'target' | 'tx' | 'latency' | 'attempt' | 'status'> | null>(null);
+  const [delFilters, setDelFilters] = useState<{ target: string; status: string }>({ target: '', status: '' });
 
   // Telegram settings state (synced with Settings)
   const [teleEnabled, setTeleEnabled] = useState(false);
@@ -877,30 +885,161 @@ export function WebhooksView({ refreshTrigger = 0, onOpenTelegramSettings }: { r
             </div>
           </div>
 
-          <div className="table-wrap">
-            {!deliveries.length ? (
-              <div className="empty-state">
-                <div className="empty-state-icon" aria-hidden="true">
-                  <Webhook size={20} />
-                </div>
-                <h3>Chưa có lượt gửi nào</h3>
-                <p>Lịch sử các lần bắn dữ liệu sang Website / Bot của bạn sẽ hiển thị tại đây.</p>
+          {!deliveries.length ? (
+            <div className="empty-state">
+              <div className="empty-state-icon" aria-hidden="true">
+                <Webhook size={20} />
               </div>
-            ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Thời gian</th>
-                    <th>Địa chỉ đích</th>
-                    <th>Giao dịch</th>
-                    <th>Phản hồi &amp; Tốc độ</th>
-                    <th>Lần thử</th>
-                    <th>Trạng thái</th>
-                    <th className="align-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deliveries.map((d) => {
+              <h3>Chưa có lượt gửi nào</h3>
+              <p>Lịch sử các lần bắn dữ liệu sang Website / Bot của bạn sẽ hiển thị tại đây.</p>
+            </div>
+          ) : (() => {
+            const tf = delFilters.target.trim().toLowerCase();
+            const sf = delFilters.status.trim();
+            let dList = deliveries;
+            if (tf || sf) {
+              dList = deliveries.filter((d) => {
+                if (tf && !`${d.webhook_name} ${d.url}`.toLowerCase().includes(tf)) return false;
+                if (sf && d.status !== sf) return false;
+                return true;
+              });
+            }
+            if (delSort) {
+              const mul = delSort.dir === 'asc' ? 1 : -1;
+              dList = [...dList].sort((a, b) => {
+                switch (delSort.key) {
+                  case 'date':
+                    return (Date.parse(a.created_at) - Date.parse(b.created_at)) * mul;
+                  case 'target':
+                    return a.webhook_name.localeCompare(b.webhook_name, 'vi') * mul;
+                  case 'tx':
+                    return ((a.transaction_id || 0) - (b.transaction_id || 0)) * mul;
+                  case 'latency':
+                    return ((a.response_time_ms || 0) - (b.response_time_ms || 0)) * mul;
+                  case 'attempt':
+                    return (a.attempt_number - b.attempt_number) * mul;
+                  case 'status':
+                    return a.status.localeCompare(b.status) * mul;
+                }
+              });
+            }
+            const delFilterCount = (tf ? 1 : 0) + (sf ? 1 : 0);
+            return (
+              <>
+                <MobileTableSortBar
+                  options={[
+                    { key: 'date', label: 'Thời gian' },
+                    { key: 'target', label: 'Đích' },
+                    { key: 'latency', label: 'Tốc độ' },
+                    { key: 'status', label: 'Trạng thái' },
+                  ]}
+                  sort={delSort}
+                  onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                  activeFilterCount={delFilterCount}
+                  onClearFilters={() => setDelFilters({ target: '', status: '' })}
+                />
+
+                <div className="mobile-tx-list">
+                  {dList.map((d) => {
+                    const dt = formatShortDateTime(d.created_at);
+                    const is2xx = d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
+                    const isErr = d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
+                    const isInFlight = d.status === 'pending' && d.attempt_number === 0 && Date.now() - Date.parse(d.created_at) < 30_000;
+                    const isRetrying = retryingDeliveryId === d.id;
+                    return (
+                      <div key={d.id} className="mobile-tx-item" style={{ flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, width: '100%' }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <strong style={{ fontSize: '13.5px' }}>{d.webhook_name}</strong>
+                            <div className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {d.url}
+                            </div>
+                            <div className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', marginTop: 3 }}>
+                              {dt.date} {dt.time} {d.transaction_id ? `· GD #${d.transaction_id}` : ''} · Lần #{d.attempt_number}
+                            </div>
+                          </div>
+                          <StatusBadge status={d.status} attemptNumber={d.attempt_number} />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                          <div style={{ display: 'inline-flex', gap: 5 }}>
+                            <span className={`http-pill${is2xx ? ' is-2xx' : isErr ? ' is-err' : ''}`}>
+                              {d.response_code !== null ? `HTTP ${d.response_code}` : d.error_code || 'LỖI'}
+                            </span>
+                            <span className="http-pill">{d.response_time_ms ?? 0} ms</span>
+                          </div>
+                          {d.status !== 'success' && !isInFlight && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={isRetrying}
+                              onClick={() => void handleRetrySingleDelivery(d.id)}
+                            >
+                              <RotateCw size={13} className={isRetrying ? 'spin-icon' : ''} aria-hidden="true" />
+                              <span>{isRetrying ? 'Đang gửi...' : 'Gửi lại'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="table-wrap desktop-table-only">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <SortableFilterHeader
+                          label="Thời gian"
+                          sortKey="date"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Địa chỉ đích"
+                          sortKey="target"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k, 'asc'))}
+                          filterValue={delFilters.target}
+                          filterPlaceholder="Lọc tên, URL..."
+                          onFilterChange={(v) => setDelFilters((prev) => ({ ...prev, target: v }))}
+                        />
+                        <SortableFilterHeader
+                          label="Giao dịch"
+                          sortKey="tx"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Phản hồi &amp; Tốc độ"
+                          sortKey="latency"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Lần thử"
+                          sortKey="attempt"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Trạng thái"
+                          sortKey="status"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k, 'asc'))}
+                          filterValue={delFilters.status}
+                          filterOptions={[
+                            { value: 'success', label: 'Thành công' },
+                            { value: 'pending', label: 'Đang chờ' },
+                            { value: 'failed', label: 'Thất bại' },
+                            { value: 'dead', label: 'Lỗi hẳn' },
+                          ]}
+                          onFilterChange={(v) => setDelFilters((prev) => ({ ...prev, status: v }))}
+                        />
+                        <th className="align-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {dList.map((d) => {
                     const dt = formatShortDateTime(d.created_at);
                     const is2xx = d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
                     const isErr = d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
@@ -964,8 +1103,10 @@ export function WebhooksView({ refreshTrigger = 0, onOpenTelegramSettings }: { r
                   })}
                 </tbody>
               </table>
-            )}
-          </div>
+            </div>
+              </>
+            );
+          })()}
         </section>
       )}
 
