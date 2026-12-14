@@ -58,14 +58,15 @@ export function TotpMfaSettings({
       setSetup(data);
       setOtpInput('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không tạo được mã QR 2FA');
+      const msg = err instanceof Error ? err.message : 'Không tạo được mã QR 2FA';
+      setError(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleEnable = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleEnable = async () => {
     if (!setup || busy || !otpInput.trim()) return;
     setBusy(true);
     setError('');
@@ -79,14 +80,15 @@ export function TotpMfaSettings({
       onStatusChange?.(true);
       notify('Đã bật xác thực 2 lớp (TOTP) thành công');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Mã OTP chưa hợp lệ');
+      const msg = err instanceof Error ? err.message : 'Mã OTP chưa hợp lệ';
+      setError(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleActionSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleActionSubmit = async () => {
     const val = verifySecret.trim();
     if (!val || busy) return;
     setBusy(true);
@@ -112,7 +114,9 @@ export function TotpMfaSettings({
         notify('Đã tạo bộ mã khôi phục mới');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Xác minh thất bại');
+      const msg = err instanceof Error ? err.message : 'Xác minh thất bại';
+      setError(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -173,7 +177,7 @@ export function TotpMfaSettings({
             </div>
           </div>
 
-          <form onSubmit={(e) => void handleEnable(e)} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
             <label className="field" style={{ flex: '1 1 200px', minWidth: 0 }}>
               <span className="field-label">Bước 2: Nhập mã 6 số từ ứng dụng</span>
               <input
@@ -184,11 +188,22 @@ export function TotpMfaSettings({
                 placeholder="Ví dụ: 123456"
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void handleEnable();
+                  }
+                }}
                 disabled={busy}
-                required
               />
             </label>
-            <button type="submit" className="btn btn-primary" disabled={busy || !otpInput.trim()}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || !otpInput.trim()}
+              onClick={() => void handleEnable()}
+            >
               <ShieldCheck size={15} aria-hidden="true" />
               <span>{busy ? 'Đang kích hoạt…' : 'Xác nhận & Bật 2FA'}</span>
             </button>
@@ -204,7 +219,7 @@ export function TotpMfaSettings({
             >
               Huỷ
             </button>
-          </form>
+          </div>
         </div>
       )}
 
@@ -285,7 +300,7 @@ export function TotpMfaSettings({
           </div>
 
           {actionMode !== 'none' && (
-            <form onSubmit={(e) => void handleActionSubmit(e)} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'end' }}>
               <label className="field" style={{ flex: '1 1 220px', minWidth: 0 }}>
                 <span className="field-label">
                   {actionMode === 'disable'
@@ -299,14 +314,21 @@ export function TotpMfaSettings({
                   placeholder="Mã OTP 6 số hoặc mật khẩu..."
                   value={verifySecret}
                   onChange={(e) => setVerifySecret(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleActionSubmit();
+                    }
+                  }}
                   disabled={busy}
-                  required
                 />
               </label>
               <button
-                type="submit"
+                type="button"
                 className={actionMode === 'disable' ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary'}
                 disabled={busy || !verifySecret.trim()}
+                onClick={() => void handleActionSubmit()}
               >
                 <KeyRound size={14} aria-hidden="true" />
                 <span>{busy ? 'Đang xử lý…' : actionMode === 'disable' ? 'Xác nhận tắt 2FA' : 'Tạo bộ mã mới'}</span>
@@ -323,7 +345,7 @@ export function TotpMfaSettings({
               >
                 Huỷ
               </button>
-            </form>
+            </div>
           )}
         </div>
       )}
