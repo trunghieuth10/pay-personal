@@ -463,6 +463,7 @@ export interface AppSettings {
   ai_custom_vision_model: string;
   ai_workers_fallback: boolean;
   ai_fallback_telegram_notify?: boolean;
+  ai_receipt_prompt?: string;
   credit_card_reminder_time?: string;
   auto_create_credit_cards?: boolean;
   search_debounce_ms?: number;

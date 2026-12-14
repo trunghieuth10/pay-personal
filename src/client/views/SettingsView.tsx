@@ -51,6 +51,12 @@ import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/ba
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
 import { gzipCompress, gzipDecompressText, isGzipBytes } from '../../shared/backup-compression';
 import {
+  DEFAULT_RECEIPT_SCAN_PROMPT,
+  MAX_RECEIPT_SCAN_PROMPT_LEN,
+  resolveReceiptScanPrompt,
+  sanitizeReceiptScanPrompt,
+} from '../../shared/receipt-prompt';
+import {
   ALL_MODULE_IDS,
   normalizeEnabledModules,
   type ToggleableModuleId,
@@ -542,6 +548,7 @@ export function SettingsView({
   const [aiCustomVisionModel, setAiCustomVisionModel] = useState('');
   const [aiWorkersFallback, setAiWorkersFallback] = useState(true);
   const [aiFallbackTelegramNotify, setAiFallbackTelegramNotify] = useState(false);
+  const [aiReceiptPrompt, setAiReceiptPrompt] = useState(DEFAULT_RECEIPT_SCAN_PROMPT);
   const [showCustomAiKey, setShowCustomAiKey] = useState(false);
   const [revealingAiKey, setRevealingAiKey] = useState(false);
   const [revealedAiKeyValue, setRevealedAiKeyValue] = useState<string | null>(null);
@@ -782,6 +789,7 @@ export function SettingsView({
     setAiCustomVisionModel(s.ai_custom_vision_model || '');
     setAiWorkersFallback(s.ai_workers_fallback !== false);
     setAiFallbackTelegramNotify(Boolean(s.ai_fallback_telegram_notify));
+    setAiReceiptPrompt(resolveReceiptScanPrompt(s.ai_receipt_prompt));
     setShowCustomAiKey(false);
     setRevealedAiKeyValue(null);
     setShowCatalogKey(false);
@@ -969,6 +977,7 @@ export function SettingsView({
       aiCustomVisionModel.trim() !== (settings.ai_custom_vision_model || '') ||
       aiWorkersFallback !== (settings.ai_workers_fallback !== false) ||
       aiFallbackTelegramNotify !== Boolean(settings.ai_fallback_telegram_notify) ||
+      sanitizeReceiptScanPrompt(aiReceiptPrompt) !== sanitizeReceiptScanPrompt(settings.ai_receipt_prompt) ||
       staffViewerEnabled !== settings.staff_viewer_enabled ||
       staffAllowedBanks.join(',') !== (settings.staff_allowed_banks || []).join(',') ||
       receiptLogo !== (settings.receipt_logo || '') ||
@@ -1036,6 +1045,7 @@ export function SettingsView({
     aiCustomVisionModel,
     aiWorkersFallback,
     aiFallbackTelegramNotify,
+    aiReceiptPrompt,
     staffViewerEnabled,
     staffAllowedBanks,
     receiptLogo,
@@ -1785,6 +1795,7 @@ export function SettingsView({
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
         ai_fallback_telegram_notify: aiFallbackTelegramNotify,
+        ai_receipt_prompt: sanitizeReceiptScanPrompt(aiReceiptPrompt),
         staff_viewer_enabled: staffViewerEnabled,
         staff_allowed_banks: staffAllowedBanks,
         backup_s3_endpoint: s3Endpoint.trim(),
@@ -2049,6 +2060,7 @@ export function SettingsView({
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
         ai_fallback_telegram_notify: aiFallbackTelegramNotify,
+        ai_receipt_prompt: sanitizeReceiptScanPrompt(aiReceiptPrompt),
       });
       applyLoaded(res.data);
       onSettingsSaved?.();
@@ -4923,6 +4935,47 @@ export function SettingsView({
                     </label>
                   </div>
                 )}
+
+                <hr className="section-divider" />
+
+                <div className="field">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span>Prompt quét bill / hoá đơn AI (dùng chung Web &amp; Telegram)</span>
+                      <span
+                        className={`pill ${sanitizeReceiptScanPrompt(aiReceiptPrompt) ? 'pill-info' : 'pill-muted'}`}
+                        style={{ fontSize: 11 }}
+                      >
+                        {sanitizeReceiptScanPrompt(aiReceiptPrompt) ? 'Tuỳ chỉnh' : 'Mặc định'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!sanitizeReceiptScanPrompt(aiReceiptPrompt)}
+                      onClick={() => setAiReceiptPrompt(DEFAULT_RECEIPT_SCAN_PROMPT)}
+                    >
+                      <RotateCcw size={13} /> Khôi phục mặc định
+                    </button>
+                  </div>
+                  <textarea
+                    className="input mono"
+                    rows={5}
+                    maxLength={MAX_RECEIPT_SCAN_PROMPT_LEN}
+                    placeholder={DEFAULT_RECEIPT_SCAN_PROMPT}
+                    value={aiReceiptPrompt}
+                    onChange={(e) => setAiReceiptPrompt(e.target.value)}
+                    style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="field-hint" style={{ flex: 1 }}>
+                      Áp dụng đồng bộ cho cả <strong>Quét bill trên Web</strong> và <strong>gửi ảnh bill qua Telegram Bot</strong>. Giữ nguyên các khoá JSON (<code>is_receipt</code>, <code>amount</code>, <code>transaction_type</code>, <code>description</code>, <code>bank_name</code>, <code>reference_code</code>, <code>transaction_date</code>, <code>merchant_or_counterparty</code>, <code>confidence</code>) để hệ thống bóc tách chính xác. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
+                    </span>
+                    <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
+                      {aiReceiptPrompt.length}/{MAX_RECEIPT_SCAN_PROMPT_LEN}
+                    </span>
+                  </div>
+                </div>
 
                 <hr className="section-divider" />
 

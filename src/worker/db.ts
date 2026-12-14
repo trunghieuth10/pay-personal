@@ -1,4 +1,5 @@
 import { validateCronExpression } from '../shared/backup-schedule';
+import { sanitizeReceiptScanPrompt } from '../shared/receipt-prompt';
 import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
 import { normalizeFloatingQuickNav, normalizeFloatingQuickNavLayout, normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
@@ -110,6 +111,7 @@ export const TX_SUMMARY_COLUMNS =
   'id, tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, note, balance_after, parse_method, source, webhook_status, exclude_from_report, wallet_id, created_at';
 
 const CACHE_TTL_MS = 5000;
+const SETTINGS_CACHE_TTL_MS = 60_000;
 const KNOWN_ACCOUNTS_CACHE_TTL_MS = 30_000;
 const settingsCache = new WeakMap<object, Map<string, { value: AppSettings; expiresAt: number }>>();
 const secretsCache = new WeakMap<object, Map<string, { value: RuntimeSecrets; expiresAt: number }>>();
@@ -1284,7 +1286,7 @@ export async function resolveRuntimeSecrets(db: D1Database, env: Env): Promise<R
     mapForDb = new Map();
     secretsCache.set(dbKey, mapForDb);
   }
-  mapForDb.set(envSig, { value: resolved, expiresAt: Date.now() + CACHE_TTL_MS });
+  mapForDb.set(envSig, { value: resolved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
   return resolved;
 }
 
@@ -1514,6 +1516,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
       ? map.get('ai_workers_fallback') === 'true'
       : true,
     ai_fallback_telegram_notify: map.get('ai_fallback_telegram_notify') === 'true',
+    ai_receipt_prompt: sanitizeReceiptScanPrompt(map.get('ai_receipt_prompt')),
     credit_card_reminder_time: map.get('credit_card_reminder_time') || '08:00',
     auto_create_credit_cards: map.get('auto_create_credit_cards') === 'true',
     search_debounce_ms: (() => {
@@ -1704,7 +1707,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     mapForDb = new Map();
     settingsCache.set(dbKey, mapForDb);
   }
-  mapForDb.set(envSig, { value: resolvedSettings, expiresAt: Date.now() + CACHE_TTL_MS });
+  mapForDb.set(envSig, { value: resolvedSettings, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
   return resolvedSettings;
 }
 
@@ -1907,6 +1910,12 @@ export async function updateSettings(
     ) {
       throw new Error('Vui lòng nhập Base URL và Tên Model trước khi lưu chế độ API AI riêng');
     }
+  }
+  if (patch.ai_receipt_prompt !== undefined) {
+    if (typeof patch.ai_receipt_prompt !== 'string') {
+      throw new Error('Prompt quét bill AI không hợp lệ');
+    }
+    entries.push(['ai_receipt_prompt', sanitizeReceiptScanPrompt(patch.ai_receipt_prompt)]);
   }
   if (patch.credit_card_reminder_time !== undefined) {
     const m = String(patch.credit_card_reminder_time || '').trim().match(/^(\d{1,2}):(\d{2})$/);
@@ -2411,7 +2420,7 @@ export async function getUniversalParserConfig(db: D1Database): Promise<Universa
     .prepare("SELECT value FROM settings WHERE key = 'universal_parser_config' LIMIT 1")
     .first<{ value?: string }>();
   const config = row?.value ? parseUniversalParserConfigJson(row.value) : { ...DEFAULT_UNIVERSAL_PARSER_CONFIG };
-  universalParserCache.set(dbKey, { value: config, expiresAt: nowMs + CACHE_TTL_MS });
+  universalParserCache.set(dbKey, { value: config, expiresAt: nowMs + SETTINGS_CACHE_TTL_MS });
   return config;
 }
 
@@ -2431,7 +2440,7 @@ export async function saveUniversalParserConfig(
     .run();
   universalParserCache.set(db as unknown as object, {
     value: normalized,
-    expiresAt: Date.now() + CACHE_TTL_MS,
+    expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
   });
   return normalized;
 }
@@ -4058,7 +4067,7 @@ export async function listBankAccounts(db: D1Database): Promise<BankAccountRecor
     .prepare('SELECT * FROM bank_accounts ORDER BY is_default DESC, id ASC')
     .all<Record<string, unknown>>();
   const mapped = results.map(mapBankAccountRow);
-  bankAccountsCache.set(dbKey, { value: mapped.map((a) => ({ ...a })), expiresAt: now + CACHE_TTL_MS });
+  bankAccountsCache.set(dbKey, { value: mapped.map((a) => ({ ...a })), expiresAt: now + SETTINGS_CACHE_TTL_MS });
   return mapped;
 }
 

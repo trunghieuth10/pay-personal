@@ -1,4 +1,5 @@
 import { findBank } from '../shared/banks';
+import { resolveReceiptScanPrompt } from '../shared/receipt-prompt';
 import { bytesToBase64 } from '../shared/halftone';
 import type {
   AppSettings,
@@ -672,8 +673,7 @@ export async function extractReceiptTransactionWithVision(params: {
     normalizedDataUrl: dataUrl,
     maxTokens: 220,
     temperature: 0,
-    systemPrompt:
-      'Extract Vietnamese bank transfer receipt or store bill JSON only: {"is_receipt":boolean,"amount":number|null,"transaction_type":"debit"|"credit","description":string|null,"bank_name":string|null,"reference_code":string|null,"transaction_date":string|null,"merchant_or_counterparty":string|null,"confidence":0-1}. amount=integer VND. debit=expense/transfer out, credit=money received.',
+    systemPrompt: resolveReceiptScanPrompt(params.settings?.ai_receipt_prompt),
     userPrompt: cleanHint ? `Hint: ${cleanHint}` : 'Extract receipt/bill JSON.',
   });
 
