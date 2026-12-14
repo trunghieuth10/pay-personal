@@ -1,4 +1,5 @@
 import { parseShortcutForm } from './shortcut-form';
+import { renderThemedErrorHtml } from './error-page';
 import { passkeyRequest } from './passkeys';
 import {
   buildOtpAuthUri,
@@ -329,6 +330,46 @@ function withSecurityHeaders(res: Response): Response {
     status: res.status,
     statusText: res.statusText,
     headers,
+  });
+}
+
+const ERROR_PAGE_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'";
+
+const STANDARD_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+
+function isHtmlBrowserRequest(request: Request): boolean {
+  const secFetchMode = (request.headers.get('sec-fetch-mode') || '').toLowerCase();
+  const secFetchDest = (request.headers.get('sec-fetch-dest') || '').toLowerCase();
+  if (secFetchMode === 'navigate' || secFetchDest === 'document') return true;
+  const accept = (request.headers.get('accept') || '').toLowerCase();
+  return accept.includes('text/html') && !accept.includes('application/json');
+}
+
+function themedErrorResponse(
+  request: Request,
+  status: number,
+  message?: string,
+  extraHeaders?: Record<string, string>,
+  overridePath?: string,
+): Response {
+  const url = new URL(request.url);
+  const html = renderThemedErrorHtml({
+    status,
+    message,
+    path: overridePath ?? `${url.pathname}${url.search}`,
+    method: request.method,
+  });
+  return new Response(html, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      ...SECURITY_HEADERS,
+      'Content-Security-Policy': ERROR_PAGE_CSP,
+      ...extraHeaders,
+    },
   });
 }
 
@@ -5703,142 +5744,208 @@ async function sendCreditCardDueReminders(
 
 const worker = {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    const waitUntil = ctx ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined;
-    if (env?.DB) try {
-      const domainSettings = await getSettings(env.DB, env);
-      if (!isRequestHostAllowed(url.hostname, domainSettings.allowed_domains, domainSettings.domain_lock_enabled)) {
-        return new Response('Forbidden: Host not allowed', {
-          status: 403,
-          headers: {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': 'no-store',
-            'X-Robots-Tag': 'noindex, nofollow',
-          },
-        });
-      }
-    } catch {
-      // Allow request to proceed if D1 is temporarily unavailable during bootstrap
-    }
-    if (url.pathname === '/openapi.json') {
+    try {
+      const url = new URL(request.url);
       const reqMethod = request.method.toUpperCase();
-      const openApiCorsHeaders = {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept',
-        'Access-Control-Max-Age': '86400',
-      };
-      if (reqMethod === 'OPTIONS') {
-        return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...openApiCorsHeaders } });
-      }
-      if (reqMethod !== 'GET') {
-        return json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, OPTIONS', ...openApiCorsHeaders });
-      }
-      const settings = await getSettings(env.DB, env);
-      const spec = buildOpenApiSpec(
-        url.origin,
-        settings.shop_name.trim() || resolveAppTitle(settings, env),
-        settings,
-      );
-      return json(spec, 200, openApiCorsHeaders);
-    }
-    const gptActionMatch = url.pathname.match(/^\/api\/gpt\/actions\/([^/]+)$/);
-    if (gptActionMatch) {
-      try {
-        const toolName = safeDecodePathSegment(gptActionMatch[1]);
-        if (toolName === null) {
-          return json({ ok: false, error: 'Tên action không hợp lệ (lỗi mã hoá URL)' }, 400);
+      const isNavigateHtml =
+        (request.headers.get('sec-fetch-mode') || '').toLowerCase() === 'navigate' &&
+        isHtmlBrowserRequest(request);
+      const waitUntil = ctx ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined;
+      if (env?.DB) try {
+        const domainSettings = await getSettings(env.DB, env);
+        if (!isRequestHostAllowed(url.hostname, domainSettings.allowed_domains, domainSettings.domain_lock_enabled)) {
+          if (isHtmlBrowserRequest(request)) {
+            return themedErrorResponse(request, 403, 'Tên miền hiện tại chưa được phép truy cập hệ thống.');
+          }
+          return new Response('Forbidden: Host not allowed', {
+            status: 403,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Robots-Tag': 'noindex, nofollow',
+            },
+          });
         }
-        const isSameOriginAdmin =
-          request.method.toUpperCase() === 'POST'
-            ? await isAdminAuthenticated(request, env, undefined, waitUntil)
-            : false;
-        return await handleGptActionRequest(request, env, toolName, ctx, isSameOriginAdmin);
-      } catch (err) {
-        console.error('[pay-personal] Unhandled GPT Action error:', err);
-        return json({ ok: false, error: 'Internal GPT Action error' }, 500);
+      } catch {
+        // Allow request to proceed if D1 is temporarily unavailable during bootstrap
       }
-    }
-    if (
-      url.pathname.startsWith('/.well-known/oauth-') ||
-      url.pathname === '/.well-known/openid-configuration' ||
-      url.pathname.startsWith('/oauth/')
-    ) {
-      try {
-        const isAdmin =
-          url.pathname === '/oauth/authorize'
-            ? await isAdminAuthenticated(request, env, undefined, waitUntil)
-            : false;
-        return await handleOauthRequest(request, env, isAdmin);
-      } catch (err) {
-        console.error('[pay-personal] Unhandled OAuth error:', err);
-        return json({ error: 'server_error', error_description: 'Internal OAuth error' }, 500);
-      }
-    }
-    if (url.pathname === '/mcp' || url.pathname === '/api/mcp') {
-      try {
-        const isSameOriginAdmin =
-          request.method.toUpperCase() === 'POST'
-            ? await isAdminAuthenticated(request, env, undefined, waitUntil)
-            : false;
-        return await handleMcpRequest(request, env, ctx, isSameOriginAdmin);
-      } catch (err) {
-        console.error('[pay-personal] Unhandled MCP error:', err);
-        return json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal MCP error' } }, 500);
-      }
-    }
-    if (
-      url.pathname.startsWith('/api/') ||
-      url.pathname.startsWith('/userapi/') ||
-      url.pathname === '/img' ||
-      url.pathname === '/qr.png'
-    ) {
-      try {
-        return await handleApiRequest(request, env, ctx);
-      } catch (err) {
-        if (err instanceof HttpError) {
-          return json({ error: err.message }, err.status, err.extraHeaders);
+
+      if (url.pathname === '/error' || url.pathname === '/error/') {
+        if (reqMethod !== 'GET' && reqMethod !== 'HEAD') {
+          return isHtmlBrowserRequest(request)
+            ? themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' })
+            : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
         }
-        console.error('[pay-personal] Unhandled API error:', err);
-        return json({ error: 'Lỗi máy chủ nội bộ' }, 500);
+        const rawCode = Number(url.searchParams.get('code'));
+        const status = Number.isInteger(rawCode) && rawCode >= 400 && rawCode <= 599 ? rawCode : 404;
+        const msg = url.searchParams.get('msg') || undefined;
+        const errPath = url.searchParams.get('path') || `${url.pathname}${url.search}`;
+        return themedErrorResponse(request, status, msg, undefined, errPath);
       }
-    }
 
-    if (env.ASSETS) {
-      if (request.method === 'POST') {
-        return Response.redirect(url.toString(), 303);
+      if (url.pathname === '/openapi.json') {
+        const openApiCorsHeaders = {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept',
+          'Access-Control-Max-Age': '86400',
+        };
+        if (reqMethod === 'OPTIONS') {
+          return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...openApiCorsHeaders } });
+        }
+        if (reqMethod !== 'GET') {
+          return isNavigateHtml
+            ? themedErrorResponse(request, 405, undefined, { Allow: 'GET, OPTIONS' })
+            : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, OPTIONS', ...openApiCorsHeaders });
+        }
+        const settings = await getSettings(env.DB, env);
+        const spec = buildOpenApiSpec(
+          url.origin,
+          settings.shop_name.trim() || resolveAppTitle(settings, env),
+          settings,
+        );
+        return json(spec, 200, openApiCorsHeaders);
       }
-      let assetRes = await env.ASSETS.fetch(request);
-      if (assetRes.status === 405) {
-        assetRes = await env.ASSETS.fetch(new Request(url.toString(), { method: 'GET', headers: request.headers }));
+      const gptActionMatch = url.pathname.match(/^\/api\/gpt\/actions\/([^/]+)$/);
+      if (gptActionMatch) {
+        try {
+          const toolName = safeDecodePathSegment(gptActionMatch[1]);
+          if (toolName === null) {
+            return json({ ok: false, error: 'Tên action không hợp lệ (lỗi mã hoá URL)' }, 400);
+          }
+          const isSameOriginAdmin =
+            reqMethod === 'POST'
+              ? await isAdminAuthenticated(request, env, undefined, waitUntil)
+              : false;
+          return await handleGptActionRequest(request, env, toolName, ctx, isSameOriginAdmin);
+        } catch (err) {
+          console.error('[pay-personal] Unhandled GPT Action error:', err);
+          return json({ ok: false, error: 'Internal GPT Action error' }, 500);
+        }
       }
-      const secured = withSecurityHeaders(assetRes);
-      if (url.pathname === '/sw.js') {
-        const headers = new Headers(secured.headers);
-        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-        headers.set('Service-Worker-Allowed', '/');
-        return new Response(secured.body, {
-          status: secured.status,
-          statusText: secured.statusText,
-          headers,
-        });
+      if (
+        url.pathname.startsWith('/.well-known/oauth-') ||
+        url.pathname === '/.well-known/openid-configuration' ||
+        url.pathname.startsWith('/oauth/')
+      ) {
+        try {
+          const isAdmin =
+            url.pathname === '/oauth/authorize'
+              ? await isAdminAuthenticated(request, env, undefined, waitUntil)
+              : false;
+          return await handleOauthRequest(request, env, isAdmin);
+        } catch (err) {
+          console.error('[pay-personal] Unhandled OAuth error:', err);
+          return isNavigateHtml
+            ? themedErrorResponse(request, 500)
+            : json({ error: 'server_error', error_description: 'Internal OAuth error' }, 500);
+        }
       }
-      if (url.pathname === '/manifest.webmanifest') {
-        const headers = new Headers(secured.headers);
-        headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
-        return new Response(secured.body, {
-          status: secured.status,
-          statusText: secured.statusText,
-          headers,
-        });
+      if (url.pathname === '/mcp' || url.pathname === '/api/mcp') {
+        try {
+          const isSameOriginAdmin =
+            reqMethod === 'POST'
+              ? await isAdminAuthenticated(request, env, undefined, waitUntil)
+              : false;
+          return await handleMcpRequest(request, env, ctx, isSameOriginAdmin);
+        } catch (err) {
+          console.error('[pay-personal] Unhandled MCP error:', err);
+          return isNavigateHtml
+            ? themedErrorResponse(request, 500)
+            : json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal MCP error' } }, 500);
+        }
       }
-      return secured;
-    }
+      if (
+        url.pathname.startsWith('/api/') ||
+        url.pathname.startsWith('/userapi/') ||
+        url.pathname === '/img' ||
+        url.pathname === '/qr.png'
+      ) {
+        try {
+          const apiRes = await handleApiRequest(request, env, ctx);
+          if (isNavigateHtml && apiRes.status >= 400) {
+            let apiMsg: string | undefined;
+            try {
+              const ct = apiRes.headers.get('content-type') || '';
+              if (ct.includes('application/json')) {
+                const payload = (await apiRes.clone().json()) as { error?: string };
+                if (payload?.error) apiMsg = String(payload.error);
+              }
+            } catch {
+              // ignore non-json body
+            }
+            return themedErrorResponse(request, apiRes.status, apiMsg);
+          }
+          return apiRes;
+        } catch (err) {
+          if (err instanceof HttpError) {
+            return isNavigateHtml
+              ? themedErrorResponse(request, err.status, err.message, err.extraHeaders)
+              : json({ error: err.message }, err.status, err.extraHeaders);
+          }
+          console.error('[pay-personal] Unhandled API error:', err);
+          return isNavigateHtml
+            ? themedErrorResponse(request, 500)
+            : json({ error: 'Lỗi máy chủ nội bộ' }, 500);
+        }
+      }
 
-    return json({
-      service: 'pay-personal',
-      message: 'Worker đang chạy. Biên dịch giao diện React bằng pnpm build để phục vụ Admin UI.',
-    });
+      if (!STANDARD_HTTP_METHODS.has(reqMethod)) {
+        return isHtmlBrowserRequest(request)
+          ? themedErrorResponse(request, 501)
+          : json({ error: 'Not Implemented' }, 501);
+      }
+
+      if (env.ASSETS) {
+        if (reqMethod === 'POST') {
+          return Response.redirect(url.toString(), 303);
+        }
+        if (reqMethod !== 'GET' && reqMethod !== 'HEAD') {
+          return isHtmlBrowserRequest(request)
+            ? themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' })
+            : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
+        }
+        const assetRes = await env.ASSETS.fetch(request);
+        if (assetRes.status >= 400 && isHtmlBrowserRequest(request)) {
+          return themedErrorResponse(request, assetRes.status);
+        }
+        const secured = withSecurityHeaders(assetRes);
+        if (url.pathname === '/sw.js') {
+          const headers = new Headers(secured.headers);
+          headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+          headers.set('Service-Worker-Allowed', '/');
+          return new Response(secured.body, {
+            status: secured.status,
+            statusText: secured.statusText,
+            headers,
+          });
+        }
+        if (url.pathname === '/manifest.webmanifest') {
+          const headers = new Headers(secured.headers);
+          headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
+          return new Response(secured.body, {
+            status: secured.status,
+            statusText: secured.statusText,
+            headers,
+          });
+        }
+        return secured;
+      }
+
+      if (isHtmlBrowserRequest(request) && url.pathname !== '/') {
+        return themedErrorResponse(request, 404);
+      }
+
+      return json({
+        service: 'pay-personal',
+        message: 'Worker đang chạy. Biên dịch giao diện React bằng pnpm build để phục vụ Admin UI.',
+      });
+    } catch (err) {
+      console.error('[pay-personal] Unhandled worker fetch error:', err);
+      return isHtmlBrowserRequest(request)
+        ? themedErrorResponse(request, 500)
+        : json({ error: 'Lỗi máy chủ nội bộ' }, 500);
+    }
   },
 
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {

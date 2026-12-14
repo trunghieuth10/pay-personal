@@ -157,6 +157,9 @@ const McpControlView = lazy(() =>
 const SettingsView = lazy(() =>
   import('./views/SettingsView').then((m) => ({ default: m.SettingsView })),
 );
+const ErrorView = lazy(() =>
+  import('./views/ErrorView').then((m) => ({ default: m.ErrorView })),
+);
 
 function RouteFallback() {
   return (
@@ -232,13 +235,22 @@ const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   },
 };
 
-function readLocationHash(): { tab: ActiveTab; mailId: number | null } {
+const LEGACY_FINANCE_HASHES = new Set(['accounts', 'wallets', 'savings']);
+
+function readLocationHash(): { tab: ActiveTab; mailId: number | null; invalidHash: string | null } {
   const raw = window.location.hash.replace(/^#\/?/, '');
   const [path, query = ''] = raw.split('?');
-  const tab = VALID_TABS.includes(path as ActiveTab) ? (path as ActiveTab) : 'dashboard';
+  const isLegacyFinance = LEGACY_FINANCE_HASHES.has(path);
+  const isValid = VALID_TABS.includes(path as ActiveTab) || isLegacyFinance;
+  const tab: ActiveTab = VALID_TABS.includes(path as ActiveTab)
+    ? (path as ActiveTab)
+    : isLegacyFinance
+      ? 'finance'
+      : 'dashboard';
+  const invalidHash = path && !isValid ? raw : null;
   const id = Number(new URLSearchParams(query).get('id'));
   const mailId = tab === 'mailbox' && Number.isInteger(id) && id > 0 ? id : null;
-  return { tab, mailId };
+  return { tab, mailId, invalidHash };
 }
 
 function normalizeDisplayTitle(raw?: string): string {
@@ -284,6 +296,7 @@ function WorkspaceShell() {
     return t === 'debts' || t === 'credit-cards' ? 'finance' : t;
   });
   const [openMailId, setOpenMailId] = useState<number | null>(() => readLocationHash().mailId);
+  const [invalidHash, setInvalidHash] = useState<string | null>(() => readLocationHash().invalidHash);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('store');
   const [financeSection, setFinanceSection] = useState<FinanceSection>(() => {
     const initial = readLocationHash().tab;
@@ -572,6 +585,7 @@ function WorkspaceShell() {
         setTab(next.tab);
       }
       setOpenMailId(next.mailId);
+      setInvalidHash(next.invalidHash);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -791,6 +805,22 @@ function WorkspaceShell() {
       setShowIosInstallHint((v) => !v);
     }
   };
+
+  if (invalidHash) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <ErrorView
+          status={404}
+          path={`/#${invalidHash}`}
+          onGoHome={() => {
+            window.location.hash = '#dashboard';
+            setInvalidHash(null);
+            setTab('dashboard');
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   if (checkingAuth) {
     return (
@@ -1443,6 +1473,23 @@ export default function App() {
   const staffMatch = pathname.match(/^\/staff\/([a-zA-Z0-9_-]{8,128})\/?$/);
   const docsMatch = pathname.match(/^\/docs\/?$/);
   const privacyMatch = pathname.match(/^\/(?:chinh-sach-bao-mat|privacy)\/?$/);
+  const errorMatch = pathname.match(/^\/error\/?$/);
+  const rootMatch = pathname === '/' || pathname === '/index.html';
+
+  if (errorMatch) {
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    const rawCode = Number(params.get('code'));
+    const status = Number.isInteger(rawCode) && rawCode >= 400 && rawCode <= 599 ? rawCode : 404;
+    const msg = params.get('msg') || undefined;
+    const errPath = params.get('path') || pathname;
+    return (
+      <ToastProvider>
+        <Suspense fallback={<RouteFallback />}>
+          <ErrorView status={status} message={msg} path={errPath} />
+        </Suspense>
+      </ToastProvider>
+    );
+  }
 
   if (privacyMatch) {
     return (
@@ -1479,6 +1526,16 @@ export default function App() {
       <ToastProvider>
         <Suspense fallback={<RouteFallback />}>
           <StaffPortalView staffToken={staffMatch[1]} />
+        </Suspense>
+      </ToastProvider>
+    );
+  }
+
+  if (!rootMatch) {
+    return (
+      <ToastProvider>
+        <Suspense fallback={<RouteFallback />}>
+          <ErrorView status={404} path={pathname} />
         </Suspense>
       </ToastProvider>
     );
