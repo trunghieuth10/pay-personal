@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Edit3,
+  Image as ImageIcon,
   ExternalLink,
   Camera,
   Link2,
@@ -70,6 +71,7 @@ interface ScannedBookDraft {
   interest_payment_mode: SavingsInterestPaymentMode;
   rollover_mode: SavingsRolloverMode;
   note: string;
+  image_data_url?: string | null;
   confidence: number;
   error?: string;
 }
@@ -92,6 +94,7 @@ interface BookFormState {
   reminder_enabled: boolean;
   reminder_days_before: number;
   note: string;
+  image_data_url: string | null;
   open_tx_mode: OpenTxMode;
   linked_open_tx: SavingsLinkedTxPreview | null;
   exclude_linked_open_from_report: boolean;
@@ -116,6 +119,7 @@ function defaultForm(): BookFormState {
     reminder_enabled: true,
     reminder_days_before: 3,
     note: '',
+    image_data_url: null,
     open_tx_mode: 'none',
     linked_open_tx: null,
     exclude_linked_open_from_report: true,
@@ -412,6 +416,7 @@ export default function SavingsBooksView({
   const [batchScanning, setBatchScanning] = useState(false);
   const [batchScanProgress, setBatchScanProgress] = useState('');
   const [batchDrafts, setBatchDrafts] = useState<ScannedBookDraft[]>([]);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [batchImporting, setBatchImporting] = useState(false);
   const [batchCreateOpenTx, setBatchCreateOpenTx] = useState(false);
   const [batchCreateInterestTx, setBatchCreateInterestTx] = useState(false);
@@ -553,6 +558,7 @@ export default function SavingsBooksView({
         return;
       }
       applyVisionExtractionToForm(ext);
+      setForm((prev) => ({ ...prev, image_data_url: dataUrl }));
       notify(
         `AI đã điền thông tin${ext.principal ? ` (${formatVND(ext.principal)})` : ''} — kiểm tra lại trước khi lưu`,
         'ok',
@@ -597,6 +603,7 @@ export default function SavingsBooksView({
           interest_payment_mode: ext.interest_payment_mode || 'end_of_term',
           rollover_mode: ext.rollover_mode || 'principal_and_interest',
           note: ext.note || '',
+          image_data_url: dataUrl,
           confidence: ext.confidence,
           error: !ext.principal ? 'Không đọc được số tiền gốc — vui lòng nhập tay' : undefined,
         });
@@ -655,6 +662,7 @@ export default function SavingsBooksView({
           interest_payment_mode: d.interest_payment_mode,
           rollover_mode: d.rollover_mode,
           note: d.note.trim(),
+          image_data_url: d.image_data_url ?? null,
           create_transaction: batchCreateOpenTx,
           create_interest_transaction:
             batchCreateInterestTx && d.interest_payment_mode === 'upfront',
@@ -706,6 +714,7 @@ export default function SavingsBooksView({
       reminder_enabled: b.reminder_enabled,
       reminder_days_before: b.reminder_days_before,
       note: b.note,
+      image_data_url: b.image_data_url ?? null,
       open_tx_mode: b.linked_open_tx_id ? 'link' : 'none',
       linked_open_tx: b.linked_open_tx || null,
       exclude_linked_open_from_report: b.linked_open_tx?.exclude_from_report ?? true,
@@ -801,6 +810,7 @@ export default function SavingsBooksView({
         reminder_enabled: form.reminder_enabled,
         reminder_days_before: Number(form.reminder_days_before) || 3,
         note: form.note.trim(),
+        image_data_url: form.image_data_url ?? null,
       };
       const upfrontInterestTxLink =
         form.interest_payment_mode === 'upfront' && form.interest_tx_mode === 'link'
@@ -1425,6 +1435,16 @@ export default function SavingsBooksView({
                         )}
                       </>
                     )}
+                    {b.image_data_url && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="Xem ảnh chụp sổ tiết kiệm"
+                        onClick={() => setPreviewImageUrl(b.image_data_url || null)}
+                      >
+                        <ImageIcon size={13} aria-hidden="true" />
+                      </button>
+                    )}
                     <button type="button" className="btn btn-sm" onClick={() => openEditModal(item)}>
                       <Edit3 size={13} aria-hidden="true" />
                       <span>Sửa</span>
@@ -1875,6 +1895,26 @@ export default function SavingsBooksView({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {previewImageUrl &&
+        createPortal(
+          <div className="modal-backdrop" onClick={() => setPreviewImageUrl(null)}>
+            <div className="modal-card" style={{ maxWidth: 640, padding: 16 }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>Ảnh chụp sổ tiết kiệm</h3>
+                <button type="button" className="btn btn-sm" onClick={() => setPreviewImageUrl(null)}>
+                  Đóng
+                </button>
+              </div>
+              <img
+                src={previewImageUrl}
+                alt="Ảnh chụp sổ tiết kiệm"
+                style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 10, display: 'block', margin: '0 auto' }}
+              />
             </div>
           </div>,
           document.body,

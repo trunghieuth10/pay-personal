@@ -21,6 +21,7 @@ import {
   createManualTransaction,
   ensureSchema,
   invalidateTransactionCaches,
+  sanitizeStoredImageDataUrl,
 } from './db';
 
 const SAVINGS_SELECT_WITH_TX = `
@@ -125,6 +126,7 @@ export function mapSavingsBookRow(r: Record<string, unknown>): SavingsBookRecord
     linked_interest_tx: linkedInterestTx,
     linked_settle_tx: linkedSettleTx,
     note: String(r.note || ''),
+    image_data_url: r.image_data_url ? String(r.image_data_url) : null,
     created_at: String(r.created_at || ''),
     updated_at: String(r.updated_at || ''),
   };
@@ -265,6 +267,7 @@ export async function createSavingsBook(
   const reminderDays = Math.max(0, Math.min(30, Math.trunc(Number(input.reminder_days_before ?? 3))));
   const accountNumber = String(input.account_number || '').trim().slice(0, 64);
   const note = String(input.note || '').trim().slice(0, 500);
+  const imageDataUrl = sanitizeStoredImageDataUrl(input.image_data_url);
   const nowIso = new Date().toISOString();
 
   let linkedOpenTxId = parseOptionalTxId(input.linked_open_tx_id);
@@ -313,8 +316,8 @@ export async function createSavingsBook(
         bank_code, bank_name, book_name, account_number, principal,
         interest_rate_pct, term_months, open_date, maturity_date, rollover_mode,
         interest_payment_mode, status, early_withdrawal_rate_pct, reminder_enabled, reminder_days_before,
-        linked_open_tx_id, linked_interest_tx_id, note, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        linked_open_tx_id, linked_interest_tx_id, note, image_data_url, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       bankCode,
@@ -334,6 +337,7 @@ export async function createSavingsBook(
       linkedOpenTxId,
       linkedInterestTxId,
       note,
+      imageDataUrl,
       nowIso,
       nowIso,
     )
@@ -434,6 +438,10 @@ export async function updateSavingsBook(
   const nextAccountNumber =
     patch.account_number !== undefined ? String(patch.account_number).trim().slice(0, 64) : cur.account_number;
   const nextNote = patch.note !== undefined ? String(patch.note).trim().slice(0, 500) : cur.note;
+  const nextImageDataUrl =
+    patch.image_data_url !== undefined
+      ? sanitizeStoredImageDataUrl(patch.image_data_url)
+      : cur.image_data_url ?? null;
 
   let nextLinkedOpenTxId = cur.linked_open_tx_id;
   if (patch.linked_open_tx_id !== undefined) {
@@ -467,7 +475,7 @@ export async function updateSavingsBook(
            maturity_date = ?, rollover_mode = ?, interest_payment_mode = ?, early_withdrawal_rate_pct = ?,
            reminder_enabled = ?, reminder_days_before = ?,
            linked_open_tx_id = ?, linked_interest_tx_id = ?, linked_settle_tx_id = ?,
-           note = ?, updated_at = ?
+           note = ?, image_data_url = ?, updated_at = ?
        WHERE id = ?`,
     )
     .bind(
@@ -489,6 +497,7 @@ export async function updateSavingsBook(
       nextLinkedInterestTxId,
       nextLinkedSettleTxId,
       nextNote,
+      nextImageDataUrl,
       nowIso,
       id,
     )

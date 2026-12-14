@@ -9,7 +9,7 @@ import {
   type TelegramMenuButtonId,
 } from '../shared/telegram-menu';
 import { findBank } from '../shared/banks';
-import type { AppSettings, ParsedTransactionResult, PaymentLinkRecord, TransactionRecord, TransactionTagRecord } from '../shared/types';
+import type { AppSettings, ParsedTransactionResult, PaymentLinkRecord, SavingsBookVisionExtraction, TransactionRecord, TransactionTagRecord } from '../shared/types';
 import {
   buildDailyBarSeries,
   buildMonthlyBarSeries,
@@ -51,6 +51,7 @@ import {
   listInboundEvents,
   listPaymentLinks,
   listTransactions,
+  sanitizeStoredImageDataUrl,
   addDebtPayment,
   createDebt,
   deleteDebt,
@@ -83,11 +84,11 @@ import { reparseInboundEventWithAi } from './pipeline';
 import { renderVietQrPng } from './qr-png';
 import { s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
 import { bytesToBase64 } from '../shared/halftone';
-import { extractReceiptTransactionWithVision, matchesImageMagicBytes, type TelegramReceiptExtraction } from './vision';
+import { extractReceiptTransactionWithVision, extractSavingsBookWithVision, matchesImageMagicBytes, type TelegramReceiptExtraction } from './vision';
 import { normalizeViSearchText } from '../shared/precious-assets';
 import { convertTransactionToPreciousHolding, createPreciousHolding, getPreciousHoldingByTransactionId, listPreciousOverview, sendPreciousTelegramAlertIfDue, syncPreciousMarketPrices } from './precious';
 import { listWalletsOverview } from './wallets-db';
-import { listSavingsOverview } from './savings-db';
+import { createSavingsBook, listSavingsOverview, settleSavingsBook } from './savings-db';
 
 export const TELEGRAM_BOT_COMMANDS = [
   { command: 'start', description: 'Khởi động bot & mở bảng điều khiển' },
@@ -1094,23 +1095,38 @@ async function buildSavingsOverviewMessage(
   ];
 
   if (activeBooks.length === 0) {
-    lines.push('', '<i>Chưa có sổ tiết kiệm nào đang gửi. Mở Web để tạo sổ mới.</i>');
+    lines.push('', '<i>Chưa có sổ tiết kiệm nào đang gửi. Bạn có thể gửi ảnh chụp sổ vào bot để AI tự quét &amp; mở sổ.</i>');
   } else {
     lines.push('');
     for (const item of activeBooks.slice(0, 12)) {
       const b = item.book;
       const mat = b.term_months > 0 && b.maturity_date ? `ĐH ${b.maturity_date}` : 'Không kỳ hạn';
       const dueTag = item.is_matured ? ' 🔴 Đã đáo hạn' : item.is_due_soon ? ' 🟡 Sắp ĐH' : '';
+      const payLabel =
+        b.interest_payment_mode === 'upfront'
+          ? 'Đầu kỳ'
+          : b.interest_payment_mode === 'monthly'
+            ? 'Hàng tháng'
+            : 'Cuối kỳ';
+      const codeTag = b.account_number ? ` · <code>${escapeHtml(b.account_number)}</code>` : '';
+      const imgTag = b.image_data_url ? ' 📷' : '';
       lines.push(
-        `🏦 <b>${escapeHtml(b.book_name)}</b> (${escapeHtml(b.bank_name || b.bank_code)})${dueTag}`,
+        `🏦 <b>${escapeHtml(b.book_name)}</b> (${escapeHtml(b.bank_name || b.bank_code)})${dueTag}${imgTag}`,
       );
       lines.push(
-        `   Gốc <code>${formatVND(b.principal)}</code> · ${b.interest_rate_pct}%/năm · Lãi <code>+${formatVND(item.expected_interest)}</code> · ${mat}`,
+        `   Gốc <code>${formatVND(b.principal)}</code> · ${b.interest_rate_pct}%/năm (${payLabel}) · Lãi <code>+${formatVND(item.expected_interest)}</code> · ${mat}${codeTag}`,
       );
     }
+    lines.push('', '<i>💡 Mẹo: Gửi ảnh chụp sổ tiết kiệm vào bot và chọn "Quét sổ tiết kiệm (AI)" để mở nhanh kèm ảnh.</i>');
   }
 
+  const settleButtons = activeBooks.slice(0, 3).map((item) => ({
+    text: `💸 Tất toán: ${item.book.book_name.slice(0, 18)}`,
+    callback_data: `sav:settle_ask:${item.book.id}`,
+  }));
+
   const keyboard: Array<Array<Record<string, unknown>>> = [
+    ...(settleButtons.length > 0 ? [settleButtons] : []),
     [
       { text: '💼 Tài sản ròng', callback_data: 'fin:portfolio' },
       { text: '👛 Ví tiền', callback_data: 'fin:wallets' },
@@ -2750,6 +2766,8 @@ interface TelegramReceiptDraft {
   sender_label: string;
   status: 'pending_scan' | 'ready' | 'saved';
   extraction?: TelegramReceiptExtraction;
+  savings_extraction?: SavingsBookVisionExtraction | null;
+  image_data_url?: string | null;
   from_cache?: boolean;
   created_at: number;
 }
@@ -2995,9 +3013,18 @@ async function scanReceiptDraftWithCache(params: {
   const { db, env, settings, token, draft } = params;
   let extraction = await getCachedReceiptExtraction(db, draft.file_unique_id);
   let fromCache = false;
+  let storedImageDataUrl = sanitizeStoredImageDataUrl(draft.image_data_url);
 
   if (extraction) {
     fromCache = true;
+    if (!storedImageDataUrl) {
+      try {
+        const downloaded = await downloadTelegramImageAsDataUrl(token, draft.file_id, draft.mime_type);
+        storedImageDataUrl = downloaded.length <= 600_000 ? downloaded : null;
+      } catch {
+        storedImageDataUrl = null;
+      }
+    }
   } else {
     if (!isAiRuntimeAvailable(env, settings)) {
       return {
@@ -3006,6 +3033,7 @@ async function scanReceiptDraftWithCache(params: {
       };
     }
     const imageDataUrl = await downloadTelegramImageAsDataUrl(token, draft.file_id, draft.mime_type);
+    storedImageDataUrl = imageDataUrl.length <= 600_000 ? imageDataUrl : null;
     extraction = await extractReceiptTransactionWithVision({
       ai: env.AI,
       settings,
@@ -3025,6 +3053,7 @@ async function scanReceiptDraftWithCache(params: {
     ...draft,
     status: 'ready',
     extraction: finalExtraction,
+    image_data_url: storedImageDataUrl,
     from_cache: fromCache,
   };
   await saveTelegramReceiptDraft(db, updated);
@@ -3077,13 +3106,14 @@ async function insertTransactionFromReceiptDraft(params: {
     ? 1
     : 0;
 
+  const storedImg = sanitizeStoredImageDataUrl(draft.image_data_url);
   const ins = await db
     .prepare(
       `INSERT INTO transactions (
         order_id, reference_code, amount, bank_code, bank_name, account_number,
         sender_name, transaction_type, transaction_date, description, balance_after,
-        source, webhook_status, exclude_from_report, raw_data, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', 'no_endpoint', ?, ?, ?)`,
+        source, webhook_status, exclude_from_report, image_data_url, raw_data, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram', 'no_endpoint', ?, ?, ?, ?)`,
     )
     .bind(
       null,
@@ -3098,6 +3128,7 @@ async function insertTransactionFromReceiptDraft(params: {
       description,
       null,
       autoExclude,
+      storedImg,
       JSON.stringify({ receipt_file_unique_id: draft.file_unique_id, model: ext.model_used }).slice(0, 4000),
       nowIso,
     )
@@ -3161,12 +3192,15 @@ async function handleIncomingReceiptImage(params: {
     await sendTelegramMessage(
       token,
       chatId,
-      '📷 <b>Nhận ảnh mới</b>\n<i>Chưa gọi AI để tiết kiệm token. Bạn có muốn quét hoá đơn từ ảnh này không?</i>',
+      '📷 <b>Nhận ảnh mới</b>\n<i>Chưa gọi AI để tiết kiệm token. Chọn loại dữ liệu cần AI quét từ ảnh này:</i>',
       {
         reply_markup: {
           inline_keyboard: [
             [
               { text: '🤖 Quét hoá đơn (AI)', callback_data: `rcpt:scan:${draftId}` },
+              { text: '🐷 Quét sổ tiết kiệm', callback_data: `rcpt:scansav:${draftId}` },
+            ],
+            [
               { text: '❌ Bỏ qua', callback_data: `rcpt:drop:${draftId}` },
             ],
           ],
@@ -3521,11 +3555,207 @@ export async function handleTelegramWebhookUpdate(
         await telegramApiCall(token, 'editMessageText', {
           chat_id: chatId,
           message_id: msgId,
-          text: `✅ <b>Đã lưu GD #${savedTx.id} từ hoá đơn!</b>\n\n${formatTransactionAlertHtml(savedTx, channelCtx)}`,
+          text: `✅ <b>Đã lưu GD #${savedTx.id} từ hoá đơn${savedTx.image_data_url ? ' (đã đính kèm ảnh)' : ''}!</b>\n\n${formatTransactionAlertHtml(savedTx, channelCtx)}`,
           parse_mode: 'HTML',
           reply_markup: buildTransactionInlineKeyboard(savedTx, allTags),
         }).catch(() => {});
         return;
+      }
+
+      if (action === 'scansav') {
+        if (!isAiRuntimeAvailable(env, settings)) {
+          await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: '⚠️ Chưa cấu hình AI Vision để đọc ảnh sổ tiết kiệm.',
+          }).catch(() => {});
+          return;
+        }
+        try {
+          const imageDataUrl = await downloadTelegramImageAsDataUrl(token, draft.file_id, draft.mime_type);
+          const storedImageDataUrl = imageDataUrl.length <= 600_000 ? imageDataUrl : null;
+          const ext = await extractSavingsBookWithVision({
+            ai: env.AI,
+            settings,
+            allowLocal: env.ALLOW_LOCAL_WEBHOOKS === 'true',
+            imageDataUrl,
+            hint: draft.hint,
+          });
+          if (!ext.is_savings_book && (!ext.principal || ext.principal <= 0)) {
+            await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+            await telegramApiCall(token, 'editMessageText', {
+              chat_id: chatId,
+              message_id: msgId,
+              text: 'ℹ️ Ảnh này không phải sổ tiết kiệm có số tiền gốc rõ ràng.',
+            }).catch(() => {});
+            return;
+          }
+          const updatedDraft: TelegramReceiptDraft = {
+            ...draft,
+            status: 'ready',
+            savings_extraction: ext,
+            image_data_url: storedImageDataUrl,
+          };
+          await saveTelegramReceiptDraft(env.DB, updatedDraft);
+          const payModeLabel =
+            ext.interest_payment_mode === 'upfront'
+              ? 'Trả lãi đầu kỳ'
+              : ext.interest_payment_mode === 'monthly'
+                ? 'Trả lãi hàng tháng'
+                : 'Trả lãi cuối kỳ';
+          const previewLines = [
+            '🐷 <b>AI ĐỌC SỔ TIẾT KIỆM</b>',
+            `🏦 Ngân hàng: <b>${escapeHtml(ext.bank_name || ext.bank_code || 'Chưa rõ')}</b>`,
+            `📘 Tên sổ: <b>${escapeHtml(ext.book_name || `Sổ tiết kiệm ${ext.bank_name || ''}`.trim())}</b>`,
+            ext.account_number ? `🔖 Mã sổ: <code>${escapeHtml(ext.account_number)}</code>` : null,
+            `💰 Số tiền gốc: <b>${ext.principal ? formatVND(ext.principal) : 'Chưa rõ'}</b>`,
+            `📈 Lãi suất: <b>${ext.interest_rate_pct ?? 0}%/năm</b> · Kỳ hạn: <b>${ext.term_months ?? 6} tháng</b>`,
+            `📅 Ngày mở: <code>${escapeHtml(ext.open_date || 'Hôm nay')}</code>${ext.maturity_date ? ` → ĐH: <code>${escapeHtml(ext.maturity_date)}</code>` : ''}`,
+            `💸 Phương thức trả lãi: <b>${payModeLabel}</b>`,
+            storedImageDataUrl ? '📷 Ảnh chụp sổ sẽ được đính kèm khi lưu.' : '⚠️ Ảnh > 450 KB nên chỉ lưu thông tin, không đính kèm ảnh gốc.',
+          ].filter(Boolean);
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: previewLines.join('\n'),
+            parse_mode: 'HTML',
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: '✅ Lưu mở sổ tiết kiệm', callback_data: `rcpt:savesav:${draftId}` },
+                  { text: '❌ Huỷ', callback_data: `rcpt:drop:${draftId}` },
+                ],
+              ],
+            },
+          }).catch(() => {});
+        } catch (err) {
+          await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: `⚠️ Không quét được sổ tiết kiệm: ${escapeHtml(err instanceof Error ? err.message : 'Lỗi AI Vision')}`,
+            parse_mode: 'HTML',
+          }).catch(() => {});
+        }
+        return;
+      }
+
+      if (action === 'savesav') {
+        const ext = draft.savings_extraction;
+        if (draft.status === 'saved' || !ext || !ext.principal || ext.principal <= 0) {
+          await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: '⚠️ Dữ liệu sổ tiết kiệm không hợp lệ hoặc thiếu số tiền gốc.',
+          }).catch(() => {});
+          return;
+        }
+        try {
+          const created = await createSavingsBook(env.DB, {
+            bank_code: ext.bank_code || ext.bank_name || 'OTHER',
+            bank_name: ext.bank_name || undefined,
+            book_name: ext.book_name || `Sổ tiết kiệm ${ext.bank_name || ''}`.trim() || 'Sổ tiết kiệm',
+            account_number: ext.account_number || undefined,
+            principal: Math.round(ext.principal),
+            interest_rate_pct: ext.interest_rate_pct ?? 0,
+            term_months: ext.term_months ?? 6,
+            open_date: ext.open_date || undefined,
+            maturity_date: ext.maturity_date || undefined,
+            interest_payment_mode: ext.interest_payment_mode,
+            rollover_mode: ext.rollover_mode,
+            note: ext.note || undefined,
+            image_data_url: draft.image_data_url ?? null,
+          });
+          await deleteSettingValue(env.DB, `tg_rcpt:${draftId}`);
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: [
+              `✅ <b>Đã mở sổ tiết kiệm #${created.book.id}${created.book.image_data_url ? ' (kèm ảnh)' : ''}!</b>`,
+              `🏦 <b>${escapeHtml(created.book.book_name)}</b> (${escapeHtml(created.book.bank_name)})`,
+              `💰 Gốc: <code>${formatVND(created.book.principal)}</code> · ${created.book.interest_rate_pct}%/năm`,
+              `📈 Lãi dự kiến: <code>+${formatVND(created.expected_interest)}</code>`,
+            ].join('\n'),
+            parse_mode: 'HTML',
+            reply_markup: {
+              inline_keyboard: [[{ text: '🐷 Xem Sổ tiết kiệm', callback_data: 'fin:savings' }]],
+            },
+          }).catch(() => {});
+        } catch (err) {
+          await telegramApiCall(token, 'editMessageText', {
+            chat_id: chatId,
+            message_id: msgId,
+            text: `⚠️ Lưu sổ tiết kiệm thất bại: ${escapeHtml(err instanceof Error ? err.message : 'Lỗi DB')}`,
+            parse_mode: 'HTML',
+          }).catch(() => {});
+        }
+        return;
+      }
+      return;
+    }
+
+    const savSettleAskMatch = data.match(/^sav:settle_ask:(\d+)$/);
+    if (savSettleAskMatch) {
+      const bookId = Number(savSettleAskMatch[1]);
+      const ov = await listSavingsOverview(env.DB);
+      const item = ov.items.find((x) => x.book.id === bookId && x.book.status === 'active');
+      if (!item) {
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: '⚠️ Không tìm thấy sổ tiết kiệm đang gửi này.',
+          reply_markup: { inline_keyboard: [[{ text: '⬅️ Sổ tiết kiệm', callback_data: 'fin:savings' }]] },
+        }).catch(() => {});
+        return;
+      }
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: [
+          `💸 <b>Xác nhận tất toán sổ?</b>`,
+          `🏦 <b>${escapeHtml(item.book.book_name)}</b> (${escapeHtml(item.book.bank_name)})`,
+          `💰 Gốc: <code>${formatVND(item.book.principal)}</code>`,
+          `📈 Dự kiến nhận (đúng hạn): <code>${formatVND(item.expected_maturity_total)}</code>`,
+        ].join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '✅ Xác nhận tất toán', callback_data: `sav:settle_ok:${bookId}` },
+              { text: '⬅️ Quay lại', callback_data: 'fin:savings' },
+            ],
+          ],
+        },
+      }).catch(() => {});
+      return;
+    }
+
+    const savSettleOkMatch = data.match(/^sav:settle_ok:(\d+)$/);
+    if (savSettleOkMatch) {
+      const bookId = Number(savSettleOkMatch[1]);
+      try {
+        const res = await settleSavingsBook(env.DB, bookId, {});
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: `✅ <b>Đã tất toán sổ ${escapeHtml(res.book.book_name)}!</b>\nSố tiền tất toán: <code>${formatVND(res.book.settled_amount ?? res.expected_maturity_total)}</code>`,
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [[{ text: '🐷 Xem Sổ tiết kiệm', callback_data: 'fin:savings' }]],
+          },
+        }).catch(() => {});
+      } catch (err) {
+        await telegramApiCall(token, 'editMessageText', {
+          chat_id: chatId,
+          message_id: msgId,
+          text: `⚠️ Tất toán thất bại: ${escapeHtml(err instanceof Error ? err.message : 'Lỗi')}`,
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [[{ text: '⬅️ Quay lại', callback_data: 'fin:savings' }]],
+          },
+        }).catch(() => {});
       }
       return;
     }

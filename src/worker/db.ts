@@ -193,6 +193,7 @@ const BOOTSTRAP_STATEMENTS = [
     source TEXT NOT NULL DEFAULT 'email',
     webhook_status TEXT NOT NULL DEFAULT 'pending',
     exclude_from_report INTEGER NOT NULL DEFAULT 0,
+    image_data_url TEXT,
     raw_data TEXT,
     created_at TEXT NOT NULL
   )`,
@@ -639,7 +640,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   return initPromise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-14-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-15-v1';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -719,6 +720,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       linked_interest_tx_id INTEGER,
       linked_settle_tx_id INTEGER,
       note TEXT NOT NULL DEFAULT '',
+      image_data_url TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`),
@@ -848,6 +850,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     if (!txCols.has('note')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN note TEXT'));
     if (!txCols.has('parse_method')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN parse_method TEXT'));
     if (!txCols.has('tx_code')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN tx_code TEXT'));
+    if (!txCols.has('image_data_url')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN image_data_url TEXT'));
   }
 
   if ((sbInfo.results || []).length > 0) {
@@ -856,6 +859,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     if (!sbCols.has('linked_open_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_open_tx_id INTEGER'));
     if (!sbCols.has('linked_interest_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_interest_tx_id INTEGER'));
     if (!sbCols.has('linked_settle_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_settle_tx_id INTEGER'));
+    if (!sbCols.has('image_data_url')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN image_data_url TEXT'));
   }
 
   if ((pqInfo.results || []).length > 0) {
@@ -1079,6 +1083,7 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
     webhook_status: String(row.webhook_status || 'pending'),
     exclude_from_report: Boolean(Number(row.exclude_from_report || 0)),
     wallet_id: row.wallet_id !== null && row.wallet_id !== undefined ? Number(row.wallet_id) : null,
+    image_data_url: row.image_data_url ? String(row.image_data_url) : null,
     raw_data: row.raw_data ? String(row.raw_data) : null,
     created_at: String(row.created_at || ''),
   };
@@ -2923,6 +2928,14 @@ export interface CreateManualTransactionInput {
   sender_name?: string | null;
   exclude_from_report?: boolean;
   wallet_id?: number | null;
+  image_data_url?: string | null;
+}
+
+export function sanitizeStoredImageDataUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith('data:image/')) return null;
+  return trimmed.slice(0, 600000);
 }
 
 export async function createManualTransaction(
@@ -2983,14 +2996,15 @@ export async function createManualTransaction(
       ? Math.round(Number(input.balance_after))
       : null;
 
+  const imageDataUrl = sanitizeStoredImageDataUrl(input.image_data_url);
   const txCode = generateDisplayCode('GD', txDateIso);
   const ins = await db
     .prepare(
       `INSERT INTO transactions (
         tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
         sender_name, transaction_type, transaction_date, description, note, balance_after,
-        parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 'manual', 'no_endpoint', ?, ?, ?, ?)`,
+        parse_method, source, webhook_status, exclude_from_report, wallet_id, image_data_url, raw_data, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', 'manual', 'no_endpoint', ?, ?, ?, ?, ?)`,
     )
     .bind(
       txCode,
@@ -3008,6 +3022,7 @@ export async function createManualTransaction(
       balanceAfter,
       excludeFlag,
       walletId,
+      imageDataUrl,
       JSON.stringify({ source: 'manual', bank_code: bankCode, account_number: accountNumber, wallet_id: walletId }),
       nowIso,
     )
@@ -3074,6 +3089,10 @@ export async function updateTransaction(
   const nextSender = normalizeNullableStringPatch(patch.sender_name, existing.sender_name, 120);
   const nextDescription = normalizeNullableStringPatch(patch.description, existing.description, 500);
   const nextNote = normalizeNullableStringPatch(patch.note, existing.note ?? null, 500);
+  const nextImageDataUrl =
+    patch.image_data_url !== undefined
+      ? sanitizeStoredImageDataUrl(patch.image_data_url)
+      : existing.image_data_url ?? null;
 
   let nextBalance = existing.balance_after;
   if (patch.balance_after !== undefined) {
@@ -3113,7 +3132,7 @@ export async function updateTransaction(
       `UPDATE transactions
        SET amount = ?, transaction_type = ?, bank_code = ?, bank_name = ?, account_number = ?,
            order_id = ?, reference_code = ?, sender_name = ?, description = ?, note = ?, balance_after = ?, transaction_date = ?,
-           exclude_from_report = ?
+           exclude_from_report = ?, image_data_url = ?
        WHERE id = ?`,
     )
     .bind(
@@ -3130,6 +3149,7 @@ export async function updateTransaction(
       nextBalance,
       nextDate,
       nextExcludeFromReport ? 1 : 0,
+      nextImageDataUrl,
       id,
     )
     .run();
@@ -3147,6 +3167,7 @@ export async function updateTransaction(
     sender_name: nextSender,
     description: nextDescription,
     note: nextNote,
+    image_data_url: nextImageDataUrl,
     balance_after: nextBalance,
     transaction_date: nextDate,
     exclude_from_report: nextExcludeFromReport,

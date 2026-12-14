@@ -63,6 +63,7 @@ export interface TransactionRecord {
   webhook_status: string;
   exclude_from_report?: boolean;
   wallet_id?: number | null;
+  image_data_url?: string | null;
   raw_data: string | null;
   created_at: string;
   deliveries?: WebhookDeliveryRecord[];
@@ -89,6 +90,7 @@ export interface UpdateTransactionInput {
   sender_name?: string | null;
   description?: string | null;
   note?: string | null;
+  image_data_url?: string | null;
   balance_after?: number | null;
   transaction_date?: string;
   exclude_from_report?: boolean;
@@ -1212,6 +1214,7 @@ export interface SavingsBookRecord {
   linked_interest_tx?: SavingsLinkedTxPreview | null;
   linked_settle_tx?: SavingsLinkedTxPreview | null;
   note: string;
+  image_data_url?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1258,6 +1261,7 @@ export interface CreateSavingsBookInput {
   reminder_enabled?: boolean;
   reminder_days_before?: number;
   note?: string;
+  image_data_url?: string | null;
   create_transaction?: boolean;
   linked_open_tx_id?: number | null;
   exclude_linked_open_from_report?: boolean;

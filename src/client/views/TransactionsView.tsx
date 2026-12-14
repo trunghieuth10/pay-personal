@@ -117,6 +117,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
   const [manualNote, setManualNote] = useState('');
   const [manualDate, setManualDate] = useState('');
   const [manualExclude, setManualExclude] = useState(false);
+  const [manualImageDataUrl, setManualImageDataUrl] = useState<string | null>(null);
   const { notify } = useToast();
 
   const load = useCallback(async () => {
@@ -222,6 +223,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
     setManualNote('');
     setManualDate(nowVn);
     setManualExclude(false);
+    setManualImageDataUrl(null);
     setShowManualModal(true);
   };
 
@@ -245,6 +247,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
         notify('Ảnh này không phải hoá đơn/biên lai có số tiền rõ ràng', 'info');
         return;
       }
+      setManualImageDataUrl(dataUrl);
       setManualType(ext.transaction_type);
       setManualAmount(String(ext.amount));
       if (ext.description || ext.merchant_or_counterparty) {
@@ -311,6 +314,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
         note: manualNote.trim() || null,
         transaction_date: txDateIso,
         exclude_from_report: manualExclude,
+        image_data_url: manualImageDataUrl,
       });
       setShowManualModal(false);
       notify('Đã ghi nhận giao dịch thủ công');
@@ -2007,6 +2011,39 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                 />
                 <span>Ẩn giao dịch này khỏi báo cáo thu chi</span>
               </label>
+
+              {manualImageDataUrl && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-subtle, #dde5e0)',
+                    background: 'var(--surface-muted, #f8faf9)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <img
+                      src={manualImageDataUrl}
+                      alt="Ảnh hoá đơn đính kèm"
+                      style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 6 }}
+                    />
+                    <span style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                      Ảnh hoá đơn sẽ tự đính kèm khi lưu
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setManualImageDataUrl(null)}
+                  >
+                    Gỡ ảnh
+                  </button>
+                </div>
+              )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
                 <button

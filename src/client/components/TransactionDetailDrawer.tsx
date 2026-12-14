@@ -93,6 +93,7 @@ export function TransactionDetailDrawer({
   const [isEditing, setIsEditing] = useState(false);
   const [quickNote, setQuickNote] = useState('');
   const [savingQuickNote, setSavingQuickNote] = useState(false);
+  const [previewReceiptOpen, setPreviewReceiptOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resendWebhooks, setResendWebhooks] = useState(false);
   const [draft, setDraft] = useState<TransactionEditDraft | null>(null);
@@ -1345,6 +1346,78 @@ export function TransactionDetailDrawer({
                   </div>
                 )}
               </div>
+
+              {tx.image_data_url && (
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <strong style={{ fontSize: '13px' }}>Ảnh chứng từ / hoá đơn</strong>
+                    <div style={{ display: 'inline-flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setPreviewReceiptOpen(true)}
+                      >
+                        Phóng to
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ color: 'var(--danger)' }}
+                        onClick={async () => {
+                          try {
+                            const res = await api.updateTransaction(tx.id, { image_data_url: null });
+                            setTx(res.data);
+                            onChanged?.();
+                            notify('Đã xóa ảnh chứng từ khỏi giao dịch');
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Không xóa được ảnh', 'error');
+                          }
+                        }}
+                      >
+                        Xóa ảnh
+                      </button>
+                    </div>
+                  </div>
+                  <img
+                    src={tx.image_data_url}
+                    alt="Ảnh chứng từ giao dịch"
+                    onClick={() => setPreviewReceiptOpen(true)}
+                    style={{
+                      maxHeight: 220,
+                      width: '100%',
+                      objectFit: 'contain',
+                      borderRadius: 8,
+                      cursor: 'zoom-in',
+                      background: 'var(--bg-subtle, #f3f5f4)',
+                    }}
+                  />
+                  {previewReceiptOpen && (
+                    <div
+                      className="modal-backdrop"
+                      style={{ zIndex: 1200 }}
+                      onClick={() => setPreviewReceiptOpen(false)}
+                    >
+                      <div
+                        className="modal-card"
+                        style={{ maxWidth: 680, padding: 14 }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                          <strong style={{ fontSize: 15 }}>Ảnh chứng từ giao dịch</strong>
+                          <button type="button" className="btn btn-sm" onClick={() => setPreviewReceiptOpen(false)}>
+                            Đóng
+                          </button>
+                        </div>
+                        <img
+                          src={tx.image_data_url}
+                          alt="Ảnh chứng từ giao dịch"
+                          style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', borderRadius: 10, display: 'block', margin: '0 auto' }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Chuyển đổi / Liên kết Vay & Nợ */}
               <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

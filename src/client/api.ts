@@ -337,6 +337,7 @@ export const api = {
     sender_name?: string | null;
     wallet_id?: number | null;
     exclude_from_report?: boolean;
+    image_data_url?: string | null;
   }) =>
     requestJson<{ ok: boolean; data: TransactionRecord }>('/api/transactions', {
       method: 'POST',

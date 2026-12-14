@@ -2473,6 +2473,7 @@ async function handleVisionVerifyReceipt(params: {
       transaction_date?: string;
       sender_name?: string | null;
       exclude_from_report?: boolean;
+      image_data_url?: string | null;
     }>(request);
     try {
       const created = await createManualTransaction(env.DB, {
@@ -2486,6 +2487,7 @@ async function handleVisionVerifyReceipt(params: {
         transaction_date: body?.transaction_date,
         sender_name: body?.sender_name,
         exclude_from_report: Boolean(body?.exclude_from_report),
+        image_data_url: body?.image_data_url ?? null,
       });
       return json({ ok: true, data: created }, 201);
     } catch (err) {
