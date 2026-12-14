@@ -4408,36 +4408,6 @@ export function SettingsView({
                 <hr className="section-divider" />
 
                 <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="form-grid" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
-                    <label className="field">
-                      <span className="field-label">Giữ tối đa (số bản, 0 = không giới hạn)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={500}
-                        className="input mono"
-                        value={retentionCount}
-                        onChange={(e) => setRetentionCount(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Tự xóa bản cũ hơn (ngày, 0 = không giới hạn)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={3650}
-                        className="input mono"
-                        value={retentionDays}
-                        onChange={(e) => setRetentionDays(e.target.value)}
-                      />
-                    </label>
-                    <span className="field-hint" style={{ gridColumn: '1 / -1' }}>
-                      {Number(retentionCount) > 0 || Number(retentionDays) > 0
-                        ? `Tự động dọn bản cũ sau mỗi lần sao lưu${Number(retentionCount) > 0 ? ` · Giữ tối đa ${Number(retentionCount)} bản mới nhất` : ''}${Number(retentionDays) > 0 ? ` · Xóa bản cũ hơn ${Number(retentionDays)} ngày` : ''} (luôn giữ lại ít nhất 1 bản mới nhất).`
-                        : 'Đang đặt 0 — giữ toàn bộ bản sao lưu, không tự động xóa.'}
-                    </span>
-                  </div>
-
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <div style={{ flex: '1 1 260px' }}>
                       <div className="field-label" style={{ marginBottom: 2 }}>
@@ -6573,6 +6543,36 @@ export function SettingsView({
                       </span>
                     </label>
                   )}
+
+                  <div className="form-grid" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
+                    <label className="field">
+                      <span className="field-label">Giữ tối đa (số bản, 0 = không giới hạn)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        className="input mono"
+                        value={retentionCount}
+                        onChange={(e) => setRetentionCount(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Tự xóa bản cũ hơn (ngày, 0 = không giới hạn)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        className="input mono"
+                        value={retentionDays}
+                        onChange={(e) => setRetentionDays(e.target.value)}
+                      />
+                    </label>
+                    <span className="field-hint" style={{ gridColumn: '1 / -1' }}>
+                      {Number(retentionCount) > 0 || Number(retentionDays) > 0
+                        ? `Tự động dọn bản cũ sau mỗi lần sao lưu${Number(retentionCount) > 0 ? ` · Giữ tối đa ${Number(retentionCount)} bản mới nhất` : ''}${Number(retentionDays) > 0 ? ` · Xóa bản cũ hơn ${Number(retentionDays)} ngày` : ''} (luôn giữ lại ít nhất 1 bản mới nhất).`
+                        : 'Đang đặt 0 — giữ toàn bộ bản sao lưu, không tự động xóa.'}
+                    </span>
+                  </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
