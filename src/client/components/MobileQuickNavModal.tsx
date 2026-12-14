@@ -12,11 +12,15 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_FLOATING_QUICK_NAV,
   DEFAULT_MOBILE_QUICK_NAV,
+  isQuickActionNavId,
+  MAX_FLOATING_QUICK_NAV_ITEMS,
   MAX_MOBILE_QUICK_NAV_ALIAS_LEN,
   MAX_MOBILE_QUICK_NAV_ITEMS,
   MOBILE_QUICK_NAV_OPTIONS,
   moveMobileQuickNavItem,
+  normalizeFloatingQuickNav,
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
   type MobileQuickNavItem,
@@ -29,6 +33,7 @@ import { useToast } from './Toast';
 export interface MobileQuickNavEditorProps {
   items: MobileQuickNavItem[];
   hidden: boolean;
+  variant?: 'bottom' | 'floating';
   enabledModules?: readonly ToggleableModuleId[];
   onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
   onCancel?: () => void;
@@ -38,12 +43,18 @@ export interface MobileQuickNavEditorProps {
 export function MobileQuickNavEditor({
   items,
   hidden,
+  variant = 'bottom',
   enabledModules,
   onSaved,
   onCancel,
 }: MobileQuickNavEditorProps) {
+  const isFloating = variant === 'floating';
+  const maxItems = isFloating ? MAX_FLOATING_QUICK_NAV_ITEMS : MAX_MOBILE_QUICK_NAV_ITEMS;
+  const normalizeList = isFloating ? normalizeFloatingQuickNav : normalizeMobileQuickNav;
+  const defaultItems = isFloating ? DEFAULT_FLOATING_QUICK_NAV : DEFAULT_MOBILE_QUICK_NAV;
+
   const { notify } = useToast();
-  const [draft, setDraft] = useState<MobileQuickNavItem[]>(() => normalizeMobileQuickNav(items));
+  const [draft, setDraft] = useState<MobileQuickNavItem[]>(() => normalizeList(items));
   const [draftHidden, setDraftHidden] = useState<boolean>(hidden);
   const [saving, setSaving] = useState(false);
 
@@ -52,36 +63,51 @@ export function MobileQuickNavEditor({
   });
 
   useEffect(() => {
-    setDraft(normalizeMobileQuickNav(items));
+    setDraft(normalizeList(items));
     setDraftHidden(hidden);
-  }, [items, hidden]);
+  }, [items, hidden, isFloating]);
 
   const selectedIds = new Set(draft.map((i) => i.id));
   const availableOptions = MOBILE_QUICK_NAV_OPTIONS.filter(
-    (o) => !selectedIds.has(o.id) && (o.id === 'menu' || isModuleEnabled(enabledModules, o.id)),
+    (o) =>
+      !selectedIds.has(o.id) &&
+      (o.id === 'menu' || isQuickActionNavId(o.id) || isModuleEnabled(enabledModules, o.id)),
   );
-  const canAddMore = draft.length < MAX_MOBILE_QUICK_NAV_ITEMS;
+  const canAddMore = draft.length < maxItems;
 
   const handleSave = async () => {
-    const clean = normalizeMobileQuickNav(draft);
+    const clean = normalizeList(draft);
     setSaving(true);
     try {
       try {
-        window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(clean));
-        window.localStorage.setItem('pp_mobile_quick_nav_hidden', draftHidden ? '1' : '0');
+        if (isFloating) {
+          window.localStorage.setItem('pp_floating_quick_nav', JSON.stringify(clean));
+          window.localStorage.setItem('pp_floating_quick_nav_hidden', draftHidden ? '1' : '0');
+        } else {
+          window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(clean));
+          window.localStorage.setItem('pp_mobile_quick_nav_hidden', draftHidden ? '1' : '0');
+        }
       } catch {
         // ignore
       }
-      await api.updateSettings({ mobile_quick_nav: clean, mobile_quick_nav_hidden: draftHidden });
+      if (isFloating) {
+        await api.updateSettings({ floating_quick_nav: clean, floating_quick_nav_hidden: draftHidden });
+      } else {
+        await api.updateSettings({ mobile_quick_nav: clean, mobile_quick_nav_hidden: draftHidden });
+      }
       onSaved(clean, draftHidden);
       onCancel?.();
       notify(
-        draftHidden
-          ? 'Đã ẩn thanh điều hướng nhanh (đồng bộ đa thiết bị)'
-          : 'Đã lưu thanh điều hướng nhanh (đồng bộ đa thiết bị)',
+        isFloating
+          ? draftHidden
+            ? 'Đã ẩn nút nổi truy cập nhanh (đồng bộ đa thiết bị)'
+            : 'Đã lưu nút nổi truy cập nhanh (đồng bộ đa thiết bị)'
+          : draftHidden
+            ? 'Đã ẩn thanh điều hướng nhanh (đồng bộ đa thiết bị)'
+            : 'Đã lưu thanh điều hướng nhanh (đồng bộ đa thiết bị)',
       );
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Không thể lưu thanh điều hướng nhanh', 'error');
+      notify(err instanceof Error ? err.message : 'Không thể lưu cấu hình truy cập nhanh', 'error');
     } finally {
       setSaving(false);
     }
@@ -104,10 +130,12 @@ export function MobileQuickNavEditor({
       >
         <div>
           <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-            Ẩn thanh truy cập nhanh dưới đáy màn hình
+            {isFloating ? 'Ẩn nút nổi truy cập nhanh' : 'Ẩn thanh truy cập nhanh dưới đáy màn hình'}
           </div>
           <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-            Tắt thanh này để mở rộng không gian xem trên điện thoại (vẫn mở Menu bằng nút ≡ ở góc trên trái).
+            {isFloating
+              ? 'Tắt nút tròn nổi di chuyển được ở góc màn hình.'
+              : 'Tắt thanh này để mở rộng không gian xem trên điện thoại (vẫn mở Menu bằng nút ≡ ở góc trên trái).'}
           </div>
         </div>
         <input
@@ -119,7 +147,7 @@ export function MobileQuickNavEditor({
       </label>
 
       <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
-        Chọn tối đa <strong>{MAX_MOBILE_QUICK_NAV_ITEMS} chức năng</strong> hiển thị ở thanh đáy điện thoại. Kéo giữ tay cầm <strong>⋮⋮</strong> để sắp xếp mượt mà.
+        Chọn tối đa <strong>{maxItems} chức năng</strong> hiển thị {isFloating ? 'khi bấm nút nổi' : 'ở thanh đáy điện thoại'}. Kéo giữ tay cầm <strong>⋮⋮</strong> để sắp xếp mượt mà.
       </div>
 
       {!draftHidden && (
@@ -163,7 +191,7 @@ export function MobileQuickNavEditor({
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
-          Đang hiển thị ({draft.length}/{MAX_MOBILE_QUICK_NAV_ITEMS})
+          Đang hiển thị ({draft.length}/{maxItems})
         </div>
         {draft.map((item, idx) => {
           const opt = MOBILE_QUICK_NAV_OPTIONS.find((o) => o.id === item.id);
@@ -281,7 +309,7 @@ export function MobileQuickNavEditor({
           type="button"
           className="btn btn-sm"
           disabled={saving}
-          onClick={() => setDraft(DEFAULT_MOBILE_QUICK_NAV.map((i) => ({ ...i })))}
+          onClick={() => setDraft(defaultItems.map((i) => ({ ...i })))}
         >
           <RotateCcw size={13} aria-hidden="true" />
           <span>Mặc định</span>
@@ -299,7 +327,7 @@ export function MobileQuickNavEditor({
             onClick={() => void handleSave()}
           >
             <Check size={14} aria-hidden="true" />
-            <span>{saving ? 'Đang lưu...' : 'Lưu thanh nhanh'}</span>
+            <span>{saving ? 'Đang lưu...' : isFloating ? 'Lưu nút nổi' : 'Lưu thanh nhanh'}</span>
           </button>
         </div>
       </div>
@@ -311,12 +339,13 @@ interface MobileQuickNavModalProps {
   open: boolean;
   items: MobileQuickNavItem[];
   hidden: boolean;
+  variant?: 'bottom' | 'floating';
   enabledModules?: readonly ToggleableModuleId[];
   onClose: () => void;
   onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
 }
 
-export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClose, onSaved }: MobileQuickNavModalProps) {
+export function MobileQuickNavModal({ open, items, hidden, variant = 'bottom', enabledModules, onClose, onSaved }: MobileQuickNavModalProps) {
   if (!open) return null;
 
   return createPortal(
@@ -328,7 +357,7 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
         <div className="modal-header">
           <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <SlidersHorizontal size={16} aria-hidden="true" />
-            <span>Tuỳ chỉnh thanh nhanh bên dưới</span>
+            <span>{variant === 'floating' ? 'Tuỳ chỉnh nút nổi truy cập nhanh' : 'Tuỳ chỉnh thanh nhanh bên dưới'}</span>
           </h3>
           <button
             type="button"
@@ -344,6 +373,7 @@ export function MobileQuickNavModal({ open, items, hidden, enabledModules, onClo
           <MobileQuickNavEditor
             items={items}
             hidden={hidden}
+            variant={variant}
             enabledModules={enabledModules}
             onSaved={onSaved}
             onCancel={onClose}

@@ -29,6 +29,8 @@ import {
   Wallet,
   Coins,
   HelpCircle,
+  PlusCircle,
+  Camera,
 } from 'lucide-react';
 import type {
   BugReportInitialContext,
@@ -54,11 +56,14 @@ import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
 import { playTingTingSound, speakVietnamese, unlockAudioEngine } from './audio';
 import {
+  isQuickActionNavId,
+  normalizeFloatingQuickNav,
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
   type MobileQuickNavItem,
   type MobileQuickNavTabId,
 } from '../shared/mobile-quick-nav';
+import { FloatingQuickButton } from './components/FloatingQuickButton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { ToastProvider, useToast } from './components/Toast';
@@ -300,6 +305,23 @@ function WorkspaceShell() {
       return false;
     }
   });
+  const [floatingQuickNav, setFloatingQuickNav] = useState<MobileQuickNavItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_floating_quick_nav');
+      return raw ? normalizeFloatingQuickNav(JSON.parse(raw)) : normalizeFloatingQuickNav();
+    } catch {
+      return normalizeFloatingQuickNav();
+    }
+  });
+  const [floatingQuickNavHidden, setFloatingQuickNavHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_floating_quick_nav_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [showFloatingQuickNavModal, setShowFloatingQuickNavModal] = useState(false);
+  const [pendingTxAction, setPendingTxAction] = useState<{ kind: 'manual' | 'scan_bill'; seq: number } | null>(null);
   const [showQuickNavModal, setShowQuickNavModal] = useState(false);
   const [showQuickGuideModal, setShowQuickGuideModal] = useState(false);
   const [guideAction, setGuideAction] = useState<{ mode: 'open' | 'toggle'; seq: number }>({ mode: 'open', seq: 0 });
@@ -584,6 +606,23 @@ function WorkspaceShell() {
           setMobileQuickNavHidden(res.data.mobile_quick_nav_hidden);
           try {
             window.localStorage.setItem('pp_mobile_quick_nav_hidden', res.data.mobile_quick_nav_hidden ? '1' : '0');
+          } catch {
+            // ignore
+          }
+        }
+        if (res.data.floating_quick_nav) {
+          const cleanFloat = normalizeFloatingQuickNav(res.data.floating_quick_nav);
+          setFloatingQuickNav(cleanFloat);
+          try {
+            window.localStorage.setItem('pp_floating_quick_nav', JSON.stringify(cleanFloat));
+          } catch {
+            // ignore
+          }
+        }
+        if (typeof res.data.floating_quick_nav_hidden === 'boolean') {
+          setFloatingQuickNavHidden(res.data.floating_quick_nav_hidden);
+          try {
+            window.localStorage.setItem('pp_floating_quick_nav_hidden', res.data.floating_quick_nav_hidden ? '1' : '0');
           } catch {
             // ignore
           }
@@ -1005,6 +1044,8 @@ function WorkspaceShell() {
               <TransactionsView
                 refreshTrigger={refreshTick}
                 onInspectTransaction={(id) => setInspectTxId(id)}
+                pendingAction={pendingTxAction}
+                onActionConsumed={() => setPendingTxAction(null)}
               />
             )}
             {tab === 'orders' && (
@@ -1138,6 +1179,11 @@ function WorkspaceShell() {
                   setMobileQuickNavHidden(nextHidden);
                   setRefreshTick((n) => n + 1);
                 }}
+                onFloatingQuickNavSaved={(next, nextHidden) => {
+                  setFloatingQuickNav(next);
+                  setFloatingQuickNavHidden(nextHidden);
+                  setRefreshTick((n) => n + 1);
+                }}
               />
             )}
             </Suspense>
@@ -1145,9 +1191,11 @@ function WorkspaceShell() {
         </main>
       </div>
 
-      {/* Thumb-friendly Bottom Tab Bar on Mobile / iPhone (Customizable & Hideable) */}
-      {!mobileQuickNavHidden && mobileQuickNav.length > 0 && (() => {
+      {/* Quick Navigation Icon Map + Bottom Bar + Draggable Floating Quick Button */}
+      {(() => {
         const iconMap: Record<MobileQuickNavTabId, React.ReactNode> = {
+          quick_tx: <PlusCircle size={18} strokeWidth={2} aria-hidden="true" />,
+          scan_bill: <Camera size={18} strokeWidth={2} aria-hidden="true" />,
           dashboard: <LayoutDashboard size={18} strokeWidth={1.9} aria-hidden="true" />,
           transactions: <ListOrdered size={18} strokeWidth={1.9} aria-hidden="true" />,
           finance: <Wallet size={18} strokeWidth={1.9} aria-hidden="true" />,
@@ -1165,48 +1213,85 @@ function WorkspaceShell() {
           settings: <Settings size={18} strokeWidth={1.9} aria-hidden="true" />,
           menu: <Menu size={18} strokeWidth={1.9} aria-hidden="true" />,
         };
+        const handleQuickNavAction = (id: MobileQuickNavTabId) => {
+          if (id === 'menu') {
+            setSidebarOpen(true);
+            return;
+          }
+          if (id === 'quick_tx') {
+            setPendingTxAction({ kind: 'manual', seq: Date.now() });
+            navigate('transactions');
+            return;
+          }
+          if (id === 'scan_bill') {
+            setPendingTxAction({ kind: 'scan_bill', seq: Date.now() });
+            navigate('transactions');
+            return;
+          }
+          navigate(id);
+        };
         const visibleMobileQuickNav = mobileQuickNav.filter(
-          (item) => item.id === 'menu' || isModuleEnabled(enabledModules, item.id),
+          (item) => item.id === 'menu' || isQuickActionNavId(item.id) || isModuleEnabled(enabledModules, item.id),
         );
-        if (visibleMobileQuickNav.length === 0) return null;
-        const isCurrentInQuickBar = visibleMobileQuickNav.some((item) => item.id !== 'menu' && item.id === tab);
+        const visibleFloatingQuickNav = floatingQuickNav.filter(
+          (item) => item.id === 'menu' || isQuickActionNavId(item.id) || isModuleEnabled(enabledModules, item.id),
+        );
+        const isCurrentInQuickBar = visibleMobileQuickNav.some(
+          (item) => item.id !== 'menu' && !isQuickActionNavId(item.id) && item.id === tab,
+        );
+        const showBottomBar = !mobileQuickNavHidden && visibleMobileQuickNav.length > 0;
         return (
-          <nav
-            className="mobile-bottom-nav no-print"
-            aria-label="Điều hướng nhanh trên điện thoại"
-            style={{ gridTemplateColumns: `repeat(${visibleMobileQuickNav.length}, minmax(0, 1fr))` }}
-          >
-            {visibleMobileQuickNav.map((item) => {
-              if (item.id === 'menu') {
-                return (
-                  <button
-                    key="menu"
-                    type="button"
-                    className={`mobile-tab-btn${sidebarOpen || !isCurrentInQuickBar ? ' is-active' : ''}`}
-                    aria-expanded={sidebarOpen}
-                    aria-controls="primary-sidebar"
-                    onClick={() => setSidebarOpen(true)}
-                  >
-                    {iconMap.menu}
-                    <span>{resolveMobileQuickNavLabel(item)}</span>
-                  </button>
-                );
-              }
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`mobile-tab-btn${active ? ' is-active' : ''}`}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => navigate(item.id)}
-                >
-                  {iconMap[item.id]}
-                  <span>{resolveMobileQuickNavLabel(item)}</span>
-                </button>
-              );
-            })}
-          </nav>
+          <>
+            {showBottomBar && (
+              <nav
+                className="mobile-bottom-nav no-print"
+                aria-label="Điều hướng nhanh trên điện thoại"
+                style={{ gridTemplateColumns: `repeat(${visibleMobileQuickNav.length}, minmax(0, 1fr))` }}
+              >
+                {visibleMobileQuickNav.map((item) => {
+                  if (item.id === 'menu') {
+                    return (
+                      <button
+                        key="menu"
+                        type="button"
+                        className={`mobile-tab-btn${sidebarOpen || !isCurrentInQuickBar ? ' is-active' : ''}`}
+                        aria-expanded={sidebarOpen}
+                        aria-controls="primary-sidebar"
+                        onClick={() => handleQuickNavAction('menu')}
+                      >
+                        {iconMap.menu}
+                        <span>{resolveMobileQuickNavLabel(item)}</span>
+                      </button>
+                    );
+                  }
+                  const active = !isQuickActionNavId(item.id) && tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`mobile-tab-btn${active ? ' is-active' : ''}`}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => handleQuickNavAction(item.id)}
+                    >
+                      {iconMap[item.id]}
+                      <span>{resolveMobileQuickNavLabel(item)}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+
+            {!floatingQuickNavHidden && visibleFloatingQuickNav.length > 0 && (
+              <FloatingQuickButton
+                items={visibleFloatingQuickNav}
+                activeTab={tab}
+                hasBottomBar={showBottomBar}
+                iconMap={iconMap}
+                onSelect={handleQuickNavAction}
+                onConfigure={() => setShowFloatingQuickNavModal(true)}
+              />
+            )}
+          </>
         );
       })()}
 
@@ -1229,6 +1314,21 @@ function WorkspaceShell() {
             onSaved={(next, nextHidden) => {
               setMobileQuickNav(next);
               setMobileQuickNavHidden(nextHidden);
+              setRefreshTick((n) => n + 1);
+            }}
+          />
+        )}
+        {showFloatingQuickNavModal && (
+          <MobileQuickNavModal
+            open={showFloatingQuickNavModal}
+            variant="floating"
+            items={floatingQuickNav}
+            hidden={floatingQuickNavHidden}
+            enabledModules={enabledModules}
+            onClose={() => setShowFloatingQuickNavModal(false)}
+            onSaved={(next, nextHidden) => {
+              setFloatingQuickNav(next);
+              setFloatingQuickNavHidden(nextHidden);
               setRefreshTick((n) => n + 1);
             }}
           />

@@ -14,7 +14,9 @@ export type MobileQuickNavTabId =
   | 'webhooks'
   | 'mcp'
   | 'settings'
-  | 'menu';
+  | 'menu'
+  | 'quick_tx'
+  | 'scan_bill';
 
 export interface MobileQuickNavItem {
   id: MobileQuickNavTabId;
@@ -28,9 +30,12 @@ export interface MobileQuickNavOption {
 }
 
 export const MAX_MOBILE_QUICK_NAV_ITEMS = 6;
+export const MAX_FLOATING_QUICK_NAV_ITEMS = 8;
 export const MAX_MOBILE_QUICK_NAV_ALIAS_LEN = 14;
 
 export const MOBILE_QUICK_NAV_OPTIONS: readonly MobileQuickNavOption[] = [
+  { id: 'quick_tx', fullLabel: 'Ghi giao dịch thủ công', defaultAlias: 'Ghi GD' },
+  { id: 'scan_bill', fullLabel: 'Quét bill (AI)', defaultAlias: 'Quét bill' },
   { id: 'dashboard', fullLabel: 'Tổng quan', defaultAlias: 'Tổng quan' },
   { id: 'transactions', fullLabel: 'Lịch sử giao dịch', defaultAlias: 'Sổ GD' },
   { id: 'finance', fullLabel: 'Tài chính & Ví', defaultAlias: 'Tài chính' },
@@ -53,6 +58,10 @@ const OPTION_MAP = new Map<MobileQuickNavTabId, MobileQuickNavOption>(
   MOBILE_QUICK_NAV_OPTIONS.map((o) => [o.id, o]),
 );
 
+export function isQuickActionNavId(id: MobileQuickNavTabId): boolean {
+  return id === 'quick_tx' || id === 'scan_bill';
+}
+
 export const DEFAULT_MOBILE_QUICK_NAV: MobileQuickNavItem[] = [
   { id: 'dashboard' },
   { id: 'transactions' },
@@ -61,20 +70,33 @@ export const DEFAULT_MOBILE_QUICK_NAV: MobileQuickNavItem[] = [
   { id: 'menu' },
 ];
 
+export const DEFAULT_FLOATING_QUICK_NAV: MobileQuickNavItem[] = [
+  { id: 'quick_tx' },
+  { id: 'scan_bill' },
+  { id: 'dashboard' },
+  { id: 'transactions' },
+  { id: 'finance' },
+  { id: 'qrdisplay' },
+];
+
 export function sanitizeMobileQuickNavAlias(raw?: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const clean = raw.replace(/\s+/g, ' ').trim().slice(0, MAX_MOBILE_QUICK_NAV_ALIAS_LEN);
   return clean || undefined;
 }
 
-export function normalizeMobileQuickNav(raw?: unknown): MobileQuickNavItem[] {
+function normalizeQuickNavList(
+  raw: unknown,
+  fallback: readonly MobileQuickNavItem[],
+  maxItems: number,
+): MobileQuickNavItem[] {
   if (!Array.isArray(raw)) {
-    return DEFAULT_MOBILE_QUICK_NAV.map((item) => ({ ...item }));
+    return fallback.map((item) => ({ ...item }));
   }
   const seen = new Set<MobileQuickNavTabId>();
   const result: MobileQuickNavItem[] = [];
   for (const entry of raw) {
-    if (result.length >= MAX_MOBILE_QUICK_NAV_ITEMS) break;
+    if (result.length >= maxItems) break;
     const id = (
       typeof entry === 'string'
         ? entry.trim()
@@ -90,7 +112,15 @@ export function normalizeMobileQuickNav(raw?: unknown): MobileQuickNavItem[] {
         : undefined;
     result.push(alias ? { id, alias } : { id });
   }
-  return result.length > 0 ? result : DEFAULT_MOBILE_QUICK_NAV.map((item) => ({ ...item }));
+  return result.length > 0 ? result : fallback.map((item) => ({ ...item }));
+}
+
+export function normalizeMobileQuickNav(raw?: unknown): MobileQuickNavItem[] {
+  return normalizeQuickNavList(raw, DEFAULT_MOBILE_QUICK_NAV, MAX_MOBILE_QUICK_NAV_ITEMS);
+}
+
+export function normalizeFloatingQuickNav(raw?: unknown): MobileQuickNavItem[] {
+  return normalizeQuickNavList(raw, DEFAULT_FLOATING_QUICK_NAV, MAX_FLOATING_QUICK_NAV_ITEMS);
 }
 
 export function resolveMobileQuickNavLabel(item: MobileQuickNavItem): string {

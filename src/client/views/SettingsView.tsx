@@ -111,7 +111,7 @@ import {
 } from '../../shared/backup-schedule';
 import { formatVND } from '../../shared/vietqr';
 import { ResetDataPanel } from '../components/ResetDataPanel';
-import { normalizeMobileQuickNav, resolveMobileQuickNavLabel, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
+import { normalizeFloatingQuickNav, normalizeMobileQuickNav, resolveMobileQuickNavLabel, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
 import {
   CHART_IMAGE_PRESETS,
   DEFAULT_CHART_IMAGE_SCALE,
@@ -377,6 +377,7 @@ export function SettingsView({
   onNavigate,
   onOpenQuickNavModal,
   onQuickNavSaved,
+  onFloatingQuickNavSaved,
 }: {
   refreshTrigger?: number;
   edgeCapabilities?: EdgeCapabilities;
@@ -389,6 +390,7 @@ export function SettingsView({
   onNavigate?: (tab: string) => void;
   onOpenQuickNavModal?: () => void;
   onQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean) => void;
+  onFloatingQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean) => void;
 }) {
   const [subTab, setSubTab] = useState<NormalizedSettingsTab>(() => normalizeSettingsSection(initialSection));
 
@@ -622,6 +624,21 @@ export function SettingsView({
       return false;
     }
   });
+  const [floatingQuickNav, setFloatingQuickNav] = useState<MobileQuickNavItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_floating_quick_nav');
+      return raw ? normalizeFloatingQuickNav(JSON.parse(raw)) : normalizeFloatingQuickNav();
+    } catch {
+      return normalizeFloatingQuickNav();
+    }
+  });
+  const [floatingQuickNavHidden, setFloatingQuickNavHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_floating_quick_nav_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [testingTele, setTestingTele] = useState(false);
 
   const [showApiKey, setShowApiKey] = useState(false);
@@ -665,6 +682,15 @@ export function SettingsView({
     if (typeof s.mobile_quick_nav_hidden === 'boolean') {
       setMobileQuickNavHidden(s.mobile_quick_nav_hidden);
       try { window.localStorage.setItem('pp_mobile_quick_nav_hidden', s.mobile_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
+    }
+    if (s.floating_quick_nav) {
+      const cleanFloat = normalizeFloatingQuickNav(s.floating_quick_nav);
+      setFloatingQuickNav(cleanFloat);
+      try { window.localStorage.setItem('pp_floating_quick_nav', JSON.stringify(cleanFloat)); } catch { /* ignore */ }
+    }
+    if (typeof s.floating_quick_nav_hidden === 'boolean') {
+      setFloatingQuickNavHidden(s.floating_quick_nav_hidden);
+      try { window.localStorage.setItem('pp_floating_quick_nav_hidden', s.floating_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
     }
     setAppTitleInput(s.app_title || '');
     setEnabledModules(normalizeEnabledModules(s.enabled_modules));
@@ -2417,6 +2443,7 @@ export function SettingsView({
       </div>
 
       {subTab === 'navigation' && (
+        <>
         <section className="panel" style={{ marginBottom: 18 }}>
           <div className="panel-header">
             <div>
@@ -2439,6 +2466,31 @@ export function SettingsView({
             />
           </div>
         </section>
+
+        <section className="panel" style={{ marginTop: 14 }}>
+          <div className="panel-header">
+            <div>
+              <h2>Nút nổi truy cập nhanh (Di chuyển được)</h2>
+              <p className="panel-sub">
+                Nút tròn nổi mặc định ở góc dưới bên phải, có thể kéo thả tự do. Bấm vào để mở nhanh Ghi giao dịch, Quét bill và các màn hình hay dùng.
+              </p>
+            </div>
+          </div>
+          <div className="panel-body">
+            <MobileQuickNavEditor
+              variant="floating"
+              items={floatingQuickNav}
+              hidden={floatingQuickNavHidden}
+              enabledModules={enabledModules}
+              onSaved={(next, nextHidden) => {
+                setFloatingQuickNav(next);
+                setFloatingQuickNavHidden(nextHidden);
+                onFloatingQuickNavSaved?.(next, nextHidden);
+              }}
+            />
+          </div>
+        </section>
+        </>
       )}
 
       {/* Centralized D1 Settings Form */}

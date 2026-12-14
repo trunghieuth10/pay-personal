@@ -29,9 +29,16 @@ import { fileToBoundedDataUrl } from '../push';
 import { CopyChip, useToast } from '../components/Toast';
 import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
 
+export interface TransactionsPendingAction {
+  kind: 'manual' | 'scan_bill';
+  seq: number;
+}
+
 interface TransactionsViewProps {
   onInspectTransaction: (id: number) => void;
   refreshTrigger: number;
+  pendingAction?: TransactionsPendingAction | null;
+  onActionConsumed?: () => void;
 }
 
 type QuickPeriod = 'all' | 'today' | '7d' | '30d' | 'year' | 'custom';
@@ -41,7 +48,7 @@ function isoDateOffset(daysOffset: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function TransactionsView({ onInspectTransaction, refreshTrigger }: TransactionsViewProps) {
+export function TransactionsView({ onInspectTransaction, refreshTrigger, pendingAction, onActionConsumed }: TransactionsViewProps) {
   const [items, setItems] = useState<TransactionRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -187,6 +194,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
       .catch(() => {});
   }, [loadTags, refreshTrigger]);
 
+  const lastActionSeqRef = React.useRef<number>(0);
+
   const openManualModal = () => {
     const nowVn = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 16);
     const defAcc = savedAccounts.find((a) => a.is_default) || savedAccounts[0];
@@ -201,6 +210,16 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     setManualExclude(false);
     setShowManualModal(true);
   };
+
+  useEffect(() => {
+    if (!pendingAction || pendingAction.seq === lastActionSeqRef.current) return;
+    lastActionSeqRef.current = pendingAction.seq;
+    openManualModal();
+    if (pendingAction.kind === 'scan_bill') {
+      window.setTimeout(() => receiptInputRef.current?.click(), 80);
+    }
+    onActionConsumed?.();
+  }, [pendingAction, onActionConsumed]);
 
   const scanReceiptBlobIntoManual = async (blob: Blob) => {
     setReceiptScanning(true);

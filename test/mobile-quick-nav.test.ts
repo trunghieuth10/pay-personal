@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_FLOATING_QUICK_NAV,
   DEFAULT_MOBILE_QUICK_NAV,
+  isQuickActionNavId,
+  MAX_FLOATING_QUICK_NAV_ITEMS,
   MAX_MOBILE_QUICK_NAV_ITEMS,
   moveMobileQuickNavItem,
+  normalizeFloatingQuickNav,
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
 } from '../src/shared/mobile-quick-nav';
@@ -45,5 +49,30 @@ describe('mobile-quick-nav', () => {
     const moved = moveMobileQuickNavItem(DEFAULT_MOBILE_QUICK_NAV, 3, 0);
     expect(moved[0].id).toBe(DEFAULT_MOBILE_QUICK_NAV[3].id);
     expect(moved[1].id).toBe(DEFAULT_MOBILE_QUICK_NAV[0].id);
+  });
+
+  it('supports quick_tx, scan_bill actions and floating quick nav defaults/caps', () => {
+    expect(isQuickActionNavId('quick_tx')).toBe(true);
+    expect(isQuickActionNavId('scan_bill')).toBe(true);
+    expect(isQuickActionNavId('dashboard')).toBe(false);
+
+    expect(normalizeFloatingQuickNav(null)).toEqual(DEFAULT_FLOATING_QUICK_NAV);
+    expect(DEFAULT_FLOATING_QUICK_NAV.map((i) => i.id)).toContain('quick_tx');
+    expect(DEFAULT_FLOATING_QUICK_NAV.map((i) => i.id)).toContain('scan_bill');
+
+    const capped = normalizeFloatingQuickNav([
+      { id: 'quick_tx', alias: 'Ghi nhanh' },
+      { id: 'scan_bill' },
+      { id: 'dashboard' },
+      { id: 'transactions' },
+      { id: 'finance' },
+      { id: 'precious' },
+      { id: 'orders' },
+      { id: 'vietqr' },
+      { id: 'settings' },
+    ]);
+    expect(capped).toHaveLength(MAX_FLOATING_QUICK_NAV_ITEMS);
+    expect(resolveMobileQuickNavLabel(capped[0])).toBe('Ghi nhanh');
+    expect(resolveMobileQuickNavLabel(capped[1])).toBe('Quét bill');
   });
 });
