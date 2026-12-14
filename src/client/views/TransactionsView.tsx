@@ -638,14 +638,6 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
       <section className="metric-strip" aria-label="Tổng hợp giao dịch đang hiển thị" style={{ marginBottom: 16 }}>
         <div className="metric-cell">
           <div className="metric-label">
-            <span>Tổng giao dịch khớp lọc</span>
-            <ListFilter size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
-          </div>
-          <div className="metric-value">{total.toLocaleString('vi-VN')}</div>
-          <div className="metric-foot">Đang xem {items.length} GD ở trang {page}</div>
-        </div>
-        <div className="metric-cell">
-          <div className="metric-label">
             <span>Tiền vào trang này</span>
           </div>
           <div className="metric-value" style={{ color: 'var(--success)' }}>
@@ -661,6 +653,14 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
             -{formatVND(pageSubtotals.debit)}
           </div>
           <div className="metric-foot">Tổng ghi nợ (-)</div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Tổng giao dịch khớp lọc</span>
+            <ListFilter size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+          </div>
+          <div className="metric-value">{total.toLocaleString('vi-VN')}</div>
+          <div className="metric-foot">Đang xem {items.length} GD ở trang {page}</div>
         </div>
         <div className="metric-cell">
           <div className="metric-label">
