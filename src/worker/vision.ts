@@ -7,8 +7,12 @@ import type {
   ReceiptVerificationExtracted,
   ReceiptVerificationResult,
   ReceiptVerificationVerdict,
+  SavingsBookVisionExtraction,
+  SavingsInterestPaymentMode,
+  SavingsRolloverMode,
   ScannedMenuResult,
 } from '../shared/types';
+import { computeMaturityDate, parseYmdUtc } from '../shared/savings';
 import { formatVND, normalizeAccountNumber } from '../shared/vietqr';
 import { listBankAccounts } from './db';
 import { callOpenAiCompatibleChat, extractOpenAiTextAndJson } from './openai-compat';
@@ -727,6 +731,192 @@ export async function extractReceiptTransactionWithVision(params: {
     reference_code: refCode,
     transaction_date: txDate,
     merchant_or_counterparty: merchant,
+    model_used: modelUsed,
+    confidence,
+  };
+}
+
+const SAVINGS_BOOK_SCAN_SYSTEM_PROMPT = `You are a Vietnamese banking savings book (Sổ tiết kiệm / Tiền gửi tiết kiệm) OCR and structured data extractor.
+Extract fields from the provided screenshot of a Vietnamese bank savings book / term deposit (such as Vikki, CAKE by VPBank, Vietcombank, Techcombank, MB, BIDV, VPBank, ACB, TPBank, etc.) and return ONLY valid JSON with these exact keys:
+{
+  "is_savings_book": boolean,
+  "bank_name": string | null,
+  "book_name": string | null,
+  "account_number": string | null,
+  "principal": number | null,
+  "interest_rate_pct": number | null,
+  "term_months": number | null,
+  "open_date": string | null,
+  "maturity_date": string | null,
+  "interest_payment_mode": "end_of_term" | "upfront" | "monthly",
+  "rollover_mode": "principal_and_interest" | "principal_only" | "none",
+  "note": string | null,
+  "confidence": number
+}
+
+Rules:
+- "is_savings_book": true if image shows a savings book / term deposit certificate / deposit detail screen.
+- "bank_name": short bank name e.g. "Vikki", "CAKE", "Vietcombank", "MB", "Techcombank", "VPBank", "BIDV", "ACB".
+- "account_number": the exact FULL savings book code / contract number / deposit ID shown on screen (e.g. "S26080008256", "T260566170", "L3FA5PP9H47Q", "LC1XL2KRD54Z"). Do NOT truncate it. If both a savings book No. (Số / No) and a source account number appear, prefer the savings book No.
+- "book_name": custom nickname/label if shown (e.g. "Làm răng", "TIẾT KIỆM Vikki Trúng VÀNG Nguyên Ký"), otherwise null.
+- "principal": deposit principal amount in VND as integer (no commas/dots/currency).
+- "interest_rate_pct": annual interest rate percentage as number (e.g. 8.98, 7.2, 9.0). Convert Vietnamese comma decimals like "7,2%" -> 7.2.
+- "term_months": integer months (e.g. "6 tháng" -> 6, "12 tháng" -> 12, "Không kỳ hạn" -> 0).
+- "open_date" & "maturity_date": convert DD/MM/YYYY (e.g. "11/08/2026" -> "2026-08-11") or DDMMYYYY (e.g. "18082026" -> "2026-08-18") strictly to "YYYY-MM-DD".
+- "interest_payment_mode":
+  - "upfront" if "Trả lãi đầu kỳ" / "Lãi đầu kỳ" / "Upfront"
+  - "monthly" if "Hàng tháng" / "Định kỳ" / "Monthly"
+  - "end_of_term" if "Trả lãi cuối kỳ" / "Cuối kỳ" / "At maturity" or unspecified.
+- "rollover_mode":
+  - "principal_and_interest" if "Gửi cả gốc và lãi" / "Tái tục gốc và lãi" / "Quay vòng gốc và lãi" or unspecified
+  - "principal_only" if "Chỉ tái tục gốc" / "Tái tục gốc, lãi về TK"
+  - "none" if "Tất toán" / "Không tái tục".
+- "note": optional issuer/branch/product extra note (e.g. "VIKKI BANK PGD ĐÔNG ĐÔ · TK 880043888"), max 120 chars.
+- Output ONLY JSON, no markdown fences or commentary.`;
+
+function normalizeSavingsYmd(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  if (!text) return null;
+  if (parseYmdUtc(text)) return text;
+  const dmy = text.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  if (dmy) {
+    const candidate = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    if (parseYmdUtc(candidate)) return candidate;
+  }
+  const compact = text.match(/^(\d{2})(\d{2})(\d{4})$/);
+  if (compact) {
+    const candidate = `${compact[3]}-${compact[2]}-${compact[1]}`;
+    if (parseYmdUtc(candidate)) return candidate;
+  }
+  return null;
+}
+
+function parseSavingsRatePct(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 && raw <= 100 ? Math.round(raw * 1000) / 1000 : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/%/g, '').replace(/\/năm|\/nam/gi, '').replace(',', '.').trim();
+  const match = cleaned.match(/\d+(?:\.\d+)?/);
+  if (!match) return null;
+  const val = Number(match[0]);
+  return Number.isFinite(val) && val >= 0 && val <= 100 ? Math.round(val * 1000) / 1000 : null;
+}
+
+function parseSavingsTermMonths(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return null;
+    return Math.max(0, Math.min(120, Math.trunc(raw)));
+  }
+  if (typeof raw !== 'string') return null;
+  const lower = raw.toLowerCase();
+  if (lower.includes('không kỳ hạn') || lower.includes('demand')) return 0;
+  const m = lower.match(/\d+/);
+  if (!m) return null;
+  const months = Math.trunc(Number(m[0]));
+  return Number.isFinite(months) ? Math.max(0, Math.min(120, months)) : null;
+}
+
+export async function extractSavingsBookWithVision(params: {
+  ai?: unknown;
+  settings?: AppSettings;
+  allowLocal?: boolean;
+  imageDataUrl: unknown;
+  hint?: string;
+}): Promise<SavingsBookVisionExtraction> {
+  const { dataUrl } = parseAndValidateImageDataUrl(params.imageDataUrl);
+  const cleanHint = (params.hint || '').trim().slice(0, 120);
+  const { parsed, modelUsed } = await runVisionJsonPrompt({
+    ai: params.ai,
+    settings: params.settings,
+    allowLocal: params.allowLocal,
+    normalizedDataUrl: dataUrl,
+    maxTokens: 320,
+    temperature: 0,
+    systemPrompt: SAVINGS_BOOK_SCAN_SYSTEM_PROMPT,
+    userPrompt: cleanHint ? `Hint: ${cleanHint}` : 'Extract Vietnamese savings book JSON.',
+  });
+
+  const principal = parseVndAmount(parsed.principal);
+  const interestRatePct = parseSavingsRatePct(parsed.interest_rate_pct);
+  const termMonths = parseSavingsTermMonths(parsed.term_months);
+  const openDate = normalizeSavingsYmd(parsed.open_date);
+  const rawMaturity = normalizeSavingsYmd(parsed.maturity_date);
+  const maturityDate =
+    rawMaturity || (openDate && termMonths !== null && termMonths > 0 ? computeMaturityDate(openDate, termMonths) : null);
+
+  const rawBankName =
+    typeof parsed.bank_name === 'string' && parsed.bank_name.trim()
+      ? parsed.bank_name.trim().slice(0, 80)
+      : null;
+  const matchedBank = rawBankName ? findBank(rawBankName) : undefined;
+  const bankCode = matchedBank?.code || null;
+  const bankName = matchedBank?.shortName || rawBankName;
+
+  const accountNumber =
+    typeof parsed.account_number === 'string' && parsed.account_number.trim()
+      ? parsed.account_number.trim().slice(0, 64)
+      : null;
+
+  const rawBookName =
+    typeof parsed.book_name === 'string' && parsed.book_name.trim()
+      ? parsed.book_name.trim().slice(0, 120)
+      : null;
+  const fallbackNameParts = [
+    bankName || 'Sổ tiết kiệm',
+    termMonths !== null ? (termMonths > 0 ? `${termMonths}T` : 'KKH') : null,
+    accountNumber ? `- ${accountNumber}` : null,
+  ].filter(Boolean);
+  const bookName = rawBookName || (fallbackNameParts.length > 0 ? fallbackNameParts.join(' ') : null);
+
+  const rawPayMode = typeof parsed.interest_payment_mode === 'string' ? parsed.interest_payment_mode.trim().toLowerCase() : '';
+  const interestPaymentMode: SavingsInterestPaymentMode =
+    rawPayMode === 'upfront'
+      ? 'upfront'
+      : rawPayMode === 'monthly'
+        ? 'monthly'
+        : 'end_of_term';
+
+  const rawRoll = typeof parsed.rollover_mode === 'string' ? parsed.rollover_mode.trim().toLowerCase() : '';
+  const rolloverMode: SavingsRolloverMode =
+    rawRoll === 'principal_only'
+      ? 'principal_only'
+      : rawRoll === 'none'
+        ? 'none'
+        : 'principal_and_interest';
+
+  const note =
+    typeof parsed.note === 'string' && parsed.note.trim()
+      ? parsed.note.trim().slice(0, 200)
+      : null;
+
+  const isSavingsBook =
+    typeof parsed.is_savings_book === 'boolean'
+      ? parsed.is_savings_book
+      : Boolean(principal && principal > 0);
+
+  const rawConf = typeof parsed.confidence === 'number' ? parsed.confidence : Number(parsed.confidence);
+  const confidence = Number.isFinite(rawConf)
+    ? Math.max(0, Math.min(1, rawConf))
+    : isSavingsBook && principal
+      ? 0.85
+      : 0.2;
+
+  return {
+    is_savings_book: isSavingsBook,
+    bank_code: bankCode,
+    bank_name: bankName,
+    book_name: bookName,
+    account_number: accountNumber,
+    principal,
+    interest_rate_pct: interestRatePct,
+    term_months: termMonths,
+    open_date: openDate,
+    maturity_date: maturityDate,
+    interest_payment_mode: interestPaymentMode,
+    rollover_mode: rolloverMode,
+    note,
     model_used: modelUsed,
     confidence,
   };

@@ -7,14 +7,17 @@ import {
   CheckCircle2,
   Edit3,
   ExternalLink,
+  Camera,
   Link2,
   PiggyBank,
   Plus,
   RefreshCw,
   RotateCw,
   Search,
+  Sparkles,
   Trash2,
   Unlink,
+  Upload,
   X,
 } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
@@ -29,6 +32,7 @@ import {
 } from '../../shared/savings';
 import type {
   SavingsBookSummary,
+  SavingsBookVisionExtraction,
   SavingsInterestPaymentMode,
   SavingsLinkedTxPreview,
   SavingsOverviewResponse,
@@ -38,6 +42,7 @@ import type {
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { CsvImportExportButtons } from '../components/CsvImportExportButtons';
+import { fileToBoundedDataUrl } from '../push';
 import type { ToastTone } from '../components/Toast';
 
 interface SavingsBooksViewProps {
@@ -50,6 +55,25 @@ interface SavingsBooksViewProps {
 type OpenTxMode = 'none' | 'create' | 'link';
 type SettleTxMode = 'create' | 'link' | 'none';
 type InterestTxMode = 'none' | 'create' | 'link';
+interface ScannedBookDraft {
+  uid: string;
+  fileName: string;
+  selected: boolean;
+  bank_code: string;
+  bank_name: string;
+  book_name: string;
+  account_number: string;
+  principal: string;
+  interest_rate_pct: string;
+  term_months: number;
+  open_date: string;
+  interest_payment_mode: SavingsInterestPaymentMode;
+  rollover_mode: SavingsRolloverMode;
+  note: string;
+  confidence: number;
+  error?: string;
+}
+
 type TermFilter = 'all' | 'term' | 'demand' | 'due_soon' | 'linked' | 'unlinked' | 'upfront' | 'end_of_term' | 'monthly';
 type SortKey = 'maturity_asc' | 'principal_desc' | 'rate_desc' | 'newest';
 
@@ -382,6 +406,16 @@ export default function SavingsBooksView({
   const [rolloverLinkedTx, setRolloverLinkedTx] = useState<SavingsLinkedTxPreview | null>(null);
   const [rollingOver, setRollingOver] = useState(false);
 
+  // AI Vision Scan state (both single-form & batch modal)
+  const [formScanning, setFormScanning] = useState(false);
+  const [batchScanOpen, setBatchScanOpen] = useState(false);
+  const [batchScanning, setBatchScanning] = useState(false);
+  const [batchScanProgress, setBatchScanProgress] = useState('');
+  const [batchDrafts, setBatchDrafts] = useState<ScannedBookDraft[]>([]);
+  const [batchImporting, setBatchImporting] = useState(false);
+  const [batchCreateOpenTx, setBatchCreateOpenTx] = useState(false);
+  const [batchCreateInterestTx, setBatchCreateInterestTx] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -481,6 +515,172 @@ export default function SavingsBooksView({
     }
     return { principal, expectedInterest };
   }, [filteredItems]);
+
+  const applyVisionExtractionToForm = (ext: SavingsBookVisionExtraction) => {
+    const matchedBank = ext.bank_code
+      ? VIETQR_BANKS.find((bk) => bk.code === ext.bank_code)
+      : ext.bank_name
+        ? VIETQR_BANKS.find((bk) => bk.shortName.toLowerCase() === ext.bank_name!.toLowerCase())
+        : undefined;
+    setForm((prev) => ({
+      ...prev,
+      bank_code: matchedBank?.code || ext.bank_code || prev.bank_code,
+      bank_name: matchedBank?.shortName || ext.bank_name || prev.bank_name,
+      book_name: ext.book_name || prev.book_name,
+      account_number: ext.account_number || prev.account_number,
+      principal: ext.principal && ext.principal > 0 ? String(ext.principal) : prev.principal,
+      interest_rate_pct:
+        ext.interest_rate_pct !== null && ext.interest_rate_pct !== undefined
+          ? String(ext.interest_rate_pct)
+          : prev.interest_rate_pct,
+      term_months:
+        ext.term_months !== null && ext.term_months !== undefined ? ext.term_months : prev.term_months,
+      open_date: ext.open_date || prev.open_date,
+      interest_payment_mode: ext.interest_payment_mode || prev.interest_payment_mode,
+      rollover_mode: ext.rollover_mode || prev.rollover_mode,
+      note: ext.note || prev.note,
+    }));
+  };
+
+  const scanImageIntoForm = async (blob: Blob) => {
+    setFormScanning(true);
+    try {
+      const dataUrl = await fileToBoundedDataUrl(blob);
+      const res = await api.extractSavingsBook({ image_data_url: dataUrl });
+      const ext = res.data;
+      if (!ext.is_savings_book && (!ext.principal || ext.principal <= 0)) {
+        notify('Không nhận diện được thông tin sổ tiết kiệm rõ ràng từ ảnh này', 'info');
+        return;
+      }
+      applyVisionExtractionToForm(ext);
+      notify(
+        `AI đã điền thông tin${ext.principal ? ` (${formatVND(ext.principal)})` : ''} — kiểm tra lại trước khi lưu`,
+        'ok',
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không quét được ảnh sổ tiết kiệm', 'error');
+    } finally {
+      setFormScanning(false);
+    }
+  };
+
+  const handleBatchFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (list.length === 0) {
+      notify('Vui lòng chọn ít nhất 1 file ảnh', 'info');
+      return;
+    }
+    setBatchScanning(true);
+    const nextDrafts: ScannedBookDraft[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const f = list[i];
+      setBatchScanProgress(`Đang quét ảnh ${i + 1}/${list.length}: ${f.name}`);
+      try {
+        const dataUrl = await fileToBoundedDataUrl(f);
+        const res = await api.extractSavingsBook({ image_data_url: dataUrl });
+        const ext = res.data;
+        const matchedBank = ext.bank_code
+          ? VIETQR_BANKS.find((bk) => bk.code === ext.bank_code)
+          : undefined;
+        nextDrafts.push({
+          uid: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+          fileName: f.name,
+          selected: Boolean(ext.principal && ext.principal > 0),
+          bank_code: matchedBank?.code || ext.bank_code || 'VCB',
+          bank_name: matchedBank?.shortName || ext.bank_name || 'Vietcombank',
+          book_name: ext.book_name || `Sổ tiết kiệm ${ext.bank_name || ''}`.trim(),
+          account_number: ext.account_number || '',
+          principal: ext.principal ? String(ext.principal) : '',
+          interest_rate_pct: ext.interest_rate_pct !== null ? String(ext.interest_rate_pct) : '0',
+          term_months: ext.term_months ?? 6,
+          open_date: ext.open_date || toVnDateString(),
+          interest_payment_mode: ext.interest_payment_mode || 'end_of_term',
+          rollover_mode: ext.rollover_mode || 'principal_and_interest',
+          note: ext.note || '',
+          confidence: ext.confidence,
+          error: !ext.principal ? 'Không đọc được số tiền gốc — vui lòng nhập tay' : undefined,
+        });
+      } catch (err) {
+        nextDrafts.push({
+          uid: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+          fileName: f.name,
+          selected: false,
+          bank_code: 'VCB',
+          bank_name: 'Vietcombank',
+          book_name: f.name.replace(/\.[^.]+$/, ''),
+          account_number: '',
+          principal: '',
+          interest_rate_pct: '0',
+          term_months: 6,
+          open_date: toVnDateString(),
+          interest_payment_mode: 'end_of_term',
+          rollover_mode: 'principal_and_interest',
+          note: '',
+          confidence: 0,
+          error: err instanceof Error ? err.message : 'Lỗi quét ảnh',
+        });
+      }
+    }
+    setBatchDrafts((prev) => [...prev, ...nextDrafts]);
+    setBatchScanning(false);
+    setBatchScanProgress('');
+  };
+
+  const handleImportBatchDrafts = async () => {
+    const selected = batchDrafts.filter((d) => d.selected);
+    if (selected.length === 0) {
+      notify('Vui lòng chọn ít nhất 1 sổ hợp lệ để nhập', 'info');
+      return;
+    }
+    setBatchImporting(true);
+    let okCount = 0;
+    let failCount = 0;
+    let createdTxAny = false;
+    for (const d of selected) {
+      const principalNum = Math.round(Number(String(d.principal).replace(/[^\d]/g, '')));
+      if (!d.book_name.trim() || !Number.isFinite(principalNum) || principalNum <= 0) {
+        failCount += 1;
+        continue;
+      }
+      try {
+        await api.createSavingsBook({
+          bank_code: d.bank_code,
+          bank_name: d.bank_name,
+          book_name: d.book_name.trim(),
+          account_number: d.account_number.trim(),
+          principal: principalNum,
+          interest_rate_pct: Number(d.interest_rate_pct) || 0,
+          term_months: Number(d.term_months) || 0,
+          open_date: d.open_date,
+          interest_payment_mode: d.interest_payment_mode,
+          rollover_mode: d.rollover_mode,
+          note: d.note.trim(),
+          create_transaction: batchCreateOpenTx,
+          create_interest_transaction:
+            batchCreateInterestTx && d.interest_payment_mode === 'upfront',
+        });
+        okCount += 1;
+        if (batchCreateOpenTx || (batchCreateInterestTx && d.interest_payment_mode === 'upfront')) {
+          createdTxAny = true;
+        }
+      } catch {
+        failCount += 1;
+      }
+    }
+    setBatchImporting(false);
+    if (okCount > 0) {
+      notify(
+        `Đã nhập ${okCount} sổ tiết kiệm${failCount > 0 ? ` (${failCount} sổ lỗi)` : ''}`,
+        failCount > 0 ? 'info' : 'ok',
+      );
+      if (createdTxAny) onTransactionCreated?.();
+      setBatchScanOpen(false);
+      setBatchDrafts([]);
+      await load();
+    } else {
+      notify('Không nhập được sổ nào — kiểm tra lại tên sổ và tiền gốc', 'error');
+    }
+  };
 
   const openCreateModal = () => {
     setEditingId(null);
@@ -751,6 +951,17 @@ export default function SavingsBooksView({
             <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} aria-hidden="true" />
               <span>Làm mới</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setBatchDrafts([]);
+                setBatchScanOpen(true);
+              }}
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Quét ảnh AI</span>
             </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={openCreateModal}>
               <Plus size={14} aria-hidden="true" />
@@ -1262,8 +1473,59 @@ export default function SavingsBooksView({
                   <X size={16} aria-hidden="true" />
                 </button>
               </div>
-              <form onSubmit={(e) => void handleSaveBook(e)}>
+              <form
+                onSubmit={(e) => void handleSaveBook(e)}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items;
+                  if (!items) return;
+                  for (const item of Array.from(items)) {
+                    if (item.type.startsWith('image/')) {
+                      const blob = item.getAsFile();
+                      if (blob) {
+                        e.preventDefault();
+                        void scanImageIntoForm(blob);
+                      }
+                      break;
+                    }
+                  }
+                }}
+              >
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {!editingId && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        padding: '8px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--bg-well)',
+                        border: '1px dashed var(--border-strong)',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <span style={{ color: 'var(--ink-muted)' }}>
+                        Chụp màn hình sổ tiết kiệm (Vikki, CAKE...) hoặc dán Ctrl+V để AI điền tự động
+                      </span>
+                      <label className="btn btn-sm" style={{ cursor: formScanning ? 'wait' : 'pointer' }}>
+                        <Camera size={13} aria-hidden="true" />
+                        <span>{formScanning ? 'Đang quét...' : 'Quét ảnh sổ (AI)'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          hidden
+                          disabled={formScanning}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (f) void scanImageIntoForm(f);
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
                   <div className="form-grid">
                     <label className="field">
                       <span className="field-label">Ngân hàng</span>
@@ -1891,6 +2153,339 @@ export default function SavingsBooksView({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* Batch AI Vision Scan Modal */}
+      {batchScanOpen &&
+        createPortal(
+          <div className="modal-backdrop" onClick={() => !batchScanning && !batchImporting && setBatchScanOpen(false)}>
+            <div
+              className="modal-card"
+              style={{ maxWidth: 760, width: '95vw' }}
+              onClick={(e) => e.stopPropagation()}
+              onPaste={(e) => {
+                if (batchScanning || batchImporting) return;
+                const items = e.clipboardData?.items;
+                if (!items) return;
+                const pastedFiles: File[] = [];
+                for (const item of Array.from(items)) {
+                  if (item.type.startsWith('image/')) {
+                    const f = item.getAsFile();
+                    if (f) pastedFiles.push(f);
+                  }
+                }
+                if (pastedFiles.length > 0) {
+                  e.preventDefault();
+                  void handleBatchFiles(pastedFiles);
+                }
+              }}
+            >
+              <div className="modal-header">
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Sparkles size={16} aria-hidden="true" />
+                    <span>Quét ảnh Sổ tiết kiệm bằng AI</span>
+                  </h3>
+                  <p className="panel-sub" style={{ margin: '2px 0 0' }}>
+                    Chọn 1 hoặc nhiều ảnh chụp sổ tiết kiệm (Vikki, CAKE, VCB...) hoặc dán Ctrl+V để AI đọc &amp; nhập hàng loạt.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => !batchScanning && !batchImporting && setBatchScanOpen(false)}
+                  aria-label="Đóng"
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '72vh', overflowY: 'auto' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    padding: '12px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px dashed var(--border-strong)',
+                    background: 'var(--bg-well)',
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                    {batchScanning
+                      ? batchScanProgress || 'Đang quét ảnh...'
+                      : 'Hỗ trợ chọn nhiều ảnh cùng lúc. AI tự nhận diện ngân hàng, mã sổ, tiền gốc, lãi suất, ngày mở/đáo hạn và lãi đầu kỳ / cuối kỳ.'}
+                  </div>
+                  <label className="btn btn-primary btn-sm" style={{ cursor: batchScanning ? 'wait' : 'pointer' }}>
+                    <Upload size={14} aria-hidden="true" />
+                    <span>{batchScanning ? 'Đang quét...' : 'Chọn ảnh sổ tiết kiệm'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      hidden
+                      disabled={batchScanning || batchImporting}
+                      onChange={(e) => {
+                        const fl = e.target.files;
+                        if (fl && fl.length > 0) void handleBatchFiles(fl);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {batchDrafts.length > 0 && (
+                  <>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={batchCreateOpenTx}
+                          onChange={(e) => setBatchCreateOpenTx(e.target.checked)}
+                        />
+                        <span>Tự tạo giao dịch chi mở sổ (ẩn khỏi báo cáo chi tiêu) cho các sổ được chọn</span>
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={batchCreateInterestTx}
+                          onChange={(e) => setBatchCreateInterestTx(e.target.checked)}
+                        />
+                        <span>Tự tạo giao dịch thu lãi đầu kỳ đối với sổ trả lãi đầu kỳ</span>
+                      </label>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {batchDrafts.map((d, idx) => (
+                        <div
+                          key={d.uid}
+                          className="panel"
+                          style={{
+                            padding: 10,
+                            border: d.selected ? '1px solid var(--brand)' : '1px solid var(--border-subtle)',
+                            opacity: d.selected ? 1 : 0.72,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+                              <input
+                                type="checkbox"
+                                checked={d.selected}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) => (x.uid === d.uid ? { ...x, selected: e.target.checked } : x)),
+                                  )
+                                }
+                              />
+                              <span>#{idx + 1} · {d.fileName}</span>
+                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              {d.error && (
+                                <span className="badge badge-danger" style={{ fontSize: 11 }}>{d.error}</span>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setEditingId(null);
+                                  setForm({
+                                    ...defaultForm(),
+                                    bank_code: d.bank_code,
+                                    bank_name: d.bank_name,
+                                    book_name: d.book_name,
+                                    account_number: d.account_number,
+                                    principal: d.principal,
+                                    interest_rate_pct: d.interest_rate_pct,
+                                    term_months: d.term_months,
+                                    open_date: d.open_date,
+                                    interest_payment_mode: d.interest_payment_mode,
+                                    rollover_mode: d.rollover_mode,
+                                    note: d.note,
+                                  });
+                                  setBatchScanOpen(false);
+                                  setModalOpen(true);
+                                }}
+                              >
+                                Mở form chi tiết
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="form-grid">
+                            <label className="field">
+                              <span className="field-label">Ngân hàng</span>
+                              <select
+                                className="select"
+                                value={d.bank_code}
+                                onChange={(e) => {
+                                  const code = e.target.value;
+                                  const matched = VIETQR_BANKS.find((bk) => bk.code === code);
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) =>
+                                      x.uid === d.uid
+                                        ? { ...x, bank_code: code, bank_name: matched?.shortName || code }
+                                        : x,
+                                    ),
+                                  );
+                                }}
+                              >
+                                {VIETQR_BANKS.map((bk) => (
+                                  <option key={bk.code} value={bk.code}>
+                                    {bk.shortName} ({bk.code})
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <label className="field">
+                              <span className="field-label">Tên sổ</span>
+                              <input
+                                className="input"
+                                value={d.book_name}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) => (x.uid === d.uid ? { ...x, book_name: e.target.value } : x)),
+                                  )
+                                }
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span className="field-label">Số sổ / Mã GD</span>
+                              <input
+                                className="input mono"
+                                value={d.account_number}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) => (x.uid === d.uid ? { ...x, account_number: e.target.value } : x)),
+                                  )
+                                }
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span className="field-label">Tiền gốc (VND)</span>
+                              <input
+                                className="input mono"
+                                inputMode="numeric"
+                                value={d.principal}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) =>
+                                      x.uid === d.uid
+                                        ? { ...x, principal: e.target.value.replace(/[^\d]/g, '') }
+                                        : x,
+                                    ),
+                                  )
+                                }
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span className="field-label">Lãi suất (%/năm)</span>
+                              <input
+                                className="input mono"
+                                type="number"
+                                step="0.01"
+                                value={d.interest_rate_pct}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) =>
+                                      x.uid === d.uid ? { ...x, interest_rate_pct: e.target.value } : x,
+                                    ),
+                                  )
+                                }
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span className="field-label">Kỳ hạn (tháng)</span>
+                              <input
+                                className="input mono"
+                                type="number"
+                                min="0"
+                                max="120"
+                                value={d.term_months}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) =>
+                                      x.uid === d.uid ? { ...x, term_months: Number(e.target.value) || 0 } : x,
+                                    ),
+                                  )
+                                }
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span className="field-label">Ngày mở</span>
+                              <input
+                                className="input"
+                                type="date"
+                                value={d.open_date}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) => (x.uid === d.uid ? { ...x, open_date: e.target.value } : x)),
+                                  )
+                                }
+                              />
+                            </label>
+
+                            <label className="field">
+                              <span className="field-label">Hình thức trả lãi</span>
+                              <select
+                                className="select"
+                                value={d.interest_payment_mode}
+                                onChange={(e) =>
+                                  setBatchDrafts((prev) =>
+                                    prev.map((x) =>
+                                      x.uid === d.uid
+                                        ? { ...x, interest_payment_mode: e.target.value as SavingsInterestPaymentMode }
+                                        : x,
+                                    ),
+                                  )
+                                }
+                              >
+                                <option value="end_of_term">Lãi cuối kỳ</option>
+                                <option value="upfront">Lãi đầu kỳ</option>
+                                <option value="monthly">Lãi định kỳ hàng tháng</option>
+                              </select>
+                            </label>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setBatchScanOpen(false)}
+                  disabled={batchScanning || batchImporting}
+                >
+                  Đóng
+                </button>
+                {batchDrafts.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={batchScanning || batchImporting || batchDrafts.filter((d) => d.selected).length === 0}
+                    onClick={() => void handleImportBatchDrafts()}
+                  >
+                    {batchImporting
+                      ? 'Đang nhập...'
+                      : `Nhập ${batchDrafts.filter((d) => d.selected).length} sổ đã chọn`}
+                  </button>
+                )}
+              </div>
             </div>
           </div>,
           document.body,

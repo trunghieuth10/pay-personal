@@ -33,6 +33,7 @@ import type {
   CreateSavingsBookInput,
   CreditCardSummary,
   SavingsBookSummary,
+  SavingsBookVisionExtraction,
   SavingsInterestPaymentMode,
   SavingsOverviewResponse,
   UpdateSavingsBookInput,
@@ -1440,6 +1441,12 @@ export const api = {
     requestJson<{ data: ScannedMenuResult }>('/api/vision/scan-menu', {
       method: 'POST',
       body: JSON.stringify({ image_data_url }),
+    }),
+
+  extractSavingsBook: (payload: { image_data_url: string; hint?: string }) =>
+    requestJson<{ data: SavingsBookVisionExtraction }>('/api/vision/extract-savings-book', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   extractReceiptTransaction: (payload: { image_data_url: string; hint?: string }) =>

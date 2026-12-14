@@ -278,7 +278,7 @@ import {
   upsertPushSubscription,
   validatePushSubscriptionInput,
 } from './web-push';
-import { extractReceiptTransactionWithVision, matchesImageMagicBytes, scanMenuImageWithVision, verifyTransferReceiptImage, VisionInputError } from './vision';
+import { extractReceiptTransactionWithVision, extractSavingsBookWithVision, matchesImageMagicBytes, scanMenuImageWithVision, verifyTransferReceiptImage, VisionInputError } from './vision';
 import { APP_VERSION, normalizeUpstreamRepo } from '../shared/version';
 import { checkSystemVersion } from './updater';
 import { isTxVisibleToKey, matchesIfNoneMatch } from '../shared/open-api';
@@ -2315,6 +2315,34 @@ async function handleVisionVerifyReceipt(params: {
         return json({ error: err.message }, err.status);
       }
       return json({ error: err instanceof Error ? err.message : 'Không quét được ảnh hoá đơn' }, 502);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/vision/extract-savings-book') {
+    const sbRate = await consumeActionRateLimit(env.DB, `sb_extract:${getClientIp(request)}`, 25, 60);
+    if (!sbRate.allowed) {
+      return json(
+        { error: `Quét sổ tiết kiệm AI quá nhanh. Vui lòng thử lại sau ${sbRate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(sbRate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ image_data_url?: string; hint?: string }>(request, MAX_VISION_JSON_BYTES);
+    try {
+      const settings = await getSettings(env.DB, env);
+      const result = await extractSavingsBookWithVision({
+        ai: env.AI,
+        settings,
+        allowLocal,
+        imageDataUrl: body.image_data_url,
+        hint: body.hint,
+      });
+      return json({ data: result });
+    } catch (err) {
+      if (err instanceof VisionInputError) {
+        return json({ error: err.message }, err.status);
+      }
+      return json({ error: err instanceof Error ? err.message : 'Không quét được ảnh sổ tiết kiệm' }, 502);
     }
   }
 

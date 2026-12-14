@@ -1261,6 +1261,24 @@ export interface CreateSavingsBookInput {
   exclude_linked_interest_from_report?: boolean;
 }
 
+export interface SavingsBookVisionExtraction {
+  is_savings_book: boolean;
+  bank_code: string | null;
+  bank_name: string | null;
+  book_name: string | null;
+  account_number: string | null;
+  principal: number | null;
+  interest_rate_pct: number | null;
+  term_months: number | null;
+  open_date: string | null;
+  maturity_date: string | null;
+  interest_payment_mode: SavingsInterestPaymentMode;
+  rollover_mode: SavingsRolloverMode;
+  note: string | null;
+  model_used: string;
+  confidence: number;
+}
+
 export type UpdateSavingsBookInput = Partial<
   Omit<CreateSavingsBookInput, 'create_transaction' | 'create_interest_transaction'>
 > & {
