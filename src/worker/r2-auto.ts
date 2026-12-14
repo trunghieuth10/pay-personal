@@ -76,24 +76,58 @@ export async function autoSetupCloudflareR2(params: {
   const bucket = normalizeR2BucketName(params.bucketName);
   const prefix = String(params.prefix ?? 'pay-personal/').trim().replace(/^\/+/, '').slice(0, 120);
 
-  // 1. Discover Account ID automatically
+  // 1. Discover Account IDs and pick the account with R2 enabled
   const accRes = await cfR2Request<Array<{ id: string; name?: string }>>('/accounts?per_page=20', apiToken);
   const accounts = accRes.data.result || [];
   if (!accRes.data.success || accounts.length === 0) {
     const errMsg = (accRes.data.errors || []).map((e) => e.message).filter(Boolean).join('; ');
     throw new Error(errMsg || 'Không tìm thấy Cloudflare Account từ API Token này (kiểm tra quyền Account / R2)');
   }
-  const accountId = accounts[0].id;
-  const accountName = accounts[0].name || accountId;
+
+  let selectedAccount: { id: string; name?: string } | null = null;
+  let existingBuckets: Array<{ name: string }> = [];
+  let lastListError = '';
+
+  for (const acc of accounts) {
+    const listRes = await cfR2Request<{ buckets?: Array<{ name: string }> }>(
+      `/accounts/${encodeURIComponent(acc.id)}/r2/buckets`,
+      apiToken,
+    );
+    if (listRes.data.success) {
+      const buckets = listRes.data.result?.buckets || [];
+      if (!selectedAccount) {
+        selectedAccount = acc;
+        existingBuckets = buckets;
+      }
+      // Prefer an account that already owns the target bucket or already has R2 buckets
+      if (buckets.some((b) => b.name === bucket)) {
+        selectedAccount = acc;
+        existingBuckets = buckets;
+        break;
+      }
+      if (buckets.length > 0 && existingBuckets.length === 0) {
+        selectedAccount = acc;
+        existingBuckets = buckets;
+      }
+    } else {
+      const msg = (listRes.data.errors || []).map((e) => e.message).filter(Boolean).join('; ');
+      if (msg) lastListError = msg;
+    }
+  }
+
+  if (!selectedAccount) {
+    throw new Error(
+      lastListError ||
+        `Đã kiểm tra ${accounts.length} tài khoản Cloudflare nhưng chưa có tài khoản nào bật R2 hoặc token thiếu quyền Workers R2 Storage:Edit.`,
+    );
+  }
+
+  const accountId = selectedAccount.id;
+  const accountName = selectedAccount.name || accountId;
   const endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
 
   // 2. Ensure R2 Bucket exists (create automatically if missing)
   let bucketCreated = false;
-  const listRes = await cfR2Request<{ buckets?: Array<{ name: string }> }>(
-    `/accounts/${encodeURIComponent(accountId)}/r2/buckets`,
-    apiToken,
-  );
-  const existingBuckets = listRes.data.result?.buckets || [];
   const exists = existingBuckets.some((b) => b.name === bucket);
   if (!exists) {
     const createRes = await cfR2Request<{ name?: string }>(

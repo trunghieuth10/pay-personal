@@ -231,3 +231,52 @@ export function describeBackupSchedule(config: Omit<BackupScheduleConfig, 'lastR
       return 'Đang tắt';
   }
 }
+
+export interface BackupRetentionItem {
+  key: string;
+  lastModified: string;
+}
+
+export function selectBackupsToPrune(
+  items: BackupRetentionItem[],
+  options: {
+    maxCount?: number;
+    maxDays?: number;
+    nowMs?: number;
+  },
+): string[] {
+  const maxCount = Math.max(0, Math.round(Number(options.maxCount || 0) || 0));
+  const maxDays = Math.max(0, Math.round(Number(options.maxDays || 0) || 0));
+  if (items.length <= 1 || (maxCount === 0 && maxDays === 0)) return [];
+
+  const nowMs = options.nowMs ?? Date.now();
+  const maxAgeMs = maxDays > 0 ? maxDays * 86_400_000 : 0;
+
+  const sorted = [...items].sort((a, b) => {
+    const ta = Date.parse(a.lastModified || '');
+    const tb = Date.parse(b.lastModified || '');
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+      return tb - ta;
+    }
+    return String(b.lastModified || '').localeCompare(String(a.lastModified || ''));
+  });
+
+  const toDelete: string[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    // Always keep at least the single newest backup
+    if (i === 0) continue;
+    const item = sorted[i];
+    const overCount = maxCount > 0 && i >= maxCount;
+    let overAge = false;
+    if (maxAgeMs > 0) {
+      const ts = Date.parse(item.lastModified || '');
+      if (Number.isFinite(ts) && nowMs - ts > maxAgeMs) {
+        overAge = true;
+      }
+    }
+    if (overCount || overAge) {
+      toDelete.push(item.key);
+    }
+  }
+  return toDelete;
+}

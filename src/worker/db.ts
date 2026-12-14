@@ -1631,6 +1631,8 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     backup_auto_include_secrets: map.get('backup_auto_include_secrets') !== 'false',
     backup_auto_last_run_at: map.get('backup_auto_last_run_at') || '',
     backup_auto_last_status: map.get('backup_auto_last_status') || '',
+    backup_retention_count: Math.max(0, Math.min(500, Math.round(Number(map.get('backup_retention_count') || '0') || 0))),
+    backup_retention_days: Math.max(0, Math.min(3650, Math.round(Number(map.get('backup_retention_days') || '0') || 0))),
     staff_viewer_enabled: map.get('staff_viewer_enabled') === 'true',
     staff_viewer_token: staffToken,
     staff_allowed_banks: staffAllowedBanks,
@@ -2064,6 +2066,14 @@ export async function updateSettings(
   }
   if (patch.backup_auto_last_status !== undefined) {
     entries.push(['backup_auto_last_status', String(patch.backup_auto_last_status || '').slice(0, 300)]);
+  }
+  if (patch.backup_retention_count !== undefined) {
+    const rc = Math.max(0, Math.min(500, Math.round(Number(patch.backup_retention_count) || 0)));
+    entries.push(['backup_retention_count', String(rc)]);
+  }
+  if (patch.backup_retention_days !== undefined) {
+    const rd = Math.max(0, Math.min(3650, Math.round(Number(patch.backup_retention_days) || 0)));
+    entries.push(['backup_retention_days', String(rd)]);
   }
   if (patch.staff_viewer_enabled !== undefined) {
     entries.push(['staff_viewer_enabled', patch.staff_viewer_enabled ? 'true' : 'false']);

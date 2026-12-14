@@ -458,6 +458,8 @@ export function SettingsView({
   const [autoBackupLastRunAt, setAutoBackupLastRunAt] = useState('');
   const [autoBackupLastStatus, setAutoBackupLastStatus] = useState('');
   const [autoBackupSaving, setAutoBackupSaving] = useState(false);
+  const [retentionCount, setRetentionCount] = useState('0');
+  const [retentionDays, setRetentionDays] = useState('0');
   const [r2RestoringKey, setR2RestoringKey] = useState<string | null>(null);
   const [receiptFooter, setReceiptFooter] = useState('Cảm ơn Quý khách và hẹn gặp lại!');
   const [qrSubtitle, setQrSubtitle] = useState('Quét mã VietQR để thanh toán');
@@ -686,6 +688,8 @@ export function SettingsView({
     setAutoBackupIncludeSecrets(s.backup_auto_include_secrets !== false);
     setAutoBackupLastRunAt(s.backup_auto_last_run_at || '');
     setAutoBackupLastStatus(s.backup_auto_last_status || '');
+    setRetentionCount(String(s.backup_retention_count ?? 0));
+    setRetentionDays(String(s.backup_retention_days ?? 0));
     setSearchDebounceMs(
       typeof s.search_debounce_ms === 'number' && Number.isFinite(s.search_debounce_ms)
         ? String(Math.min(5000, Math.max(0, Math.round(s.search_debounce_ms))))
@@ -1435,6 +1439,8 @@ export function SettingsView({
         backup_auto_dom: autoBackupDom,
         backup_auto_cron: autoBackupCron.trim() || '0 2 * * *',
         backup_auto_include_secrets: autoBackupIncludeSecrets,
+        backup_retention_count: Math.max(0, Math.min(500, Math.round(Number(retentionCount) || 0))),
+        backup_retention_days: Math.max(0, Math.min(3650, Math.round(Number(retentionDays) || 0))),
       });
       setSettings(res.data);
       notify('Đã lưu lịch sao lưu tự động');
@@ -4402,6 +4408,36 @@ export function SettingsView({
                 <hr className="section-divider" />
 
                 <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="form-grid" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
+                    <label className="field">
+                      <span className="field-label">Giữ tối đa (số bản, 0 = không giới hạn)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        className="input mono"
+                        value={retentionCount}
+                        onChange={(e) => setRetentionCount(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Tự xóa bản cũ hơn (ngày, 0 = không giới hạn)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        className="input mono"
+                        value={retentionDays}
+                        onChange={(e) => setRetentionDays(e.target.value)}
+                      />
+                    </label>
+                    <span className="field-hint" style={{ gridColumn: '1 / -1' }}>
+                      {Number(retentionCount) > 0 || Number(retentionDays) > 0
+                        ? `Tự động dọn bản cũ sau mỗi lần sao lưu${Number(retentionCount) > 0 ? ` · Giữ tối đa ${Number(retentionCount)} bản mới nhất` : ''}${Number(retentionDays) > 0 ? ` · Xóa bản cũ hơn ${Number(retentionDays)} ngày` : ''} (luôn giữ lại ít nhất 1 bản mới nhất).`
+                        : 'Đang đặt 0 — giữ toàn bộ bản sao lưu, không tự động xóa.'}
+                    </span>
+                  </div>
+
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <div style={{ flex: '1 1 260px' }}>
                       <div className="field-label" style={{ marginBottom: 2 }}>
@@ -6160,6 +6196,29 @@ export function SettingsView({
                         <span>{r2AutoBusy ? 'Đang cấu hình...' : 'Tự động cấu hình R2'}</span>
                       </button>
                     </div>
+                    <details style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--brand-ink)' }}>
+                        Hướng dẫn chi tiết cách lấy Cloudflare API Token &amp; S3 Key
+                      </summary>
+                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, lineHeight: 1.55 }}>
+                        <div>
+                          <strong>Cách 1 — Tự động (1 API Token):</strong>
+                          <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                            <li>Mở <strong>Cloudflare Dashboard</strong> → biểu tượng hồ sơ (góc trên phải) → <strong>My Profile</strong> → <strong>API Tokens</strong> → <strong>Create Token</strong> → <strong>Create Custom Token</strong>.</li>
+                            <li>Ở mục <strong>Permissions</strong>, thêm 2 quyền: <code className="mono">Account · Workers R2 Storage · Edit</code> và <code className="mono">Account · Account Settings · Read</code>.</li>
+                            <li>Ở mục <strong>Account Resources</strong>, chọn <strong>Include</strong> → chọn đúng tài khoản đã bật R2 (nếu có nhiều tài khoản).</li>
+                            <li>Bấm <strong>Continue to summary</strong> → <strong>Create Token</strong>, copy token dán vào ô trên và bấm <strong>Tự động cấu hình R2</strong>.</li>
+                          </ol>
+                        </div>
+                        <div>
+                          <strong>Cách 2 — Nhập thủ công S3 / R2 Access Key:</strong>
+                          <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                            <li>Vào <strong>R2 Object Storage</strong> → <strong>Manage R2 API Tokens</strong> → <strong>Create API Token</strong> (quyền <strong>Object Read &amp; Write</strong>).</li>
+                            <li>Copy <strong>Access Key ID</strong>, <strong>Secret Access Key</strong> và Endpoint <code className="mono">https://&lt;account_id&gt;.r2.cloudflarestorage.com</code> dán xuống phần cấu hình thủ công bên dưới, Region nhập <code className="mono">auto</code>.</li>
+                          </ol>
+                        </div>
+                      </div>
+                    </details>
                   </div>
 
                   <div className="form-grid">

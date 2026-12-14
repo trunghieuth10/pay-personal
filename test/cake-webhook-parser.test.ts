@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseWebhookPayload } from '../src/worker/pipeline';
+import { formatTransactionAlertHtml } from '../src/worker/dispatcher';
 
 describe('Cake shared-fund statement monitor webhook parser', () => {
   it('parses expense event with account_id, balance, tx_hash, counterparty and tx_timestamp', () => {
@@ -72,5 +73,40 @@ describe('Cake shared-fund statement monitor webhook parser', () => {
     expect(out.parsed.order_id).toBe('DH2048');
     expect(out.parsed.sender_name).toBe('LE VAN C');
     expect(out.parsed.transaction_date).toBe('2026-12-13T08:30:00+07:00');
+  });
+
+  it('formats Telegram alert label as Người nhận for debit and Người gửi for credit', () => {
+    const baseTx = {
+      id: 2,
+      bank_code: 'CAKE',
+      bank_name: 'CAKE',
+      amount: 15_000,
+      order_id: null,
+      reference_code: null,
+      account_number: '84087775',
+      sender_account: null,
+      sender_bank: null,
+      transaction_date: '2026-12-14T08:01:00+07:00',
+      balance_after: null,
+      description: 'Chuyen khoan tu Cake · Tới HKD BANH MY PHAP',
+      raw_data: null,
+      parse_method: 'json' as const,
+      source_channel: 'webhook' as const,
+      status: 'recorded' as const,
+      created_at: '2026-12-14T08:02:45+07:00',
+    };
+    const debitHtml = formatTransactionAlertHtml({
+      ...baseTx,
+      transaction_type: 'debit',
+      sender_name: 'HKD BANH MY PHAP',
+    });
+    expect(debitHtml).toContain('👤 Người nhận: HKD BANH MY PHAP');
+
+    const creditHtml = formatTransactionAlertHtml({
+      ...baseTx,
+      transaction_type: 'credit',
+      sender_name: 'LE VAN C',
+    });
+    expect(creditHtml).toContain('👤 Người gửi: LE VAN C');
   });
 });

@@ -1120,7 +1120,7 @@ export function formatTransactionAlertHtml(
     `<b>${sign}${formatVND(tx.amount)}</b> — <b>${escapeHtml(tx.bank_name || tx.bank_code || 'Ngân hàng')}</b> · ${channel.badge} (<code>#${tx.id}</code>)`,
     tx.order_id ? `🧾 Mã đơn: <code>${escapeHtml(tx.order_id)}</code>` : null,
     channel.accountLine,
-    tx.sender_name ? `👤 Người gửi: ${escapeHtml(tx.sender_name)}` : null,
+    tx.sender_name ? `👤 ${tx.transaction_type === 'debit' ? 'Người nhận' : 'Người gửi'}: ${escapeHtml(tx.sender_name)}` : null,
     `📝 Nội dung: ${escapeHtml((tx.description || '—').slice(0, 220))}`,
     tx.note ? `🗒️ Ghi chú: ${escapeHtml(tx.note.slice(0, 220))}` : null,
     tagLabels,

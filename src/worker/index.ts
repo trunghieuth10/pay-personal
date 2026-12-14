@@ -56,8 +56,8 @@ import {
 import { inspectCatalogPayload } from '../shared/catalog';
 import { fetchRemoteCatalogPayload, loadMergedCatalog, readResponseBytesBounded } from './catalog-fetcher';
 import { renderVietQrPng } from './qr-png';
-import { shouldRunAutoBackup } from '../shared/backup-schedule';
-import { s3GetBackupObject, s3ListBackupObjects, s3PutBackupObject } from './s3-backup';
+import { selectBackupsToPrune, shouldRunAutoBackup } from '../shared/backup-schedule';
+import { s3DeleteBackupObject, s3GetBackupObject, s3ListBackupObjects, s3PutBackupObject, type S3BackupConfig } from './s3-backup';
 import {
   exportBankAccountsCsv,
   exportCreditCardsCsv,
@@ -3826,6 +3826,18 @@ async function handleVisionVerifyReceipt(params: {
         fileName,
         JSON.stringify(payloadToStore, null, 2),
       );
+      const prunedCount = await pruneS3BackupsIfConfigured(
+        {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
+        },
+        settings,
+      ).catch(() => 0);
       return json({
         ok: true,
         data: {
@@ -3834,6 +3846,7 @@ async function handleVisionVerifyReceipt(params: {
           encrypted: Boolean(password),
           exported_at: backup.exported_at,
           counts: backup.counts,
+          pruned_count: prunedCount,
         },
       });
     } catch (err) {
@@ -3902,6 +3915,8 @@ async function handleVisionVerifyReceipt(params: {
       await env.BACKUP_BUCKET.put(key, bodyText, {
         httpMetadata: { contentType: 'application/json; charset=utf-8' },
       });
+      const r2Settings = await getSettings(env.DB, env);
+      const prunedCount = await pruneR2BackupsIfConfigured(env.BACKUP_BUCKET, r2Settings).catch(() => 0);
       return json({
         ok: true,
         data: {
@@ -3911,6 +3926,7 @@ async function handleVisionVerifyReceipt(params: {
           exported_at: backup.exported_at,
           checksum: backup.checksum,
           counts: backup.counts,
+          pruned_count: prunedCount,
         },
       });
     } catch (err) {
@@ -5647,6 +5663,45 @@ const worker = {
   },
 } satisfies ExportedHandler<Env>;
 
+
+async function pruneS3BackupsIfConfigured(
+  cfg: Partial<S3BackupConfig>,
+  settings: Awaited<ReturnType<typeof getSettings>>,
+  nowMs = Date.now(),
+): Promise<number> {
+  const maxCount = Number(settings.backup_retention_count || 0) || 0;
+  const maxDays = Number(settings.backup_retention_days || 0) || 0;
+  if (maxCount <= 0 && maxDays <= 0) return 0;
+  const listed = await s3ListBackupObjects(cfg, 1000);
+  const toDelete = selectBackupsToPrune(listed, { maxCount, maxDays, nowMs });
+  let deleted = 0;
+  for (const key of toDelete) {
+    await s3DeleteBackupObject(cfg, key);
+    deleted++;
+  }
+  return deleted;
+}
+
+async function pruneR2BackupsIfConfigured(
+  bucket: R2Bucket,
+  settings: Awaited<ReturnType<typeof getSettings>>,
+  nowMs = Date.now(),
+): Promise<number> {
+  const maxCount = Number(settings.backup_retention_count || 0) || 0;
+  const maxDays = Number(settings.backup_retention_days || 0) || 0;
+  if (maxCount <= 0 && maxDays <= 0) return 0;
+  const listed = await bucket.list({ prefix: 'backups/', limit: 1000 });
+  const items = (listed.objects || []).map((obj) => ({
+    key: obj.key,
+    lastModified: obj.uploaded ? obj.uploaded.toISOString() : '',
+  }));
+  const toDelete = selectBackupsToPrune(items, { maxCount, maxDays, nowMs });
+  if (toDelete.length > 0) {
+    await bucket.delete(toDelete);
+  }
+  return toDelete.length;
+}
+
 async function runAutoBackupIfDue(
   env: Env,
   schedDate: Date,
@@ -5688,20 +5743,20 @@ async function runAutoBackupIfDue(
       errors.push('S3 chưa cấu hình bucket');
     } else {
       try {
-        const up = await s3PutBackupObject(
-          {
-            endpoint: settings.backup_s3_endpoint,
-            region: settings.backup_s3_region,
-            bucket: settings.backup_s3_bucket,
-            prefix: settings.backup_s3_prefix,
-            accessKeyId: settings.backup_s3_access_key,
-            secretAccessKey: settings.backup_s3_secret_key,
-            allowLocal,
-          },
-          fileName,
-          bodyText,
+        const s3Cfg: Partial<S3BackupConfig> = {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
+        };
+        const up = await s3PutBackupObject(s3Cfg, fileName, bodyText);
+        const pruned = await pruneS3BackupsIfConfigured(s3Cfg, settings, schedDate.getTime()).catch(() => 0);
+        outcomes.push(
+          `S3 (${Math.max(1, Math.round(up.size / 1024))} KB)${pruned > 0 ? ` · đã xóa ${pruned} bản cũ` : ''}`,
         );
-        outcomes.push(`S3 (${Math.max(1, Math.round(up.size / 1024))} KB)`);
       } catch (err) {
         errors.push(`S3: ${err instanceof Error ? err.message : 'lỗi upload'}`);
       }
@@ -5716,7 +5771,10 @@ async function runAutoBackupIfDue(
         await env.BACKUP_BUCKET.put(`backups/${fileName}`, bodyText, {
           httpMetadata: { contentType: 'application/json; charset=utf-8' },
         });
-        outcomes.push(`R2 (${Math.max(1, Math.round(bodyText.length / 1024))} KB)`);
+        const pruned = await pruneR2BackupsIfConfigured(env.BACKUP_BUCKET, settings, schedDate.getTime()).catch(() => 0);
+        outcomes.push(
+          `R2 (${Math.max(1, Math.round(bodyText.length / 1024))} KB)${pruned > 0 ? ` · đã xóa ${pruned} bản cũ` : ''}`,
+        );
       } catch (err) {
         errors.push(`R2: ${err instanceof Error ? err.message : 'lỗi upload'}`);
       }

@@ -82,7 +82,7 @@ export function validateS3Config(cfg: Partial<S3BackupConfig>): S3BackupConfig {
 
 async function signedS3Fetch(
   cfg: S3BackupConfig,
-  method: 'GET' | 'PUT',
+  method: 'GET' | 'PUT' | 'DELETE',
   objectKey: string,
   queryParams: Record<string, string> = {},
   body?: string,
@@ -202,7 +202,7 @@ export async function s3ListBackupObjects(
   const cfg = validateS3Config(rawCfg);
   const query: Record<string, string> = {
     'list-type': '2',
-    'max-keys': String(Math.min(100, Math.max(1, maxKeys))),
+    'max-keys': String(Math.min(1000, Math.max(1, maxKeys))),
   };
   if (cfg.prefix) {
     query.prefix = cfg.prefix;
@@ -241,4 +241,18 @@ export async function s3GetBackupObject(
     throw new Error(`Lỗi tải file từ S3/R2 (${resp.status}): ${text.slice(0, 200) || resp.statusText}`);
   }
   return text;
+}
+
+export async function s3DeleteBackupObject(
+  rawCfg: Partial<S3BackupConfig>,
+  objectKey: string,
+): Promise<void> {
+  const cfg = validateS3Config(rawCfg);
+  const cleanKey = objectKey.trim().replace(/^\/+/, '');
+  if (!cleanKey) throw new Error('Thiếu tên file sao lưu trên S3/R2');
+  const resp = await signedS3Fetch(cfg, 'DELETE', cleanKey);
+  if (!resp.ok && resp.status !== 204 && resp.status !== 404) {
+    const text = await resp.text().catch(() => '');
+    throw new Error(`Lỗi xóa file cũ trên S3/R2 (${resp.status}): ${text.slice(0, 200) || resp.statusText}`);
+  }
 }

@@ -1606,6 +1606,7 @@ export function parseWebhookPayload(
         combinedDesc = detailStr || rawDescStr;
       }
 
+      const aliasName = s.alias_name ? String(s.alias_name).trim() : '';
       const counterpartyMatch = rawDescStr.match(/^(?:t[ớo]i|t[ừu]|to|from)\s+(.+)$/i);
       const senderName = counterpartyMatch
         ? counterpartyMatch[1].trim()
@@ -1636,7 +1637,6 @@ export function parseWebhookPayload(
 
       const txHash = t.tx_hash ? String(t.tx_hash).trim() : '';
       const orderId = extractOrderId(combinedDesc, orderPrefixes);
-      const aliasName = s.alias_name ? String(s.alias_name).trim() : '';
       const parsed: ParsedTransactionResult = {
         is_transaction: amount > 0,
         bank_code: bankInfo?.code || (explicitBank || 'CAKE').toUpperCase(),
