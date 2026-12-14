@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Volume2,
   Play,
@@ -121,6 +121,21 @@ export function VoiceAnnouncerView({
       .catch(() => {});
   }, [refreshTrigger, lastRealtimeTx?.id]);
 
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const current = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (current) {
+        void current.release().catch(() => undefined);
+      }
+    };
+  }, []);
+
   const handleActivateSpeaker = async () => {
     await unlockAudioEngine();
     setAudioUnlocked(true);
@@ -136,9 +151,21 @@ export function VoiceAnnouncerView({
     };
     if (navWithWakeLock.wakeLock?.request) {
       try {
+        if (wakeLockRef.current) {
+          void wakeLockRef.current.release().catch(() => undefined);
+          wakeLockRef.current = null;
+        }
         const sentinel = await navWithWakeLock.wakeLock.request('screen');
+        if (!mountedRef.current) {
+          void sentinel.release().catch(() => undefined);
+          return;
+        }
+        wakeLockRef.current = sentinel;
         setWakeLockActive(true);
-        sentinel.addEventListener?.('release', () => setWakeLockActive(false));
+        sentinel.addEventListener?.('release', () => {
+          if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
+          if (mountedRef.current) setWakeLockActive(false);
+        });
       } catch {
         // Wake lock not permitted or unsupported
       }

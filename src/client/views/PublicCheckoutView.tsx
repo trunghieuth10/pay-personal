@@ -204,25 +204,35 @@ export function PublicCheckoutView({ slug }: { slug: string }) {
     };
   }, [slug, Boolean(checkout), isTerminal, loadCheckout]);
 
+  const hasCheckout = Boolean(checkout);
   useEffect(() => {
-    if (!checkout || isTerminal) return;
+    if (!hasCheckout || isTerminal) return;
     const intervalMs = wsLive ? 30000 : 3000;
     const timer = window.setInterval(() => {
       void loadCheckout();
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [checkout, isTerminal, wsLive, loadCheckout]);
+  }, [hasCheckout, isTerminal, wsLive, loadCheckout]);
 
   useEffect(() => {
     if (!checkout?.expires_at || isTerminal) {
       setCountdownLabel('');
       return;
     }
+    let id: number | undefined;
+    let expiredFetched = false;
     const updateTimer = () => {
       const diffSec = Math.max(0, Math.floor((new Date(checkout.expires_at!).getTime() - Date.now()) / 1000));
       if (diffSec <= 0) {
         setCountdownLabel('Đã hết hạn');
-        void loadCheckout();
+        if (id !== undefined) {
+          window.clearInterval(id);
+          id = undefined;
+        }
+        if (!expiredFetched) {
+          expiredFetched = true;
+          void loadCheckout();
+        }
         return;
       }
       const m = Math.floor(diffSec / 60);
@@ -230,8 +240,12 @@ export function PublicCheckoutView({ slug }: { slug: string }) {
       setCountdownLabel(`${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`);
     };
     updateTimer();
-    const id = window.setInterval(updateTimer, 1000);
-    return () => window.clearInterval(id);
+    if (!expiredFetched) {
+      id = window.setInterval(updateTimer, 1000);
+    }
+    return () => {
+      if (id !== undefined) window.clearInterval(id);
+    };
   }, [checkout?.expires_at, isTerminal, loadCheckout]);
 
   const amountToTransfer = useMemo(() => {

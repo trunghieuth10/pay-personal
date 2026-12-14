@@ -490,6 +490,7 @@ export interface AppSettings {
   floating_quick_nav?: MobileQuickNavItem[];
   floating_quick_nav_hidden?: boolean;
   floating_quick_nav_layout?: FloatingQuickNavLayout;
+  floating_quick_nav_show_customize?: boolean;
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;

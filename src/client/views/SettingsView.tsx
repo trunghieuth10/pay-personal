@@ -396,7 +396,7 @@ export function SettingsView({
   onNavigate?: (tab: string) => void;
   onOpenQuickNavModal?: () => void;
   onQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean) => void;
-  onFloatingQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean, layout: FloatingQuickNavLayout) => void;
+  onFloatingQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean, layout: FloatingQuickNavLayout, showCustomize?: boolean) => void;
 }) {
   const [subTab, setSubTab] = useState<NormalizedSettingsTab>(() => normalizeSettingsSection(initialSection));
 
@@ -653,6 +653,13 @@ export function SettingsView({
       return 'vertical';
     }
   });
+  const [floatingQuickNavShowCustomize, setFloatingQuickNavShowCustomize] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_floating_quick_nav_show_customize') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [testingTele, setTestingTele] = useState(false);
 
   const [showApiKey, setShowApiKey] = useState(false);
@@ -710,6 +717,15 @@ export function SettingsView({
       const cleanLayout = normalizeFloatingQuickNavLayout(s.floating_quick_nav_layout);
       setFloatingQuickNavLayout(cleanLayout);
       try { window.localStorage.setItem('pp_floating_quick_nav_layout', cleanLayout); } catch { /* ignore */ }
+    }
+    if (typeof s.floating_quick_nav_show_customize === 'boolean') {
+      setFloatingQuickNavShowCustomize(s.floating_quick_nav_show_customize);
+      try {
+        window.localStorage.setItem(
+          'pp_floating_quick_nav_show_customize',
+          s.floating_quick_nav_show_customize ? '1' : '0',
+        );
+      } catch { /* ignore */ }
     }
     setAppTitleInput(s.app_title || '');
     setEnabledModules(normalizeEnabledModules(s.enabled_modules));
@@ -913,12 +929,43 @@ export function SettingsView({
     [adminAllowedEmailsText],
   );
 
+  const sidebarLayoutJson = useMemo(() => JSON.stringify(sidebarLayout), [sidebarLayout]);
+  const savedSidebarLayoutJson = useMemo(
+    () => (settings ? JSON.stringify(normalizeSidebarLayout(settings.sidebar_layout)) : ''),
+    [settings?.sidebar_layout],
+  );
+  const catalogMappingJson = useMemo(() => JSON.stringify(sanitizeCatalogMapping(catalogMapping)), [catalogMapping]);
+  const savedCatalogMappingJson = useMemo(
+    () => (settings ? JSON.stringify(sanitizeCatalogMapping(settings.catalog_mapping || DEFAULT_CATALOG_MAPPING)) : ''),
+    [settings?.catalog_mapping],
+  );
+  const catalogPresetItemsJson = useMemo(() => JSON.stringify(catalogPresetItems), [catalogPresetItems]);
+  const savedCatalogPresetItemsJson = useMemo(
+    () => (settings ? JSON.stringify(settings.catalog_preset_items || []) : ''),
+    [settings?.catalog_preset_items],
+  );
+  const reportExcludeRulesJson = useMemo(() => JSON.stringify(reportExcludeRules), [reportExcludeRules]);
+  const savedReportExcludeRulesJson = useMemo(
+    () => (settings ? JSON.stringify(settings.report_exclude_rules || []) : ''),
+    [settings?.report_exclude_rules],
+  );
+  const teleMenuButtonsJson = useMemo(() => JSON.stringify(teleMenuButtons), [teleMenuButtons]);
+  const savedTeleMenuButtonsJson = useMemo(
+    () => (settings ? JSON.stringify(normalizeTelegramMenuButtons(settings.telegram_menu_buttons)) : ''),
+    [settings?.telegram_menu_buttons],
+  );
+  const receiptStyleJson = useMemo(() => JSON.stringify(receiptStyle), [receiptStyle]);
+  const savedReceiptStyleJson = useMemo(
+    () => (settings ? JSON.stringify(settings.receipt_style || DEFAULT_RECEIPT_STYLE) : ''),
+    [settings?.receipt_style],
+  );
+
   const isDirty = useMemo(() => {
     if (!settings) return false;
     return (
       appTitleInput.trim() !== (settings.app_title || '') ||
       enabledModules.join(',') !== normalizeEnabledModules(settings.enabled_modules).join(',') ||
-      JSON.stringify(sidebarLayout) !== JSON.stringify(normalizeSidebarLayout(settings.sidebar_layout)) ||
+      sidebarLayoutJson !== savedSidebarLayoutJson ||
       shopName.trim() !== (settings.shop_name || '') ||
       shopPhone.trim() !== (settings.shop_phone || '') ||
       shopAddress.trim() !== (settings.shop_address || '') ||
@@ -944,15 +991,14 @@ export function SettingsView({
       billNextSeq !== (settings.bill_next_seq || 1) ||
       catalogApiUrl.trim() !== (settings.catalog_api_url || '') ||
       (catalogApiKey.trim() !== (settings.catalog_api_key || '') && (revealedCatalogKeyValue === null || catalogApiKey.trim() !== revealedCatalogKeyValue.trim())) ||
-      JSON.stringify(sanitizeCatalogMapping(catalogMapping)) !==
-        JSON.stringify(sanitizeCatalogMapping(settings.catalog_mapping || DEFAULT_CATALOG_MAPPING)) ||
-      JSON.stringify(catalogPresetItems) !== JSON.stringify(settings.catalog_preset_items || []) ||
+      catalogMappingJson !== savedCatalogMappingJson ||
+      catalogPresetItemsJson !== savedCatalogPresetItemsJson ||
       prefixes.join(',') !== settings.order_prefixes.join(',') ||
       strictWhitelist !== settings.strict_email_whitelist ||
       toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) !==
         (typeof settings.dedupe_window_seconds === 'number' ? settings.dedupe_window_seconds : 600) ||
       (Number(preciousCronMinutes) || 0) !== (typeof settings.precious_cron_minutes === 'number' ? settings.precious_cron_minutes : 30) ||
-      JSON.stringify(reportExcludeRules) !== JSON.stringify(settings.report_exclude_rules || []) ||
+      reportExcludeRulesJson !== savedReportExcludeRulesJson ||
       parsedSenders.join('\n') !== settings.allowed_email_senders.join('\n') ||
       teleEnabled !== settings.telegram_enabled ||
       teleToken.trim() !== settings.telegram_bot_token ||
@@ -965,7 +1011,7 @@ export function SettingsView({
         .filter((v) => /^-?\d{4,20}$/.test(v))
         .join(',') !== (settings.telegram_allowed_users || []).join(',') ||
       Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)) !== (settings.telegram_qr_ttl_minutes || 10) ||
-      JSON.stringify(teleMenuButtons) !== JSON.stringify(normalizeTelegramMenuButtons(settings.telegram_menu_buttons)) ||
+      teleMenuButtonsJson !== savedTeleMenuButtonsJson ||
       teleMenuColumns !== normalizeTelegramMenuColumns(settings.telegram_menu_columns) ||
       (parseChartImageQualityInput(chartImageScale) ?? normalizeChartImageScale(settings.chart_image_scale)) !== normalizeChartImageScale(settings.chart_image_scale) ||
       aiFallbackEnabled !== settings.ai_fallback_enabled ||
@@ -981,7 +1027,7 @@ export function SettingsView({
       staffViewerEnabled !== settings.staff_viewer_enabled ||
       staffAllowedBanks.join(',') !== (settings.staff_allowed_banks || []).join(',') ||
       receiptLogo !== (settings.receipt_logo || '') ||
-      JSON.stringify(receiptStyle) !== JSON.stringify(settings.receipt_style || DEFAULT_RECEIPT_STYLE) ||
+      receiptStyleJson !== savedReceiptStyleJson ||
       googleAuthEnabled !== Boolean(settings.google_auth_enabled) ||
       s3Endpoint.trim() !== (settings.backup_s3_endpoint || '') ||
       (s3Region.trim() || 'auto') !== (settings.backup_s3_region || 'auto') ||
@@ -1015,17 +1061,22 @@ export function SettingsView({
     billPrefix,
     billSeqMode,
     billNextSeq,
+    sidebarLayoutJson,
+    savedSidebarLayoutJson,
     catalogApiUrl,
     catalogApiKey,
     revealedCatalogKeyValue,
-    catalogMapping,
-    catalogPresetItems,
+    catalogMappingJson,
+    savedCatalogMappingJson,
+    catalogPresetItemsJson,
+    savedCatalogPresetItemsJson,
     prefixes,
     strictWhitelist,
     dedupeWindowValue,
     dedupeWindowUnit,
     preciousCronMinutes,
-    reportExcludeRules,
+    reportExcludeRulesJson,
+    savedReportExcludeRulesJson,
     parsedSenders,
     teleEnabled,
     teleToken,
@@ -1034,6 +1085,9 @@ export function SettingsView({
     teleHiddenMode,
     teleAllowedUsers,
     teleQrTtl,
+    teleMenuButtonsJson,
+    savedTeleMenuButtonsJson,
+    teleMenuColumns,
     chartImageScale,
     aiFallbackEnabled,
     aiModel,
@@ -1049,7 +1103,8 @@ export function SettingsView({
     staffViewerEnabled,
     staffAllowedBanks,
     receiptLogo,
-    receiptStyle,
+    receiptStyleJson,
+    savedReceiptStyleJson,
     s3Endpoint,
     s3Region,
     s3Bucket,
@@ -2506,13 +2561,17 @@ export function SettingsView({
               items={floatingQuickNav}
               hidden={floatingQuickNavHidden}
               layout={floatingQuickNavLayout}
+              showCustomize={floatingQuickNavShowCustomize}
               enabledModules={enabledModules}
-              onSaved={(next, nextHidden, nextLayout) => {
+              onSaved={(next, nextHidden, nextLayout, nextShowCustomize) => {
                 const resolvedLayout = normalizeFloatingQuickNavLayout(nextLayout ?? floatingQuickNavLayout);
+                const resolvedShowCustomize =
+                  typeof nextShowCustomize === 'boolean' ? nextShowCustomize : floatingQuickNavShowCustomize;
                 setFloatingQuickNav(next);
                 setFloatingQuickNavHidden(nextHidden);
                 setFloatingQuickNavLayout(resolvedLayout);
-                onFloatingQuickNavSaved?.(next, nextHidden, resolvedLayout);
+                setFloatingQuickNavShowCustomize(resolvedShowCustomize);
+                onFloatingQuickNavSaved?.(next, nextHidden, resolvedLayout, resolvedShowCustomize);
               }}
             />
           </div>
@@ -5822,7 +5881,13 @@ export function SettingsView({
               </div>
 
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <label className="checkbox-row" style={{ cursor: 'pointer', alignItems: 'flex-start' }}>
+                <label className="switch-row" style={{ cursor: 'pointer' }}>
+                  <div className="switch-copy">
+                    <strong>Bật khoá tên miền (trả về 403 cho domain ngoài danh sách)</strong>
+                    <span>
+                      Khi bật, chỉ các tên miền liệt kê bên dưới mới truy cập được Web Admin, API và Webhook. Máy chủ local (<code className="mono">localhost</code> / <code className="mono">127.0.0.1</code>) luôn được bỏ qua.
+                    </span>
+                  </div>
                   <input
                     type="checkbox"
                     checked={domainLockEnabled}
@@ -5834,12 +5899,6 @@ export function SettingsView({
                       }
                     }}
                   />
-                  <span>
-                    <strong>Bật khoá tên miền (trả về 403 cho domain ngoài danh sách)</strong>
-                    <span className="field-hint" style={{ display: 'block', marginTop: 2 }}>
-                      Khi bật, chỉ các tên miền liệt kê bên dưới mới truy cập được Web Admin, API và Webhook. Máy chủ local (<code className="mono">localhost</code> / <code className="mono">127.0.0.1</code>) luôn được bỏ qua.
-                    </span>
-                  </span>
                 </label>
 
                 <div className="field">

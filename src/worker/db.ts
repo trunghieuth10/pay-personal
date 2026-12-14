@@ -1352,14 +1352,18 @@ export function resolveGoogleClientId(settings: AppSettings, env: Env): string {
   return settings.google_client_id.trim() || env.GOOGLE_CLIENT_ID?.trim() || '';
 }
 
-export async function getSettings(db: D1Database, env: Env): Promise<AppSettings> {
+export async function getSettings(
+  db: D1Database,
+  env: Env,
+  options?: { bypassCache?: boolean },
+): Promise<AppSettings> {
   await ensureSchema(db);
   const dbKey = db as unknown as object;
   const envSig = getEnvSignature(env);
   const nowMs = Date.now();
   const cachedByEnv = settingsCache.get(dbKey);
   const cachedEntry = cachedByEnv?.get(envSig);
-  if (cachedEntry && nowMs < cachedEntry.expiresAt) {
+  if (!options?.bypassCache && cachedEntry && nowMs < cachedEntry.expiresAt) {
     return cachedEntry.value;
   }
 
@@ -1585,6 +1589,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     mobile_quick_nav_hidden: map.get('mobile_quick_nav_hidden') === 'true',
     floating_quick_nav_hidden: map.get('floating_quick_nav_hidden') === 'true',
     floating_quick_nav_layout: normalizeFloatingQuickNavLayout(map.get('floating_quick_nav_layout')),
+    floating_quick_nav_show_customize: map.get('floating_quick_nav_show_customize') === 'true',
     floating_quick_nav: (() => {
       const raw = map.get('floating_quick_nav');
       if (!raw) return normalizeFloatingQuickNav();
@@ -2004,6 +2009,9 @@ export async function updateSettings(
   }
   if (patch.floating_quick_nav_layout !== undefined) {
     entries.push(['floating_quick_nav_layout', normalizeFloatingQuickNavLayout(patch.floating_quick_nav_layout)]);
+  }
+  if (patch.floating_quick_nav_show_customize !== undefined) {
+    entries.push(['floating_quick_nav_show_customize', patch.floating_quick_nav_show_customize ? 'true' : 'false']);
   }
   if (patch.precious_telegram_schedule_mode !== undefined) {
     const m = patch.precious_telegram_schedule_mode;

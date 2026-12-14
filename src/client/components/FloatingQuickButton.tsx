@@ -15,6 +15,7 @@ const VIEWPORT_PAD = 12;
 interface FloatingQuickButtonProps {
   items: MobileQuickNavItem[];
   layout: FloatingQuickNavLayout;
+  showCustomize?: boolean;
   activeTab: string;
   hasBottomBar: boolean;
   iconMap: Record<MobileQuickNavTabId, React.ReactNode>;
@@ -67,9 +68,21 @@ function loadInitialPos(hasBottomBar: boolean): Pos {
   return getDefaultPos(hasBottomBar);
 }
 
+/** Build a smooth SVG annular arc path (rounded ends via stroke-linecap="round") */
+function describeArc(cx: number, cy: number, radius: number, startAngle: number, endAngle: number, sweepFlag: 0 | 1): string {
+  const x1 = cx + Math.cos(startAngle) * radius;
+  const y1 = cy + Math.sin(startAngle) * radius;
+  const x2 = cx + Math.cos(endAngle) * radius;
+  const y2 = cy + Math.sin(endAngle) * radius;
+  const delta = Math.abs(endAngle - startAngle);
+  const largeArc = delta > Math.PI ? 1 : 0;
+  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${largeArc} ${sweepFlag} ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+}
+
 export function FloatingQuickButton({
   items,
   layout,
+  showCustomize = false,
   activeTab,
   hasBottomBar,
   iconMap,
@@ -177,8 +190,8 @@ export function FloatingQuickButton({
   const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const isNarrow = vw <= 768;
-  const bottomSafe = hasBottomBar && isNarrow ? 108 : 54;
-  const topSafe = 68;
+  const bottomSafe = hasBottomBar && isNarrow ? 92 : 24;
+  const topSafe = 24;
 
   const centerX = pos.x + FAB_SIZE / 2;
   const centerY = pos.y + FAB_SIZE / 2;
@@ -188,36 +201,42 @@ export function FloatingQuickButton({
 
   const radialNodes: Array<{ kind: 'item'; item: MobileQuickNavItem } | { kind: 'config' }> = [
     ...items.map((item) => ({ kind: 'item' as const, item })),
-    { kind: 'config' as const },
+    ...(showCustomize ? [{ kind: 'config' as const }] : []),
   ];
   const radialCount = radialNodes.length;
-  const radialRadius =
-    layout === 'circle'
-      ? Math.max(92, Math.min(120, 74 + radialCount * 6))
-      : Math.max(98, Math.min(130, 78 + radialCount * 7));
 
-  // Compute safe radial anchor so the X orb and all surrounding nodes stay centered & unclipped
+  // Connected wheel geometry: continuous translucent ring (circle) or rounded arc band (arc)
+  const wheelInnerR = 40;
+  const wheelBandW = layout === 'circle' ? 76 : 74;
+  const wheelMidR =
+    layout === 'circle'
+      ? Math.max(78, Math.min(96, 70 + radialCount * 4))
+      : Math.max(82, Math.min(106, 70 + radialCount * 5));
+  const wheelOuterR = wheelMidR + wheelBandW / 2;
+  const effectiveInnerR = Math.max(wheelInnerR, wheelMidR - wheelBandW / 2);
+
+  // Compute safe radial anchor so the connected wheel & center orb stay completely inside viewport
   let displayX = pos.x;
   let displayY = pos.y;
   let anchorX = centerX;
   let anchorY = centerY;
 
   if (open && isRadial) {
+    const safeEdge = wheelOuterR + 14;
     if (layout === 'circle') {
-      const padX = Math.min(radialRadius + 50, vw / 2 - 4);
-      const padTop = radialRadius + topSafe;
-      const padBot = radialRadius + bottomSafe;
+      const padX = Math.min(safeEdge, vw / 2 - 4);
+      const padTop = safeEdge + topSafe;
+      const padBot = safeEdge + bottomSafe;
       anchorX = Math.max(padX, Math.min(vw - padX, centerX));
       anchorY = Math.max(padTop, Math.min(vh - padBot, centerY));
     } else {
-      // 180° semicircle sweeping strictly left (when on right half) or right (when on left half)
-      const padTop = radialRadius + topSafe;
-      const padBot = radialRadius + bottomSafe;
+      const padTop = safeEdge + topSafe;
+      const padBot = safeEdge + bottomSafe;
       anchorY = Math.max(padTop, Math.min(vh - padBot, centerY));
       if (openLeft) {
-        anchorX = Math.max(radialRadius + 52, Math.min(vw - 44, centerX));
+        anchorX = Math.max(safeEdge, Math.min(vw - 44, centerX));
       } else {
-        anchorX = Math.min(vw - radialRadius - 52, Math.max(44, centerX));
+        anchorX = Math.min(vw - safeEdge, Math.max(44, centerX));
       }
     }
     displayX = anchorX - FAB_SIZE / 2;
@@ -226,7 +245,35 @@ export function FloatingQuickButton({
 
   const renderRadialMenu = () => {
     const isCircle = layout === 'circle';
-    const haloSize = radialRadius * 2 + 66;
+    const svgPad = 16;
+    const svgSize = (wheelOuterR + svgPad) * 2;
+    const cx = svgSize / 2;
+    const cy = svgSize / 2;
+
+    // Arc sweep angles for 180° mode
+    const arcStartAngle = openLeft ? -Math.PI / 2 : -Math.PI / 2;
+    const arcEndAngle = openLeft ? -Math.PI * 1.5 : Math.PI / 2;
+    const arcSweepFlag: 0 | 1 = openLeft ? 0 : 1;
+
+    // Divider line angles between adjacent nodes so items sit cleanly inside joined sectors
+    const dividerAngles: number[] = [];
+    if (isCircle && radialCount >= 2) {
+      const step = (Math.PI * 2) / radialCount;
+      for (let i = 0; i < radialCount; i++) {
+        dividerAngles.push(-Math.PI / 2 + (i + 0.5) * step);
+      }
+    } else if (!isCircle && radialCount >= 2) {
+      const step = Math.PI / (radialCount - 1);
+      for (let i = 0; i < radialCount - 1; i++) {
+        const a = openLeft
+          ? -Math.PI / 2 - (i + 0.5) * step
+          : -Math.PI / 2 + (i + 0.5) * step;
+        dividerAngles.push(a);
+      }
+    }
+
+    const nodeW = radialCount >= 7 ? 62 : 68;
+    const nodeH = 54;
 
     return (
       <>
@@ -235,19 +282,82 @@ export function FloatingQuickButton({
           aria-hidden="true"
           onClick={() => setOpen(false)}
         />
-        {isCircle && (
-          <div
-            className="pp-fab-radial-halo"
-            aria-hidden="true"
-            style={{
-              left: anchorX - haloSize / 2,
-              top: anchorY - haloSize / 2,
-              width: haloSize,
-              height: haloSize,
-              zIndex: 1149,
-            }}
-          />
-        )}
+
+        {/* Connected frosted-glass ring or arc track */}
+        <svg
+          className="pp-fab-wheel-svg"
+          aria-hidden="true"
+          width={svgSize}
+          height={svgSize}
+          viewBox={`0 0 ${svgSize} ${svgSize}`}
+          style={{
+            left: anchorX - cx,
+            top: anchorY - cy,
+            zIndex: 1149,
+          }}
+        >
+          {isCircle ? (
+            <>
+              <circle
+                className="pp-fab-wheel-track"
+                cx={cx}
+                cy={cy}
+                r={wheelMidR}
+                strokeWidth={wheelBandW}
+                fill="none"
+              />
+              <circle
+                className="pp-fab-wheel-rim"
+                cx={cx}
+                cy={cy}
+                r={wheelOuterR}
+                fill="none"
+              />
+              <circle
+                className="pp-fab-wheel-rim"
+                cx={cx}
+                cy={cy}
+                r={effectiveInnerR}
+                fill="none"
+              />
+            </>
+          ) : (
+            <path
+              className="pp-fab-wheel-track"
+              d={
+                radialCount === 1
+                  ? describeArc(
+                      cx,
+                      cy,
+                      wheelMidR,
+                      openLeft ? Math.PI - 0.35 : -0.35,
+                      openLeft ? Math.PI + 0.35 : 0.35,
+                      1,
+                    )
+                  : describeArc(cx, cy, wheelMidR, arcStartAngle, arcEndAngle, arcSweepFlag)
+              }
+              strokeWidth={wheelBandW}
+              strokeLinecap="round"
+              fill="none"
+            />
+          )}
+
+          {dividerAngles.map((a, idx) => {
+            const r1 = effectiveInnerR + 8;
+            const r2 = wheelOuterR - 8;
+            return (
+              <line
+                key={idx}
+                className="pp-fab-wheel-divider"
+                x1={cx + Math.cos(a) * r1}
+                y1={cy + Math.sin(a) * r1}
+                x2={cx + Math.cos(a) * r2}
+                y2={cy + Math.sin(a) * r2}
+              />
+            );
+          })}
+        </svg>
+
         <div
           role="menu"
           aria-label="Chức năng truy cập nhanh"
@@ -269,8 +379,8 @@ export function FloatingQuickButton({
                   ? -Math.PI / 2 - (idx / (radialCount - 1)) * Math.PI
                   : -Math.PI / 2 + (idx / (radialCount - 1)) * Math.PI;
 
-            const nx = anchorX + Math.cos(angle) * radialRadius;
-            const ny = anchorY + Math.sin(angle) * radialRadius;
+            const nx = anchorX + Math.cos(angle) * wheelMidR;
+            const ny = anchorY + Math.sin(angle) * wheelMidR;
 
             if (node.kind === 'config') {
               return (
@@ -278,14 +388,15 @@ export function FloatingQuickButton({
                   key="__config"
                   type="button"
                   role="menuitem"
-                  className="pp-fab-radial-node"
+                  className="pp-fab-wheel-item is-muted"
                   style={{
                     position: 'fixed',
-                    left: nx - 34,
-                    top: ny - 23,
-                    width: 68,
+                    left: nx - nodeW / 2,
+                    top: ny - nodeH / 2,
+                    width: nodeW,
+                    height: nodeH,
                     pointerEvents: 'auto',
-                    animationDelay: `${idx * 24}ms`,
+                    animationDelay: `${idx * 22}ms`,
                   }}
                   onClick={() => {
                     setOpen(false);
@@ -293,10 +404,10 @@ export function FloatingQuickButton({
                   }}
                   title="Tuỳ chỉnh nút nổi"
                 >
-                  <span className="pp-fab-radial-circle">
+                  <span className="pp-fab-wheel-icon">
                     <SlidersHorizontal size={18} aria-hidden="true" />
                   </span>
-                  <span className="pp-fab-radial-label">Tuỳ chỉnh</span>
+                  <span className="pp-fab-wheel-label">Tuỳ chỉnh</span>
                 </button>
               );
             }
@@ -309,24 +420,25 @@ export function FloatingQuickButton({
                 key={item.id}
                 type="button"
                 role="menuitem"
-                className="pp-fab-radial-node"
+                className={`pp-fab-wheel-item${isAction || isActive ? ' is-accent' : ''}`}
                 style={{
                   position: 'fixed',
-                  left: nx - 36,
-                  top: ny - 23,
-                  width: 72,
+                  left: nx - nodeW / 2,
+                  top: ny - nodeH / 2,
+                  width: nodeW,
+                  height: nodeH,
                   pointerEvents: 'auto',
-                  animationDelay: `${idx * 24}ms`,
+                  animationDelay: `${idx * 22}ms`,
                 }}
                 onClick={() => {
                   setOpen(false);
                   onSelect(item.id);
                 }}
               >
-                <span className={`pp-fab-radial-circle${isAction || isActive ? ' is-accent' : ''}`}>
+                <span className="pp-fab-wheel-icon">
                   {iconMap[item.id]}
                 </span>
-                <span className="pp-fab-radial-label">{resolveMobileQuickNavLabel(item)}</span>
+                <span className="pp-fab-wheel-label">{resolveMobileQuickNavLabel(item)}</span>
               </button>
             );
           })}
@@ -408,36 +520,38 @@ export function FloatingQuickButton({
             </button>
           );
         })}
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            setOpen(false);
-            onConfigure();
-          }}
-          title="Tuỳ chỉnh nút nổi"
-          style={{
-            display: 'inline-flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-            minWidth: 52,
-            padding: '7px 6px',
-            border: 'none',
-            borderLeft: '1px solid var(--border)',
-            borderRadius: '0 10px 10px 0',
-            cursor: 'pointer',
-            flexShrink: 0,
-            fontSize: '11px',
-            fontWeight: 600,
-            background: 'transparent',
-            color: 'var(--ink-secondary)',
-          }}
-        >
-          <SlidersHorizontal size={16} aria-hidden="true" />
-          <span>Tuỳ chỉnh</span>
-        </button>
+        {showCustomize && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onConfigure();
+            }}
+            title="Tuỳ chỉnh nút nổi"
+            style={{
+              display: 'inline-flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 4,
+              minWidth: 52,
+              padding: '7px 6px',
+              border: 'none',
+              borderLeft: '1px solid var(--border)',
+              borderRadius: '0 10px 10px 0',
+              cursor: 'pointer',
+              flexShrink: 0,
+              fontSize: '11px',
+              fontWeight: 600,
+              background: 'transparent',
+              color: 'var(--ink-secondary)',
+            }}
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            <span>Tuỳ chỉnh</span>
+          </button>
+        )}
       </div>
     );
   };
@@ -475,30 +589,32 @@ export function FloatingQuickButton({
         <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--ink-secondary)', letterSpacing: '0.02em' }}>
           TRUY CẬP NHANH
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(false);
-            onConfigure();
-          }}
-          title="Tuỳ chỉnh nút truy cập nhanh"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 4,
-            border: 'none',
-            background: 'transparent',
-            color: 'var(--brand-ink, var(--brand))',
-            fontSize: '11.5px',
-            fontWeight: 600,
-            cursor: 'pointer',
-            padding: '2px 4px',
-            borderRadius: 6,
-          }}
-        >
-          <SlidersHorizontal size={12} aria-hidden="true" />
-          <span>Tuỳ chỉnh</span>
-        </button>
+        {showCustomize && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onConfigure();
+            }}
+            title="Tuỳ chỉnh nút truy cập nhanh"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--brand-ink, var(--brand))',
+              fontSize: '11.5px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              padding: '2px 4px',
+              borderRadius: 6,
+            }}
+          >
+            <SlidersHorizontal size={12} aria-hidden="true" />
+            <span>Tuỳ chỉnh</span>
+          </button>
+        )}
       </div>
 
       {items.map((item) => {

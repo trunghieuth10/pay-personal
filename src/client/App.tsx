@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   ListOrdered,
@@ -329,6 +329,13 @@ function WorkspaceShell() {
       return 'vertical';
     }
   });
+  const [floatingQuickNavShowCustomize, setFloatingQuickNavShowCustomize] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_floating_quick_nav_show_customize') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [showFloatingQuickNavModal, setShowFloatingQuickNavModal] = useState(false);
   const [pendingTxAction, setPendingTxAction] = useState<{ kind: 'manual' | 'scan_bill'; seq: number } | null>(null);
   const [showQuickNavModal, setShowQuickNavModal] = useState(false);
@@ -491,10 +498,28 @@ function WorkspaceShell() {
     setUpdateModalOpen(false);
   };
 
+  const refreshDebounceRef = useRef<number | null>(null);
+  const scheduleRealtimeRefresh = useCallback(() => {
+    if (refreshDebounceRef.current !== null) return;
+    refreshDebounceRef.current = window.setTimeout(() => {
+      refreshDebounceRef.current = null;
+      setRefreshTick((n) => n + 1);
+    }, 450);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (refreshDebounceRef.current !== null) {
+        window.clearTimeout(refreshDebounceRef.current);
+        refreshDebounceRef.current = null;
+      }
+    };
+  }, []);
+
   const handleRealtimeTx = useCallback(
     (tx: TransactionRecord) => {
       setLastRealtimeTx(tx);
-      setRefreshTick((n) => n + 1);
+      scheduleRealtimeRefresh();
       setLastSyncClock(formatClock(new Date()));
 
       const sign = tx.transaction_type === 'debit' ? '-' : '+';
@@ -522,13 +547,13 @@ function WorkspaceShell() {
         playTingTingSound(prefs.volume);
       }
     },
-    [notify],
+    [notify, scheduleRealtimeRefresh],
   );
 
   const handleRealtimeTxUpdated = useCallback((_tx: TransactionRecord) => {
-    setRefreshTick((n) => n + 1);
+    scheduleRealtimeRefresh();
     setLastSyncClock(formatClock(new Date()));
-  }, []);
+  }, [scheduleRealtimeRefresh]);
 
   const { status: realtimeStatus } = useRealtimeTransactions(
     authenticated,
@@ -641,6 +666,17 @@ function WorkspaceShell() {
           setFloatingQuickNavLayout(cleanLayout);
           try {
             window.localStorage.setItem('pp_floating_quick_nav_layout', cleanLayout);
+          } catch {
+            // ignore
+          }
+        }
+        if (typeof res.data.floating_quick_nav_show_customize === 'boolean') {
+          setFloatingQuickNavShowCustomize(res.data.floating_quick_nav_show_customize);
+          try {
+            window.localStorage.setItem(
+              'pp_floating_quick_nav_show_customize',
+              res.data.floating_quick_nav_show_customize ? '1' : '0',
+            );
           } catch {
             // ignore
           }
@@ -1197,10 +1233,13 @@ function WorkspaceShell() {
                   setMobileQuickNavHidden(nextHidden);
                   setRefreshTick((n) => n + 1);
                 }}
-                onFloatingQuickNavSaved={(next, nextHidden, nextLayout) => {
+                onFloatingQuickNavSaved={(next, nextHidden, nextLayout, nextShowCustomize) => {
                   setFloatingQuickNav(next);
                   setFloatingQuickNavHidden(nextHidden);
                   setFloatingQuickNavLayout(nextLayout);
+                  if (typeof nextShowCustomize === 'boolean') {
+                    setFloatingQuickNavShowCustomize(nextShowCustomize);
+                  }
                   setRefreshTick((n) => n + 1);
                 }}
               />
@@ -1304,6 +1343,7 @@ function WorkspaceShell() {
               <FloatingQuickButton
                 items={visibleFloatingQuickNav}
                 layout={floatingQuickNavLayout}
+                showCustomize={floatingQuickNavShowCustomize}
                 activeTab={tab}
                 hasBottomBar={showBottomBar}
                 iconMap={iconMap}
@@ -1345,12 +1385,16 @@ function WorkspaceShell() {
             items={floatingQuickNav}
             hidden={floatingQuickNavHidden}
             layout={floatingQuickNavLayout}
+            showCustomize={floatingQuickNavShowCustomize}
             enabledModules={enabledModules}
             onClose={() => setShowFloatingQuickNavModal(false)}
-            onSaved={(next, nextHidden, nextLayout) => {
+            onSaved={(next, nextHidden, nextLayout, nextShowCustomize) => {
               setFloatingQuickNav(next);
               setFloatingQuickNavHidden(nextHidden);
               if (nextLayout) setFloatingQuickNavLayout(nextLayout);
+              if (typeof nextShowCustomize === 'boolean') {
+                setFloatingQuickNavShowCustomize(nextShowCustomize);
+              }
               setRefreshTick((n) => n + 1);
             }}
           />

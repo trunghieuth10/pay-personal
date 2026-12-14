@@ -3905,7 +3905,7 @@ async function handleVisionVerifyReceipt(params: {
   // Settings
   if (path === '/api/settings') {
     if (method === 'GET') {
-      return json({ data: redactSettingsForClient(await getSettings(env.DB, env)) });
+      return json({ data: redactSettingsForClient(await getSettings(env.DB, env, { bypassCache: true })) });
     }
     if (method === 'PUT') {
       const body = await readJsonBody<Record<string, unknown>>(request);
