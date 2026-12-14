@@ -1,3 +1,23 @@
+export type FloatingQuickNavLayout = 'vertical' | 'horizontal' | 'arc' | 'circle';
+
+export const FLOATING_QUICK_NAV_LAYOUT_OPTIONS: readonly {
+  id: FloatingQuickNavLayout;
+  label: string;
+  desc: string;
+}[] = [
+  { id: 'vertical', label: 'Dọc (lên / xuống)', desc: 'Danh sách dọc gọn gàng' },
+  { id: 'horizontal', label: 'Ngang (trái / phải)', desc: 'Thanh ngang mở sang bên' },
+  { id: 'arc', label: 'Vòng cung 180°', desc: 'Xòe nửa vòng quanh nút' },
+  { id: 'circle', label: 'Vòng tròn 360°', desc: 'Xòe tròn đều quanh nút' },
+] as const;
+
+export function normalizeFloatingQuickNavLayout(raw?: unknown): FloatingQuickNavLayout {
+  if (raw === 'horizontal' || raw === 'arc' || raw === 'circle' || raw === 'vertical') {
+    return raw;
+  }
+  return 'vertical';
+}
+
 export type MobileQuickNavTabId =
   | 'dashboard'
   | 'transactions'

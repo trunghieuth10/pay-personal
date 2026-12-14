@@ -1,5 +1,5 @@
 import type { TelegramMenuButtonId } from './telegram-menu';
-import type { MobileQuickNavItem } from './mobile-quick-nav';
+import type { FloatingQuickNavLayout, MobileQuickNavItem } from './mobile-quick-nav';
 import type { DashboardLayoutConfig } from './dashboard-layout';
 import type { ToggleableModuleId } from './modules';
 import type { SidebarGroupConfig } from './sidebar-layout';
@@ -488,6 +488,7 @@ export interface AppSettings {
   mobile_quick_nav_hidden?: boolean;
   floating_quick_nav?: MobileQuickNavItem[];
   floating_quick_nav_hidden?: boolean;
+  floating_quick_nav_layout?: FloatingQuickNavLayout;
   chart_image_scale?: number;
   backup_s3_endpoint?: string;
   backup_s3_region?: string;

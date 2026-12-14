@@ -5713,3 +5713,155 @@ dialog.modal-box > form > .modal-footer {
   user-select: none;
   min-width: 46px;
 }
+
+/* Floating Quick Action Button (Buoyant Orb + Adaptive Layouts) */
+@keyframes pp-fab-float {
+  0%, 100% {
+    transform: translateY(0px);
+    box-shadow:
+      0 10px 26px color-mix(in srgb, var(--brand, #6d28d9) 34%, rgba(15, 23, 42, 0.24)),
+      0 2px 8px rgba(15, 23, 42, 0.14),
+      inset 0 1.5px 2px rgba(255, 255, 255, 0.45);
+  }
+  50% {
+    transform: translateY(-4.5px);
+    box-shadow:
+      0 18px 34px color-mix(in srgb, var(--brand, #6d28d9) 40%, rgba(15, 23, 42, 0.26)),
+      0 4px 12px rgba(15, 23, 42, 0.16),
+      inset 0 1.5px 2px rgba(255, 255, 255, 0.55);
+  }
+}
+
+@keyframes pp-fab-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.pp-fab-orb {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  background: radial-gradient(
+    circle at 30% 25%,
+    color-mix(in srgb, var(--brand, #6d28d9) 72%, #ffffff) 0%,
+    var(--brand, #6d28d9) 62%,
+    color-mix(in srgb, var(--brand, #6d28d9) 78%, #0f172a) 100%
+  );
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: pp-fab-float 3.4s ease-in-out infinite;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+  touch-action: none;
+}
+
+.pp-fab-orb::after {
+  content: '';
+  position: absolute;
+  inset: 3px 6px auto 6px;
+  height: 16px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.pp-fab-orb.is-dragging {
+  animation: none;
+  transform: scale(1.09);
+  cursor: grabbing !important;
+  box-shadow:
+    0 20px 38px color-mix(in srgb, var(--brand, #6d28d9) 46%, rgba(15, 23, 42, 0.32)),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.55);
+}
+
+.pp-fab-orb.is-open {
+  animation: none;
+  transform: scale(1.03);
+}
+
+.pp-fab-glass {
+  background: color-mix(in srgb, var(--bg-surface, #ffffff) 88%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, var(--border-strong, var(--border)) 80%, rgba(255, 255, 255, 0.4));
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.22);
+  animation: pp-fab-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pp-fab-radial-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  animation: pp-fab-pop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pp-fab-radial-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--border-strong, var(--border)) 75%, rgba(255, 255, 255, 0.5));
+  background: color-mix(in srgb, var(--bg-surface, #ffffff) 94%, transparent);
+  color: var(--ink-primary);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.pp-fab-radial-node:hover .pp-fab-radial-circle,
+.pp-fab-radial-node:active .pp-fab-radial-circle {
+  transform: scale(1.08);
+}
+
+.pp-fab-radial-circle.is-accent {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--brand, #6d28d9) 18%, var(--bg-surface, #ffffff)),
+    color-mix(in srgb, var(--brand, #6d28d9) 10%, var(--bg-surface, #ffffff))
+  );
+  border-color: color-mix(in srgb, var(--brand, #6d28d9) 45%, transparent);
+  color: var(--brand-ink, var(--brand));
+}
+
+.pp-fab-radial-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-surface, #ffffff) 92%, transparent);
+  color: var(--ink-primary);
+  border: 1px solid var(--border);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
+  white-space: nowrap;
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pp-fab-orb,
+  .pp-fab-glass,
+  .pp-fab-radial-node {
+    animation: none !important;
+  }
+}

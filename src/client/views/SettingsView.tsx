@@ -111,7 +111,7 @@ import {
 } from '../../shared/backup-schedule';
 import { formatVND } from '../../shared/vietqr';
 import { ResetDataPanel } from '../components/ResetDataPanel';
-import { normalizeFloatingQuickNav, normalizeMobileQuickNav, resolveMobileQuickNavLabel, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
+import { normalizeFloatingQuickNav, normalizeFloatingQuickNavLayout, normalizeMobileQuickNav, resolveMobileQuickNavLabel, type FloatingQuickNavLayout, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
 import {
   CHART_IMAGE_PRESETS,
   DEFAULT_CHART_IMAGE_SCALE,
@@ -390,7 +390,7 @@ export function SettingsView({
   onNavigate?: (tab: string) => void;
   onOpenQuickNavModal?: () => void;
   onQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean) => void;
-  onFloatingQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean) => void;
+  onFloatingQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean, layout: FloatingQuickNavLayout) => void;
 }) {
   const [subTab, setSubTab] = useState<NormalizedSettingsTab>(() => normalizeSettingsSection(initialSection));
 
@@ -639,6 +639,13 @@ export function SettingsView({
       return false;
     }
   });
+  const [floatingQuickNavLayout, setFloatingQuickNavLayout] = useState<FloatingQuickNavLayout>(() => {
+    try {
+      return normalizeFloatingQuickNavLayout(window.localStorage.getItem('pp_floating_quick_nav_layout'));
+    } catch {
+      return 'vertical';
+    }
+  });
   const [testingTele, setTestingTele] = useState(false);
 
   const [showApiKey, setShowApiKey] = useState(false);
@@ -691,6 +698,11 @@ export function SettingsView({
     if (typeof s.floating_quick_nav_hidden === 'boolean') {
       setFloatingQuickNavHidden(s.floating_quick_nav_hidden);
       try { window.localStorage.setItem('pp_floating_quick_nav_hidden', s.floating_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
+    }
+    if (s.floating_quick_nav_layout) {
+      const cleanLayout = normalizeFloatingQuickNavLayout(s.floating_quick_nav_layout);
+      setFloatingQuickNavLayout(cleanLayout);
+      try { window.localStorage.setItem('pp_floating_quick_nav_layout', cleanLayout); } catch { /* ignore */ }
     }
     setAppTitleInput(s.app_title || '');
     setEnabledModules(normalizeEnabledModules(s.enabled_modules));
@@ -2470,7 +2482,7 @@ export function SettingsView({
         <section className="panel" style={{ marginTop: 14 }}>
           <div className="panel-header">
             <div>
-              <h2>Nút nổi truy cập nhanh (Di chuyển được)</h2>
+              <h2>Nút nổi truy cập nhanh</h2>
               <p className="panel-sub">
                 Nút tròn nổi mặc định ở góc dưới bên phải, có thể kéo thả tự do. Bấm vào để mở nhanh Ghi giao dịch, Quét bill và các màn hình hay dùng.
               </p>
@@ -2481,11 +2493,14 @@ export function SettingsView({
               variant="floating"
               items={floatingQuickNav}
               hidden={floatingQuickNavHidden}
+              layout={floatingQuickNavLayout}
               enabledModules={enabledModules}
-              onSaved={(next, nextHidden) => {
+              onSaved={(next, nextHidden, nextLayout) => {
+                const resolvedLayout = normalizeFloatingQuickNavLayout(nextLayout ?? floatingQuickNavLayout);
                 setFloatingQuickNav(next);
                 setFloatingQuickNavHidden(nextHidden);
-                onFloatingQuickNavSaved?.(next, nextHidden);
+                setFloatingQuickNavLayout(resolvedLayout);
+                onFloatingQuickNavSaved?.(next, nextHidden, resolvedLayout);
               }}
             />
           </div>

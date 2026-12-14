@@ -1,7 +1,7 @@
 import { validateCronExpression } from '../shared/backup-schedule';
 import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
-import { normalizeFloatingQuickNav, normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
+import { normalizeFloatingQuickNav, normalizeFloatingQuickNavLayout, normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
 import { normalizeDashboardLayout } from '../shared/dashboard-layout';
 import { parseCsvNumber, parseCsvTable } from '../shared/csv';
 import { computeCreditCardSummary, isCreditCardRepaymentText } from '../shared/credit-cards';
@@ -1581,6 +1581,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     })(),
     mobile_quick_nav_hidden: map.get('mobile_quick_nav_hidden') === 'true',
     floating_quick_nav_hidden: map.get('floating_quick_nav_hidden') === 'true',
+    floating_quick_nav_layout: normalizeFloatingQuickNavLayout(map.get('floating_quick_nav_layout')),
     floating_quick_nav: (() => {
       const raw = map.get('floating_quick_nav');
       if (!raw) return normalizeFloatingQuickNav();
@@ -1991,6 +1992,9 @@ export async function updateSettings(
   }
   if (patch.floating_quick_nav_hidden !== undefined) {
     entries.push(['floating_quick_nav_hidden', patch.floating_quick_nav_hidden ? 'true' : 'false']);
+  }
+  if (patch.floating_quick_nav_layout !== undefined) {
+    entries.push(['floating_quick_nav_layout', normalizeFloatingQuickNavLayout(patch.floating_quick_nav_layout)]);
   }
   if (patch.precious_telegram_schedule_mode !== undefined) {
     const m = patch.precious_telegram_schedule_mode;

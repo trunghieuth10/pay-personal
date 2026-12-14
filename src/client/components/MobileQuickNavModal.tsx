@@ -14,6 +14,7 @@ import {
 import {
   DEFAULT_FLOATING_QUICK_NAV,
   DEFAULT_MOBILE_QUICK_NAV,
+  FLOATING_QUICK_NAV_LAYOUT_OPTIONS,
   isQuickActionNavId,
   MAX_FLOATING_QUICK_NAV_ITEMS,
   MAX_MOBILE_QUICK_NAV_ALIAS_LEN,
@@ -21,8 +22,10 @@ import {
   MOBILE_QUICK_NAV_OPTIONS,
   moveMobileQuickNavItem,
   normalizeFloatingQuickNav,
+  normalizeFloatingQuickNavLayout,
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
+  type FloatingQuickNavLayout,
   type MobileQuickNavItem,
 } from '../../shared/mobile-quick-nav';
 import { isModuleEnabled, type ToggleableModuleId } from '../../shared/modules';
@@ -33,9 +36,10 @@ import { useToast } from './Toast';
 export interface MobileQuickNavEditorProps {
   items: MobileQuickNavItem[];
   hidden: boolean;
+  layout?: FloatingQuickNavLayout;
   variant?: 'bottom' | 'floating';
   enabledModules?: readonly ToggleableModuleId[];
-  onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
+  onSaved: (next: MobileQuickNavItem[], hidden: boolean, layout?: FloatingQuickNavLayout) => void;
   onCancel?: () => void;
   savingExternal?: boolean;
 }
@@ -43,6 +47,7 @@ export interface MobileQuickNavEditorProps {
 export function MobileQuickNavEditor({
   items,
   hidden,
+  layout = 'vertical',
   variant = 'bottom',
   enabledModules,
   onSaved,
@@ -56,6 +61,7 @@ export function MobileQuickNavEditor({
   const { notify } = useToast();
   const [draft, setDraft] = useState<MobileQuickNavItem[]>(() => normalizeList(items));
   const [draftHidden, setDraftHidden] = useState<boolean>(hidden);
+  const [draftLayout, setDraftLayout] = useState<FloatingQuickNavLayout>(() => normalizeFloatingQuickNavLayout(layout));
   const [saving, setSaving] = useState(false);
 
   const listDrag = useSmoothListDrag(draft.length, (fromIdx, toIdx) => {
@@ -65,7 +71,8 @@ export function MobileQuickNavEditor({
   useEffect(() => {
     setDraft(normalizeList(items));
     setDraftHidden(hidden);
-  }, [items, hidden, isFloating]);
+    setDraftLayout(normalizeFloatingQuickNavLayout(layout));
+  }, [items, hidden, layout, isFloating]);
 
   const selectedIds = new Set(draft.map((i) => i.id));
   const availableOptions = MOBILE_QUICK_NAV_OPTIONS.filter(
@@ -83,6 +90,7 @@ export function MobileQuickNavEditor({
         if (isFloating) {
           window.localStorage.setItem('pp_floating_quick_nav', JSON.stringify(clean));
           window.localStorage.setItem('pp_floating_quick_nav_hidden', draftHidden ? '1' : '0');
+          window.localStorage.setItem('pp_floating_quick_nav_layout', draftLayout);
         } else {
           window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(clean));
           window.localStorage.setItem('pp_mobile_quick_nav_hidden', draftHidden ? '1' : '0');
@@ -91,11 +99,15 @@ export function MobileQuickNavEditor({
         // ignore
       }
       if (isFloating) {
-        await api.updateSettings({ floating_quick_nav: clean, floating_quick_nav_hidden: draftHidden });
+        await api.updateSettings({
+          floating_quick_nav: clean,
+          floating_quick_nav_hidden: draftHidden,
+          floating_quick_nav_layout: draftLayout,
+        });
       } else {
         await api.updateSettings({ mobile_quick_nav: clean, mobile_quick_nav_hidden: draftHidden });
       }
-      onSaved(clean, draftHidden);
+      onSaved(clean, draftHidden, isFloating ? draftLayout : undefined);
       onCancel?.();
       notify(
         isFloating
@@ -134,7 +146,7 @@ export function MobileQuickNavEditor({
           </div>
           <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
             {isFloating
-              ? 'Tắt nút tròn nổi di chuyển được ở góc màn hình.'
+              ? 'Tắt nút tròn nổi ở góc màn hình.'
               : 'Tắt thanh này để mở rộng không gian xem trên điện thoại (vẫn mở Menu bằng nút ≡ ở góc trên trái).'}
           </div>
         </div>
@@ -145,6 +157,44 @@ export function MobileQuickNavEditor({
           style={{ width: 18, height: 18, flexShrink: 0, cursor: 'pointer' }}
         />
       </label>
+
+      {isFloating && !draftHidden && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink-primary)' }}>
+            Kiểu mở menu khi bấm nút nổi
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 6 }}>
+            {FLOATING_QUICK_NAV_LAYOUT_OPTIONS.map((opt) => {
+              const active = draftLayout === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDraftLayout(opt.id)}
+                  className="flat-well"
+                  style={{
+                    textAlign: 'left',
+                    padding: '8px 10px',
+                    cursor: 'pointer',
+                    borderColor: active ? 'var(--brand)' : undefined,
+                    background: active ? 'var(--brand-soft)' : undefined,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                  }}
+                >
+                  <span style={{ fontSize: '12.5px', fontWeight: 700, color: active ? 'var(--brand-ink, var(--brand))' : 'var(--ink-primary)' }}>
+                    {opt.label}
+                  </span>
+                  <span style={{ fontSize: '11px', color: 'var(--ink-secondary)' }}>
+                    {opt.desc}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
         Chọn tối đa <strong>{maxItems} chức năng</strong> hiển thị {isFloating ? 'khi bấm nút nổi' : 'ở thanh đáy điện thoại'}. Kéo giữ tay cầm <strong>⋮⋮</strong> để sắp xếp mượt mà.
@@ -339,13 +389,14 @@ interface MobileQuickNavModalProps {
   open: boolean;
   items: MobileQuickNavItem[];
   hidden: boolean;
+  layout?: FloatingQuickNavLayout;
   variant?: 'bottom' | 'floating';
   enabledModules?: readonly ToggleableModuleId[];
   onClose: () => void;
-  onSaved: (next: MobileQuickNavItem[], hidden: boolean) => void;
+  onSaved: (next: MobileQuickNavItem[], hidden: boolean, layout?: FloatingQuickNavLayout) => void;
 }
 
-export function MobileQuickNavModal({ open, items, hidden, variant = 'bottom', enabledModules, onClose, onSaved }: MobileQuickNavModalProps) {
+export function MobileQuickNavModal({ open, items, hidden, layout, variant = 'bottom', enabledModules, onClose, onSaved }: MobileQuickNavModalProps) {
   if (!open) return null;
 
   return createPortal(
@@ -373,6 +424,7 @@ export function MobileQuickNavModal({ open, items, hidden, variant = 'bottom', e
           <MobileQuickNavEditor
             items={items}
             hidden={hidden}
+            layout={layout}
             variant={variant}
             enabledModules={enabledModules}
             onSaved={onSaved}

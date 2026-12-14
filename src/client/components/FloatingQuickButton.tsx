@@ -3,16 +3,18 @@ import { SlidersHorizontal, X, Zap } from 'lucide-react';
 import {
   isQuickActionNavId,
   resolveMobileQuickNavLabel,
+  type FloatingQuickNavLayout,
   type MobileQuickNavItem,
   type MobileQuickNavTabId,
 } from '../../shared/mobile-quick-nav';
 
 const STORAGE_POS_KEY = 'pp_floating_quick_pos';
-const FAB_SIZE = 52;
+const FAB_SIZE = 54;
 const VIEWPORT_PAD = 12;
 
 interface FloatingQuickButtonProps {
   items: MobileQuickNavItem[];
+  layout: FloatingQuickNavLayout;
   activeTab: string;
   hasBottomBar: boolean;
   iconMap: Record<MobileQuickNavTabId, React.ReactNode>;
@@ -38,7 +40,7 @@ function getDefaultPos(hasBottomBar: boolean): Pos {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   const isNarrow = vw <= 768;
-  const bottomOffset = hasBottomBar && isNarrow ? 84 : 24;
+  const bottomOffset = hasBottomBar && isNarrow ? 86 : 26;
   return clampPos({
     x: vw - FAB_SIZE - 16,
     y: vh - FAB_SIZE - bottomOffset,
@@ -50,7 +52,12 @@ function loadInitialPos(hasBottomBar: boolean): Pos {
     const raw = window.localStorage.getItem(STORAGE_POS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
-      if (typeof parsed.x === 'number' && typeof parsed.y === 'number' && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+      if (
+        typeof parsed.x === 'number' &&
+        typeof parsed.y === 'number' &&
+        Number.isFinite(parsed.x) &&
+        Number.isFinite(parsed.y)
+      ) {
         return clampPos({ x: parsed.x, y: parsed.y });
       }
     }
@@ -62,6 +69,7 @@ function loadInitialPos(hasBottomBar: boolean): Pos {
 
 export function FloatingQuickButton({
   items,
+  layout,
   activeTab,
   hasBottomBar,
   iconMap,
@@ -168,8 +176,341 @@ export function FloatingQuickButton({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-  const openLeft = pos.x + FAB_SIZE / 2 > vw / 2;
-  const openUp = pos.y + FAB_SIZE / 2 > vh * 0.42;
+  const centerX = pos.x + FAB_SIZE / 2;
+  const centerY = pos.y + FAB_SIZE / 2;
+  const openLeft = centerX > vw / 2;
+  const openUp = centerY > vh * 0.44;
+
+  // Radial (arc 180° / circle 360°) nodes including quick configure button
+  const renderRadialMenu = () => {
+    const isCircle = layout === 'circle';
+    const allNodes: Array<
+      | { kind: 'item'; item: MobileQuickNavItem }
+      | { kind: 'config' }
+    > = [
+      ...items.map((item) => ({ kind: 'item' as const, item })),
+      { kind: 'config' as const },
+    ];
+    const count = allNodes.length;
+    const radius = isCircle
+      ? Math.max(82, Math.min(112, 62 + count * 6))
+      : Math.max(88, Math.min(126, 66 + count * 7));
+
+    // Anchor center (shifted slightly inward when near edges so no radial node clips)
+    let anchorX = centerX;
+    let anchorY = centerY;
+    const margin = radius + 34;
+
+    if (isCircle) {
+      anchorX = Math.max(margin, Math.min(vw - margin, centerX));
+      anchorY = Math.max(margin, Math.min(vh - margin, centerY));
+    } else {
+      // For 180° arc, keep enough room along the perpendicular axis
+      const sidePad = Math.min(margin, vw * 0.35);
+      const vertPad = Math.min(margin, vh * 0.35);
+      if (centerX < vw * 0.28 || centerX > vw * 0.72) {
+        anchorY = Math.max(vertPad, Math.min(vh - vertPad, centerY));
+      } else {
+        anchorX = Math.max(sidePad, Math.min(vw - sidePad, centerX));
+      }
+    }
+
+    // Choose 180° arc mid-angle pointing toward screen interior
+    const baseAngle = isCircle
+      ? -Math.PI / 2
+      : Math.atan2(vh / 2 - anchorY, vw / 2 - anchorX);
+
+    return (
+      <div
+        role="menu"
+        aria-label="Chức năng truy cập nhanh"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          pointerEvents: 'none',
+          zIndex: 1149,
+        }}
+      >
+        {allNodes.map((node, idx) => {
+          const angle = isCircle
+            ? baseAngle + (idx / count) * Math.PI * 2
+            : count === 1
+              ? baseAngle
+              : baseAngle - Math.PI / 2 + (idx / (count - 1)) * Math.PI;
+          const rawX = anchorX + Math.cos(angle) * radius;
+          const rawY = anchorY + Math.sin(angle) * radius;
+          const nx = Math.max(38, Math.min(vw - 38, rawX));
+          const ny = Math.max(38, Math.min(vh - 38, rawY));
+
+          if (node.kind === 'config') {
+            return (
+              <button
+                key="__config"
+                type="button"
+                role="menuitem"
+                className="pp-fab-radial-node"
+                style={{
+                  position: 'fixed',
+                  left: nx - 28,
+                  top: ny - 28,
+                  width: 56,
+                  pointerEvents: 'auto',
+                  animationDelay: `${idx * 24}ms`,
+                }}
+                onClick={() => {
+                  setOpen(false);
+                  onConfigure();
+                }}
+                title="Tuỳ chỉnh nút nổi"
+              >
+                <span className="pp-fab-radial-circle">
+                  <SlidersHorizontal size={17} aria-hidden="true" />
+                </span>
+                <span className="pp-fab-radial-label">Tuỳ chỉnh</span>
+              </button>
+            );
+          }
+
+          const { item } = node;
+          const isAction = isQuickActionNavId(item.id);
+          const isActive = !isAction && item.id !== 'menu' && activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              className="pp-fab-radial-node"
+              style={{
+                position: 'fixed',
+                left: nx - 32,
+                top: ny - 28,
+                width: 64,
+                pointerEvents: 'auto',
+                animationDelay: `${idx * 24}ms`,
+              }}
+              onClick={() => {
+                setOpen(false);
+                onSelect(item.id);
+              }}
+            >
+              <span className={`pp-fab-radial-circle${isAction || isActive ? ' is-accent' : ''}`}>
+                {iconMap[item.id]}
+              </span>
+              <span className="pp-fab-radial-label">{resolveMobileQuickNavLabel(item)}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  // Horizontal pill strip opening left or right
+  const renderHorizontalMenu = () => {
+    const maxW = Math.max(180, (openLeft ? pos.x - 16 : vw - (pos.x + FAB_SIZE) - 16));
+    const useStackedHoriz = maxW < 190;
+    return (
+      <div
+        role="menu"
+        aria-label="Chức năng truy cập nhanh"
+        className="pp-fab-glass"
+        style={{
+          position: 'absolute',
+          ...(useStackedHoriz
+            ? {
+                [openLeft ? 'right' : 'left']: 0,
+                [openUp ? 'bottom' : 'top']: FAB_SIZE + 10,
+                maxWidth: Math.min(vw - 24, 340),
+              }
+            : {
+                [openLeft ? 'right' : 'left']: FAB_SIZE + 10,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                maxWidth: Math.min(maxW, 460),
+              }),
+          borderRadius: 16,
+          padding: 6,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 4,
+          overflowX: 'auto',
+          scrollbarWidth: 'none',
+        }}
+      >
+        {items.map((item) => {
+          const isAction = isQuickActionNavId(item.id);
+          const isActive = !isAction && item.id !== 'menu' && activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onSelect(item.id);
+              }}
+              style={{
+                display: 'inline-flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+                minWidth: 58,
+                padding: '7px 8px',
+                border: 'none',
+                borderRadius: 11,
+                cursor: 'pointer',
+                flexShrink: 0,
+                fontSize: '11px',
+                fontWeight: isAction || isActive ? 700 : 600,
+                background: isActive
+                  ? 'var(--brand-soft)'
+                  : isAction
+                    ? 'var(--bg-well, var(--surface-2))'
+                    : 'transparent',
+                color: isActive || isAction ? 'var(--brand-ink, var(--brand))' : 'var(--ink-primary)',
+              }}
+            >
+              {iconMap[item.id]}
+              <span style={{ whiteSpace: 'nowrap', maxWidth: 68, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {resolveMobileQuickNavLabel(item)}
+              </span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setOpen(false);
+            onConfigure();
+          }}
+          title="Tuỳ chỉnh nút nổi"
+          style={{
+            display: 'inline-flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 4,
+            minWidth: 52,
+            padding: '7px 6px',
+            border: 'none',
+            borderLeft: '1px solid var(--border)',
+            borderRadius: '0 10px 10px 0',
+            cursor: 'pointer',
+            flexShrink: 0,
+            fontSize: '11px',
+            fontWeight: 600,
+            background: 'transparent',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          <span>Tuỳ chỉnh</span>
+        </button>
+      </div>
+    );
+  };
+
+  // Vertical glassmorphic list opening up or down
+  const renderVerticalMenu = () => (
+    <div
+      role="menu"
+      aria-label="Chức năng truy cập nhanh"
+      className="pp-fab-glass"
+      style={{
+        position: 'absolute',
+        [openLeft ? 'right' : 'left']: 0,
+        [openUp ? 'bottom' : 'top']: FAB_SIZE + 12,
+        width: 218,
+        maxHeight: 'min(65vh, 420px)',
+        overflowY: 'auto',
+        borderRadius: 16,
+        padding: 8,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '4px 8px 6px',
+          borderBottom: '1px solid var(--border)',
+          marginBottom: 2,
+        }}
+      >
+        <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--ink-secondary)', letterSpacing: '0.02em' }}>
+          TRUY CẬP NHANH
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            onConfigure();
+          }}
+          title="Tuỳ chỉnh nút truy cập nhanh"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            border: 'none',
+            background: 'transparent',
+            color: 'var(--brand-ink, var(--brand))',
+            fontSize: '11.5px',
+            fontWeight: 600,
+            cursor: 'pointer',
+            padding: '2px 4px',
+            borderRadius: 6,
+          }}
+        >
+          <SlidersHorizontal size={12} aria-hidden="true" />
+          <span>Tuỳ chỉnh</span>
+        </button>
+      </div>
+
+      {items.map((item) => {
+        const isAction = isQuickActionNavId(item.id);
+        const isActive = !isAction && item.id !== 'menu' && activeTab === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onSelect(item.id);
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              width: '100%',
+              padding: '9px 10px',
+              border: 'none',
+              borderRadius: 11,
+              cursor: 'pointer',
+              textAlign: 'left',
+              fontSize: '13px',
+              fontWeight: isAction || isActive ? 700 : 600,
+              background: isActive
+                ? 'var(--brand-soft)'
+                : isAction
+                  ? 'var(--bg-well, var(--surface-2))'
+                  : 'transparent',
+              color: isActive || isAction ? 'var(--brand-ink, var(--brand))' : 'var(--ink-primary)',
+            }}
+          >
+            <span style={{ display: 'inline-flex', flexShrink: 0 }}>{iconMap[item.id]}</span>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {resolveMobileQuickNavLabel(item)}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div
@@ -184,137 +525,34 @@ export function FloatingQuickButton({
         userSelect: 'none',
       }}
     >
-      {open && (
-        <div
-          role="menu"
-          aria-label="Chức năng truy cập nhanh"
-          style={{
-            position: 'absolute',
-            [openLeft ? 'right' : 'left']: 0,
-            [openUp ? 'bottom' : 'top']: FAB_SIZE + 10,
-            width: 214,
-            maxHeight: 'min(65vh, 420px)',
-            overflowY: 'auto',
-            background: 'var(--bg-surface, #ffffff)',
-            border: '1px solid var(--border-strong, var(--border))',
-            borderRadius: 14,
-            boxShadow: '0 14px 36px rgba(15, 23, 42, 0.22)',
-            padding: 8,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '4px 8px 6px',
-              borderBottom: '1px solid var(--border)',
-              marginBottom: 2,
-            }}
-          >
-            <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--ink-secondary)', letterSpacing: '0.02em' }}>
-              TRUY CẬP NHANH
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                onConfigure();
-              }}
-              title="Tuỳ chỉnh nút truy cập nhanh"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--brand-ink, var(--brand))',
-                fontSize: '11.5px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                padding: '2px 4px',
-                borderRadius: 6,
-              }}
-            >
-              <SlidersHorizontal size={12} aria-hidden="true" />
-              <span>Tuỳ chỉnh</span>
-            </button>
-          </div>
-
-          {items.map((item) => {
-            const isAction = isQuickActionNavId(item.id);
-            const isActive = !isAction && item.id !== 'menu' && activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false);
-                  onSelect(item.id);
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  width: '100%',
-                  padding: '9px 10px',
-                  border: 'none',
-                  borderRadius: 10,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  fontSize: '13px',
-                  fontWeight: isAction || isActive ? 700 : 600,
-                  background: isActive
-                    ? 'var(--brand-soft)'
-                    : isAction
-                      ? 'var(--bg-well, var(--surface-2))'
-                      : 'transparent',
-                  color: isActive || isAction ? 'var(--brand-ink, var(--brand))' : 'var(--ink-primary)',
-                }}
-              >
-                <span style={{ display: 'inline-flex', flexShrink: 0 }}>{iconMap[item.id]}</span>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {resolveMobileQuickNavLabel(item)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {open &&
+        (layout === 'arc' || layout === 'circle'
+          ? renderRadialMenu()
+          : layout === 'horizontal'
+            ? renderHorizontalMenu()
+            : renderVerticalMenu())}
 
       <button
         type="button"
-        aria-label={open ? 'Đóng menu truy cập nhanh' : 'Mở menu truy cập nhanh (kéo để di chuyển)'}
+        className={`pp-fab-orb${dragging ? ' is-dragging' : ''}${open ? ' is-open' : ''}`}
+        aria-label={open ? 'Đóng menu truy cập nhanh' : 'Mở menu truy cập nhanh'}
         aria-expanded={open}
-        title="Bấm để mở chức năng nhanh · Kéo để di chuyển"
+        title="Bấm để mở chức năng nhanh · Kéo để đặt vị trí"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        style={{
-          width: FAB_SIZE,
-          height: FAB_SIZE,
-          borderRadius: '50%',
-          border: '2px solid rgba(255, 255, 255, 0.28)',
-          background: 'var(--brand, #6d28d9)',
-          color: '#ffffff',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          boxShadow: dragging
-            ? '0 14px 32px rgba(15, 23, 42, 0.34)'
-            : '0 8px 22px rgba(15, 23, 42, 0.26)',
-          cursor: dragging ? 'grabbing' : 'grab',
-          transform: dragging ? 'scale(1.06)' : 'scale(1)',
-          transition: dragging ? 'none' : 'transform 140ms ease, box-shadow 140ms ease',
-          touchAction: 'none',
-        }}
+        style={{ cursor: dragging ? 'grabbing' : 'grab', zIndex: 1151 }}
       >
-        {open ? <X size={22} strokeWidth={2.2} aria-hidden="true" /> : <Zap size={21} strokeWidth={2.1} aria-hidden="true" />}
+        <span
+          style={{
+            display: 'inline-flex',
+            transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
+          }}
+        >
+          {open ? <X size={22} strokeWidth={2.3} aria-hidden="true" /> : <Zap size={22} strokeWidth={2.1} aria-hidden="true" />}
+        </span>
       </button>
     </div>
   );

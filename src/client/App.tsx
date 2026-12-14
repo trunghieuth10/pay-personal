@@ -58,8 +58,10 @@ import { playTingTingSound, speakVietnamese, unlockAudioEngine } from './audio';
 import {
   isQuickActionNavId,
   normalizeFloatingQuickNav,
+  normalizeFloatingQuickNavLayout,
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
+  type FloatingQuickNavLayout,
   type MobileQuickNavItem,
   type MobileQuickNavTabId,
 } from '../shared/mobile-quick-nav';
@@ -318,6 +320,13 @@ function WorkspaceShell() {
       return window.localStorage.getItem('pp_floating_quick_nav_hidden') === '1';
     } catch {
       return false;
+    }
+  });
+  const [floatingQuickNavLayout, setFloatingQuickNavLayout] = useState<FloatingQuickNavLayout>(() => {
+    try {
+      return normalizeFloatingQuickNavLayout(window.localStorage.getItem('pp_floating_quick_nav_layout'));
+    } catch {
+      return 'vertical';
     }
   });
   const [showFloatingQuickNavModal, setShowFloatingQuickNavModal] = useState(false);
@@ -623,6 +632,15 @@ function WorkspaceShell() {
           setFloatingQuickNavHidden(res.data.floating_quick_nav_hidden);
           try {
             window.localStorage.setItem('pp_floating_quick_nav_hidden', res.data.floating_quick_nav_hidden ? '1' : '0');
+          } catch {
+            // ignore
+          }
+        }
+        if (res.data.floating_quick_nav_layout) {
+          const cleanLayout = normalizeFloatingQuickNavLayout(res.data.floating_quick_nav_layout);
+          setFloatingQuickNavLayout(cleanLayout);
+          try {
+            window.localStorage.setItem('pp_floating_quick_nav_layout', cleanLayout);
           } catch {
             // ignore
           }
@@ -1179,9 +1197,10 @@ function WorkspaceShell() {
                   setMobileQuickNavHidden(nextHidden);
                   setRefreshTick((n) => n + 1);
                 }}
-                onFloatingQuickNavSaved={(next, nextHidden) => {
+                onFloatingQuickNavSaved={(next, nextHidden, nextLayout) => {
                   setFloatingQuickNav(next);
                   setFloatingQuickNavHidden(nextHidden);
+                  setFloatingQuickNavLayout(nextLayout);
                   setRefreshTick((n) => n + 1);
                 }}
               />
@@ -1284,6 +1303,7 @@ function WorkspaceShell() {
             {!floatingQuickNavHidden && visibleFloatingQuickNav.length > 0 && (
               <FloatingQuickButton
                 items={visibleFloatingQuickNav}
+                layout={floatingQuickNavLayout}
                 activeTab={tab}
                 hasBottomBar={showBottomBar}
                 iconMap={iconMap}
@@ -1324,11 +1344,13 @@ function WorkspaceShell() {
             variant="floating"
             items={floatingQuickNav}
             hidden={floatingQuickNavHidden}
+            layout={floatingQuickNavLayout}
             enabledModules={enabledModules}
             onClose={() => setShowFloatingQuickNavModal(false)}
-            onSaved={(next, nextHidden) => {
+            onSaved={(next, nextHidden, nextLayout) => {
               setFloatingQuickNav(next);
               setFloatingQuickNavHidden(nextHidden);
+              if (nextLayout) setFloatingQuickNavLayout(nextLayout);
               setRefreshTick((n) => n + 1);
             }}
           />

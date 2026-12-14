@@ -7,6 +7,7 @@ import {
   MAX_MOBILE_QUICK_NAV_ITEMS,
   moveMobileQuickNavItem,
   normalizeFloatingQuickNav,
+  normalizeFloatingQuickNavLayout,
   normalizeMobileQuickNav,
   resolveMobileQuickNavLabel,
 } from '../src/shared/mobile-quick-nav';
@@ -74,5 +75,11 @@ describe('mobile-quick-nav', () => {
     expect(capped).toHaveLength(MAX_FLOATING_QUICK_NAV_ITEMS);
     expect(resolveMobileQuickNavLabel(capped[0])).toBe('Ghi nhanh');
     expect(resolveMobileQuickNavLabel(capped[1])).toBe('Quét bill');
+
+    expect(normalizeFloatingQuickNavLayout('vertical')).toBe('vertical');
+    expect(normalizeFloatingQuickNavLayout('horizontal')).toBe('horizontal');
+    expect(normalizeFloatingQuickNavLayout('arc')).toBe('arc');
+    expect(normalizeFloatingQuickNavLayout('circle')).toBe('circle');
+    expect(normalizeFloatingQuickNavLayout('invalid')).toBe('vertical');
   });
 });
