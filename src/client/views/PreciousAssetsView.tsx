@@ -166,6 +166,17 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   const [hDate, setHDate] = useState(todayIsoDate());
   const [hNote, setHNote] = useState('');
   const [savingHolding, setSavingHolding] = useState(false);
+  const [selectedHoldingIds, setSelectedHoldingIds] = useState<number[]>([]);
+  const [bulkQuoteCode, setBulkQuoteCode] = useState('');
+  const [bulkBrandName, setBulkBrandName] = useState('');
+  const [bulkUpdateBrandName, setBulkUpdateBrandName] = useState(true);
+  const [bulkSaving, setBulkSaving] = useState(false);
+
+  useEffect(() => {
+    setSelectedHoldingIds([]);
+    setBulkQuoteCode('');
+    setBulkBrandName('');
+  }, [ledgerAsset]);
 
   // Market state
   const [marketFilter, setMarketFilter] = useState<MarketFilter>('gold');
@@ -282,6 +293,11 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   const quotesForHoldingAsset = useMemo(
     () => quotes.filter((q) => q.asset_type === hAssetType),
     [quotes, hAssetType],
+  );
+
+  const quotesForLedgerAsset = useMemo(
+    () => quotes.filter((q) => q.asset_type === ledgerAsset),
+    [quotes, ledgerAsset],
   );
 
   const activeSummary = useMemo(
@@ -467,6 +483,41 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
       notify(err instanceof Error ? err.message : 'Đồng bộ giá thất bại', 'error');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const toggleHoldingSelect = (id: number) => {
+    setSelectedHoldingIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkAssignBrand = async () => {
+    if (selectedHoldingIds.length === 0) {
+      notify('Vui lòng chọn ít nhất 1 giao dịch', 'error');
+      return;
+    }
+    const selectedQuote = quoteMap.get(bulkQuoteCode);
+    const resolvedBrand = bulkBrandName.trim() || selectedQuote?.name || '';
+    if (!bulkQuoteCode && !resolvedBrand) {
+      notify('Vui lòng chọn thương hiệu từ bảng giá hoặc nhập tên thương hiệu', 'error');
+      return;
+    }
+    setBulkSaving(true);
+    try {
+      const res = await api.bulkAssignPreciousBrand({
+        ids: selectedHoldingIds,
+        quote_code: bulkQuoteCode || undefined,
+        brand_name: resolvedBrand || undefined,
+        update_brand_name: bulkUpdateBrandName,
+      });
+      notify(`Đã gắn thương hiệu cho ${res.data.updated} giao dịch`);
+      setSelectedHoldingIds([]);
+      setBulkQuoteCode('');
+      setBulkBrandName('');
+      await loadOverview();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lỗi gắn thương hiệu hàng loạt', 'error');
+    } finally {
+      setBulkSaving(false);
     }
   };
 
@@ -1104,6 +1155,18 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                   });
                 }
                 const holdingFilterCount = (actF ? 1 : 0) + (brF ? 1 : 0);
+                const visibleIds = list.map((h) => h.id);
+                const selectedSet = new Set(selectedHoldingIds);
+                const selectedVisibleCount = visibleIds.filter((id) => selectedSet.has(id)).length;
+                const allVisibleSelected = visibleIds.length > 0 && selectedVisibleCount === visibleIds.length;
+                const toggleSelectAllVisible = () => {
+                  if (allVisibleSelected) {
+                    const visibleSet = new Set(visibleIds);
+                    setSelectedHoldingIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+                  } else {
+                    setSelectedHoldingIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+                  }
+                };
                 return (
                   <>
                     <MobileTableSortBar
@@ -1119,6 +1182,106 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                       onClearFilters={() => setHoldingFilters({ action: '', brand: '' })}
                     />
 
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        marginBottom: 10,
+                      }}
+                    >
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={toggleSelectAllVisible}
+                          style={{ width: 15, height: 15, cursor: 'pointer' }}
+                        />
+                        <span>Chọn tất cả ({visibleIds.length})</span>
+                      </label>
+                      {selectedHoldingIds.length > 0 && (
+                        <span style={{ fontSize: '12.5px', color: 'var(--emerald-ink)', fontWeight: 600 }}>
+                          Đã chọn {selectedHoldingIds.length} giao dịch
+                        </span>
+                      )}
+                    </div>
+
+                    {selectedHoldingIds.length > 0 && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          alignItems: 'center',
+                          padding: '10px 12px',
+                          marginBottom: 12,
+                          borderRadius: 10,
+                          background: 'var(--surface-muted, #f6f8f7)',
+                          border: '1px solid var(--border-subtle, #dde5e0)',
+                        }}
+                      >
+                        <select
+                          className="input"
+                          style={{ minWidth: 220, flex: '1 1 220px' }}
+                          aria-label="Chọn thương hiệu gắn hàng loạt"
+                          value={bulkQuoteCode}
+                          onChange={(e) => {
+                            const nextCode = e.target.value;
+                            const prevQ = quoteMap.get(bulkQuoteCode);
+                            const nextQ = quoteMap.get(nextCode);
+                            setBulkQuoteCode(nextCode);
+                            if (nextQ && (!bulkBrandName.trim() || bulkBrandName === prevQ?.name)) {
+                              setBulkBrandName(nextQ.name);
+                            }
+                          }}
+                        >
+                          <option value="">-- Chọn thương hiệu từ bảng giá --</option>
+                          {quotesForLedgerAsset.map((q) => (
+                            <option key={q.code} value={q.code}>
+                              {q.name} ({q.unit})
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          className="input"
+                          style={{ minWidth: 200, flex: '1 1 200px' }}
+                          placeholder="Tên hiển thị (tuỳ chọn, mặc định theo bảng giá)"
+                          value={bulkBrandName}
+                          onChange={(e) => setBulkBrandName(e.target.value)}
+                        />
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={bulkUpdateBrandName}
+                            onChange={(e) => setBulkUpdateBrandName(e.target.checked)}
+                            style={{ width: 15, height: 15, cursor: 'pointer' }}
+                          />
+                          <span>Cập nhật cả tên hiển thị</span>
+                        </label>
+                        <div style={{ display: 'inline-flex', gap: 6, marginLeft: 'auto' }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={bulkSaving}
+                            onClick={() => void handleBulkAssignBrand()}
+                          >
+                            {bulkSaving ? 'Đang lưu...' : `Gắn thương hiệu (${selectedHoldingIds.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={bulkSaving}
+                            onClick={() => setSelectedHoldingIds([])}
+                          >
+                            Bỏ chọn
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="mobile-tx-list">
                       {list.map((h) => {
                         const q = findMatchingPreciousQuote(h.quote_code, h.brand_name, h.asset_type, quoteMap, quotes);
@@ -1131,6 +1294,13 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, width: '100%' }}>
                               <div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedSet.has(h.id)}
+                                    onChange={() => toggleHoldingSelect(h.id)}
+                                    aria-label={`Chọn giao dịch ${h.brand_name}`}
+                                    style={{ width: 16, height: 16, cursor: 'pointer', flexShrink: 0 }}
+                                  />
                                   <span className={`badge ${h.action === 'buy' ? 'badge-info' : 'badge-warning'}`}>
                                     {h.action === 'buy' ? 'Mua' : 'Bán'}
                                   </span>
@@ -1178,6 +1348,15 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                       <table className="data-table">
                         <thead>
                           <tr>
+                            <th style={{ width: 34, textAlign: 'center' }}>
+                              <input
+                                type="checkbox"
+                                checked={allVisibleSelected}
+                                onChange={toggleSelectAllVisible}
+                                aria-label="Chọn tất cả giao dịch đang hiển thị"
+                                style={{ width: 15, height: 15, cursor: 'pointer' }}
+                              />
+                            </th>
                             <SortableFilterHeader
                               label="Ngày"
                               sortKey="date"
@@ -1241,6 +1420,15 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                         const diff = curTotal - h.total_amount;
                         return (
                           <tr key={h.id} style={h.is_hidden ? { opacity: 0.5 } : undefined}>
+                            <td style={{ textAlign: 'center' }}>
+                              <input
+                                type="checkbox"
+                                checked={selectedSet.has(h.id)}
+                                onChange={() => toggleHoldingSelect(h.id)}
+                                aria-label={`Chọn giao dịch ${h.brand_name}`}
+                                style={{ width: 15, height: 15, cursor: 'pointer' }}
+                              />
+                            </td>
                             <td className="mono">{h.trade_date}</td>
                             <td>
                               <span className={`badge ${h.action === 'buy' ? 'badge-info' : 'badge-warning'}`}>

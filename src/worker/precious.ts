@@ -1425,6 +1425,59 @@ export async function updatePreciousHolding(
   return mapHoldingRow(updated!);
 }
 
+export async function bulkAssignPreciousHoldingBrand(
+  db: D1Database,
+  input: {
+    ids: number[];
+    quote_code?: string;
+    brand_name?: string;
+    update_brand_name?: boolean;
+  },
+): Promise<{ updated: number }> {
+  await ensurePreciousDefaults(db);
+  const cleanIds = Array.from(
+    new Set((Array.isArray(input.ids) ? input.ids : []).map((n) => Math.trunc(Number(n))).filter((n) => Number.isInteger(n) && n > 0)),
+  ).slice(0, 200);
+  if (cleanIds.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất 1 giao dịch');
+  }
+
+  const nextCode = String(input.quote_code || '').trim().slice(0, 80);
+  const nextBrand = String(input.brand_name || '').trim().slice(0, 120);
+  if (!nextCode && !nextBrand) {
+    throw new Error('Vui lòng chọn thương hiệu hoặc nhập tên thương hiệu mới');
+  }
+
+  const shouldUpdateBrand = input.update_brand_name !== false && Boolean(nextBrand);
+  const nowIso = new Date().toISOString();
+  let updated = 0;
+
+  for (let i = 0; i < cleanIds.length; i += 90) {
+    const chunk = cleanIds.slice(i, i + 90);
+    const placeholders = chunk.map(() => '?').join(', ');
+    let res: D1Result;
+    if (nextCode && shouldUpdateBrand) {
+      res = await db
+        .prepare(`UPDATE precious_holdings SET quote_code = ?, brand_name = ?, updated_at = ? WHERE id IN (${placeholders})`)
+        .bind(nextCode, nextBrand, nowIso, ...chunk)
+        .run();
+    } else if (nextCode) {
+      res = await db
+        .prepare(`UPDATE precious_holdings SET quote_code = ?, updated_at = ? WHERE id IN (${placeholders})`)
+        .bind(nextCode, nowIso, ...chunk)
+        .run();
+    } else {
+      res = await db
+        .prepare(`UPDATE precious_holdings SET brand_name = ?, updated_at = ? WHERE id IN (${placeholders})`)
+        .bind(nextBrand, nowIso, ...chunk)
+        .run();
+    }
+    updated += Number(res.meta?.changes ?? chunk.length);
+  }
+
+  return { updated };
+}
+
 export async function deletePreciousHolding(db: D1Database, id: number): Promise<void> {
   await ensurePreciousDefaults(db);
   await db.prepare('DELETE FROM precious_holdings WHERE id = ?').bind(id).run();

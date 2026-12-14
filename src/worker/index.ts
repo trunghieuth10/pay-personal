@@ -26,6 +26,7 @@ import {
   sendPreciousTelegramAlertIfDue,
   syncPreciousMarketPrices,
   testPreciousSource,
+  bulkAssignPreciousHoldingBrand,
   updatePreciousHolding,
   updatePreciousSource,
   upsertManualPreciousQuote,
@@ -3250,6 +3251,26 @@ async function handleVisionVerifyReceipt(params: {
     const code = decodeURIComponent(path.slice('/api/precious/quotes/'.length));
     await deletePreciousQuote(env.DB, code);
     return json({ data: { ok: true } });
+  }
+
+  if (method === 'POST' && path === '/api/precious/holdings/bulk-brand') {
+    const body = await readJsonBody<{
+      ids?: number[];
+      quote_code?: string;
+      brand_name?: string;
+      update_brand_name?: boolean;
+    }>(request);
+    try {
+      const result = await bulkAssignPreciousHoldingBrand(env.DB, {
+        ids: Array.isArray(body.ids) ? body.ids : [],
+        quote_code: body.quote_code,
+        brand_name: body.brand_name,
+        update_brand_name: body.update_brand_name,
+      });
+      return json({ data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi gắn thương hiệu hàng loạt' }, 400);
+    }
   }
 
   if (method === 'POST' && path === '/api/precious/holdings/import.csv') {

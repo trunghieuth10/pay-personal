@@ -825,6 +825,17 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
+  bulkAssignPreciousBrand: (payload: {
+    ids: number[];
+    quote_code?: string;
+    brand_name?: string;
+    update_brand_name?: boolean;
+  }) =>
+    requestJson<{ data: { updated: number } }>('/api/precious/holdings/bulk-brand', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   getTransactionPreciousHolding: (txId: number) =>
     requestJson<{ data: PreciousHoldingRecord | null }>(`/api/transactions/${txId}/precious`),
 
