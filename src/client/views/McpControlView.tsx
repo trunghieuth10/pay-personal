@@ -2031,15 +2031,13 @@ export function McpControlView({
 
               <div
                 style={{
-                  display: 'grid',
-                  gridAutoRows: 'max-content',
-                  gap: 8,
-                  maxHeight: 400,
+                  display: 'block',
+                  maxHeight: 440,
                   overflowY: 'auto',
                   paddingRight: 4,
                 }}
               >
-                {filteredTools.map((t) => {
+                {filteredTools.map((t, idx) => {
                   const active = selectedTool === t.name;
                   const isRead = Boolean(t.annotations?.readOnlyHint);
                   return (
@@ -2047,15 +2045,19 @@ export function McpControlView({
                       key={t.name}
                       type="button"
                       onClick={() => selectTool(t.name)}
-                      className="flat-well"
                       style={{
+                        display: 'block',
                         width: '100%',
-                        flexShrink: 0,
+                        height: 'auto',
+                        minHeight: 'auto',
+                        overflow: 'visible',
+                        marginBottom: idx < filteredTools.length - 1 ? 8 : 0,
+                        borderRadius: 'var(--radius-md)',
                         textAlign: 'left',
                         cursor: 'pointer',
                         padding: '10px 12px',
                         border: active ? '1.5px solid var(--brand)' : '1px solid var(--border-subtle)',
-                        background: active ? 'var(--brand-soft)' : undefined,
+                        background: active ? 'var(--brand-soft)' : 'var(--bg-subtle)',
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
