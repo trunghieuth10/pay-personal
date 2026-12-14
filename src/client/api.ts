@@ -648,6 +648,8 @@ export const api = {
 
   listSavingsBooks: () =>
     requestJson<{ data: SavingsOverviewResponse }>('/api/savings'),
+  getSavingsBook: (id: number) =>
+    requestJson<{ data: SavingsBookSummary }>(`/api/savings/${id}`),
 
   createSavingsBook: (payload: CreateSavingsBookInput) =>
     requestJson<{ data: SavingsBookSummary }>('/api/savings', {

@@ -24,8 +24,7 @@ import {
   sanitizeStoredImageDataUrl,
 } from './db';
 
-const SAVINGS_SELECT_WITH_TX = `
-  SELECT s.*,
+const SAVINGS_LINKED_TX_JOINS = `
          to_tx.id AS open_tx_id,
          to_tx.amount AS open_tx_amount,
          to_tx.transaction_type AS open_tx_type,
@@ -51,6 +50,19 @@ const SAVINGS_SELECT_WITH_TX = `
   LEFT JOIN transactions to_tx ON to_tx.id = s.linked_open_tx_id
   LEFT JOIN transactions ti_tx ON ti_tx.id = s.linked_interest_tx_id
   LEFT JOIN transactions ts_tx ON ts_tx.id = s.linked_settle_tx_id
+`;
+
+const SAVINGS_SELECT_WITH_TX = `SELECT s.*, ${SAVINGS_LINKED_TX_JOINS}`;
+
+const SAVINGS_LIST_SELECT_WITH_TX = `
+  SELECT s.id, s.bank_code, s.bank_name, s.book_name, s.account_number, s.principal,
+         s.interest_rate_pct, s.term_months, s.open_date, s.maturity_date, s.rollover_mode,
+         s.interest_payment_mode, s.status, s.settled_at, s.settled_amount,
+         s.early_withdrawal_rate_pct, s.reminder_enabled, s.reminder_days_before,
+         s.last_maturity_notified_date, s.linked_open_tx_id, s.linked_interest_tx_id,
+         s.linked_settle_tx_id, s.note, s.created_at, s.updated_at,
+         CASE WHEN s.image_data_url IS NOT NULL AND s.image_data_url != '' THEN 1 ELSE 0 END AS has_image,
+         ${SAVINGS_LINKED_TX_JOINS}
 `;
 
 function normalizeRolloverMode(raw: unknown): SavingsRolloverMode {
@@ -127,6 +139,7 @@ export function mapSavingsBookRow(r: Record<string, unknown>): SavingsBookRecord
     linked_settle_tx: linkedSettleTx,
     note: String(r.note || ''),
     image_data_url: r.image_data_url ? String(r.image_data_url) : null,
+    has_image: r.has_image !== undefined ? Boolean(Number(r.has_image)) : Boolean(r.image_data_url),
     created_at: String(r.created_at || ''),
     updated_at: String(r.updated_at || ''),
   };
@@ -140,6 +153,15 @@ async function assertTransactionExists(db: D1Database, txId: number): Promise<vo
   if (!row) {
     throw new Error(`Không tìm thấy giao dịch #${txId} để liên kết`);
   }
+}
+
+export async function getSavingsBookSummary(
+  db: D1Database,
+  id: number,
+  now: Date = new Date(),
+): Promise<SavingsBookSummary> {
+  await ensureSchema(db);
+  return fetchSavingsBookSummaryById(db, id, now);
 }
 
 async function fetchSavingsBookSummaryById(
@@ -162,7 +184,7 @@ export async function listSavingsOverview(
   await ensureSchema(db);
   const { results } = await db
     .prepare(
-      `${SAVINGS_SELECT_WITH_TX}
+      `${SAVINGS_LIST_SELECT_WITH_TX}
        ORDER BY CASE WHEN s.status = 'active' THEN 0 ELSE 1 END,
                 COALESCE(s.maturity_date, '9999-12-31') ASC,
                 s.id DESC`,

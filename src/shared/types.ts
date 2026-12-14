@@ -1215,6 +1215,7 @@ export interface SavingsBookRecord {
   linked_settle_tx?: SavingsLinkedTxPreview | null;
   note: string;
   image_data_url?: string | null;
+  has_image?: boolean;
   created_at: string;
   updated_at: string;
 }

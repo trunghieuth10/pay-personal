@@ -286,7 +286,7 @@ function createMockDb() {
         }
         return { meta: { changes: 0 } };
       }
-      if (sql.includes('INSERT INTO transactions') && String(args[12] || '').includes('receipt_file_unique_id')) {
+      if (sql.includes('INSERT INTO transactions') && String(args[13] || '').includes('receipt_file_unique_id')) {
         const id = txs.size + 1;
         txs.set(id, {
           id,
@@ -304,8 +304,9 @@ function createMockDb() {
           source: 'telegram',
           webhook_status: 'no_endpoint',
           exclude_from_report: args[11],
-          raw_data: args[12],
-          created_at: args[13],
+          image_data_url: args[12],
+          raw_data: args[13],
+          created_at: args[14],
         });
         return { meta: { changes: 1, last_row_id: id } };
       }
@@ -1456,7 +1457,8 @@ describe('Telegram receipt image scanning with zero-token gatekeeping & caching'
       expect(String(calls[0].body.text)).toContain('Chưa gọi AI để tiết kiệm token');
       const markup = calls[0].body.reply_markup as { inline_keyboard: Array<Array<{ callback_data: string }>> };
       expect(markup.inline_keyboard[0][0].callback_data).toMatch(/^rcpt:scan:/);
-      expect(markup.inline_keyboard[0][1].callback_data).toMatch(/^rcpt:drop:/);
+      expect(markup.inline_keyboard[0][1].callback_data).toMatch(/^rcpt:scansav:/);
+      expect(markup.inline_keyboard[1][0].callback_data).toMatch(/^rcpt:drop:/);
     } finally {
       fetchSpy.mockRestore();
     }

@@ -1109,7 +1109,7 @@ async function buildSavingsOverviewMessage(
             ? 'Hàng tháng'
             : 'Cuối kỳ';
       const codeTag = b.account_number ? ` · <code>${escapeHtml(b.account_number)}</code>` : '';
-      const imgTag = b.image_data_url ? ' 📷' : '';
+      const imgTag = (b.has_image || b.image_data_url) ? ' 📷' : '';
       lines.push(
         `🏦 <b>${escapeHtml(b.book_name)}</b> (${escapeHtml(b.bank_name || b.bank_code)})${dueTag}${imgTag}`,
       );

@@ -2931,11 +2931,14 @@ export interface CreateManualTransactionInput {
   image_data_url?: string | null;
 }
 
+const STORED_IMAGE_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
 export function sanitizeStoredImageDataUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed || !trimmed.startsWith('data:image/')) return null;
-  return trimmed.slice(0, 600000);
+  if (!trimmed || trimmed.length > 600000) return null;
+  if (!STORED_IMAGE_DATA_URL_RE.test(trimmed)) return null;
+  return trimmed;
 }
 
 export async function createManualTransaction(

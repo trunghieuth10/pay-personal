@@ -155,6 +155,7 @@ import {
   listBankAccounts,
   createSavingsBook,
   deleteSavingsBook,
+  getSavingsBookSummary,
   listCreditCardSummaries,
   listSavingsOverview,
   listDueSavingsReminderCandidates,
@@ -3805,6 +3806,13 @@ async function handleVisionVerifyReceipt(params: {
   if (savingsMatch) {
     const savingsId = Number(savingsMatch[1]);
     const action = savingsMatch[2];
+    if (!action && method === 'GET') {
+      try {
+        return json({ data: await getSavingsBookSummary(env.DB, savingsId) });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không tìm thấy sổ tiết kiệm' }, 404);
+      }
+    }
     if (!action && method === 'PUT') {
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {

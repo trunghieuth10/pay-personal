@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -417,6 +417,8 @@ export default function SavingsBooksView({
   const [batchScanProgress, setBatchScanProgress] = useState('');
   const [batchDrafts, setBatchDrafts] = useState<ScannedBookDraft[]>([]);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [editImageTouched, setEditImageTouched] = useState(false);
+  const activeEditBookIdRef = useRef<number | null>(null);
   const [batchImporting, setBatchImporting] = useState(false);
   const [batchCreateOpenTx, setBatchCreateOpenTx] = useState(false);
   const [batchCreateInterestTx, setBatchCreateInterestTx] = useState(false);
@@ -558,6 +560,7 @@ export default function SavingsBooksView({
         return;
       }
       applyVisionExtractionToForm(ext);
+      setEditImageTouched(true);
       setForm((prev) => ({ ...prev, image_data_url: dataUrl }));
       notify(
         `AI đã điền thông tin${ext.principal ? ` (${formatVND(ext.principal)})` : ''} — kiểm tra lại trước khi lưu`,
@@ -698,7 +701,9 @@ export default function SavingsBooksView({
 
   const openEditModal = (item: SavingsBookSummary) => {
     const b = item.book;
+    activeEditBookIdRef.current = b.id;
     setEditingId(b.id);
+    setEditImageTouched(false);
     setForm({
       bank_code: b.bank_code,
       bank_name: b.bank_name,
@@ -723,6 +728,15 @@ export default function SavingsBooksView({
       exclude_linked_interest_from_report: b.linked_interest_tx?.exclude_from_report ?? false,
     });
     setModalOpen(true);
+    if (b.has_image && !b.image_data_url) {
+      void api.getSavingsBook(b.id).then((res) => {
+        if (activeEditBookIdRef.current !== b.id) return;
+        const fetchedImg = res.data.book.image_data_url ?? null;
+        if (fetchedImg) {
+          setForm((prev) => (prev.image_data_url ? prev : { ...prev, image_data_url: fetchedImg }));
+        }
+      }).catch(() => {});
+    }
   };
 
   const computeDefaultSettleAmount = (item: SavingsBookSummary, early: boolean) => {
@@ -810,7 +824,7 @@ export default function SavingsBooksView({
         reminder_enabled: form.reminder_enabled,
         reminder_days_before: Number(form.reminder_days_before) || 3,
         note: form.note.trim(),
-        image_data_url: form.image_data_url ?? null,
+        ...(editingId && !editImageTouched ? {} : { image_data_url: form.image_data_url ?? null }),
       };
       const upfrontInterestTxLink =
         form.interest_payment_mode === 'upfront' && form.interest_tx_mode === 'link'
@@ -1435,12 +1449,29 @@ export default function SavingsBooksView({
                         )}
                       </>
                     )}
-                    {b.image_data_url && (
+                    {(b.has_image || b.image_data_url) && (
                       <button
                         type="button"
                         className="btn btn-sm"
                         title="Xem ảnh chụp sổ tiết kiệm"
-                        onClick={() => setPreviewImageUrl(b.image_data_url || null)}
+                        onClick={() => {
+                          if (b.image_data_url) {
+                            setPreviewImageUrl(b.image_data_url);
+                            return;
+                          }
+                          void api
+                            .getSavingsBook(b.id)
+                            .then((res) => {
+                              if (res.data.book.image_data_url) {
+                                setPreviewImageUrl(res.data.book.image_data_url);
+                              } else {
+                                notify('Không tìm thấy ảnh đính kèm của sổ này', 'info');
+                              }
+                            })
+                            .catch((err) => {
+                              notify(err instanceof Error ? err.message : 'Không tải được ảnh sổ tiết kiệm', 'error');
+                            });
+                        }}
                       >
                         <ImageIcon size={13} aria-hidden="true" />
                       </button>

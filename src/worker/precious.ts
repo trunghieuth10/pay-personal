@@ -19,7 +19,7 @@ import type {
   PreciousQuoteRecord,
   PreciousTradeAction,
 } from '../shared/types';
-import { ensureSchema, getSettings, updateSettings } from './db';
+import { ensureSchema, getSettings, sanitizeStoredImageDataUrl, updateSettings } from './db';
 
 const FETCH_UA = 'Mozilla/5.0 (compatible; Google-Agent; +https://developers.google.com/crawling/docs/crawlers-fetchers/google-agent)';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -1352,7 +1352,7 @@ export async function createPreciousHolding(
       totalAmount,
       tradeDate,
       input.note ? String(input.note).trim().slice(0, 300) : null,
-      input.image_data_url ? String(input.image_data_url).slice(0, 600000) : null,
+      sanitizeStoredImageDataUrl(input.image_data_url),
       input.is_hidden ? 1 : 0,
       input.linked_transaction_id != null && Number.isFinite(Number(input.linked_transaction_id)) ? Number(input.linked_transaction_id) : null,
       nowIso,
@@ -1404,9 +1404,7 @@ export async function updatePreciousHolding(
   const nextNote = patch.note !== undefined ? (patch.note ? String(patch.note).trim().slice(0, 300) : null) : existing.note;
   const nextImage =
     patch.image_data_url !== undefined
-      ? patch.image_data_url
-        ? String(patch.image_data_url).slice(0, 600000)
-        : null
+      ? sanitizeStoredImageDataUrl(patch.image_data_url)
       : existing.image_data_url ?? null;
   const nextHidden = patch.is_hidden !== undefined ? (patch.is_hidden ? 1 : 0) : existing.is_hidden ? 1 : 0;
   const nextTotal = Math.round(nextQty * nextUnitPrice);
