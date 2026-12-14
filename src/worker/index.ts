@@ -67,7 +67,7 @@ import { inspectCatalogPayload } from '../shared/catalog';
 import { fetchRemoteCatalogPayload, loadMergedCatalog, readResponseBytesBounded } from './catalog-fetcher';
 import { renderVietQrPng } from './qr-png';
 import { selectBackupsToPrune, shouldRunAutoBackup } from '../shared/backup-schedule';
-import { s3DeleteBackupObject, s3GetBackupObject, s3ListBackupObjects, s3PutBackupObject, type S3BackupConfig } from './s3-backup';
+import { s3DeleteBackupObject, s3GetBackupObjectBytes, s3ListBackupObjects, s3PutBackupObject, type S3BackupConfig } from './s3-backup';
 import {
   exportBankAccountsCsv,
   exportCreditCardsCsv,
@@ -80,6 +80,7 @@ import {
 } from './finance-csv';
 import { decryptBackupPayload, encryptBackupPayload, isEncryptedBackupEnvelope } from '../shared/backup-crypto';
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../shared/sql-backup';
+import { gzipCompress, gzipDecompressText, isGzipBytes } from '../shared/backup-compression';
 import { formatVND, generateVietQRPayload, normalizeAccountNumber, parseAccountAliases } from '../shared/vietqr';
 import { formatCreditCardReminderMessage, isWithinReminderWindow, selectDueReminderCards } from '../shared/credit-cards';
 import { formatSavingsReminderMessage, selectDueSavingsReminders } from '../shared/savings';
@@ -3950,26 +3951,23 @@ async function handleVisionVerifyReceipt(params: {
 
   if (method === 'GET' && path === '/api/backup') {
     const includeSecrets = url.searchParams.get('include_secrets') !== '0';
-    const format = (url.searchParams.get('format') || 'json').toLowerCase();
+    const format = (url.searchParams.get('format') || 'json').toLowerCase() === 'sql' ? 'sql' : 'json';
+    const compress = url.searchParams.get('compress') === '1' || url.searchParams.get('compress') === 'true';
     const backup = await exportFullBackup(env.DB, { includeSecrets });
     const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-    if (format === 'sql') {
-      const sqlDump = serializeBackupToSql(backup);
-      return new Response(sqlDump, {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/sql; charset=utf-8',
-          'Content-Disposition': `attachment; filename="pay-personal-backup-${dateStr}.sql"`,
-          'Cache-Control': 'no-store',
-        },
+    if (format === 'sql' || url.searchParams.get('download') === '1') {
+      const artifact = await buildBackupArtifact({
+        backup,
+        prefix: 'pay-personal-backup',
+        timestamp: dateStr,
+        format,
+        compress,
       });
-    }
-    if (url.searchParams.get('download') === '1') {
-      return new Response(JSON.stringify(backup, null, 2), {
+      return new Response(artifact.body, {
         status: 200,
         headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Content-Disposition': `attachment; filename="pay-personal-backup-${dateStr}.json"`,
+          'Content-Type': artifact.contentType,
+          'Content-Disposition': `attachment; filename="${artifact.fileName}"`,
           'Cache-Control': 'no-store',
         },
       });
@@ -3997,16 +3995,29 @@ async function handleVisionVerifyReceipt(params: {
 
   if (method === 'POST' && path === '/api/backup/s3/upload') {
     try {
-      const body = await readJsonBody<{ include_secrets?: boolean; password?: string }>(request).catch(
-        () => ({} as { include_secrets?: boolean; password?: string }),
+      const body = await readJsonBody<{
+        include_secrets?: boolean;
+        password?: string;
+        format?: 'json' | 'sql';
+        compress?: boolean;
+      }>(request).catch(
+        () => ({} as { include_secrets?: boolean; password?: string; format?: 'json' | 'sql'; compress?: boolean }),
       );
       const includeSecrets = body.include_secrets !== false;
       const password = typeof body.password === 'string' ? body.password.trim() : '';
       const settings = await getSettings(env.DB, env);
+      const format = body.format === 'sql' ? 'sql' : body.format === 'json' ? 'json' : (settings.backup_auto_format || 'json');
+      const compress = body.compress !== undefined ? Boolean(body.compress) : settings.backup_auto_compress !== false;
       const backup = await exportFullBackup(env.DB, { includeSecrets });
       const ts = new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const fileName = password ? `pay-personal-backup-${ts}.enc.json` : `pay-personal-backup-${ts}.json`;
-      const payloadToStore = password ? await encryptBackupPayload(backup, password) : backup;
+      const artifact = await buildBackupArtifact({
+        backup,
+        prefix: 'pay-personal-backup',
+        timestamp: ts,
+        format,
+        compress,
+        password,
+      });
       const uploaded = await s3PutBackupObject(
         {
           endpoint: settings.backup_s3_endpoint,
@@ -4017,8 +4028,9 @@ async function handleVisionVerifyReceipt(params: {
           secretAccessKey: settings.backup_s3_secret_key,
           allowLocal,
         },
-        fileName,
-        JSON.stringify(payloadToStore, null, 2),
+        artifact.fileName,
+        artifact.body,
+        artifact.contentType,
       );
       const prunedCount = await pruneS3BackupsIfConfigured(
         {
@@ -4055,7 +4067,7 @@ async function handleVisionVerifyReceipt(params: {
       const password = typeof body.password === 'string' ? body.password.trim() : '';
       if (!key) return json({ error: 'Thiếu key file sao lưu trên S3/R2' }, 400);
       const settings = await getSettings(env.DB, env);
-      const rawJson = await s3GetBackupObject(
+      const rawBytes = await s3GetBackupObjectBytes(
         {
           endpoint: settings.backup_s3_endpoint,
           region: settings.backup_s3_region,
@@ -4067,10 +4079,7 @@ async function handleVisionVerifyReceipt(params: {
         },
         key,
       );
-      const parsed = JSON.parse(rawJson);
-      const plainBackup = isEncryptedBackupEnvelope(parsed)
-        ? await decryptBackupPayload(parsed, password)
-        : parsed;
+      const plainBackup = await decodeBackupBytes(rawBytes, key, password);
       const result = await restoreFullBackup(env.DB, plainBackup);
       return json({ ok: true, data: result });
     } catch (err) {
@@ -4098,24 +4107,39 @@ async function handleVisionVerifyReceipt(params: {
       return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
     }
     try {
-      const body: { include_secrets?: boolean; password?: string } = await readJsonBody<{ include_secrets?: boolean; password?: string }>(request).catch(() => ({}));
+      const body = await readJsonBody<{
+        include_secrets?: boolean;
+        password?: string;
+        format?: 'json' | 'sql';
+        compress?: boolean;
+      }>(request).catch(
+        () => ({} as { include_secrets?: boolean; password?: string; format?: 'json' | 'sql'; compress?: boolean }),
+      );
       const includeSecrets = Boolean(body?.include_secrets);
       const password = typeof body?.password === 'string' ? body.password.trim() : '';
+      const r2Settings = await getSettings(env.DB, env);
+      const format = body?.format === 'sql' ? 'sql' : body?.format === 'json' ? 'json' : (r2Settings.backup_auto_format || 'json');
+      const compress = body?.compress !== undefined ? Boolean(body.compress) : r2Settings.backup_auto_compress !== false;
       const backup = await exportFullBackup(env.DB, { includeSecrets });
       const ts = new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const key = password ? `backups/pay-personal-backup-${ts}.enc.json` : `backups/pay-personal-backup-${ts}.json`;
-      const payloadToStore = password ? await encryptBackupPayload(backup, password) : backup;
-      const bodyText = JSON.stringify(payloadToStore, null, 2);
-      await env.BACKUP_BUCKET.put(key, bodyText, {
-        httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      const artifact = await buildBackupArtifact({
+        backup,
+        prefix: 'pay-personal-backup',
+        timestamp: ts,
+        format,
+        compress,
+        password,
       });
-      const r2Settings = await getSettings(env.DB, env);
+      const key = `backups/${artifact.fileName}`;
+      await env.BACKUP_BUCKET.put(key, artifact.body, {
+        httpMetadata: { contentType: artifact.contentType },
+      });
       const prunedCount = await pruneR2BackupsIfConfigured(env.BACKUP_BUCKET, r2Settings).catch(() => 0);
       return json({
         ok: true,
         data: {
           key,
-          size: bodyText.length,
+          size: artifact.size,
           encrypted: Boolean(password),
           exported_at: backup.exported_at,
           checksum: backup.checksum,
@@ -4141,11 +4165,8 @@ async function handleVisionVerifyReceipt(params: {
       }
       const obj = await env.BACKUP_BUCKET.get(key);
       if (!obj) return json({ error: 'Không tìm thấy bản sao lưu trên R2' }, 404);
-      const rawJson = await obj.text();
-      const parsed = JSON.parse(rawJson);
-      const plainBackup = isEncryptedBackupEnvelope(parsed)
-        ? await decryptBackupPayload(parsed, password)
-        : parsed;
+      const rawBytes = new Uint8Array(await obj.arrayBuffer());
+      const plainBackup = await decodeBackupBytes(rawBytes, key, password);
       const result = await restoreFullBackup(env.DB, plainBackup);
       return json({ ok: true, data: result });
     } catch (err) {
@@ -5896,6 +5917,61 @@ async function pruneR2BackupsIfConfigured(
   return toDelete.length;
 }
 
+async function buildBackupArtifact(params: {
+  backup: Awaited<ReturnType<typeof exportFullBackup>>;
+  prefix: string;
+  timestamp: string;
+  format: 'json' | 'sql';
+  compress: boolean;
+  password?: string;
+}): Promise<{ fileName: string; body: string | Uint8Array; contentType: string; size: number }> {
+  const cleanPass = (params.password || '').trim();
+  if (cleanPass) {
+    const envelope = await encryptBackupPayload(params.backup, cleanPass, { compress: params.compress });
+    const body = JSON.stringify(envelope);
+    return {
+      fileName: `${params.prefix}-${params.timestamp}.enc.json`,
+      body,
+      contentType: 'application/json; charset=utf-8',
+      size: new TextEncoder().encode(body).byteLength,
+    };
+  }
+  const rawText =
+    params.format === 'sql'
+      ? serializeBackupToSql(params.backup)
+      : JSON.stringify(params.backup, null, params.compress ? undefined : 2);
+  if (params.compress && typeof CompressionStream !== 'undefined') {
+    const gz = await gzipCompress(rawText);
+    return {
+      fileName: `${params.prefix}-${params.timestamp}.${params.format}.gz`,
+      body: gz,
+      contentType: 'application/gzip',
+      size: gz.byteLength,
+    };
+  }
+  return {
+    fileName: `${params.prefix}-${params.timestamp}.${params.format}`,
+    body: rawText,
+    contentType: params.format === 'sql' ? 'application/sql; charset=utf-8' : 'application/json; charset=utf-8',
+    size: new TextEncoder().encode(rawText).byteLength,
+  };
+}
+
+async function decodeBackupBytes(
+  bytes: Uint8Array,
+  keyName: string,
+  password: string,
+): Promise<unknown> {
+  const text = isGzipBytes(bytes) ? await gzipDecompressText(bytes) : new TextDecoder().decode(bytes);
+  const lower = keyName.toLowerCase().replace(/\.gz$/, '');
+  if (lower.endsWith('.sql') || text.trimStart().startsWith('--')) {
+    return parseSqlBackupToPayload(text);
+  }
+  const parsed = JSON.parse(text);
+  return isEncryptedBackupEnvelope(parsed) ? await decryptBackupPayload(parsed, password) : parsed;
+}
+
+
 async function runAutoBackupIfDue(
   env: Env,
   schedDate: Date,
@@ -5925,11 +6001,19 @@ async function runAutoBackupIfDue(
   const nowIso = schedDate.toISOString();
   const vnTs = new Date(schedDate.getTime() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const autoPassword = (settings.backup_auto_password || '').trim();
-  const fileName = autoPassword ? `pay-personal-auto-${vnTs}.enc.json` : `pay-personal-auto-${vnTs}.json`;
+  const autoFormat = settings.backup_auto_format === 'sql' ? 'sql' : 'json';
+  const autoCompress = settings.backup_auto_compress !== false;
   const includeSecrets = settings.backup_auto_include_secrets !== false;
   const backup = await exportFullBackup(env.DB, { includeSecrets });
-  const payloadToStore = autoPassword ? await encryptBackupPayload(backup, autoPassword) : backup;
-  const bodyText = JSON.stringify(payloadToStore, null, 2);
+  const artifact = await buildBackupArtifact({
+    backup,
+    prefix: 'pay-personal-auto',
+    timestamp: vnTs,
+    format: autoFormat,
+    compress: autoCompress,
+    password: autoPassword,
+  });
+  const fileName = artifact.fileName;
 
   const outcomes: string[] = [];
   const errors: string[] = [];
@@ -5948,7 +6032,7 @@ async function runAutoBackupIfDue(
           secretAccessKey: settings.backup_s3_secret_key,
           allowLocal,
         };
-        const up = await s3PutBackupObject(s3Cfg, fileName, bodyText);
+        const up = await s3PutBackupObject(s3Cfg, fileName, artifact.body, artifact.contentType);
         const pruned = await pruneS3BackupsIfConfigured(s3Cfg, settings, schedDate.getTime()).catch(() => 0);
         outcomes.push(
           `S3 (${Math.max(1, Math.round(up.size / 1024))} KB)${pruned > 0 ? ` · đã xóa ${pruned} bản cũ` : ''}`,
@@ -5964,12 +6048,12 @@ async function runAutoBackupIfDue(
       errors.push('R2 chưa gắn BACKUP_BUCKET');
     } else {
       try {
-        await env.BACKUP_BUCKET.put(`backups/${fileName}`, bodyText, {
-          httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        await env.BACKUP_BUCKET.put(`backups/${fileName}`, artifact.body, {
+          httpMetadata: { contentType: artifact.contentType },
         });
         const pruned = await pruneR2BackupsIfConfigured(env.BACKUP_BUCKET, settings, schedDate.getTime()).catch(() => 0);
         outcomes.push(
-          `R2 (${Math.max(1, Math.round(bodyText.length / 1024))} KB)${pruned > 0 ? ` · đã xóa ${pruned} bản cũ` : ''}`,
+          `R2 (${Math.max(1, Math.round(artifact.size / 1024))} KB)${pruned > 0 ? ` · đã xóa ${pruned} bản cũ` : ''}`,
         );
       } catch (err) {
         errors.push(`R2: ${err instanceof Error ? err.message : 'lỗi upload'}`);

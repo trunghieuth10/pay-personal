@@ -509,6 +509,8 @@ export interface AppSettings {
   backup_retention_days?: number;
   backup_auto_password?: string;
   backup_auto_has_password?: boolean;
+  backup_auto_format?: 'json' | 'sql';
+  backup_auto_compress?: boolean;
   mfa_totp_enabled?: boolean;
   mfa_recovery_remaining?: number;
   staff_viewer_enabled: boolean;

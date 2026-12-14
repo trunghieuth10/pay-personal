@@ -1641,6 +1641,8 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
       : 7,
     backup_auto_password: map.get('backup_auto_password') ?? '',
     backup_auto_has_password: Boolean(map.get('backup_auto_password')),
+    backup_auto_format: map.get('backup_auto_format') === 'sql' ? 'sql' : 'json',
+    backup_auto_compress: map.get('backup_auto_compress') !== 'false',
     mfa_totp_enabled: map.get('mfa_totp_enabled') === 'true' && Boolean(map.get('mfa_totp_secret')),
     mfa_recovery_remaining: parseJsonArray(map.get('mfa_recovery_hashes')).length,
     staff_viewer_enabled: map.get('staff_viewer_enabled') === 'true',
@@ -2092,6 +2094,12 @@ export async function updateSettings(
     } else if (rawPass === '') {
       entries.push(['backup_auto_password', '']);
     }
+  }
+  if (patch.backup_auto_format !== undefined) {
+    entries.push(['backup_auto_format', patch.backup_auto_format === 'sql' ? 'sql' : 'json']);
+  }
+  if (patch.backup_auto_compress !== undefined) {
+    entries.push(['backup_auto_compress', patch.backup_auto_compress ? 'true' : 'false']);
   }
   if (patch.staff_viewer_enabled !== undefined) {
     entries.push(['staff_viewer_enabled', patch.staff_viewer_enabled ? 'true' : 'false']);

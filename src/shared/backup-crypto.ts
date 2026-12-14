@@ -1,3 +1,4 @@
+import { gzipCompress, gzipDecompressText, isGzipBytes } from './backup-compression';
 import type { FullBackupPayload } from './types';
 
 export interface EncryptedBackupEnvelope {
@@ -71,6 +72,7 @@ export function isEncryptedBackupEnvelope(raw: unknown): raw is EncryptedBackupE
 export async function encryptBackupPayload(
   payload: FullBackupPayload,
   password: string,
+  options?: { compress?: boolean },
 ): Promise<EncryptedBackupEnvelope> {
   const cleanPass = password.trim();
   if (!cleanPass) {
@@ -79,8 +81,19 @@ export async function encryptBackupPayload(
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveAesKey(cleanPass, salt, PBKDF2_ITERATIONS);
-  const plainBytes = new TextEncoder().encode(JSON.stringify(payload));
-  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes);
+  const rawBytes = new TextEncoder().encode(JSON.stringify(payload));
+  let plainBytes: Uint8Array = rawBytes;
+  if (options?.compress !== false && typeof CompressionStream !== 'undefined') {
+    try {
+      const gz = await gzipCompress(rawBytes);
+      if (gz.byteLength < rawBytes.byteLength) {
+        plainBytes = gz;
+      }
+    } catch {
+      // fallback to uncompressed JSON bytes
+    }
+  }
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plainBytes as BufferSource);
 
   return {
     format: 'pay-personal-encrypted-backup',
@@ -112,7 +125,11 @@ export async function decryptBackupPayload(
     const iterations = Math.min(500_000, Math.max(10_000, Number(envelope.iterations) || PBKDF2_ITERATIONS));
     const key = await deriveAesKey(cleanPass, salt, iterations);
     const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, cipherBytes as BufferSource);
-    const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as FullBackupPayload;
+    const plainBytes = new Uint8Array(plainBuf);
+    const jsonText = isGzipBytes(plainBytes)
+      ? await gzipDecompressText(plainBytes)
+      : new TextDecoder().decode(plainBytes);
+    const parsed = JSON.parse(jsonText) as FullBackupPayload;
     if (!parsed || parsed.format !== 'pay-personal-backup' || parsed.version !== 1 || !parsed.tables) {
       throw new Error('Dữ liệu sau giải mã không hợp lệ');
     }

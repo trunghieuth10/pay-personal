@@ -85,7 +85,7 @@ async function signedS3Fetch(
   method: 'GET' | 'PUT' | 'DELETE',
   objectKey: string,
   queryParams: Record<string, string> = {},
-  body?: string,
+  body?: string | Uint8Array,
   contentType?: string,
 ): Promise<Response> {
   const baseUrl = normalizeEndpoint(cfg.endpoint, Boolean(cfg.allowLocal));
@@ -182,17 +182,22 @@ function extractXmlTag(block: string, tag: string): string {
 export async function s3PutBackupObject(
   rawCfg: Partial<S3BackupConfig>,
   fileName: string,
-  jsonText: string,
+  body: string | Uint8Array,
+  contentType?: string,
 ): Promise<{ key: string; size: number }> {
   const cfg = validateS3Config(rawCfg);
   const cleanPrefix = cfg.prefix ? `${cfg.prefix.replace(/\/+$/, '')}/` : '';
   const key = `${cleanPrefix}${fileName.replace(/^\/+/, '')}`;
-  const resp = await signedS3Fetch(cfg, 'PUT', key, {}, jsonText, 'application/json; charset=utf-8');
+  const resolvedType =
+    contentType ||
+    (typeof body === 'string' ? 'application/json; charset=utf-8' : 'application/gzip');
+  const resp = await signedS3Fetch(cfg, 'PUT', key, {}, body, resolvedType);
   if (!resp.ok) {
     const errText = await resp.text().catch(() => '');
     throw new Error(`Lỗi tải lên S3/R2 (${resp.status}): ${errText.slice(0, 200) || resp.statusText}`);
   }
-  return { key, size: new TextEncoder().encode(jsonText).byteLength };
+  const size = typeof body === 'string' ? new TextEncoder().encode(body).byteLength : body.byteLength;
+  return { key, size };
 }
 
 export async function s3ListBackupObjects(
@@ -217,7 +222,7 @@ export async function s3ListBackupObjects(
   for (const m of matches) {
     const block = m[1];
     const key = extractXmlTag(block, 'Key');
-    if (!key || !key.toLowerCase().endsWith('.json')) continue;
+    if (!key || !/\.(json|sql)(\.gz)?$/i.test(key)) continue;
     items.push({
       key,
       lastModified: extractXmlTag(block, 'LastModified'),
@@ -228,19 +233,27 @@ export async function s3ListBackupObjects(
   return items;
 }
 
-export async function s3GetBackupObject(
+export async function s3GetBackupObjectBytes(
   rawCfg: Partial<S3BackupConfig>,
   objectKey: string,
-): Promise<string> {
+): Promise<Uint8Array> {
   const cfg = validateS3Config(rawCfg);
   const cleanKey = objectKey.trim().replace(/^\/+/, '');
   if (!cleanKey) throw new Error('Thiếu tên file sao lưu trên S3/R2');
   const resp = await signedS3Fetch(cfg, 'GET', cleanKey);
-  const text = await resp.text();
   if (!resp.ok) {
+    const text = await resp.text().catch(() => '');
     throw new Error(`Lỗi tải file từ S3/R2 (${resp.status}): ${text.slice(0, 200) || resp.statusText}`);
   }
-  return text;
+  return new Uint8Array(await resp.arrayBuffer());
+}
+
+export async function s3GetBackupObject(
+  rawCfg: Partial<S3BackupConfig>,
+  objectKey: string,
+): Promise<string> {
+  const bytes = await s3GetBackupObjectBytes(rawCfg, objectKey);
+  return new TextDecoder().decode(bytes);
 }
 
 export async function s3DeleteBackupObject(

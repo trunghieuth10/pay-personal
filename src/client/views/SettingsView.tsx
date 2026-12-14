@@ -49,6 +49,7 @@ import {
 import { findInvalidDomainTokens, isLocalDevHost, isRequestHostAllowed, normalizeDomainHost, parseAllowedDomains, validateDomainLockConfig } from '../../shared/allowed-domains';
 import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/backup-crypto';
 import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
+import { gzipCompress, gzipDecompressText, isGzipBytes } from '../../shared/backup-compression';
 import {
   ALL_MODULE_IDS,
   normalizeEnabledModules,
@@ -456,6 +457,8 @@ export function SettingsView({
   const [autoBackupDom, setAutoBackupDom] = useState(1);
   const [autoBackupCron, setAutoBackupCron] = useState('0 2 * * *');
   const [autoBackupIncludeSecrets, setAutoBackupIncludeSecrets] = useState(true);
+  const [autoBackupFormat, setAutoBackupFormat] = useState<'json' | 'sql'>('json');
+  const [autoBackupCompress, setAutoBackupCompress] = useState(true);
   const [autoBackupLastRunAt, setAutoBackupLastRunAt] = useState('');
   const [autoBackupLastStatus, setAutoBackupLastStatus] = useState('');
   const [autoBackupSaving, setAutoBackupSaving] = useState(false);
@@ -690,6 +693,8 @@ export function SettingsView({
     setAutoBackupDom(typeof s.backup_auto_dom === 'number' ? s.backup_auto_dom : 1);
     setAutoBackupCron(s.backup_auto_cron || '0 2 * * *');
     setAutoBackupIncludeSecrets(s.backup_auto_include_secrets !== false);
+    setAutoBackupFormat(s.backup_auto_format === 'sql' ? 'sql' : 'json');
+    setAutoBackupCompress(s.backup_auto_compress !== false);
     setAutoBackupLastRunAt(s.backup_auto_last_run_at || '');
     setAutoBackupLastStatus(s.backup_auto_last_status || '');
     setRetentionCount(String(s.backup_retention_count ?? 7));
@@ -1337,18 +1342,30 @@ export function SettingsView({
     }
   };
 
-  const handleDownloadSqlBackup = async () => {
+  const handleDownloadSqlBackup = async (compress = false) => {
     setBackupBusy(true);
     try {
       const res = await api.exportBackup(backupIncludeSecrets);
       const payload = res.data;
       const sqlText = serializeBackupToSql(payload);
+      const rawBytes = new TextEncoder().encode(sqlText);
       const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-      const blob = new Blob([sqlText], { type: 'application/sql;charset=utf-8' });
+      let blob: Blob;
+      let fileName: string;
+      let sizeNote = `${Math.max(1, Math.round(rawBytes.byteLength / 1024))} KB`;
+      if (compress) {
+        const gzBytes = await gzipCompress(rawBytes);
+        blob = new Blob([gzBytes as BlobPart], { type: 'application/gzip' });
+        fileName = `pay-personal-backup-${dateStr}.sql.gz`;
+        sizeNote = `${Math.max(1, Math.round(rawBytes.byteLength / 1024))} KB → ${Math.max(1, Math.round(gzBytes.byteLength / 1024))} KB`;
+      } else {
+        blob = new Blob([sqlText], { type: 'application/sql;charset=utf-8' });
+        fileName = `pay-personal-backup-${dateStr}.sql`;
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `pay-personal-backup-${dateStr}.sql`;
+      a.download = fileName;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1357,7 +1374,7 @@ export function SettingsView({
       const walletCount = payload.counts?.wallets ?? 0;
       const savingsCount = payload.counts?.savings_books ?? 0;
       notify(
-        `Đã tải file sao lưu SQL (${txCount} giao dịch, ${walletCount} ví, ${savingsCount} sổ tiết kiệm)`,
+        `Đã tải ${fileName} (${sizeNote} · ${txCount} giao dịch, ${walletCount} ví, ${savingsCount} sổ tiết kiệm)`,
       );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không thể tạo file sao lưu SQL', 'error');
@@ -1371,10 +1388,14 @@ export function SettingsView({
     e.target.value = '';
     if (!file) return;
     try {
-      const text = await file.text();
+      const rawBytes = new Uint8Array(await file.arrayBuffer());
+      const text = isGzipBytes(rawBytes)
+        ? await gzipDecompressText(rawBytes)
+        : new TextDecoder().decode(rawBytes);
       const trimmed = text.trimStart();
+      const lowerName = file.name.toLowerCase().replace(/\.gz$/, '');
       const looksLikeSql =
-        file.name.toLowerCase().endsWith('.sql') ||
+        lowerName.endsWith('.sql') ||
         (!trimmed.startsWith('{') && /^(?:--|\/\*|DELETE|INSERT|BEGIN|PRAGMA)/i.test(trimmed));
       if (looksLikeSql) {
         const sqlPayload = parseSqlBackupToPayload(text);
@@ -1445,6 +1466,8 @@ export function SettingsView({
         backup_auto_dom: autoBackupDom,
         backup_auto_cron: autoBackupCron.trim() || '0 2 * * *',
         backup_auto_include_secrets: autoBackupIncludeSecrets,
+        backup_auto_format: autoBackupFormat,
+        backup_auto_compress: autoBackupCompress,
         backup_retention_count: Math.max(0, Math.min(500, Math.round(Number(retentionCount) || 0))),
         backup_retention_days: Math.max(0, Math.min(3650, Math.round(Number(retentionDays) || 0))),
         ...(autoBackupPassword.trim() ? { backup_auto_password: autoBackupPassword.trim() } : {}),
@@ -6112,17 +6135,28 @@ export function SettingsView({
                     type="button"
                     className="btn"
                     disabled={backupBusy || restoring}
-                    onClick={() => void handleDownloadSqlBackup()}
+                    onClick={() => void handleDownloadSqlBackup(false)}
                     title="Xuất file .sql chuẩn SQLite / Cloudflare D1 (có thể khôi phục qua web hoặc chạy trực tiếp bằng wrangler d1 execute)"
                   >
                     <Download size={15} aria-hidden="true" />
-                    <span>Tải file sao lưu (.sql)</span>
+                    <span>Tải sao lưu (.sql)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={backupBusy || restoring}
+                    onClick={() => void handleDownloadSqlBackup(true)}
+                    title="Xuất file .sql nén Gzip (.sql.gz) giảm ~80% dung lượng, khôi phục trực tiếp qua web"
+                  >
+                    <Download size={15} aria-hidden="true" />
+                    <span>Tải SQL nén (.sql.gz)</span>
                   </button>
 
                   <input
                     ref={restoreFileInputRef}
                     type="file"
-                    accept=".json,.sql,application/json,application/sql,text/plain"
+                    accept=".json,.sql,.gz,application/json,application/sql,application/gzip,text/plain"
                     style={{ display: 'none' }}
                     onChange={(e) => void handleSelectRestoreFile(e)}
                   />
@@ -6133,7 +6167,7 @@ export function SettingsView({
                     onClick={() => restoreFileInputRef.current?.click()}
                   >
                     <Upload size={15} aria-hidden="true" />
-                    <span>Chọn file .json / .sql để khôi phục...</span>
+                    <span>Chọn file .json / .sql / .gz để khôi phục...</span>
                   </button>
                 </div>
 
@@ -6643,6 +6677,30 @@ export function SettingsView({
                       )}
                     </div>
                   </label>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                    <label className="field" style={{ gap: 4 }}>
+                      <span className="field-label">Định dạng lưu trữ (khi không đặt mật khẩu)</span>
+                      <select
+                        className="input"
+                        value={autoBackupFormat}
+                        onChange={(e) => setAutoBackupFormat(e.target.value === 'sql' ? 'sql' : 'json')}
+                      >
+                        <option value="json">JSON chuẩn (.json / .json.gz)</option>
+                        <option value="sql">SQL chuẩn D1 (.sql / .sql.gz)</option>
+                      </select>
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', paddingTop: 18 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={autoBackupCompress}
+                          onChange={(e) => setAutoBackupCompress(e.target.checked)}
+                        />
+                        <span>Nén Gzip (.gz) giảm dung lượng</span>
+                      </label>
+                    </div>
+                  </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
