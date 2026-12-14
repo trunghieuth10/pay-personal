@@ -32,7 +32,13 @@ import type {
   PreciousTradeAction,
 } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
-import { reorderArray, normalizeViSearchText } from '../../shared/precious-assets';
+import {
+  computePreciousSummary,
+  convertPreciousUnitPrice,
+  findMatchingPreciousQuote,
+  normalizeViSearchText,
+  reorderArray,
+} from '../../shared/precious-assets';
 import { api } from '../api';
 import { parseXlsxSheets, sheetsToPreciousCsv } from '../xlsx-reader';
 import { useToast } from '../components/Toast';
@@ -278,18 +284,24 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
     [quotes, hAssetType],
   );
 
-  const activeSummary = overview?.summaries?.[ledgerAsset] ?? {
-    asset_type: ledgerAsset,
-    total_cost: 0,
-    current_value: 0,
-    total_quantity: 0,
-    buy_count: 0,
-    sell_count: 0,
-    avg_cost_price: 0,
-    avg_market_price: 0,
-    pnl_amount: 0,
-    pnl_pct: 0,
-  };
+  const activeSummary = useMemo(
+    () =>
+      overview
+        ? computePreciousSummary(ledgerAsset, holdings, quotes)
+        : {
+            asset_type: ledgerAsset,
+            total_cost: 0,
+            current_value: 0,
+            total_quantity: 0,
+            buy_count: 0,
+            sell_count: 0,
+            avg_cost_price: 0,
+            avg_market_price: 0,
+            pnl_amount: 0,
+            pnl_pct: 0,
+          },
+    [overview, ledgerAsset, holdings, quotes],
+  );
 
   const filteredHoldings = useMemo(() => {
     const q = ledgerSearch.trim().toLowerCase();
@@ -1109,8 +1121,9 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
 
                     <div className="mobile-tx-list">
                       {list.map((h) => {
-                        const q = quoteMap.get(h.quote_code);
-                        const curUnit = q && q.buy_price > 0 ? q.buy_price : h.unit_price;
+                        const q = findMatchingPreciousQuote(h.quote_code, h.brand_name, h.asset_type, quoteMap, quotes);
+                        const rawMarketUnit = q && q.buy_price > 0 ? q.buy_price : q && q.sell_price > 0 ? q.sell_price : 0;
+                        const curUnit = q && rawMarketUnit > 0 ? convertPreciousUnitPrice(rawMarketUnit, q.unit, h.unit) : h.unit_price;
                         const curTotal = Math.round(h.quantity * curUnit);
                         const diff = curTotal - h.total_amount;
                         return (
@@ -1221,8 +1234,9 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                         </thead>
                         <tbody>
                           {list.map((h) => {
-                        const q = quoteMap.get(h.quote_code);
-                        const curUnit = q && q.buy_price > 0 ? q.buy_price : h.unit_price;
+                        const q = findMatchingPreciousQuote(h.quote_code, h.brand_name, h.asset_type, quoteMap, quotes);
+                        const rawMarketUnit = q && q.buy_price > 0 ? q.buy_price : q && q.sell_price > 0 ? q.sell_price : 0;
+                        const curUnit = q && rawMarketUnit > 0 ? convertPreciousUnitPrice(rawMarketUnit, q.unit, h.unit) : h.unit_price;
                         const curTotal = Math.round(h.quantity * curUnit);
                         const diff = curTotal - h.total_amount;
                         return (
@@ -1246,18 +1260,18 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                             </td>
                             <td className="align-right mono">{formatVND(h.unit_price)}</td>
                             <td className="align-right mono">
-                              {q && q.buy_price > 0 ? (
+                              {q && rawMarketUnit > 0 ? (
                                 <div>
-                                  <div>{formatVND(q.buy_price)}</div>
+                                  <div>{formatVND(curUnit)}</div>
                                   {h.unit_price > 0 && (
                                     <div
                                       style={{
                                         fontSize: '11px',
-                                        color: q.buy_price >= h.unit_price ? 'var(--emerald-ink)' : 'var(--danger)',
+                                        color: curUnit >= h.unit_price ? 'var(--emerald-ink)' : 'var(--danger)',
                                       }}
                                     >
-                                      {q.buy_price >= h.unit_price ? '+' : ''}
-                                      {(((q.buy_price - h.unit_price) / h.unit_price) * 100).toFixed(2)}%
+                                      {curUnit >= h.unit_price ? '+' : ''}
+                                      {(((curUnit - h.unit_price) / h.unit_price) * 100).toFixed(2)}%
                                     </div>
                                   )}
                                 </div>
@@ -2276,84 +2290,106 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
 
       {/* MODAL: THÊM / SỬA GIAO DỊCH TÍCH LŨY */}
       {showHoldingModal && (
-        <div className="modal-backdrop" onClick={() => setShowHoldingModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingHolding ? 'Sửa giao dịch tích lũy' : 'Thêm giao dịch tích lũy mới'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowHoldingModal(false);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: 660 }}>
             <div className="modal-header">
-              <h3 style={{ margin: 0 }}>{editingHolding ? 'Sửa giao dịch tích lũy' : 'Thêm giao dịch tích lũy'}</h3>
-            </div>
-            <form onSubmit={(e) => void handleSaveHolding(e)} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="form-grid">
-                <label className="field">
-                  <span className="field-label">Loại tài sản</span>
-                  <select
-                    className="input"
-                    value={hAssetType}
-                    disabled={Boolean(editingHolding)}
-                    onChange={(e) => {
-                      const next = e.target.value as 'gold' | 'silver' | 'fx';
-                      setHAssetType(next);
-                      const first = quotes.find((q) => q.asset_type === next);
-                      setHQuoteCode(first?.code || '');
-                      setHBrandName(first?.name || '');
-                      setHUnit(next === 'gold' ? 'chỉ' : next === 'silver' ? 'lượng' : 'USD');
-                      if (first && first.sell_price > 0) setHUnitPrice(String(Math.round(first.sell_price)));
-                    }}
-                  >
-                    <option value="gold">Vàng</option>
-                    <option value="silver">Bạc</option>
-                    <option value="fx">Ngoại tệ</option>
-                  </select>
-                </label>
-                <label className="field">
-                  <span className="field-label">Loại giao dịch</span>
-                  <select className="input" value={hAction} onChange={(e) => setHAction(e.target.value as PreciousTradeAction)}>
-                    <option value="buy">Mua tích lũy</option>
-                    <option value="sell">Bán chốt lời / giảm bớt</option>
-                  </select>
-                </label>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>
+                  {editingHolding ? 'Sửa giao dịch tích lũy' : 'Thêm giao dịch tích lũy mới'}
+                </h3>
+                <p className="panel-sub" style={{ margin: '2px 0 0' }}>
+                  Chọn đúng thương hiệu / mã đối chiếu giá để hệ thống tự tính lãi lỗ theo bảng giá thị trường.
+                </p>
               </div>
-
-              <label className="field">
-                <span className="field-label">Thương hiệu / Mã đối chiếu giá</span>
-                <select
-                  className="input"
-                  value={hQuoteCode}
-                  onChange={(e) => {
-                    const code = e.target.value;
-                    setHQuoteCode(code);
-                    const found = quoteMap.get(code);
-                    if (found) {
-                      setHBrandName(found.name);
-                      setHUnit(found.unit === 'VND' ? found.code.replace('FX:', '') : found.unit);
-                    }
-                  }}
-                >
-                  <option value="">-- Nhập thương hiệu tùy chọn --</option>
-                  {quotesForHoldingAsset.map((q) => (
-                    <option key={q.code} value={q.code}>
-                      {q.name} ({formatPriceNumber(q.sell_price, q.unit)})
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="field">
-                <span className="field-label">Tên hiển thị</span>
-                <input
-                  className="input"
-                  required
-                  value={hBrandName}
-                  onChange={(e) => setHBrandName(e.target.value)}
-                  placeholder="Ví dụ: Vàng nhẫn SJC 9999"
-                />
-              </label>
-
-              <div className="form-grid">
-                <label className="field">
-                  <span className="field-label">Ngày giao dịch</span>
-                  <input type="date" className="input" required value={hDate} onChange={(e) => setHDate(e.target.value)} />
-                </label>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setShowHoldingModal(false)}
+                aria-label="Đóng"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSaveHolding(e)}>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="form-grid">
+                  <label className="field">
+                    <span className="field-label">Loại tài sản</span>
+                    <select
+                      className="select"
+                      value={hAssetType}
+                      disabled={Boolean(editingHolding)}
+                      onChange={(e) => {
+                        const next = e.target.value as 'gold' | 'silver' | 'fx';
+                        setHAssetType(next);
+                        const first = quotes.find((q) => q.asset_type === next);
+                        setHQuoteCode(first?.code || '');
+                        setHBrandName(first?.name || '');
+                        setHUnit(next === 'gold' ? 'chỉ' : next === 'silver' ? 'lượng' : 'USD');
+                        if (first && first.sell_price > 0) setHUnitPrice(String(Math.round(first.sell_price)));
+                      }}
+                    >
+                      <option value="gold">Vàng</option>
+                      <option value="silver">Bạc</option>
+                      <option value="fx">Ngoại tệ</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Loại giao dịch</span>
+                    <select className="select" value={hAction} onChange={(e) => setHAction(e.target.value as PreciousTradeAction)}>
+                      <option value="buy">Mua tích lũy</option>
+                      <option value="sell">Bán chốt lời / giảm bớt</option>
+                    </select>
+                  </label>
+
+                  <label className="field" style={{ gridColumn: '1 / -1' }}>
+                    <span className="field-label">Thương hiệu / Mã đối chiếu giá</span>
+                    <select
+                      className="select"
+                      value={hQuoteCode}
+                      onChange={(e) => {
+                        const code = e.target.value;
+                        setHQuoteCode(code);
+                        const found = quoteMap.get(code);
+                        if (found) {
+                          setHBrandName(found.name);
+                          setHUnit(found.unit === 'VND' ? found.code.replace('FX:', '') : found.unit);
+                        }
+                      }}
+                    >
+                      <option value="">-- Nhập thương hiệu tùy chọn --</option>
+                      {quotesForHoldingAsset.map((q) => (
+                        <option key={q.code} value={q.code}>
+                          {q.name} ({formatPriceNumber(q.sell_price, q.unit)})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="field" style={{ gridColumn: '1 / -1' }}>
+                    <span className="field-label">Tên hiển thị</span>
+                    <input
+                      className="input"
+                      required
+                      value={hBrandName}
+                      onChange={(e) => setHBrandName(e.target.value)}
+                      placeholder="VD: Vàng nhẫn DOJI Hưng Thịnh Vượng"
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span className="field-label">Ngày giao dịch</span>
+                    <input type="date" className="input" required value={hDate} onChange={(e) => setHDate(e.target.value)} />
+                  </label>
+
                   <label className="field">
                     <span className="field-label">Số lượng</span>
                     <input
@@ -2362,107 +2398,119 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                       min="0.0001"
                       className="input mono"
                       required
+                      placeholder="VD: 1"
                       value={hQuantity}
                       onChange={(e) => setHQuantity(e.target.value)}
                     />
                   </label>
+
                   <label className="field">
                     <span className="field-label">Đơn vị</span>
-                    <input className="input" required value={hUnit} onChange={(e) => setHUnit(e.target.value)} />
+                    <input
+                      className="input"
+                      required
+                      placeholder="VD: chỉ"
+                      value={hUnit}
+                      onChange={(e) => setHUnit(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="field">
+                    <span className="field-label">Đơn giá (VNĐ / {hUnit || 'đơn vị'})</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="number"
+                        step="any"
+                        min="1"
+                        className="input mono"
+                        required
+                        placeholder="VD: 13470000"
+                        value={hUnitPrice}
+                        onChange={(e) => setHUnitPrice(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ whiteSpace: 'nowrap' }}
+                        onClick={() => {
+                          const q = findMatchingPreciousQuote(hQuoteCode, hBrandName, hAssetType, quoteMap, quotes);
+                          if (!q) {
+                            notify('Hãy chọn mã đối chiếu giá trước hoặc cập nhật bảng giá', 'info');
+                            return;
+                          }
+                          const raw = hAction === 'sell' ? q.buy_price || q.sell_price : q.sell_price || q.buy_price;
+                          const scaled = convertPreciousUnitPrice(raw, q.unit, hUnit);
+                          setHUnitPrice(String(Math.round(scaled)));
+                        }}
+                      >
+                        Giá hiện tại
+                      </button>
+                    </div>
                   </label>
                 </div>
-              </div>
 
-              <label className="field">
-                <span className="field-label">Đơn giá (VNĐ / {hUnit || 'đơn vị'})</span>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    type="number"
-                    step="any"
-                    min="1"
-                    className="input mono"
-                    required
-                    value={hUnitPrice}
-                    onChange={(e) => setHUnitPrice(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      const q = quoteMap.get(hQuoteCode);
-                      if (!q) {
-                        notify('Hãy chọn mã đối chiếu giá trước hoặc cập nhật bảng giá', 'info');
-                        return;
-                      }
-                      const p = hAction === 'sell' ? q.buy_price || q.sell_price : q.sell_price || q.buy_price;
-                      setHUnitPrice(String(Math.round(p)));
-                    }}
-                  >
-                    Giá hiện tại
-                  </button>
-                </div>
-              </label>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className={`filter-chip${hExtraTab === 'note' ? ' is-active' : ''}`}
-                    onClick={() => setHExtraTab('note')}
-                  >
-                    Ghi chú
-                  </button>
-                  <button
-                    type="button"
-                    className={`filter-chip${hExtraTab === 'image' ? ' is-active' : ''}`}
-                    onClick={() => setHExtraTab('image')}
-                  >
-                    Hình ảnh {hImageDataUrl ? '✓' : ''}
-                  </button>
-                </div>
-                {hExtraTab === 'note' ? (
-                  <textarea
-                    className="textarea"
-                    rows={2}
-                    value={hNote}
-                    onChange={(e) => setHNote(e.target.value)}
-                    placeholder="Ghi chú về tích lũy, nơi mua, số hóa đơn (tùy chọn)"
-                  />
-                ) : (
-                  <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        void compressImageFileToDataUrl(file)
-                          .then((dataUrl) => setHImageDataUrl(dataUrl))
-                          .catch((err) => notify(err instanceof Error ? err.message : 'Lỗi tải ảnh', 'error'));
-                      }}
-                    />
-                    {hImageDataUrl && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <img
-                          src={hImageDataUrl}
-                          alt="Ảnh chứng từ"
-                          style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border-subtle)' }}
-                        />
-                        <button type="button" className="btn btn-sm" onClick={() => setHImageDataUrl(null)}>
-                          Xóa ảnh
-                        </button>
-                      </div>
-                    )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`filter-chip${hExtraTab === 'note' ? ' is-active' : ''}`}
+                      onClick={() => setHExtraTab('note')}
+                    >
+                      Ghi chú
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-chip${hExtraTab === 'image' ? ' is-active' : ''}`}
+                      onClick={() => setHExtraTab('image')}
+                    >
+                      Hình ảnh {hImageDataUrl ? '✓' : ''}
+                    </button>
                   </div>
-                )}
+                  {hExtraTab === 'note' ? (
+                    <textarea
+                      className="textarea"
+                      rows={2}
+                      value={hNote}
+                      onChange={(e) => setHNote(e.target.value)}
+                      placeholder="Ghi chú về tích lũy, nơi mua, số hóa đơn (tùy chọn)"
+                    />
+                  ) : (
+                    <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          void compressImageFileToDataUrl(file)
+                            .then((dataUrl) => setHImageDataUrl(dataUrl))
+                            .catch((err) => notify(err instanceof Error ? err.message : 'Lỗi tải ảnh', 'error'));
+                        }}
+                      />
+                      {hImageDataUrl && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <img
+                            src={hImageDataUrl}
+                            alt="Ảnh chứng từ"
+                            style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border-subtle)' }}
+                          />
+                          <button type="button" className="btn btn-sm" onClick={() => setHImageDataUrl(null)}>
+                            Xóa ảnh
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+              <div className="modal-footer">
                 <button type="button" className="btn" onClick={() => setShowHoldingModal(false)}>
-                  Hủy
+                  Huỷ
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={savingHolding}>
-                  {savingHolding ? 'Đang lưu...' : 'Lưu'}
+                  <Plus size={14} aria-hidden="true" />
+                  <span>{savingHolding ? 'Đang lưu...' : editingHolding ? 'Lưu thay đổi' : 'Lưu giao dịch'}</span>
                 </button>
               </div>
             </form>

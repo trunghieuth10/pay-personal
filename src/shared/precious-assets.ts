@@ -42,6 +42,84 @@ export function extractJsonByPath(input: unknown, path: string | undefined): unk
   return cur;
 }
 
+function normalizePreciousMatchText(raw: string): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function findMatchingPreciousQuote(
+  quoteCode: string,
+  brandName: string,
+  assetType: string,
+  quoteMap: Map<string, PreciousQuoteRecord>,
+  quotes: PreciousQuoteRecord[],
+): PreciousQuoteRecord | undefined {
+  const code = String(quoteCode || '').trim();
+  if (code && !code.startsWith('MANUAL:')) {
+    const exact = quoteMap.get(code);
+    if (exact) return exact;
+  }
+
+  const normBrand = normalizePreciousMatchText(brandName);
+  const normCode = normalizePreciousMatchText(code);
+  const sameAsset = quotes.filter((q) => q.asset_type === assetType && (q.buy_price > 0 || q.sell_price > 0));
+  if (sameAsset.length === 0) return undefined;
+
+  if (normBrand) {
+    const exactName = sameAsset.find((q) => normalizePreciousMatchText(q.name) === normBrand);
+    if (exactName) return exactName;
+
+    const included = sameAsset.find((q) => {
+      const nq = normalizePreciousMatchText(q.name);
+      return nq.includes(normBrand) || normBrand.includes(nq);
+    });
+    if (included) return included;
+
+    const brandTokens = normBrand.split(' ').filter((t) => t.length >= 2);
+    if (brandTokens.length > 0) {
+      let best: PreciousQuoteRecord | undefined;
+      let bestScore = 0;
+      for (const q of sameAsset) {
+        const nq = normalizePreciousMatchText(q.name);
+        const hits = brandTokens.filter((t) => nq.includes(t)).length;
+        if (hits > bestScore && hits >= Math.min(2, brandTokens.length)) {
+          bestScore = hits;
+          best = q;
+        }
+      }
+      if (best) return best;
+    }
+  }
+
+  if (normCode && !code.startsWith('MANUAL:')) {
+    return sameAsset.find((q) => normalizePreciousMatchText(q.code) === normCode);
+  }
+  return undefined;
+}
+
+export function convertPreciousUnitPrice(
+  quotePrice: number,
+  quoteUnit: string,
+  holdingUnit: string,
+): number {
+  const p = Number(quotePrice || 0);
+  if (!Number.isFinite(p) || p <= 0) return 0;
+  const qu = normalizePreciousMatchText(quoteUnit);
+  const hu = normalizePreciousMatchText(holdingUnit);
+  if (!qu || !hu || qu === hu) return p;
+  if (qu === 'luong' && hu === 'chi') return p / 10;
+  if (qu === 'chi' && hu === 'luong') return p * 10;
+  if (qu === 'kg' && hu === 'luong') return p / 26.6667;
+  if (qu === 'luong' && hu === 'kg') return p * 26.6667;
+  return p;
+}
+
 export function computePreciousSummary(
   assetType: 'gold' | 'silver' | 'fx',
   holdings: PreciousHoldingRecord[],
@@ -60,8 +138,11 @@ export function computePreciousSummary(
     quoteMap.set(q.code, q);
   }
 
-  // Track net quantity & average cost per quote_code
-  const buckets = new Map<string, { qty: number; cost: number }>();
+  // Track net quantity & average cost per matched quote_code + brand + unit
+  const buckets = new Map<
+    string,
+    { code: string; brandName: string; unit: string; qty: number; cost: number }
+  >();
   let buyCount = 0;
   let sellCount = 0;
 
@@ -70,7 +151,14 @@ export function computePreciousSummary(
     const total = Math.max(0, Number(h.total_amount) || qty * (Number(h.unit_price) || 0));
     if (qty <= 0) continue;
 
-    const bucket = buckets.get(h.quote_code) || { qty: 0, cost: 0 };
+    const bucketKey = `${h.quote_code}|${normalizePreciousMatchText(h.brand_name)}|${normalizePreciousMatchText(h.unit)}`;
+    const bucket = buckets.get(bucketKey) || {
+      code: h.quote_code,
+      brandName: h.brand_name,
+      unit: h.unit,
+      qty: 0,
+      cost: 0,
+    };
     if (h.action === 'sell') {
       sellCount += 1;
       if (bucket.qty > 0) {
@@ -83,26 +171,36 @@ export function computePreciousSummary(
       bucket.qty += qty;
       bucket.cost += total;
     }
-    buckets.set(h.quote_code, bucket);
+    buckets.set(bucketKey, bucket);
   }
 
   let totalQty = 0;
   let totalCost = 0;
   let currentValue = 0;
 
-  for (const [code, bucket] of buckets.entries()) {
+  for (const bucket of buckets.values()) {
     if (bucket.qty <= 0.000001) continue;
     totalQty += bucket.qty;
     totalCost += bucket.cost;
 
-    const quote = quoteMap.get(code);
+    const quote = findMatchingPreciousQuote(
+      bucket.code,
+      bucket.brandName,
+      assetType,
+      quoteMap,
+      quotes,
+    );
     // Valuation uses buy_price (giá đơn vị mua lại của khách) or falls back to avg cost
-    const marketUnitPrice =
+    const rawUnitPrice =
       quote && quote.buy_price > 0
         ? quote.buy_price
         : quote && quote.sell_price > 0
           ? quote.sell_price
-          : bucket.cost / bucket.qty;
+          : 0;
+    const marketUnitPrice =
+      quote && rawUnitPrice > 0
+        ? convertPreciousUnitPrice(rawUnitPrice, quote.unit, bucket.unit)
+        : bucket.cost / bucket.qty;
     currentValue += bucket.qty * marketUnitPrice;
   }
 
