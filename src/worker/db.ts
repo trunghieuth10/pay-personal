@@ -707,6 +707,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       open_date TEXT NOT NULL,
       maturity_date TEXT,
       rollover_mode TEXT NOT NULL DEFAULT 'principal_and_interest',
+      interest_payment_mode TEXT NOT NULL DEFAULT 'end_of_term',
       status TEXT NOT NULL DEFAULT 'active',
       settled_at TEXT,
       settled_amount INTEGER,
@@ -715,6 +716,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       reminder_days_before INTEGER NOT NULL DEFAULT 3,
       last_maturity_notified_date TEXT,
       linked_open_tx_id INTEGER,
+      linked_interest_tx_id INTEGER,
       linked_settle_tx_id INTEGER,
       note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
@@ -850,7 +852,9 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
 
   if ((sbInfo.results || []).length > 0) {
     const sbCols = colSet(sbInfo);
+    if (!sbCols.has('interest_payment_mode')) alterStmts.push(db.prepare("ALTER TABLE savings_books ADD COLUMN interest_payment_mode TEXT NOT NULL DEFAULT 'end_of_term'"));
     if (!sbCols.has('linked_open_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_open_tx_id INTEGER'));
+    if (!sbCols.has('linked_interest_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_interest_tx_id INTEGER'));
     if (!sbCols.has('linked_settle_tx_id')) alterStmts.push(db.prepare('ALTER TABLE savings_books ADD COLUMN linked_settle_tx_id INTEGER'));
   }
 

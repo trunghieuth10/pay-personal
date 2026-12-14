@@ -404,6 +404,7 @@ export async function exportSavingsBooksCsv(db: D1Database): Promise<string> {
       'Ngày mở',
       'Ngày đáo hạn',
       'Chế độ đáo hạn',
+      'Hình thức trả lãi',
       'Trạng thái',
       'Lãi rút trước hạn (%)',
       'Ghi chú',
@@ -419,6 +420,7 @@ export async function exportSavingsBooksCsv(db: D1Database): Promise<string> {
       String(b.open_date || ''),
       String(b.maturity_date || ''),
       String(b.rollover_mode || 'principal_and_interest'),
+      String(b.interest_payment_mode || 'end_of_term'),
       String(b.status || 'active'),
       Number(b.early_withdrawal_rate_pct ?? 0.1),
       String(b.note || ''),
@@ -446,6 +448,7 @@ export async function importSavingsBooksCsv(
   const idxOpen = findCol(normalizedHeaders, 'ngay mo', 'open date');
   const idxMaturity = findCol(normalizedHeaders, 'dao han', 'maturity');
   const idxRollover = findCol(normalizedHeaders, 'che do', 'rollover');
+  const idxInterestPay = findCol(normalizedHeaders, 'hinh thuc tra lai', 'tra lai', 'interest payment', 'lai dau ky');
   const idxEarly = findCol(normalizedHeaders, 'truoc han', 'early');
   const idxNote = findCol(normalizedHeaders, 'ghi chu', 'note');
 
@@ -500,6 +503,13 @@ export async function importSavingsBooksCsv(
       rawRoll === 'principal_only' || rawRoll === 'close' || rawRoll === 'principal_and_interest'
         ? rawRoll
         : 'principal_and_interest';
+    const rawPayMode = idxInterestPay >= 0 ? (r[idxInterestPay] || '').trim().toLowerCase() : '';
+    const interestPaymentMode =
+      rawPayMode === 'upfront' || rawPayMode.includes('dau ky') || rawPayMode.includes('đầu kỳ')
+        ? 'upfront'
+        : rawPayMode === 'monthly' || rawPayMode.includes('hang thang') || rawPayMode.includes('hàng tháng') || rawPayMode.includes('dinh ky') || rawPayMode.includes('định kỳ')
+          ? 'monthly'
+          : 'end_of_term';
     const accNum = idxAcc >= 0 ? (r[idxAcc] || '').trim().slice(0, 40) : '';
     const note = idxNote >= 0 ? (r[idxNote] || '').trim().slice(0, 300) : '';
 
@@ -508,9 +518,9 @@ export async function importSavingsBooksCsv(
         .prepare(
           `INSERT INTO savings_books (
             bank_code, bank_name, book_name, account_number, principal, interest_rate_pct,
-            term_months, open_date, maturity_date, rollover_mode, status,
+            term_months, open_date, maturity_date, rollover_mode, interest_payment_mode, status,
             early_withdrawal_rate_pct, reminder_enabled, reminder_days_before, note, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, 1, 3, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, 1, 3, ?, ?, ?)`,
         )
         .bind(
           bankCode,
@@ -523,6 +533,7 @@ export async function importSavingsBooksCsv(
           openDate,
           maturityDate,
           rolloverMode,
+          interestPaymentMode,
           earlyRate,
           note,
           nowIso,

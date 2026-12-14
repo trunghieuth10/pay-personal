@@ -1167,6 +1167,7 @@ export interface PreciousOverviewResponse {
 
 
 export type SavingsRolloverMode = 'none' | 'principal_only' | 'principal_and_interest';
+export type SavingsInterestPaymentMode = 'end_of_term' | 'upfront' | 'monthly';
 export type SavingsBookStatus = 'active' | 'settled';
 
 export interface SavingsLinkedTxPreview {
@@ -1191,6 +1192,7 @@ export interface SavingsBookRecord {
   open_date: string;
   maturity_date: string | null;
   rollover_mode: SavingsRolloverMode;
+  interest_payment_mode: SavingsInterestPaymentMode;
   status: SavingsBookStatus;
   settled_at: string | null;
   settled_amount: number | null;
@@ -1199,8 +1201,10 @@ export interface SavingsBookRecord {
   reminder_days_before: number;
   last_maturity_notified_date: string | null;
   linked_open_tx_id: number | null;
+  linked_interest_tx_id: number | null;
   linked_settle_tx_id: number | null;
   linked_open_tx?: SavingsLinkedTxPreview | null;
+  linked_interest_tx?: SavingsLinkedTxPreview | null;
   linked_settle_tx?: SavingsLinkedTxPreview | null;
   note: string;
   created_at: string;
@@ -1244,6 +1248,7 @@ export interface CreateSavingsBookInput {
   open_date?: string;
   maturity_date?: string | null;
   rollover_mode?: SavingsRolloverMode;
+  interest_payment_mode?: SavingsInterestPaymentMode;
   early_withdrawal_rate_pct?: number;
   reminder_enabled?: boolean;
   reminder_days_before?: number;
@@ -1251,9 +1256,14 @@ export interface CreateSavingsBookInput {
   create_transaction?: boolean;
   linked_open_tx_id?: number | null;
   exclude_linked_open_from_report?: boolean;
+  create_interest_transaction?: boolean;
+  linked_interest_tx_id?: number | null;
+  exclude_linked_interest_from_report?: boolean;
 }
 
-export type UpdateSavingsBookInput = Partial<Omit<CreateSavingsBookInput, 'create_transaction'>> & {
+export type UpdateSavingsBookInput = Partial<
+  Omit<CreateSavingsBookInput, 'create_transaction' | 'create_interest_transaction'>
+> & {
   linked_settle_tx_id?: number | null;
 };
 

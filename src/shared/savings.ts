@@ -1,4 +1,4 @@
-import type { SavingsBookRecord, SavingsBookSummary, SavingsRolloverMode } from './types';
+import type { SavingsBookRecord, SavingsBookSummary, SavingsInterestPaymentMode, SavingsRolloverMode } from './types';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -19,6 +19,12 @@ export const SAVINGS_ROLLOVER_LABELS: Record<SavingsRolloverMode, string> = {
   principal_and_interest: 'Tái tục gốc & lãi',
   principal_only: 'Tái tục gốc, lãi về TK',
   none: 'Tất toán toàn bộ về TK',
+};
+
+export const SAVINGS_INTEREST_PAYMENT_LABELS: Record<SavingsInterestPaymentMode, string> = {
+  end_of_term: 'Lãi cuối kỳ',
+  upfront: 'Lãi đầu kỳ',
+  monthly: 'Lãi định kỳ hàng tháng',
 };
 
 export function toVnDateString(now: Date = new Date()): string {
@@ -112,16 +118,29 @@ export function computeSavingsSummary(
     ? calculateSimpleInterest(book.principal, book.interest_rate_pct, totalTermDays)
     : calculateSimpleInterest(book.principal, book.interest_rate_pct, Math.max(rawElapsed, 30));
 
-  const accruedInterest =
-    book.status === 'settled' && typeof book.settled_amount === 'number'
-      ? Math.max(0, book.settled_amount - book.principal)
-      : calculateSimpleInterest(book.principal, book.interest_rate_pct, daysElapsed);
+  const interestMode: SavingsInterestPaymentMode = book.interest_payment_mode || 'end_of_term';
 
   const earlyWithdrawalInterest = calculateSimpleInterest(
     book.principal,
     book.early_withdrawal_rate_pct,
     rawElapsed,
   );
+
+  const accruedInterest =
+    book.status === 'settled' && typeof book.settled_amount === 'number'
+      ? interestMode === 'upfront'
+        ? Math.max(0, expectedInterest - Math.max(0, book.principal - book.settled_amount))
+        : interestMode === 'monthly'
+          ? expectedInterest
+          : Math.max(0, book.settled_amount - book.principal)
+      : interestMode === 'upfront'
+        ? expectedInterest
+        : calculateSimpleInterest(book.principal, book.interest_rate_pct, daysElapsed);
+
+  const expectedMaturityTotal =
+    interestMode === 'upfront' || interestMode === 'monthly'
+      ? book.principal
+      : book.principal + expectedInterest;
 
   const isMatured = book.status === 'active' && daysUntilMaturity !== null && daysUntilMaturity <= 0;
   const isDueSoon =
@@ -131,13 +150,13 @@ export function computeSavingsSummary(
     daysUntilMaturity <= Math.max(0, book.reminder_days_before);
 
   return {
-    book: { ...book, maturity_date: maturityDate },
+    book: { ...book, interest_payment_mode: interestMode, maturity_date: maturityDate },
     days_elapsed: rawElapsed,
     total_term_days: totalTermDays,
     days_until_maturity: daysUntilMaturity,
     progress_pct: progressPct,
     expected_interest: expectedInterest,
-    expected_maturity_total: book.principal + expectedInterest,
+    expected_maturity_total: expectedMaturityTotal,
     accrued_interest: accruedInterest,
     early_withdrawal_interest: earlyWithdrawalInterest,
     is_due_soon: isDueSoon,
@@ -176,10 +195,17 @@ export function formatSavingsReminderMessage(items: SavingsBookSummary[]): strin
         : d === 0
           ? `Đáo hạn HÔM NAY (${b.maturity_date})`
           : `Còn ${d} ngày (${b.maturity_date})`;
+    const payMode = b.interest_payment_mode || 'end_of_term';
+    const interestNote =
+      payMode === 'upfront'
+        ? `lãi đầu kỳ đã nhận +${fmtVnd(item.expected_interest)}`
+        : payMode === 'monthly'
+          ? `lãi định kỳ +${fmtVnd(item.expected_interest)}`
+          : `+${fmtVnd(item.expected_interest)}`;
     return [
       `• <b>${b.book_name}</b> (${b.bank_name})`,
-      `  Gốc: <b>${fmtVnd(b.principal)}</b> · Lãi ${b.interest_rate_pct}%/năm (${b.term_months}T)`,
-      `  Dự kiến nhận: <b>${fmtVnd(item.expected_maturity_total)}</b> (+${fmtVnd(item.expected_interest)})`,
+      `  Gốc: <b>${fmtVnd(b.principal)}</b> · Lãi ${b.interest_rate_pct}%/năm (${b.term_months}T · ${SAVINGS_INTEREST_PAYMENT_LABELS[payMode]})`,
+      `  Nhận khi đáo hạn: <b>${fmtVnd(item.expected_maturity_total)}</b> (${interestNote})`,
       `  ⏰ ${dueLabel} · ${SAVINGS_ROLLOVER_LABELS[b.rollover_mode]}`,
     ].join('\n');
   });

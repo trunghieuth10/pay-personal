@@ -329,7 +329,7 @@ export async function resetSelectedData(
     if (!set.has('savings_books')) {
       stmts.push(
         db.prepare(
-          'UPDATE savings_books SET linked_open_tx_id = NULL, linked_settle_tx_id = NULL WHERE linked_open_tx_id IS NOT NULL OR linked_settle_tx_id IS NOT NULL',
+          'UPDATE savings_books SET linked_open_tx_id = NULL, linked_interest_tx_id = NULL, linked_settle_tx_id = NULL WHERE linked_open_tx_id IS NOT NULL OR linked_interest_tx_id IS NOT NULL OR linked_settle_tx_id IS NOT NULL',
         ),
       );
     }

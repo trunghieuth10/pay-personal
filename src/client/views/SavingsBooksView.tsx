@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
 import {
+  SAVINGS_INTEREST_PAYMENT_LABELS,
   SAVINGS_ROLLOVER_LABELS,
   SAVINGS_TERM_PRESETS,
   calculateSimpleInterest,
@@ -28,6 +29,7 @@ import {
 } from '../../shared/savings';
 import type {
   SavingsBookSummary,
+  SavingsInterestPaymentMode,
   SavingsLinkedTxPreview,
   SavingsOverviewResponse,
   SavingsRolloverMode,
@@ -47,7 +49,8 @@ interface SavingsBooksViewProps {
 
 type OpenTxMode = 'none' | 'create' | 'link';
 type SettleTxMode = 'create' | 'link' | 'none';
-type TermFilter = 'all' | 'term' | 'demand' | 'due_soon' | 'linked' | 'unlinked';
+type InterestTxMode = 'none' | 'create' | 'link';
+type TermFilter = 'all' | 'term' | 'demand' | 'due_soon' | 'linked' | 'unlinked' | 'upfront' | 'end_of_term' | 'monthly';
 type SortKey = 'maturity_asc' | 'principal_desc' | 'rate_desc' | 'newest';
 
 interface BookFormState {
@@ -60,6 +63,7 @@ interface BookFormState {
   term_months: number;
   open_date: string;
   rollover_mode: SavingsRolloverMode;
+  interest_payment_mode: SavingsInterestPaymentMode;
   early_withdrawal_rate_pct: string;
   reminder_enabled: boolean;
   reminder_days_before: number;
@@ -67,6 +71,9 @@ interface BookFormState {
   open_tx_mode: OpenTxMode;
   linked_open_tx: SavingsLinkedTxPreview | null;
   exclude_linked_open_from_report: boolean;
+  interest_tx_mode: InterestTxMode;
+  linked_interest_tx: SavingsLinkedTxPreview | null;
+  exclude_linked_interest_from_report: boolean;
 }
 
 function defaultForm(): BookFormState {
@@ -80,6 +87,7 @@ function defaultForm(): BookFormState {
     term_months: 6,
     open_date: toVnDateString(),
     rollover_mode: 'principal_and_interest',
+    interest_payment_mode: 'end_of_term',
     early_withdrawal_rate_pct: '0.1',
     reminder_enabled: true,
     reminder_days_before: 3,
@@ -87,6 +95,9 @@ function defaultForm(): BookFormState {
     open_tx_mode: 'none',
     linked_open_tx: null,
     exclude_linked_open_from_report: true,
+    interest_tx_mode: 'none',
+    linked_interest_tx: null,
+    exclude_linked_interest_from_report: false,
   };
 }
 
@@ -367,6 +378,8 @@ export default function SavingsBooksView({
   );
   const [rolloverRate, setRolloverRate] = useState('');
   const [rolloverTerm, setRolloverTerm] = useState(6);
+  const [rolloverInterestTxMode, setRolloverInterestTxMode] = useState<SettleTxMode>('none');
+  const [rolloverLinkedTx, setRolloverLinkedTx] = useState<SavingsLinkedTxPreview | null>(null);
   const [rollingOver, setRollingOver] = useState(false);
 
   const load = useCallback(async () => {
@@ -416,8 +429,11 @@ export default function SavingsBooksView({
       if (filterType === 'term' && b.term_months <= 0) return false;
       if (filterType === 'demand' && b.term_months > 0) return false;
       if (filterType === 'due_soon' && !item.is_due_soon && !item.is_matured) return false;
-      if (filterType === 'linked' && !b.linked_open_tx_id && !b.linked_settle_tx_id) return false;
-      if (filterType === 'unlinked' && (b.linked_open_tx_id || b.linked_settle_tx_id)) return false;
+      if (filterType === 'upfront' && b.interest_payment_mode !== 'upfront') return false;
+      if (filterType === 'end_of_term' && b.interest_payment_mode !== 'end_of_term') return false;
+      if (filterType === 'monthly' && b.interest_payment_mode !== 'monthly') return false;
+      if (filterType === 'linked' && !b.linked_open_tx_id && !b.linked_interest_tx_id && !b.linked_settle_tx_id) return false;
+      if (filterType === 'unlinked' && (b.linked_open_tx_id || b.linked_interest_tx_id || b.linked_settle_tx_id)) return false;
       if (!q) return true;
       return (
         b.book_name.toLowerCase().includes(q) ||
@@ -426,8 +442,10 @@ export default function SavingsBooksView({
         b.account_number.toLowerCase().includes(q) ||
         b.note.toLowerCase().includes(q) ||
         (b.linked_open_tx?.description.toLowerCase().includes(q) ?? false) ||
+        (b.linked_interest_tx?.description.toLowerCase().includes(q) ?? false) ||
         (b.linked_settle_tx?.description.toLowerCase().includes(q) ?? false) ||
         (b.linked_open_tx_id ? `#${b.linked_open_tx_id}`.includes(q) : false) ||
+        (b.linked_interest_tx_id ? `#${b.linked_interest_tx_id}`.includes(q) : false) ||
         (b.linked_settle_tx_id ? `#${b.linked_settle_tx_id}`.includes(q) : false)
       );
     });
@@ -483,6 +501,7 @@ export default function SavingsBooksView({
       term_months: b.term_months,
       open_date: b.open_date,
       rollover_mode: b.rollover_mode,
+      interest_payment_mode: b.interest_payment_mode || 'end_of_term',
       early_withdrawal_rate_pct: String(b.early_withdrawal_rate_pct),
       reminder_enabled: b.reminder_enabled,
       reminder_days_before: b.reminder_days_before,
@@ -490,17 +509,31 @@ export default function SavingsBooksView({
       open_tx_mode: b.linked_open_tx_id ? 'link' : 'none',
       linked_open_tx: b.linked_open_tx || null,
       exclude_linked_open_from_report: b.linked_open_tx?.exclude_from_report ?? true,
+      interest_tx_mode: b.linked_interest_tx_id ? 'link' : 'none',
+      linked_interest_tx: b.linked_interest_tx || null,
+      exclude_linked_interest_from_report: b.linked_interest_tx?.exclude_from_report ?? false,
     });
     setModalOpen(true);
+  };
+
+  const computeDefaultSettleAmount = (item: SavingsBookSummary, early: boolean) => {
+    if (!early) return item.expected_maturity_total;
+    const payMode = item.book.interest_payment_mode || 'end_of_term';
+    if (payMode === 'upfront') {
+      return Math.max(
+        0,
+        item.book.principal - Math.max(0, item.expected_interest - item.early_withdrawal_interest),
+      );
+    }
+    if (payMode === 'monthly') return item.book.principal;
+    return item.book.principal + item.early_withdrawal_interest;
   };
 
   const openSettleModal = (item: SavingsBookSummary) => {
     const early = !item.is_matured && item.book.term_months > 0;
     setSettleTarget(item);
     setSettleEarly(early);
-    const defaultAmt = early
-      ? item.book.principal + item.early_withdrawal_interest
-      : item.expected_maturity_total;
+    const defaultAmt = computeDefaultSettleAmount(item, early);
     setSettleAmount(String(defaultAmt));
     setSettleDate(toVnDateString());
     setSettleTxMode('create');
@@ -515,6 +548,8 @@ export default function SavingsBooksView({
     );
     setRolloverRate(String(item.book.interest_rate_pct));
     setRolloverTerm(item.book.term_months || 6);
+    setRolloverInterestTxMode('none');
+    setRolloverLinkedTx(null);
   };
 
   const previewMaturityDate = useMemo(
@@ -542,7 +577,11 @@ export default function SavingsBooksView({
       return;
     }
     if (form.open_tx_mode === 'link' && !form.linked_open_tx) {
-      notify('Vui lòng chọn giao dịch cũ để liên kết hoặc đổi chế độ', 'error');
+      notify('Vui lòng chọn giao dịch mở sổ cũ để liên kết hoặc đổi chế độ', 'error');
+      return;
+    }
+    if (form.interest_payment_mode === 'upfront' && form.interest_tx_mode === 'link' && !form.linked_interest_tx) {
+      notify('Vui lòng chọn giao dịch nhận lãi đầu kỳ cũ để liên kết hoặc đổi chế độ', 'error');
       return;
     }
     setSubmitting(true);
@@ -557,32 +596,57 @@ export default function SavingsBooksView({
         term_months: Number(form.term_months) || 0,
         open_date: form.open_date,
         rollover_mode: form.rollover_mode,
+        interest_payment_mode: form.interest_payment_mode,
         early_withdrawal_rate_pct: Number(form.early_withdrawal_rate_pct) || 0.1,
         reminder_enabled: form.reminder_enabled,
         reminder_days_before: Number(form.reminder_days_before) || 3,
         note: form.note.trim(),
       };
+      const upfrontInterestTxLink =
+        form.interest_payment_mode === 'upfront' && form.interest_tx_mode === 'link'
+          ? form.linked_interest_tx?.id ?? null
+          : null;
+      const excludeInterestFromReport =
+        form.interest_payment_mode === 'upfront' && form.interest_tx_mode === 'link'
+          ? form.exclude_linked_interest_from_report
+          : false;
+
       if (editingId) {
         await api.updateSavingsBook(editingId, {
           ...basePayload,
           linked_open_tx_id: form.open_tx_mode === 'link' ? form.linked_open_tx?.id ?? null : null,
           exclude_linked_open_from_report:
             form.open_tx_mode === 'link' ? form.exclude_linked_open_from_report : false,
+          linked_interest_tx_id: upfrontInterestTxLink,
+          exclude_linked_interest_from_report: excludeInterestFromReport,
         });
         notify('Đã cập nhật sổ tiết kiệm', 'ok');
-        if (form.open_tx_mode === 'link' && form.exclude_linked_open_from_report) {
+        if (
+          (form.open_tx_mode === 'link' && form.exclude_linked_open_from_report) ||
+          excludeInterestFromReport
+        ) {
           onTransactionCreated?.();
         }
       } else {
+        const createUpfrontInterestTx =
+          form.interest_payment_mode === 'upfront' && form.interest_tx_mode === 'create';
         await api.createSavingsBook({
           ...basePayload,
           create_transaction: form.open_tx_mode === 'create',
           linked_open_tx_id: form.open_tx_mode === 'link' ? form.linked_open_tx?.id ?? null : null,
           exclude_linked_open_from_report:
             form.open_tx_mode === 'link' ? form.exclude_linked_open_from_report : false,
+          create_interest_transaction: createUpfrontInterestTx,
+          linked_interest_tx_id: upfrontInterestTxLink,
+          exclude_linked_interest_from_report: excludeInterestFromReport,
         });
         notify('Đã mở sổ tiết kiệm mới', 'ok');
-        if (form.open_tx_mode === 'create' || (form.open_tx_mode === 'link' && form.exclude_linked_open_from_report)) {
+        if (
+          form.open_tx_mode === 'create' ||
+          createUpfrontInterestTx ||
+          (form.open_tx_mode === 'link' && form.exclude_linked_open_from_report) ||
+          excludeInterestFromReport
+        ) {
           onTransactionCreated?.();
         }
       }
@@ -920,6 +984,11 @@ export default function SavingsBooksView({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <span className="bank-pill">{b.bank_code}</span>
                       <strong style={{ fontSize: 14.5 }}>{b.book_name}</strong>
+                      {b.interest_payment_mode !== 'end_of_term' && (
+                        <span className="badge badge-info" style={{ fontSize: 11 }}>
+                          {SAVINGS_INTEREST_PAYMENT_LABELS[b.interest_payment_mode]}
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3 }}>
                       {b.bank_name}
@@ -1007,7 +1076,11 @@ export default function SavingsBooksView({
                   >
                     <div>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                        {b.status === 'settled' ? 'Lãi thực nhận' : 'Lãi tạm tính'}
+                        {b.status === 'settled'
+                          ? 'Lãi thực nhận'
+                          : b.interest_payment_mode === 'upfront'
+                            ? 'Lãi đầu kỳ đã nhận'
+                            : 'Lãi tạm tính'}
                       </div>
                       <div className="mono" style={{ fontWeight: 600, color: 'var(--emerald-ink)' }}>
                         +{formatVND(item.accrued_interest)}
@@ -1015,7 +1088,11 @@ export default function SavingsBooksView({
                     </div>
                     <div>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                        {b.status === 'settled' ? 'Tổng đã tất toán' : 'Dự kiến nhận cả kỳ'}
+                        {b.status === 'settled'
+                          ? 'Tổng đã tất toán'
+                          : b.interest_payment_mode === 'upfront' || b.interest_payment_mode === 'monthly'
+                            ? 'Gốc nhận khi đáo hạn'
+                            : 'Dự kiến nhận cả kỳ'}
                       </div>
                       <div className="mono" style={{ fontWeight: 600 }}>
                         {formatVND(
@@ -1028,7 +1105,7 @@ export default function SavingsBooksView({
                   </div>
 
                   {/* Linked Transactions Chips */}
-                  {(b.linked_open_tx || b.linked_settle_tx) && (
+                  {(b.linked_open_tx || b.linked_interest_tx || b.linked_settle_tx) && (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {b.linked_open_tx && (
                         <button
@@ -1041,6 +1118,21 @@ export default function SavingsBooksView({
                           <Link2 size={11} />
                           <span>
                             GD mở #{b.linked_open_tx.id} ({formatVND(b.linked_open_tx.amount)})
+                          </span>
+                          {onInspectTransaction && <ExternalLink size={10} />}
+                        </button>
+                      )}
+                      {b.linked_interest_tx && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ fontSize: 11.5, padding: '3px 8px', height: 'auto' }}
+                          onClick={() => onInspectTransaction?.(b.linked_interest_tx!.id)}
+                          title={b.linked_interest_tx.description || `Xem giao dịch nhận lãi #${b.linked_interest_tx.id}`}
+                        >
+                          <Link2 size={11} />
+                          <span>
+                            GD lãi #{b.linked_interest_tx.id} (+{formatVND(b.linked_interest_tx.amount)})
                           </span>
                           {onInspectTransaction && <ExternalLink size={10} />}
                         </button>
@@ -1073,7 +1165,10 @@ export default function SavingsBooksView({
                       alignItems: 'center',
                     }}
                   >
-                    <span>{SAVINGS_ROLLOVER_LABELS[b.rollover_mode]}</span>
+                    <span>
+                      {SAVINGS_INTEREST_PAYMENT_LABELS[b.interest_payment_mode || 'end_of_term']} ·{' '}
+                      {SAVINGS_ROLLOVER_LABELS[b.rollover_mode]}
+                    </span>
                     {b.reminder_enabled && b.status === 'active' && b.term_months > 0 && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                         · <Bell size={11} /> Nhắc trước {b.reminder_days_before} ngày
@@ -1288,7 +1383,7 @@ export default function SavingsBooksView({
                       <strong>{previewMaturityDate || 'Không kỳ hạn'}</strong>
                     </span>
                     <span>
-                      Lãi dự kiến:{' '}
+                      {form.interest_payment_mode === 'upfront' ? 'Lãi đầu kỳ:' : 'Lãi dự kiến:'}{' '}
                       <strong className="mono" style={{ color: 'var(--emerald-ink)' }}>
                         +{formatVND(previewInterest)}
                       </strong>
@@ -1296,6 +1391,24 @@ export default function SavingsBooksView({
                   </div>
 
                   <div className="form-grid">
+                    <label className="field">
+                      <span className="field-label">Hình thức trả lãi</span>
+                      <select
+                        className="select"
+                        value={form.interest_payment_mode}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            interest_payment_mode: e.target.value as SavingsInterestPaymentMode,
+                          }))
+                        }
+                      >
+                        <option value="end_of_term">Lãi cuối kỳ</option>
+                        <option value="upfront">Lãi đầu kỳ</option>
+                        <option value="monthly">Lãi định kỳ hàng tháng</option>
+                      </select>
+                    </label>
+
                     <label className="field">
                       <span className="field-label">Phương thức đáo hạn</span>
                       <select
@@ -1311,6 +1424,9 @@ export default function SavingsBooksView({
                       </select>
                     </label>
 
+                  </div>
+
+                  <div className="form-grid">
                     <label className="field">
                       <span className="field-label">Lãi rút trước hạn (%/năm)</span>
                       <input
@@ -1426,6 +1542,57 @@ export default function SavingsBooksView({
                     )}
                   </div>
 
+                  {form.interest_payment_mode === 'upfront' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                        Giao dịch nhận lãi đầu kỳ (+{formatVND(previewInterest)})
+                      </div>
+                      <div className="segmented" role="radiogroup" aria-label="Liên kết giao dịch nhận lãi đầu kỳ">
+                        <button
+                          type="button"
+                          className={form.interest_tx_mode === 'none' ? 'is-active' : ''}
+                          onClick={() =>
+                            setForm((prev) => ({ ...prev, interest_tx_mode: 'none', linked_interest_tx: null }))
+                          }
+                        >
+                          Không liên kết
+                        </button>
+                        <button
+                          type="button"
+                          className={form.interest_tx_mode === 'link' ? 'is-active' : ''}
+                          onClick={() => setForm((prev) => ({ ...prev, interest_tx_mode: 'link' }))}
+                        >
+                          Liên kết giao dịch cũ
+                        </button>
+                        {!editingId && (
+                          <button
+                            type="button"
+                            className={form.interest_tx_mode === 'create' ? 'is-active' : ''}
+                            onClick={() =>
+                              setForm((prev) => ({ ...prev, interest_tx_mode: 'create', linked_interest_tx: null }))
+                            }
+                          >
+                            Tạo giao dịch thu mới
+                          </button>
+                        )}
+                      </div>
+
+                      {form.interest_tx_mode === 'link' && (
+                        <TransactionPicker
+                          direction="credit"
+                          selected={form.linked_interest_tx}
+                          onSelect={(tx) => setForm((prev) => ({ ...prev, linked_interest_tx: tx }))}
+                        />
+                      )}
+
+                      {form.interest_tx_mode === 'create' && (
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                          Hệ thống sẽ tự tạo giao dịch thu +{formatVND(previewInterest)} vào ngày mở sổ và liên kết vào sổ này.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <label className="field">
                     <span className="field-label">Ghi chú</span>
                     <input
@@ -1495,9 +1662,7 @@ export default function SavingsBooksView({
                         className={settleEarly ? 'is-active' : ''}
                         onClick={() => {
                           setSettleEarly(true);
-                          setSettleAmount(
-                            String(settleTarget.book.principal + settleTarget.early_withdrawal_interest),
-                          );
+                          setSettleAmount(String(computeDefaultSettleAmount(settleTarget, true)));
                         }}
                       >
                         Rút trước hạn ({settleTarget.book.early_withdrawal_rate_pct}%/năm)
@@ -1641,6 +1806,51 @@ export default function SavingsBooksView({
                       </option>
                     </select>
                   </label>
+
+                  {rolloverMode === 'principal_only' &&
+                    rolloverTarget.book.interest_payment_mode === 'end_of_term' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          Giao dịch nhận lãi về TK (+{formatVND(rolloverTarget.expected_interest)})
+                        </div>
+                        <div className="segmented" role="radiogroup" aria-label="Giao dịch lãi tái tục gốc">
+                          <button
+                            type="button"
+                            className={rolloverInterestTxMode === 'none' ? 'is-active' : ''}
+                            onClick={() => {
+                              setRolloverInterestTxMode('none');
+                              setRolloverLinkedTx(null);
+                            }}
+                          >
+                            Không ghi GD
+                          </button>
+                          <button
+                            type="button"
+                            className={rolloverInterestTxMode === 'create' ? 'is-active' : ''}
+                            onClick={() => {
+                              setRolloverInterestTxMode('create');
+                              setRolloverLinkedTx(null);
+                            }}
+                          >
+                            Tạo giao dịch thu mới
+                          </button>
+                          <button
+                            type="button"
+                            className={rolloverInterestTxMode === 'link' ? 'is-active' : ''}
+                            onClick={() => setRolloverInterestTxMode('link')}
+                          >
+                            Liên kết giao dịch cũ
+                          </button>
+                        </div>
+                        {rolloverInterestTxMode === 'link' && (
+                          <TransactionPicker
+                            direction="credit"
+                            selected={rolloverLinkedTx}
+                            onSelect={setRolloverLinkedTx}
+                          />
+                        )}
+                      </div>
+                    )}
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                     <label className="field">

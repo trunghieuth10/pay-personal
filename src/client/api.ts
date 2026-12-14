@@ -33,6 +33,7 @@ import type {
   CreateSavingsBookInput,
   CreditCardSummary,
   SavingsBookSummary,
+  SavingsInterestPaymentMode,
   SavingsOverviewResponse,
   UpdateSavingsBookInput,
   CreateWalletInput,
@@ -681,6 +682,9 @@ export const api = {
       new_interest_rate_pct?: number;
       new_term_months?: number;
       new_open_date?: string;
+      new_interest_payment_mode?: SavingsInterestPaymentMode;
+      create_interest_transaction?: boolean;
+      linked_settle_tx_id?: number | null;
     },
   ) =>
     requestJson<{ data: { settled: SavingsBookSummary; created: SavingsBookSummary } }>(

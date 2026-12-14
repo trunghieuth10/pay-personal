@@ -1,7 +1,9 @@
 import { findBank } from '../shared/banks';
 import {
+  calculateSimpleInterest,
   computeMaturityDate,
   computeSavingsSummary,
+  diffDaysYmd,
   parseYmdUtc,
   toVnDateString,
 } from '../shared/savings';
@@ -9,6 +11,7 @@ import type {
   CreateSavingsBookInput,
   SavingsBookRecord,
   SavingsBookSummary,
+  SavingsInterestPaymentMode,
   SavingsLinkedTxPreview,
   SavingsOverviewResponse,
   SavingsRolloverMode,
@@ -29,6 +32,13 @@ const SAVINGS_SELECT_WITH_TX = `
          to_tx.description AS open_tx_description,
          to_tx.transaction_date AS open_tx_date,
          to_tx.exclude_from_report AS open_tx_exclude,
+         ti_tx.id AS interest_tx_id,
+         ti_tx.amount AS interest_tx_amount,
+         ti_tx.transaction_type AS interest_tx_type,
+         ti_tx.bank_code AS interest_tx_bank_code,
+         ti_tx.description AS interest_tx_description,
+         ti_tx.transaction_date AS interest_tx_date,
+         ti_tx.exclude_from_report AS interest_tx_exclude,
          ts_tx.id AS settle_tx_id,
          ts_tx.amount AS settle_tx_amount,
          ts_tx.transaction_type AS settle_tx_type,
@@ -38,6 +48,7 @@ const SAVINGS_SELECT_WITH_TX = `
          ts_tx.exclude_from_report AS settle_tx_exclude
   FROM savings_books s
   LEFT JOIN transactions to_tx ON to_tx.id = s.linked_open_tx_id
+  LEFT JOIN transactions ti_tx ON ti_tx.id = s.linked_interest_tx_id
   LEFT JOIN transactions ts_tx ON ts_tx.id = s.linked_settle_tx_id
 `;
 
@@ -48,6 +59,13 @@ function normalizeRolloverMode(raw: unknown): SavingsRolloverMode {
   return 'principal_and_interest';
 }
 
+function normalizeInterestPaymentMode(raw: unknown): SavingsInterestPaymentMode {
+  if (raw === 'upfront' || raw === 'monthly' || raw === 'end_of_term') {
+    return raw;
+  }
+  return 'end_of_term';
+}
+
 function parseOptionalTxId(raw: unknown): number | null {
   if (raw === null || raw === undefined || raw === '') return null;
   const n = Math.trunc(Number(raw));
@@ -56,7 +74,7 @@ function parseOptionalTxId(raw: unknown): number | null {
 
 function mapLinkedTx(
   r: Record<string, unknown>,
-  prefix: 'open_tx' | 'settle_tx',
+  prefix: 'open_tx' | 'interest_tx' | 'settle_tx',
 ): SavingsLinkedTxPreview | null {
   const txId = parseOptionalTxId(r[`${prefix}_id`]);
   if (!txId) return null;
@@ -73,6 +91,7 @@ function mapLinkedTx(
 
 export function mapSavingsBookRow(r: Record<string, unknown>): SavingsBookRecord {
   const linkedOpenTx = mapLinkedTx(r, 'open_tx');
+  const linkedInterestTx = mapLinkedTx(r, 'interest_tx');
   const linkedSettleTx = mapLinkedTx(r, 'settle_tx');
   return {
     id: Number(r.id),
@@ -86,6 +105,7 @@ export function mapSavingsBookRow(r: Record<string, unknown>): SavingsBookRecord
     open_date: String(r.open_date || ''),
     maturity_date: r.maturity_date ? String(r.maturity_date) : null,
     rollover_mode: normalizeRolloverMode(r.rollover_mode),
+    interest_payment_mode: normalizeInterestPaymentMode(r.interest_payment_mode),
     status: r.status === 'settled' ? 'settled' : 'active',
     settled_at: r.settled_at ? String(r.settled_at) : null,
     settled_amount:
@@ -99,8 +119,10 @@ export function mapSavingsBookRow(r: Record<string, unknown>): SavingsBookRecord
       ? String(r.last_maturity_notified_date)
       : null,
     linked_open_tx_id: parseOptionalTxId(r.linked_open_tx_id),
+    linked_interest_tx_id: parseOptionalTxId(r.linked_interest_tx_id),
     linked_settle_tx_id: parseOptionalTxId(r.linked_settle_tx_id),
     linked_open_tx: linkedOpenTx,
+    linked_interest_tx: linkedInterestTx,
     linked_settle_tx: linkedSettleTx,
     note: String(r.note || ''),
     created_at: String(r.created_at || ''),
@@ -237,6 +259,7 @@ export async function createSavingsBook(
       : computeMaturityDate(openDate, termMonths);
 
   const rolloverMode = normalizeRolloverMode(input.rollover_mode);
+  const interestPaymentMode = normalizeInterestPaymentMode(input.interest_payment_mode);
   const earlyRate = Math.max(0, Math.min(100, Number(input.early_withdrawal_rate_pct ?? 0.1)));
   const reminderEnabled = input.reminder_enabled === false ? 0 : 1;
   const reminderDays = Math.max(0, Math.min(30, Math.trunc(Number(input.reminder_days_before ?? 3))));
@@ -262,14 +285,36 @@ export async function createSavingsBook(
     invalidateTransactionCaches(db);
   }
 
+  let linkedInterestTxId = parseOptionalTxId(input.linked_interest_tx_id);
+  if (linkedInterestTxId) {
+    await assertTransactionExists(db, linkedInterestTxId);
+  } else if (input.create_interest_transaction && interestPaymentMode === 'upfront') {
+    const totalTermDays = termMonths > 0 && maturityDate ? Math.max(1, diffDaysYmd(openDate, maturityDate)) : 0;
+    const upfrontInterest = totalTermDays > 0 ? calculateSimpleInterest(principal, rate, totalTermDays) : 0;
+    if (upfrontInterest > 0) {
+      const createdInterestTx = await createManualTransaction(db, {
+        amount: upfrontInterest,
+        transaction_type: 'credit',
+        bank_code: bankCode,
+        bank_name: bankName,
+        account_number: accountNumber || undefined,
+        description: `Lãi đầu kỳ sổ tiết kiệm: ${bookName}${termMonths > 0 ? ` (${termMonths}T - ${rate}%/năm)` : ''}`,
+        transaction_date: `${openDate}T09:05:00+07:00`,
+        exclude_from_report: Boolean(input.exclude_linked_interest_from_report),
+      });
+      linkedInterestTxId = createdInterestTx.id;
+      invalidateTransactionCaches(db);
+    }
+  }
+
   const res = await db
     .prepare(
       `INSERT INTO savings_books (
         bank_code, bank_name, book_name, account_number, principal,
         interest_rate_pct, term_months, open_date, maturity_date, rollover_mode,
-        status, early_withdrawal_rate_pct, reminder_enabled, reminder_days_before,
-        linked_open_tx_id, note, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
+        interest_payment_mode, status, early_withdrawal_rate_pct, reminder_enabled, reminder_days_before,
+        linked_open_tx_id, linked_interest_tx_id, note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       bankCode,
@@ -282,10 +327,12 @@ export async function createSavingsBook(
       openDate,
       maturityDate,
       rolloverMode,
+      interestPaymentMode,
       earlyRate,
       reminderEnabled,
       reminderDays,
       linkedOpenTxId,
+      linkedInterestTxId,
       note,
       nowIso,
       nowIso,
@@ -296,6 +343,13 @@ export async function createSavingsBook(
     await db
       .prepare('UPDATE transactions SET exclude_from_report = 1 WHERE id = ?')
       .bind(linkedOpenTxId)
+      .run();
+    invalidateTransactionCaches(db);
+  }
+  if (linkedInterestTxId && input.linked_interest_tx_id && input.exclude_linked_interest_from_report) {
+    await db
+      .prepare('UPDATE transactions SET exclude_from_report = 1 WHERE id = ?')
+      .bind(linkedInterestTxId)
       .run();
     invalidateTransactionCaches(db);
   }
@@ -363,6 +417,10 @@ export async function updateSavingsBook(
 
   const nextRollover =
     patch.rollover_mode !== undefined ? normalizeRolloverMode(patch.rollover_mode) : cur.rollover_mode;
+  const nextInterestPaymentMode =
+    patch.interest_payment_mode !== undefined
+      ? normalizeInterestPaymentMode(patch.interest_payment_mode)
+      : cur.interest_payment_mode;
   const nextEarlyRate =
     patch.early_withdrawal_rate_pct !== undefined
       ? Math.max(0, Math.min(100, Number(patch.early_withdrawal_rate_pct)))
@@ -384,6 +442,13 @@ export async function updateSavingsBook(
       await assertTransactionExists(db, nextLinkedOpenTxId);
     }
   }
+  let nextLinkedInterestTxId = cur.linked_interest_tx_id;
+  if (patch.linked_interest_tx_id !== undefined) {
+    nextLinkedInterestTxId = parseOptionalTxId(patch.linked_interest_tx_id);
+    if (nextLinkedInterestTxId) {
+      await assertTransactionExists(db, nextLinkedInterestTxId);
+    }
+  }
   let nextLinkedSettleTxId = cur.linked_settle_tx_id;
   if (patch.linked_settle_tx_id !== undefined) {
     nextLinkedSettleTxId = parseOptionalTxId(patch.linked_settle_tx_id);
@@ -399,9 +464,9 @@ export async function updateSavingsBook(
       `UPDATE savings_books
        SET bank_code = ?, bank_name = ?, book_name = ?, account_number = ?,
            principal = ?, interest_rate_pct = ?, term_months = ?, open_date = ?,
-           maturity_date = ?, rollover_mode = ?, early_withdrawal_rate_pct = ?,
+           maturity_date = ?, rollover_mode = ?, interest_payment_mode = ?, early_withdrawal_rate_pct = ?,
            reminder_enabled = ?, reminder_days_before = ?,
-           linked_open_tx_id = ?, linked_settle_tx_id = ?,
+           linked_open_tx_id = ?, linked_interest_tx_id = ?, linked_settle_tx_id = ?,
            note = ?, updated_at = ?
        WHERE id = ?`,
     )
@@ -416,10 +481,12 @@ export async function updateSavingsBook(
       nextOpenDate,
       nextMaturity,
       nextRollover,
+      nextInterestPaymentMode,
       nextEarlyRate,
       nextReminderEnabled,
       nextReminderDays,
       nextLinkedOpenTxId,
+      nextLinkedInterestTxId,
       nextLinkedSettleTxId,
       nextNote,
       nowIso,
@@ -431,6 +498,13 @@ export async function updateSavingsBook(
     await db
       .prepare('UPDATE transactions SET exclude_from_report = 1 WHERE id = ?')
       .bind(nextLinkedOpenTxId)
+      .run();
+    invalidateTransactionCaches(db);
+  }
+  if (nextLinkedInterestTxId && patch.exclude_linked_interest_from_report) {
+    await db
+      .prepare('UPDATE transactions SET exclude_from_report = 1 WHERE id = ?')
+      .bind(nextLinkedInterestTxId)
       .run();
     invalidateTransactionCaches(db);
   }
@@ -463,7 +537,11 @@ export async function settleSavingsBook(
 
   const summary = computeSavingsSummary(cur);
   const defaultSettledAmount = options.is_early
-    ? cur.principal + summary.early_withdrawal_interest
+    ? cur.interest_payment_mode === 'upfront'
+      ? Math.max(0, cur.principal - Math.max(0, summary.expected_interest - summary.early_withdrawal_interest))
+      : cur.interest_payment_mode === 'monthly'
+        ? cur.principal
+        : cur.principal + summary.early_withdrawal_interest
     : summary.expected_maturity_total;
   const settledAmount =
     options.settled_amount !== undefined && Number.isFinite(Number(options.settled_amount))
@@ -487,13 +565,20 @@ export async function settleSavingsBook(
     await assertTransactionExists(db, linkedSettleTxId);
   } else if (options.create_transaction) {
     const interest = Math.max(0, settledAmount - cur.principal);
+    const clawedBack = Math.max(0, cur.principal - settledAmount);
+    const settleDesc =
+      cur.interest_payment_mode === 'upfront' || cur.interest_payment_mode === 'monthly'
+        ? `Tất toán gốc sổ tiết kiệm: ${cur.book_name} (${
+            cur.interest_payment_mode === 'upfront' ? 'đã nhận lãi đầu kỳ' : 'lãi định kỳ'
+          }${clawedBack > 0 ? `, hoàn lãi -${clawedBack.toLocaleString('vi-VN')}đ` : ''})`
+        : `Tất toán sổ tiết kiệm: ${cur.book_name}${interest > 0 ? ` (lãi +${interest.toLocaleString('vi-VN')}đ)` : ''}`;
     const createdTx = await createManualTransaction(db, {
       amount: settledAmount,
       transaction_type: 'credit',
       bank_code: cur.bank_code,
       bank_name: cur.bank_name,
       account_number: cur.account_number || undefined,
-      description: `Tất toán sổ tiết kiệm: ${cur.book_name}${interest > 0 ? ` (lãi +${interest.toLocaleString('vi-VN')}đ)` : ''}`,
+      description: settleDesc,
       transaction_date: settledAt,
       exclude_from_report: false,
     });
@@ -523,6 +608,9 @@ export async function rolloverSavingsBook(
     new_interest_rate_pct?: number;
     new_term_months?: number;
     new_open_date?: string;
+    new_interest_payment_mode?: SavingsInterestPaymentMode;
+    create_interest_transaction?: boolean;
+    linked_settle_tx_id?: number | null;
   } = {},
 ): Promise<{ settled: SavingsBookSummary; created: SavingsBookSummary }> {
   await ensureSchema(db);
@@ -547,11 +635,35 @@ export async function rolloverSavingsBook(
   const nextPrincipal =
     mode === 'principal_and_interest' ? summary.expected_maturity_total : cur.principal;
 
+  let rolloverInterestTxId = parseOptionalTxId(options.linked_settle_tx_id);
+  if (rolloverInterestTxId) {
+    await assertTransactionExists(db, rolloverInterestTxId);
+  } else if (
+    mode === 'principal_only' &&
+    options.create_interest_transaction &&
+    cur.interest_payment_mode === 'end_of_term' &&
+    summary.expected_interest > 0
+  ) {
+    const createdInterestTx = await createManualTransaction(db, {
+      amount: summary.expected_interest,
+      transaction_type: 'credit',
+      bank_code: cur.bank_code,
+      bank_name: cur.bank_name,
+      account_number: cur.account_number || undefined,
+      description: `Lãi đáo hạn sổ tiết kiệm (tái tục gốc): ${cur.book_name}`,
+      transaction_date: `${nextOpenDate}T09:00:00+07:00`,
+      exclude_from_report: false,
+    });
+    rolloverInterestTxId = createdInterestTx.id;
+    invalidateTransactionCaches(db);
+  }
+
   const settled = await settleSavingsBook(db, id, {
     settled_amount: summary.expected_maturity_total,
     settled_date: nextOpenDate,
     is_early: false,
     create_transaction: false,
+    linked_settle_tx_id: rolloverInterestTxId,
     note: `Đã tái tục sang kỳ mới (${mode === 'principal_and_interest' ? 'gốc + lãi' : 'gốc'})`,
   });
 
@@ -565,6 +677,7 @@ export async function rolloverSavingsBook(
     term_months: nextTerm,
     open_date: nextOpenDate,
     rollover_mode: cur.rollover_mode,
+    interest_payment_mode: options.new_interest_payment_mode || cur.interest_payment_mode,
     early_withdrawal_rate_pct: cur.early_withdrawal_rate_pct,
     reminder_enabled: cur.reminder_enabled,
     reminder_days_before: cur.reminder_days_before,
