@@ -1795,9 +1795,32 @@ export async function importPreciousHoldingsCsv(
     throw new Error('Thiếu cột Thương hiệu, Số lượng hoặc Đơn giá trong file CSV');
   }
 
-  const { results: quoteRows } = await db
-    .prepare('SELECT code, asset_type, name, unit FROM precious_quotes')
-    .all<{ code: string; asset_type: string; name: string; unit: string }>();
+  const [{ results: quoteRows }, { results: existingHoldings }] = await Promise.all([
+    db
+      .prepare('SELECT code, asset_type, name, unit FROM precious_quotes')
+      .all<{ code: string; asset_type: string; name: string; unit: string }>(),
+    db
+      .prepare(
+        `SELECT asset_type, action, LOWER(TRIM(brand_name)) AS bn, quantity, LOWER(TRIM(unit)) AS u, unit_price, trade_date
+         FROM precious_holdings`,
+      )
+      .all<{
+        asset_type?: string;
+        action?: string;
+        bn?: string;
+        quantity?: number;
+        u?: string;
+        unit_price?: number;
+        trade_date?: string;
+      }>(),
+  ]);
+
+  const existingKeys = new Set<string>(
+    (existingHoldings || []).map(
+      (h) =>
+        `${String(h.asset_type || '')}|${String(h.action || '')}|${String(h.bn || '')}|${Number(h.quantity || 0)}|${String(h.u || '')}|${Math.round(Number(h.unit_price || 0))}|${String(h.trade_date || '')}`,
+    ),
+  );
 
   let imported = 0;
   let skipped = 0;
@@ -1862,6 +1885,13 @@ export async function importPreciousHoldingsCsv(
     const unitPrice = Math.round(price);
     const totalAmount = Math.round(qty * unitPrice);
     const noteVal = idxNote >= 0 && r[idxNote] ? String(r[idxNote]).trim().slice(0, 300) : null;
+
+    const dedupeKey = `${assetType}|${action}|${brand.toLowerCase()}|${qty}|${unit.toLowerCase()}|${unitPrice}|${tradeDate}`;
+    if (existingKeys.has(dedupeKey)) {
+      skipped += 1;
+      continue;
+    }
+    existingKeys.add(dedupeKey);
 
     stmts.push(
       db

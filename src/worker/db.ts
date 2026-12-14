@@ -6258,20 +6258,29 @@ export async function importTransactionsCsv(
     .filter((c) => c.refCode.length < 4 && Boolean(c.rawDate))
     .map((c) => c.txDate)
     .sort();
+  const normalizeIsoSecond = (iso: string): string => {
+    const ms = Date.parse(iso);
+    if (!Number.isFinite(ms)) return iso.slice(0, 19);
+    return new Date(Math.floor(ms / 1000) * 1000).toISOString().slice(0, 19);
+  };
+  const normalizeCsvDesc = (raw: string): string => raw.replace(/^'+/, '').trim().toUpperCase();
+
   if (fallbackDates.length > 0) {
-    const minDate = fallbackDates[0];
-    const maxDate = fallbackDates[fallbackDates.length - 1];
+    const minMs = Date.parse(fallbackDates[0]);
+    const maxMs = Date.parse(fallbackDates[fallbackDates.length - 1]);
+    const minDate = Number.isFinite(minMs) ? new Date(minMs - 2000).toISOString() : fallbackDates[0];
+    const maxDate = Number.isFinite(maxMs) ? new Date(maxMs + 2000).toISOString() : fallbackDates[fallbackDates.length - 1];
     const fbRes = await db
       .prepare(
-        `SELECT transaction_type, amount, transaction_date, UPPER(TRIM(COALESCE(description, ''))) AS desc_key
+        `SELECT transaction_type, amount, transaction_date, COALESCE(description, '') AS desc_raw
          FROM transactions
          WHERE transaction_date >= ? AND transaction_date <= ?`,
       )
       .bind(minDate, maxDate)
-      .all<{ transaction_type?: string; amount?: number; transaction_date?: string; desc_key?: string }>();
+      .all<{ transaction_type?: string; amount?: number; transaction_date?: string; desc_raw?: string }>();
     for (const row of fbRes.results || []) {
       existingFallbackKeys.add(
-        `${row.transaction_type}|${Math.round(Number(row.amount || 0))}|${String(row.transaction_date || '')}|${String(row.desc_key || '')}`,
+        `${row.transaction_type}|${Math.round(Number(row.amount || 0))}|${normalizeIsoSecond(String(row.transaction_date || ''))}|${normalizeCsvDesc(String(row.desc_raw || ''))}`,
       );
     }
   }
@@ -6292,7 +6301,7 @@ export async function importTransactionsCsv(
       }
       existingRefKeys.add(refKey);
     } else if (c.rawDate) {
-      const fbKey = `${c.txType}|${c.amount}|${c.txDate}|${c.description.toUpperCase()}`;
+      const fbKey = `${c.txType}|${c.amount}|${normalizeIsoSecond(c.txDate)}|${normalizeCsvDesc(c.description)}`;
       if (existingFallbackKeys.has(fbKey)) {
         skipped += 1;
         continue;
@@ -6384,6 +6393,18 @@ export async function importDebtsCsv(
     throw new Error('Thiếu cột Đối tác hoặc Tiền gốc trong file CSV');
   }
 
+  const existingDebtsRes = await db
+    .prepare(
+      `SELECT direction, LOWER(TRIM(counterparty_name)) AS cp, LOWER(TRIM(title)) AS t, principal_amount, COALESCE(started_at, '') AS sa
+       FROM debts`,
+    )
+    .all<{ direction?: string; cp?: string; t?: string; principal_amount?: number; sa?: string }>();
+  const existingDebtKeys = new Set<string>(
+    (existingDebtsRes.results || []).map(
+      (d) => `${d.direction || 'lend'}|${d.cp || ''}|${d.t || ''}|${Math.round(Number(d.principal_amount || 0))}|${String(d.sa || '').slice(0, 10)}`,
+    ),
+  );
+
   let imported = 0;
   let skipped = 0;
   const errors: string[] = [];
@@ -6401,19 +6422,32 @@ export async function importDebtsCsv(
     const direction: DebtDirection = rawDir.includes('di vay') || rawDir.includes('borrow') || rawDir.includes('phai tra') ? 'borrow' : 'lend';
     const paid = idxPaid >= 0 ? Math.max(0, parseCsvNumber(r[idxPaid]) || 0) : 0;
     const rate = idxRate >= 0 ? Math.max(0, parseCsvNumber(r[idxRate]) || 0) : 0;
+    const title = ((idxTitle >= 0 ? r[idxTitle] : '') || `Khoản ${direction === 'lend' ? 'cho vay' : 'đi vay'} (${party})`).trim();
+    const roundedPrincipal = Math.round(principal);
+    const startedAt =
+      idxStart >= 0 && /^\d{4}-\d{2}-\d{2}$/.test((r[idxStart] || '').trim())
+        ? (r[idxStart] || '').trim()
+        : todayVnIsoDate();
+
+    const debtKey = `${direction}|${party.toLowerCase()}|${title.toLowerCase()}|${roundedPrincipal}|${startedAt}`;
+    if (existingDebtKeys.has(debtKey)) {
+      skipped += 1;
+      continue;
+    }
 
     try {
       const created = await createDebt(db, {
         direction,
         counterparty_name: party,
         counterparty_phone: idxPhone >= 0 ? r[idxPhone] || undefined : undefined,
-        title: (idxTitle >= 0 ? r[idxTitle] : '') || `Khoản ${direction === 'lend' ? 'cho vay' : 'đi vay'} (${party})`,
-        principal_amount: Math.round(principal),
+        title,
+        principal_amount: roundedPrincipal,
         interest_rate: rate,
-        started_at: idxStart >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(r[idxStart] || '') ? r[idxStart] : undefined,
-        due_date: idxDue >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(r[idxDue] || '') ? r[idxDue] : undefined,
+        started_at: startedAt,
+        due_date: idxDue >= 0 && /^\d{4}-\d{2}-\d{2}$/.test((r[idxDue] || '').trim()) ? (r[idxDue] || '').trim() : undefined,
         note: idxNote >= 0 ? r[idxNote] || undefined : undefined,
       });
+      existingDebtKeys.add(debtKey);
       if (paid > 0) {
         await addDebtPayment(db, created.id, {
           amount: Math.min(Math.round(paid), Math.round(principal)),
