@@ -67,7 +67,7 @@ interface LoginViewProps {
   googleAuthEnabled?: boolean;
   googleClientId?: string | null;
   onDismissGeneratedPassword?: () => void;
-  onSuccess: () => void;
+  onSuccess: () => Promise<void> | void;
 }
 
 export function LoginView({
@@ -111,9 +111,9 @@ export function LoginView({
   const canUseGoogle = Boolean(googleAuthEnabled && googleClientId && googleClientId.trim());
 
   const claimBootstrapOnce = () => {
-    if (claimedBootstrapRef.current) return;
+    if (claimedBootstrapRef.current || !generatedPassword) return;
     claimedBootstrapRef.current = true;
-    void api.claimBootstrapPassword().catch(() => {
+    void api.claimBootstrapPassword(generatedPassword).catch(() => {
       claimedBootstrapRef.current = false;
     });
   };
@@ -199,9 +199,15 @@ export function LoginView({
       setLoading(true);
       setError('');
       try {
-        await api.loginWithGoogle(credential, turnstileTokenRef.current || undefined);
+        const res = await api.loginWithGoogle(credential, turnstileTokenRef.current || undefined);
+        if (res.requires_mfa && res.mfa_token) {
+          setMfaToken(res.mfa_token);
+          setMfaCode('');
+          setError('');
+          return;
+        }
+        await onSuccessRef.current();
         notifyRef.current('Đăng nhập bằng Google thành công');
-        onSuccessRef.current();
       } catch (err) {
         if (widgetIdRef.current && window.turnstile) {
           window.turnstile.reset(widgetIdRef.current);
@@ -298,8 +304,8 @@ export function LoginView({
           return;
         }
       }
+      await onSuccess();
       notify('Đăng nhập thành công');
-      onSuccess();
     } catch (err) {
       if (widgetIdRef.current && window.turnstile) {
         window.turnstile.reset(widgetIdRef.current);
@@ -328,7 +334,7 @@ export function LoginView({
       } else {
         notify('Đăng nhập thành công');
       }
-      onSuccess();
+      await onSuccess();
     } catch (err) {
       setError(
         err instanceof Error

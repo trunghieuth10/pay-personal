@@ -373,7 +373,15 @@ describe('Security Audit Regression Suite (F-001 .. F-005)', () => {
     );
     expect(catchAllLoopRes.status).toBe(400);
 
-    // 3. MCP update_shop_settings cannot mutate email_backup_forward_to
+    // 3. MCP update_shop_settings cannot mutate email_backup_forward_to (requires mcp_allow_write enabled)
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+        body: JSON.stringify({ mcp_allow_write: true }),
+      }),
+      env,
+    );
     const settingsRes = await worker.fetch(
       new Request('http://localhost/api/settings', { headers: { Cookie: sessionCookie } }),
       env,
@@ -565,6 +573,14 @@ describe('Security Audit Regression Suite Phase 3 (2026-12-04 Post-MCP/Studio)',
     };
 
     // Deny: MCP configure_alerts_and_security disabling staff_viewer_enabled must revoke sockets
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ mcp_allow_write: true }),
+      }),
+      rtEnv,
+    );
     const mcpRes = await worker.fetch(
       new Request('http://localhost/mcp', {
         method: 'POST',

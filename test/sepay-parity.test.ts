@@ -346,9 +346,29 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
       env,
     );
 
-    const pullRes = await worker.fetch(
+    // Ingest key must NOT be allowed to read transactions via SePay Pull API (SEC-05)
+    const ingestDeniedRes = await worker.fetch(
       new Request('http://localhost/userapi/transactions/list?account_number=10203040&amount_in=250000', {
         headers: { Authorization: 'Bearer pp_live_test_ingest_key' },
+      }),
+      env,
+    );
+    expect(ingestDeniedRes.status).toBe(401);
+
+    const createKeyRes = await worker.fetch(
+      new Request('http://localhost/api/open-api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+        body: JSON.stringify({ name: 'SePay Pull Key', scopes: ['transactions:read'] }),
+      }),
+      env,
+    );
+    expect(createKeyRes.status).toBe(201);
+    const { raw_key: sepayPullKey } = (await createKeyRes.json()) as { raw_key: string };
+
+    const pullRes = await worker.fetch(
+      new Request('http://localhost/userapi/transactions/list?account_number=10203040&amount_in=250000', {
+        headers: { Authorization: `Bearer ${sepayPullKey}` },
       }),
       env,
     );
@@ -367,7 +387,7 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
 
     const detailRes = await worker.fetch(
       new Request(`http://localhost/api/sepay/transactions/details/${pullJson.transactions[0].id}`, {
-        headers: { 'X-Api-Key': 'pp_live_test_ingest_key' },
+        headers: { 'X-Api-Key': sepayPullKey },
       }),
       env,
     );

@@ -92,31 +92,41 @@ export async function generateTotpCode(
   return String(binary % mod).padStart(digits, '0');
 }
 
+export async function verifyTotpCodeWithStep(
+  secretBase32: string,
+  code: string,
+  options?: { timestampMs?: number; windowSteps?: number; stepSeconds?: number },
+): Promise<{ valid: boolean; step: number | null }> {
+  const normalized = String(code || '').replace(/[\s-]+/g, '');
+  if (!/^\d{6}$/.test(normalized)) return { valid: false, step: null };
+
+  const timestampMs = options?.timestampMs ?? Date.now();
+  const windowSteps = options?.windowSteps ?? 1;
+  const stepSeconds = options?.stepSeconds ?? 30;
+  const baseStep = Math.floor(timestampMs / (stepSeconds * 1000));
+
+  let matchedStep: number | null = null;
+  for (let offset = -windowSteps; offset <= windowSteps; offset++) {
+    const candidate = await generateTotpCode(
+      secretBase32,
+      timestampMs + offset * stepSeconds * 1000,
+      stepSeconds,
+      6,
+    );
+    if (await timingSafeEqualStr(candidate, normalized)) {
+      matchedStep = baseStep + offset;
+    }
+  }
+  return { valid: matchedStep !== null, step: matchedStep };
+}
+
 export async function verifyTotpCode(
   secretBase32: string,
   code: string,
   options?: { timestampMs?: number; windowSteps?: number; stepSeconds?: number },
 ): Promise<boolean> {
-  const normalized = String(code || '').replace(/[\s-]+/g, '');
-  if (!/^\d{6}$/.test(normalized)) return false;
-
-  const timestampMs = options?.timestampMs ?? Date.now();
-  const windowSteps = options?.windowSteps ?? 1;
-  const stepSeconds = options?.stepSeconds ?? 30;
-
-  let matched = false;
-  for (let step = -windowSteps; step <= windowSteps; step++) {
-    const candidate = await generateTotpCode(
-      secretBase32,
-      timestampMs + step * stepSeconds * 1000,
-      stepSeconds,
-      6,
-    );
-    if (await timingSafeEqualStr(candidate, normalized)) {
-      matched = true;
-    }
-  }
-  return matched;
+  const res = await verifyTotpCodeWithStep(secretBase32, code, options);
+  return res.valid;
 }
 
 export function buildOtpAuthUri(params: {
@@ -208,6 +218,10 @@ export interface SignedMfaTokenPayload {
   purpose: 'mfa_login' | 'mfa_setup';
   exp: number;
   secret?: string;
+  email?: string;
+  method?: 'password' | 'google';
+  reauth_verified?: boolean;
+  jti?: string;
 }
 
 export async function signMfaToken(

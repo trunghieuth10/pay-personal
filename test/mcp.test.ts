@@ -66,6 +66,14 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
       APP_TITLE: 'Pay Personal Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+        body: JSON.stringify({ mcp_allow_write: true }),
+      }),
+      env,
+    );
     const settings = await getSettingsJson(env, sessionCookie);
     mcpKey = String(settings.mcp_api_key || '');
     expect(mcpKey.startsWith('mcp_live_')).toBe(true);

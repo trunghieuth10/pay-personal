@@ -230,8 +230,8 @@ describe('TOTP MFA HTTP lifecycle', () => {
     expect(meBody.authenticated).toBe(true);
     expect(meBody.mfa_totp_enabled).toBe(true);
 
-    // 7. Recovery code works once, then is consumed
-    const recRes1 = await worker.fetch(
+    // 7. mfa_token is single-use; recovery code works once with a fresh mfa_token, then is consumed
+    const reusedTokenRes = await worker.fetch(
       new Request('https://pay.example.com/api/auth/mfa/verify', {
         method: 'POST',
         headers: {
@@ -242,10 +242,51 @@ describe('TOTP MFA HTTP lifecycle', () => {
       }),
       env,
     );
+    expect(reusedTokenRes.status).toBe(401);
+
+    const loginRec1 = await worker.fetch(
+      new Request('https://pay.example.com/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://pay.example.com',
+        },
+        body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
+      }),
+      env,
+    );
+    const loginRec1Body = (await loginRec1.json()) as { mfa_token?: string };
+    expect(loginRec1Body.mfa_token).toBeTruthy();
+
+    const recRes1 = await worker.fetch(
+      new Request('https://pay.example.com/api/auth/mfa/verify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://pay.example.com',
+        },
+        body: JSON.stringify({ mfa_token: loginRec1Body.mfa_token, code: enableBody.recovery_codes[0] }),
+      }),
+      env,
+    );
     expect(recRes1.status).toBe(200);
     const recBody1 = (await recRes1.json()) as { used_recovery_code: boolean; recovery_remaining: number };
     expect(recBody1.used_recovery_code).toBe(true);
     expect(recBody1.recovery_remaining).toBe(7);
+
+    const loginRec2 = await worker.fetch(
+      new Request('https://pay.example.com/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://pay.example.com',
+        },
+        body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
+      }),
+      env,
+    );
+    const loginRec2Body = (await loginRec2.json()) as { mfa_token?: string };
+    expect(loginRec2Body.mfa_token).toBeTruthy();
 
     const recRes2 = await worker.fetch(
       new Request('https://pay.example.com/api/auth/mfa/verify', {
@@ -254,7 +295,7 @@ describe('TOTP MFA HTTP lifecycle', () => {
           'Content-Type': 'application/json',
           Origin: 'https://pay.example.com',
         },
-        body: JSON.stringify({ mfa_token: loginBody.mfa_token, code: enableBody.recovery_codes[0] }),
+        body: JSON.stringify({ mfa_token: loginRec2Body.mfa_token, code: enableBody.recovery_codes[0] }),
       }),
       env,
     );

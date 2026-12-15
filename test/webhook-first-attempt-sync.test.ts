@@ -1102,6 +1102,14 @@ describe('Webhook First-Attempt Realtime Sync & Status Display Regression Suite'
     let releaseGate: (() => void) | undefined;
 
     try {
+      await worker.fetch(
+        new Request('https://pay.example.com/api/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+          body: JSON.stringify({ mcp_allow_write: true }),
+        }),
+        rtEnv,
+      );
       const settingsGet = await worker.fetch(
         new Request('https://pay.example.com/api/settings', {
           headers: { Cookie: sessionCookie },

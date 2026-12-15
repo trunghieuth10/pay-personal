@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 
 const PBKDF2_MIN_ITERATIONS = 10_000;
-const PBKDF2_MAX_ITERATIONS = 500_000;
+const PBKDF2_MAX_ITERATIONS = 100_000;
 const PBKDF2_DEFAULT_ITERATIONS = 100_000;
 
 function toHex(buffer: ArrayBuffer | Uint8Array): string {

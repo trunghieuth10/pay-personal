@@ -337,11 +337,32 @@ describe('Security Audit 2026-12-09 Remediations & Performance Optimizations', (
       env,
     );
 
+    // Create ppk_ Open API key with transactions:read scope (SEC-05: ingest key cannot pull transactions)
+    const loginRes = await worker.fetch(
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
+      }),
+      env,
+    );
+    const cookie = (loginRes.headers.get('set-cookie') || '').split(';')[0];
+    const keyRes = await worker.fetch(
+      new Request('http://localhost/api/open-api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ name: 'Audit SePay Pull', scopes: ['transactions:read'] }),
+      }),
+      env,
+    );
+    expect(keyRes.status).toBe(201);
+    const { raw_key: pullKey } = (await keyRes.json()) as { raw_key: string };
+
     // Deny wildcard injection: '%' or '_' must return 0 rows, not dump all transactions
     for (const wild of ['%', '_', '%%']) {
       const wildRes = await worker.fetch(
         new Request(`http://localhost/api/sepay/transactions/list?account_number=${encodeURIComponent(wild)}`, {
-          headers: { Authorization: 'Bearer pp_live_test_ingest_key' },
+          headers: { Authorization: `Bearer ${pullKey}` },
         }),
         env,
       );
@@ -353,7 +374,7 @@ describe('Security Audit 2026-12-09 Remediations & Performance Optimizations', (
     // Allow: valid suffix still matches exact owning account
     const suffixRes = await worker.fetch(
       new Request('http://localhost/api/sepay/transactions/list?account_number=222233', {
-        headers: { Authorization: 'Bearer pp_live_test_ingest_key' },
+        headers: { Authorization: `Bearer ${pullKey}` },
       }),
       env,
     );

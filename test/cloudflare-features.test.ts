@@ -345,8 +345,7 @@ describe('Cloudflare Workers AI, Durable Objects Realtime, Turnstile & Access', 
       edge_capabilities: { turnstile_configured: boolean; smart_placement: boolean };
     };
     expect(meJson.turnstile_site_key).toBe('0x4AAAAAAATestSiteKey');
-    expect(meJson.edge_capabilities.turnstile_configured).toBe(true);
-    expect(meJson.edge_capabilities.smart_placement).toBe(true);
+    expect(meJson.edge_capabilities).toBeUndefined();
 
     // Missing token -> 403
     const missingRes = await worker.fetch(

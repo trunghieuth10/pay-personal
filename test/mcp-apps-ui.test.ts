@@ -52,6 +52,14 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
       APP_TITLE: 'Pay Personal Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+        body: JSON.stringify({ mcp_allow_write: true }),
+      }),
+      env,
+    );
     const settingsRes = await worker.fetch(
       new Request('http://localhost/api/settings', {
         headers: { Cookie: sessionCookie },
@@ -299,6 +307,13 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
          VALUES (?, ?, ?, ?, ?, ?)`,
       ).bind(await sha256Hex(expiredToken), 'dcr_4', 'Expired', 'mcp:read', pastIso, new Date().toISOString()),
     ]);
+
+    await env.DB.prepare(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('mcp_allow_write', 'true', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+      .bind(new Date().toISOString())
+      .run();
 
     // 1. Read-only OAuth token -> get_shop_settings succeeds with can_write: false
     const roSettingsRes = await callMcp(env, readToken, {

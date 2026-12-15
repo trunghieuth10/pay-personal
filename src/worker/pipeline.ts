@@ -1015,11 +1015,21 @@ function domainMatches(candidate: string, expected: string): boolean {
   return c === e || c.endsWith(`.${e}`);
 }
 
-function extractOutermostAuthResults(raw: string | undefined): string {
+const CLOUDFLARE_AUTHSERV_RE = /^(?:[a-z0-9.-]+\.)?cloudflare(?:mail)?\.net$/i;
+
+function extractOutermostAuthResults(raw: string | undefined, requireCloudflareAuthserv = false): string {
   if (!raw || !raw.trim()) return '';
   // Fetch Headers.get('authentication-results') joins multiple headers with ', '.
   // Only trust the outermost edge MTA header (first segment before any subsequent "<authserv-id>;").
-  return raw.split(/,\s*(?=[a-z0-9._-]+\s*;)/i)[0].trim();
+  const outermost = raw.split(/,\s*(?=[a-z0-9._-]+\s*;)/i)[0].trim();
+  if (!outermost) return '';
+  if (requireCloudflareAuthserv) {
+    const semiIdx = outermost.indexOf(';');
+    if (semiIdx <= 0) return '';
+    const authservId = outermost.slice(0, semiIdx).trim().toLowerCase();
+    if (!CLOUDFLARE_AUTHSERV_RE.test(authservId)) return '';
+  }
+  return outermost;
 }
 
 function isMimeSenderAligned(mimeDomain: string, envDomain: string, authHeader: string): boolean {
@@ -1081,7 +1091,7 @@ export async function ingestRawMimeEmail(params: {
   // For external SMTP deliveries via Cloudflare Email Routing (including MAIL FROM:<>),
   // ONLY trust the outermost edge-supplied Authentication-Results header — never fall back to MIME headers.
   const authHeader = externalSmtp
-    ? extractOutermostAuthResults(trustedAuthResults)
+    ? extractOutermostAuthResults(trustedAuthResults, true)
     : typeof trustedAuthResults === 'string' && trustedAuthResults.trim()
       ? extractOutermostAuthResults(trustedAuthResults)
       : typeof mimeAuthHeader === 'string'

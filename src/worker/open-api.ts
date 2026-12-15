@@ -44,7 +44,7 @@ import {
   scheduleRealtimeWakeup,
 } from './realtime';
 
-const AUTH_CACHE_TTL_MS = 60_000;
+const AUTH_CACHE_TTL_MS = 5_000;
 const LAST_USED_THROTTLE_MS = 15 * 60 * 1000;
 const REST_RATE_LIMIT_MAX = 120;
 const WS_RATE_LIMIT_MAX = 20;

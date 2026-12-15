@@ -13,6 +13,7 @@ export function PasskeySettings({ defaultName }: { defaultName: string }) {
   const { notify } = useToast();
   const [keys, setKeys] = useState<AdminPasskey[] | null>(null);
   const [name, setName] = useState(defaultName);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const [busy, setBusy] = useState<'add' | 'delete' | null>(null);
   const [error, setError] = useState('');
@@ -34,10 +35,13 @@ export function PasskeySettings({ defaultName }: { defaultName: string }) {
     setBusy(id ? 'delete' : 'add');
     setError('');
     try {
-      const result = id ? await api.deletePasskey(id) : await api.addPasskey(name.trim());
+      const result = id ? await api.deletePasskey(id) : await api.addPasskey(name.trim(), currentPassword);
       setKeys(result.data);
       setConfirmId(null);
-      if (!id) setName(defaultName);
+      if (!id) {
+        setName(defaultName);
+        setCurrentPassword('');
+      }
       notify(id ? 'Đã xoá passkey' : 'Đã thêm passkey');
     } catch (err) {
       setError(passkeyError(err));
@@ -65,7 +69,19 @@ export function PasskeySettings({ defaultName }: { defaultName: string }) {
                 }
               }} />
           </label>
-          <button type="button" className="btn" disabled={!!busy || !keys || !name.trim()}
+          <label className="field" style={{ flex: '1 1 200px', minWidth: 0 }}>
+            <span className="field-label">Mật khẩu hiện tại</span>
+            <input
+              type="password"
+              className="input"
+              value={currentPassword}
+              autoComplete="current-password"
+              placeholder="Nhập mật khẩu để xác nhận"
+              disabled={!!busy}
+              onChange={e => setCurrentPassword(e.target.value)}
+            />
+          </label>
+          <button type="button" className="btn" disabled={!!busy || !keys || !name.trim() || !currentPassword}
             onClick={() => void update()}>
             <Plus size={15} aria-hidden="true" />
             {busy === 'add' ? 'Đang xác minh…' : 'Thêm passkey'}

@@ -111,7 +111,7 @@ export const TX_SUMMARY_COLUMNS =
   'id, tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, note, balance_after, parse_method, source, webhook_status, exclude_from_report, wallet_id, created_at';
 
 const CACHE_TTL_MS = 5000;
-const SETTINGS_CACHE_TTL_MS = 60_000;
+const SETTINGS_CACHE_TTL_MS = 5_000;
 const KNOWN_ACCOUNTS_CACHE_TTL_MS = 30_000;
 const settingsCache = new WeakMap<object, Map<string, { value: AppSettings; expiresAt: number }>>();
 const secretsCache = new WeakMap<object, Map<string, { value: RuntimeSecrets; expiresAt: number }>>();
@@ -586,6 +586,26 @@ export async function recordLoginFailure(db: D1Database, ip: string): Promise<vo
 export async function clearLoginFailures(db: D1Database, ip: string): Promise<void> {
   await ensureSchema(db);
   await db.prepare('DELETE FROM auth_rate_limits WHERE ip = ?').bind(ip).run();
+}
+
+export async function consumeSingleUseGuard(
+  db: D1Database,
+  key: string,
+  purpose: string,
+  ttlMs: number,
+): Promise<boolean> {
+  await ensureSchema(db);
+  const now = Date.now();
+  await db.prepare('DELETE FROM passkey_challenges WHERE expires_at <= ?').bind(now).run();
+  const res = await db
+    .prepare(
+      `INSERT INTO passkey_challenges (challenge, origin, purpose, session_id, expires_at)
+       VALUES (?, 'mfa', ?, '', ?)
+       ON CONFLICT(challenge) DO NOTHING`,
+    )
+    .bind(key, purpose, now + Math.max(1000, ttlMs))
+    .run();
+  return res.meta.changes === 1;
 }
 
 /**
@@ -1663,7 +1683,7 @@ export async function getSettings(
     backup_auto_dow: Math.max(0, Math.min(6, Number(map.get('backup_auto_dow') ?? '1') || 0)),
     backup_auto_dom: Math.max(1, Math.min(31, Number(map.get('backup_auto_dom') || '1') || 1)),
     backup_auto_cron: map.get('backup_auto_cron') || '0 2 * * *',
-    backup_auto_include_secrets: map.get('backup_auto_include_secrets') !== 'false',
+    backup_auto_include_secrets: map.get('backup_auto_include_secrets') === 'true',
     backup_auto_last_run_at: map.get('backup_auto_last_run_at') || '',
     backup_auto_last_status: map.get('backup_auto_last_status') || '',
     backup_retention_count: map.has('backup_retention_count')
@@ -1706,7 +1726,7 @@ export async function getSettings(
     receipt_style: receiptStyle,
     halftone_presets: halftonePresets,
     mcp_enabled: map.has('mcp_enabled') ? map.get('mcp_enabled') === 'true' : true,
-    mcp_allow_write: map.has('mcp_allow_write') ? map.get('mcp_allow_write') === 'true' : true,
+    mcp_allow_write: map.has('mcp_allow_write') ? map.get('mcp_allow_write') === 'true' : false,
     mcp_api_key: mcpApiKey,
     mcp_disabled_groups: mcpDisabledGroups,
     google_auth_enabled: map.get('google_auth_enabled') === 'true',
@@ -3770,6 +3790,9 @@ export async function updateWebhook(
           'Khi đổi tên miền URL đích của Webhook, vui lòng nhập lại khoá xác thực / extra_headers tương ứng (hoặc chuyển sang auth_type = none) để bảo vệ thông tin bí mật',
         );
       }
+      if (cleanPatchApiKey === undefined) merged.api_key = null;
+      if (cleanPatchSecret === undefined) merged.secret_key = null;
+      if (patch.extra_headers === undefined) merged.extra_headers = null;
     }
   }
 

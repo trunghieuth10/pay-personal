@@ -5,12 +5,15 @@ import {
   checkLoginRateLimit,
   clearLoginFailures,
   ensureSchema,
+  getMfaConfig,
   getSettings,
   markGeneratedAdminPasswordClaimed,
   recordLoginFailure,
   resolveRuntimeSecrets,
+  updateMfaRecoveryHashes,
   verifyAdminPasswordInput,
 } from './db';
+import { verifyAndConsumeRecoveryCode, verifyTotpCode } from './totp';
 import { assertAllowedWebhookUrl } from './dispatcher';
 import type { Env } from './env';
 import { verifyTurnstileToken } from './security';
@@ -480,6 +483,7 @@ function renderConsentHtml(opts: {
   resource: string;
   defaultScope: 'mcp:read' | 'mcp:read mcp:write';
   isAdminAuthenticated: boolean;
+  mfaRequired?: boolean;
   csrfToken: string;
   turnstileSiteKey?: string | null;
   errorMessage?: string;
@@ -503,7 +507,14 @@ function renderConsentHtml(opts: {
     : `<div class="field">
          <label for="admin-password">Mật khẩu quản trị viên</label>
          <input id="admin-password" type="password" name="password" placeholder="Nhập mật khẩu quản trị Pay Personal" autocomplete="current-password" required />
-       </div>${turnstileWidget}`;
+       </div>${
+         opts.mfaRequired
+           ? `<div class="field">
+                <label for="admin-totp">Mã xác thực 2 lớp (OTP 6 số hoặc mã khôi phục)</label>
+                <input id="admin-totp" type="text" name="totp_code" placeholder="Nhập mã OTP 6 số hoặc mã khôi phục" autocomplete="one-time-code" required />
+              </div>`
+           : ''
+       }${turnstileWidget}`;
 
   const errorBanner = opts.errorMessage
     ? `<div class="error-box" role="alert">${escapeHtml(opts.errorMessage)}</div>`
@@ -817,7 +828,11 @@ async function handleAuthorize(
     );
   }
 
-  const secrets = await resolveRuntimeSecrets(env.DB, env);
+  const [secrets, mfaConfig] = await Promise.all([
+    resolveRuntimeSecrets(env.DB, env),
+    getMfaConfig(env.DB),
+  ]);
+  const mfaRequired = !isAdminAuthenticated && mfaConfig.enabled && Boolean(mfaConfig.secret);
   const turnstileSecret = env.TURNSTILE_SECRET_KEY?.trim() || '';
   const turnstileSiteKey = turnstileSecret ? (env.TURNSTILE_SITE_KEY?.trim() || null) : null;
   const appTitle = settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Pay Personal';
@@ -845,6 +860,7 @@ async function handleAuthorize(
       resource: normalizedResource,
       defaultScope,
       isAdminAuthenticated,
+      mfaRequired,
       csrfToken,
       turnstileSiteKey,
     });
@@ -922,6 +938,7 @@ async function handleAuthorize(
         resource: normalizedResource,
         defaultScope: submittedScope,
         isAdminAuthenticated: false,
+        mfaRequired,
         csrfToken: freshCsrf,
         turnstileSiteKey,
         errorMessage: 'Phiên xác nhận đã hết hạn hoặc CSRF token không hợp lệ. Vui lòng thử lại.',
@@ -962,6 +979,7 @@ async function handleAuthorize(
           resource: normalizedResource,
           defaultScope: submittedScope,
           isAdminAuthenticated: false,
+          mfaRequired,
           csrfToken: freshCsrf,
           turnstileSiteKey,
           errorMessage: tsCheck.error || 'Vui lòng hoàn tất xác minh bảo mật Turnstile.',
@@ -987,10 +1005,47 @@ async function handleAuthorize(
         resource: normalizedResource,
         defaultScope: submittedScope,
         isAdminAuthenticated: false,
+        mfaRequired,
         csrfToken: freshCsrf,
         turnstileSiteKey,
         errorMessage: 'Mật khẩu quản trị viên không chính xác.',
       });
+    }
+    if (mfaConfig.enabled && mfaConfig.secret) {
+      const rawTotp = (params.totp_code || '').trim();
+      let totpMatched = rawTotp ? await verifyTotpCode(mfaConfig.secret, rawTotp) : false;
+      if (!totpMatched && rawTotp) {
+        const recovery = await verifyAndConsumeRecoveryCode(rawTotp, mfaConfig.recoveryHashes);
+        if (recovery.matched) {
+          totpMatched = true;
+          await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+        }
+      }
+      if (!totpMatched) {
+        await recordLoginFailure(env.DB, clientIp);
+        const freshCsrf = await signAuthorizeCsrfToken(secrets.sessionSecret, {
+          clientId: client.client_id,
+          redirectUri,
+          codeChallenge,
+        });
+        return renderConsentHtml({
+          appTitle,
+          clientName: client.client_name,
+          clientId: client.client_id,
+          isCimd: client.is_cimd,
+          redirectUri,
+          redirectHost,
+          codeChallenge,
+          state,
+          resource: normalizedResource,
+          defaultScope: submittedScope,
+          isAdminAuthenticated: false,
+          mfaRequired,
+          csrfToken: freshCsrf,
+          turnstileSiteKey,
+          errorMessage: 'Mã OTP 6 số hoặc mã khôi phục 2FA không chính xác.',
+        });
+      }
     }
     await clearLoginFailures(env.DB, clientIp);
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {

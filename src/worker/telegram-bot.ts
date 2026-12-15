@@ -283,6 +283,16 @@ function isAuthorizedTelegramActor(
   return recipients.includes(fromId) || recipients.includes(chatId);
 }
 
+function isTelegramAdminActor(settings: AppSettings, fromId: string): boolean {
+  if (!fromId) return false;
+  const allowed = (settings.telegram_allowed_users || []).map((s) => s.trim()).filter(Boolean);
+  if (allowed.length > 0) {
+    return allowed.includes(fromId);
+  }
+  const recipients = parseTelegramChatIds(settings.telegram_chat_id);
+  return recipients.includes(fromId);
+}
+
 function parseShorthandAmount(raw: string): number {
   const clean = raw.trim();
   if (!clean) return 0;
@@ -3392,7 +3402,7 @@ export async function handleTelegramWebhookUpdate(
       const hasConfiguredAuth =
         (settings.telegram_allowed_users || []).length > 0 || existingIds.length > 0;
       const actorAllowed =
-        !hasConfiguredAuth || (actorId ? isAuthorizedTelegramActor(settings, actorId, chatId) : false);
+        hasConfiguredAuth && actorId ? isAuthorizedTelegramActor(settings, actorId, chatId) : false;
 
       if (actorAllowed && !existingIds.includes(chatId)) {
         const nextIds = [...existingIds, chatId];
@@ -3436,8 +3446,15 @@ export async function handleTelegramWebhookUpdate(
       });
       return;
     }
-
     const data = String(cb.data || '');
+    if (data.startsWith('cfg:') && !isTelegramAdminActor(settings, fromId)) {
+      await telegramApiCall(token, 'answerCallbackQuery', {
+        callback_query_id: cb.id,
+        text: 'Chỉ người dùng được cấp quyền quản trị Bot mới được thay đổi cấu hình.',
+        show_alert: true,
+      });
+      return;
+    }
     await telegramApiCall(token, 'answerCallbackQuery', { callback_query_id: cb.id });
 
     if (data.startsWith('rcpt:')) {

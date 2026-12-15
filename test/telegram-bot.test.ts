@@ -906,6 +906,19 @@ describe('Telegram quickmenu interactive input prompts', () => {
     });
 
     try {
+      // 0. Unconfigured bot must NEVER auto-register a stranger's group (SEC-06)
+      const emptyCtx = createMockDb();
+      emptyCtx.settings.delete('telegram_chat_id');
+      emptyCtx.settings.delete('telegram_allowed_users');
+      await handleTelegramWebhookUpdate({ DB: emptyCtx.db } as Env, {
+        my_chat_member: {
+          chat: { id: -100777888999, type: 'group', title: 'Nhóm lạ chưa cấu hình' },
+          from: { id: 555666777, first_name: 'Attacker' },
+          new_chat_member: { status: 'administrator' },
+        },
+      });
+      expect(emptyCtx.settings.get('telegram_chat_id') || '').toBe('');
+
       // 1. Non-admin status -> ignored
       await handleTelegramWebhookUpdate(env, {
         my_chat_member: {

@@ -526,13 +526,13 @@ describe('Otter Auth Upgrade — Crypto, Persistence, Sessions & Google ID Token
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
     const initialMe = (await initialMeRes.json()) as {
       authenticated: boolean;
-      password_source: string;
+      password_source: string | null;
       generated_admin_password: string | null;
       google_auth_enabled: boolean;
       google_client_id: string | null;
     };
     expect(initialMe.authenticated).toBe(false);
-    expect(initialMe.password_source).toBe('generated');
+    expect(initialMe.password_source).toBeNull();
     expect(initialMe.generated_admin_password).toBeTruthy();
     expect(initialMe.google_auth_enabled).toBe(false);
     expect(initialMe.google_client_id).toBeNull();

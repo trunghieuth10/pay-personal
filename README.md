@@ -25,7 +25,7 @@
 - **Phát Webhook đích (Outbound) & Tự động thử lại qua Cron (`scheduled()`)**
   - Tương thích **1:1 chuẩn SePay 12 trường** (kèm chữ ký `X-SePay-Signature` + `X-SePay-Timestamp`), JSON chuẩn, hoặc **Custom JSON Template** (Discord, Slack, Lark, n8n...).
   - Bộ lọc linh hoạt theo chiều tiền (`credit`/`debit`/`both`), ngân hàng, số tài khoản (hỗ trợ cả STK che dạng `xxxx4567890`), số tiền tối thiểu và tiền tố mã đơn (`DH`, `ORD`, `PAY`, `TT`...).
-  - Tự động thử lại tối đa 8 lần theo dãy Fibonacci qua Cron Trigger `*/5 * * * *`.
+  - Tự động thử lại tối đa 8 lần theo lịch tăng dần qua Cron Trigger `* * * * *`.
   - Tích hợp gửi thông báo biến động tức thì qua **Telegram Bot**.
 - **Nhận diện thông minh bằng Cloudflare Workers AI (Fallback)**
   - Tự động dùng model trên Cloudflare Workers AI (có bật/tắt & chọn model trong **Cài đặt**) để lọc bỏ tin nhắc hoá đơn, quảng cáo hoặc giải mã thông báo từ app mới mà bộ lọc Regex không chắc chắn.
@@ -50,7 +50,7 @@
 ```
 
 Các lớp bảo vệ mặc định:
-- Phiên quản trị dùng **HttpOnly + SameSite=Strict + Secure** cookie ký `HMAC-SHA256`, kèm kiểm tra cùng nguồn (anti-CSRF) và giới hạn tốc độ đăng nhập chống brute-force trong D1 (`auth_rate_limits`).
+- Phiên quản trị dùng **HttpOnly + SameSite=Lax + Secure** cookie ký `HMAC-SHA256`, kèm kiểm tra cùng nguồn (anti-CSRF) và giới hạn tốc độ đăng nhập chống brute-force trong D1 (`auth_rate_limits`).
 - Chống giả mạo email (xác thực header `Authentication-Results` ngoài cùng từ edge MTA + whitelist người gửi ngân hàng).
 - Chống SSRF cho Webhook đích (bắt buộc HTTPS ở production, chặn loopback, RFC 1918, CGNAT `100.64.0.0/10`, link-local, IPv4-mapped/compatible IPv6, NAT64 `64:ff9b::`, và chặn HTTP redirect).
 - Bảo vệ header đầy đủ (`Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`) và chống CSV Formula Injection khi xuất bảng kê.
@@ -105,7 +105,7 @@ pnpm test
 2. Cloudflare sẽ tự động:
    - Clone kho mã nguồn này về GitHub cá nhân của bạn.
    - Tự khởi tạo cơ sở dữ liệu **Cloudflare D1** (`pay-personal-db`) và gắn vào binding `DB`.
-   - Build giao diện React Admin UI và deploy Worker kèm Cron Trigger `*/5 * * * *`.
+   - Build giao diện React Admin UI và deploy Worker kèm Cron Trigger `* * * * *`.
 3. Lần mở trang đầu tiên, nếu chưa có secret **`ADMIN_PASSWORD`**, Worker tự tạo mật khẩu quản trị và khóa phiên rồi lưu vào D1. Mật khẩu hiện trên màn đăng nhập để bạn vào được ngay. Khóa nhận webhook (`ingest_api_key`) cũng được tạo trong D1 khi chưa có `INGEST_SECRET`. Khi muốn mật khẩu riêng, vào **Cloudflare Dashboard → Workers & Pages → `pay-personal` → Settings → Variables and Secrets** và thêm **`ADMIN_PASSWORD`**.
 
 ---

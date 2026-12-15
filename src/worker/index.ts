@@ -10,6 +10,7 @@ import {
   verifyAndConsumeRecoveryCode,
   verifyMfaToken,
   verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from './totp';
 import { autoSetupCloudflareR2 } from './r2-auto';
 import { expireDueTelegramQrSessions, getTelegramWebhookInfo, handleTelegramWebhookUpdate, setupTelegramBotWebhook } from './telegram-bot';
@@ -116,6 +117,7 @@ import {
   cancelPaymentLink,
   checkLoginRateLimit,
   clearLoginFailures,
+  consumeSingleUseGuard,
   consumeActionRateLimit,
   createAdminSessionRecord,
   createManualMcpOauthClient,
@@ -291,6 +293,7 @@ import {
   deleteOpenApiKeyAdmin,
   extractOpenApiToken,
   handleOpenApiV1Request,
+  invalidateApiKeysCache,
   listOpenApiKeysAdmin,
   sendOpenApiTestEventAdmin,
   updateOpenApiKeyAdmin,
@@ -309,7 +312,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://cdn.vietqr.io https://img.vietqr.io https://vietqr.net https://lh3.googleusercontent.com; media-src 'self' blob: data:; connect-src 'self' ws: wss: https://challenges.cloudflare.com https://fonts.googleapis.com https://fonts.gstatic.com https://accounts.google.com; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'",
+    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://cdn.vietqr.io https://img.vietqr.io https://vietqr.net https://lh3.googleusercontent.com; media-src 'self' blob: data:; connect-src 'self' wss: https://challenges.cloudflare.com https://fonts.googleapis.com https://fonts.gstatic.com https://accounts.google.com; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'",
 };
 
 class HttpError extends Error {
@@ -450,7 +453,19 @@ function safeDecodePathSegment(raw: string): string | null {
 }
 
 function getClientIp(request: Request): string {
-  return request.headers.get('cf-connecting-ip')?.trim() || 'local';
+  const raw = request.headers.get('cf-connecting-ip')?.trim() || 'local';
+  if (raw.includes(':')) {
+    const parts = raw.toLowerCase().split(':');
+    if (parts.length >= 4 && !raw.includes('::')) {
+      return `${parts.slice(0, 4).join(':')}::/64`;
+    }
+    const [head] = raw.toLowerCase().split('::');
+    const headParts = head ? head.split(':').filter(Boolean) : [];
+    if (headParts.length > 0) {
+      return `${headParts.slice(0, 4).join(':')}::/64`;
+    }
+  }
+  return raw;
 }
 
 function getEdgeCache(): Cache | undefined {
@@ -715,6 +730,9 @@ async function resolveAdminAuth(
         passwordSource: resolved.passwordSource,
       };
     }
+    if (env.REQUIRE_CF_ACCESS === 'true') {
+      return unauth;
+    }
   }
 
   const secret = resolved.sessionSecret;
@@ -821,33 +839,36 @@ async function verifySepayPullAuth(
   | { ok: true; apiKey?: CachedApiKey; corsOrigin?: string | null }
   | { ok: false; status: number; reason: string; extraHeaders?: Record<string, string>; corsOrigin?: string | null }
 > {
+  await enforceTokenRateLimit(env.DB, request);
   const extracted = extractOpenApiToken(request, false);
   if (extracted.queryForbidden) {
+    await recordTokenFailure(env.DB, request);
     return { ok: false, status: 401, reason: 'Không truyền API Key qua query string' };
   }
-  if (extracted.token.startsWith('ppk_')) {
-    const res = await authenticateOpenApiKey(request, env, {
-      requiredScopes: ['transactions:read'],
-      waitUntil,
-      enforceTokenRateLimit,
-      recordTokenFailure,
-    });
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: res.status,
-        reason: res.body.error,
-        extraHeaders: res.headers,
-        corsOrigin: res.corsOrigin,
-      };
-    }
-    return { ok: true, apiKey: res.key, corsOrigin: res.corsOrigin };
+  if (!extracted.token.startsWith('ppk_')) {
+    await recordTokenFailure(env.DB, request);
+    return {
+      ok: false,
+      status: 401,
+      reason: 'Yêu cầu Open API Key (ppk_...) với quyền transactions:read',
+    };
   }
-  const legacy = await verifyApiKeyAuth(request, env);
-  if (!legacy.ok) {
-    return { ok: false, status: 401, reason: legacy.reason || 'Unauthorized' };
+  const res = await authenticateOpenApiKey(request, env, {
+    requiredScopes: ['transactions:read'],
+    waitUntil,
+    enforceTokenRateLimit,
+    recordTokenFailure,
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      reason: res.body.error,
+      extraHeaders: res.headers,
+      corsOrigin: res.corsOrigin,
+    };
   }
-  return { ok: true };
+  return { ok: true, apiKey: res.key, corsOrigin: res.corsOrigin };
 }
 
 function buildSepayCorsHeaders(corsOrigin?: string | null, extraHeaders?: Record<string, string>): Record<string, string> {
@@ -1028,29 +1049,41 @@ async function handleApiRequest(
     const googleClientId = resolveGoogleClientId(settings, env);
     return json({
       authenticated: auth.authenticated,
-      access_email: auth.accessEmail,
-      auth_method: auth.authMethod,
-      user_email: auth.accessEmail,
-      password_source: auth.passwordSource,
+      access_email: auth.authenticated ? auth.accessEmail : null,
+      auth_method: auth.authenticated ? auth.authMethod : null,
+      user_email: auth.authenticated ? auth.accessEmail : null,
+      password_source: auth.authenticated ? auth.passwordSource : null,
       google_auth_enabled: Boolean(settings.google_auth_enabled && googleClientId),
-      mfa_totp_enabled: Boolean(settings.mfa_totp_enabled),
+      mfa_totp_enabled: auth.authenticated ? Boolean(settings.mfa_totp_enabled) : false,
       google_client_id: googleClientId || null,
       app_title: resolveAppTitle(settings, env),
-      enabled_modules: settings.enabled_modules,
-      sidebar_layout: settings.sidebar_layout,
+      enabled_modules: auth.authenticated ? settings.enabled_modules : [],
+      sidebar_layout: auth.authenticated ? settings.sidebar_layout : [],
       password_configured: Boolean(secrets.adminPassword),
       generated_admin_password:
         !auth.authenticated && secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed
           ? secrets.adminPassword
           : null,
       turnstile_site_key: env.TURNSTILE_SITE_KEY?.trim() || null,
-      edge_capabilities: getEdgeCapabilities(env),
+      edge_capabilities: auth.authenticated ? getEdgeCapabilities(env) : undefined,
     });
   }
 
   if (method === 'POST' && path === '/api/auth/claim-bootstrap') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+    const reqOrigin = request.headers.get('origin');
+    const reqReferer = request.headers.get('referer');
+    let hasStrictSameOrigin = false;
+    if (reqOrigin) {
+      hasStrictSameOrigin = reqOrigin === url.origin;
+    } else if (reqReferer) {
+      try {
+        hasStrictSameOrigin = new URL(reqReferer).origin === url.origin;
+      } catch {
+        hasStrictSameOrigin = false;
+      }
+    }
+    if (!hasStrictSameOrigin || !isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu chéo nguồn hoặc thiếu Origin bị từ chối' }, 403);
     }
     const claimRate = await consumeActionRateLimit(env.DB, `claim_bootstrap:${getClientIp(request)}`, 10, 60);
     if (!claimRate.allowed) {
@@ -1061,6 +1094,15 @@ async function handleApiRequest(
       );
     }
     const secrets = await resolveRuntimeSecrets(env.DB, env);
+    const auth = await resolveAdminAuth(request, env, secrets, waitUntil);
+    const body = await readJsonBody<{ password?: string }>(request, 4096).catch(() => ({ password: '' }));
+    const passwordOk =
+      typeof body.password === 'string' && body.password.length > 0
+        ? await verifyAdminPasswordInput(body.password, secrets)
+        : false;
+    if (!auth.authenticated && !passwordOk) {
+      return json({ error: 'Cần xác thực mật khẩu khởi tạo để xác nhận' }, 401);
+    }
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
       await markGeneratedAdminPasswordClaimed(env.DB);
     }
@@ -1127,7 +1169,7 @@ async function handleApiRequest(
       const mfaConfig = await getMfaConfig(env.DB);
       if (mfaConfig.enabled && mfaConfig.secret) {
         const mfaToken = await signMfaToken(
-          { purpose: 'mfa_login', exp: Date.now() + 5 * 60_000 },
+          { purpose: 'mfa_login', exp: Date.now() + 5 * 60_000, jti: generateRandomSecret('mfa_', 12) },
           secrets.sessionSecret,
         );
         return json({ ok: false, requires_mfa: true, mfa_token: mfaToken }, 200);
@@ -1166,12 +1208,29 @@ async function handleApiRequest(
     if (!tokenPayload) {
       return json({ error: 'Phiên xác thực 2 lớp đã hết hạn. Vui lòng đăng nhập lại bằng mật khẩu.' }, 401);
     }
+    if (tokenPayload.jti) {
+      await ensureSchema(env.DB);
+      const alreadyUsed = await env.DB
+        .prepare("SELECT 1 FROM passkey_challenges WHERE challenge = ? AND purpose = 'mfa_jti' AND expires_at > ?")
+        .bind(tokenPayload.jti, Date.now())
+        .first();
+      if (alreadyUsed) {
+        return json({ error: 'Phiên xác thực 2 lớp đã được sử dụng. Vui lòng đăng nhập lại.' }, 401);
+      }
+    }
     const mfaConfig = await getMfaConfig(env.DB);
     if (!mfaConfig.enabled || !mfaConfig.secret) {
       return json({ error: 'Xác thực 2 lớp chưa được bật.' }, 400);
     }
     const rawCode = String(body.code || '').trim();
-    let matched = await verifyTotpCode(mfaConfig.secret, rawCode);
+    const totpCheck = await verifyTotpCodeWithStep(mfaConfig.secret, rawCode);
+    let matched = totpCheck.valid;
+    if (matched && totpCheck.step !== null) {
+      const freshStep = await consumeSingleUseGuard(env.DB, `totp:${totpCheck.step}`, 'totp_used', 120_000);
+      if (!freshStep) {
+        matched = false;
+      }
+    }
     let usedRecovery = false;
     let recoveryRemaining = mfaConfig.recoveryHashes.length;
     if (!matched) {
@@ -1185,7 +1244,13 @@ async function handleApiRequest(
     }
     if (!matched) {
       await recordLoginFailure(env.DB, clientIp);
-      return json({ error: 'Mã OTP 6 số hoặc mã khôi phục không chính xác.' }, 401);
+      return json({ error: 'Mã OTP 6 số hoặc mã khôi phục không chính xác hoặc đã được sử dụng.' }, 401);
+    }
+    if (tokenPayload.jti) {
+      const freshToken = await consumeSingleUseGuard(env.DB, tokenPayload.jti, 'mfa_jti', 5 * 60_000);
+      if (!freshToken) {
+        return json({ error: 'Phiên xác thực 2 lớp đã được sử dụng. Vui lòng đăng nhập lại.' }, 401);
+      }
     }
     await clearLoginFailures(env.DB, clientIp);
     const issued = await issueTrackedAdminSession({
@@ -1193,7 +1258,8 @@ async function handleApiRequest(
       env,
       url,
       sessionSecret: secrets.sessionSecret,
-      method: 'password',
+      method: tokenPayload.method === 'google' ? 'google' : 'password',
+      email: tokenPayload.email,
     });
     return json(
       { ok: true, used_recovery_code: usedRecovery, recovery_remaining: recoveryRemaining },
@@ -1254,6 +1320,20 @@ async function handleApiRequest(
     const secrets = await resolveRuntimeSecrets(env.DB, env);
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
       await markGeneratedAdminPasswordClaimed(env.DB);
+    }
+    const mfaConfig = await getMfaConfig(env.DB);
+    if (mfaConfig.enabled && mfaConfig.secret) {
+      const mfaToken = await signMfaToken(
+        {
+          purpose: 'mfa_login',
+          exp: Date.now() + 5 * 60_000,
+          method: 'google',
+          email: verifiedEmail,
+          jti: generateRandomSecret('mfa_', 12),
+        },
+        secrets.sessionSecret,
+      );
+      return json({ ok: false, requires_mfa: true, mfa_token: mfaToken, email: verifiedEmail }, 200);
     }
     const issued = await issueTrackedAdminSession({
       request,
@@ -2135,13 +2215,31 @@ async function handleVisionVerifyReceipt(params: {
   const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
 
   if (path === '/api/auth/passkeys' || path.startsWith('/api/auth/passkeys/')) {
+    const pkBody = method === 'POST' ? await readJsonBody<Record<string, unknown>>(request, 65536) : {};
+    if (method === 'POST' && path === '/api/auth/passkeys/register/options' && adminAuth.authMethod !== 'cf_access') {
+      const pkRateKey = `pk_reg:${getClientIp(request)}`;
+      const pkRate = await checkLoginRateLimit(env.DB, pkRateKey);
+      if (!pkRate.allowed) {
+        return json(
+          { error: `Thử sai quá nhiều lần. Vui lòng thử lại sau ${pkRate.retryAfterSec} giây.` },
+          429,
+          { 'Retry-After': String(pkRate.retryAfterSec) },
+        );
+      }
+      const currentPw = typeof pkBody.current_password === 'string' ? pkBody.current_password : '';
+      if (!currentPw || !(await verifyAdminPasswordInput(currentPw, adminSecrets))) {
+        await recordLoginFailure(env.DB, pkRateKey);
+        return json({ error: 'Vui lòng nhập đúng mật khẩu quản trị hiện tại để thêm passkey.' }, 401);
+      }
+      await clearLoginFailures(env.DB, pkRateKey);
+    }
     const [status, data] = await passkeyRequest(env.DB, {
       path,
       method,
       origin: url.origin,
       appTitle: resolveAppTitle(await getSettings(env.DB, env), env),
       sessionId: adminAuth.currentSessionId ?? (adminAuth.accessEmail ? `access:${adminAuth.accessEmail}` : undefined),
-      body: method === 'POST' ? await readJsonBody<Record<string, unknown>>(request, 65536) : {},
+      body: pkBody,
     });
     return json(data, status);
   }
@@ -2155,10 +2253,36 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/mfa/setup') {
-    const [settings, secrets] = await Promise.all([
+    const [settings, secrets, existingMfa] = await Promise.all([
       getSettings(env.DB, env),
       resolveRuntimeSecrets(env.DB, env),
+      getMfaConfig(env.DB),
     ]);
+    let reauthVerified = false;
+    if (existingMfa.enabled && existingMfa.secret) {
+      const clientIp = getClientIp(request);
+      const rate = await checkLoginRateLimit(env.DB, clientIp);
+      if (!rate.allowed) {
+        return json(
+          { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+          429,
+          { 'Retry-After': String(rate.retryAfterSec) },
+        );
+      }
+      const body = await readJsonBody<{ current_code?: string }>(request, 4096).catch(() => ({ current_code: '' }));
+      const rawCurrent = String(body.current_code || '').trim();
+      const codeOk = rawCurrent ? await verifyTotpCode(existingMfa.secret, rawCurrent) : false;
+      const recoveryOk =
+        !codeOk && rawCurrent
+          ? (await verifyAndConsumeRecoveryCode(rawCurrent, existingMfa.recoveryHashes)).matched
+          : false;
+      if (!codeOk && !recoveryOk) {
+        await recordLoginFailure(env.DB, clientIp);
+        return json({ error: '2FA đang bật. Vui lòng nhập mã OTP hiện tại hoặc mã khôi phục để thiết lập lại.' }, 401);
+      }
+      await clearLoginFailures(env.DB, clientIp);
+      reauthVerified = true;
+    }
     const secret = generateTotpSecret(20);
     const issuer = resolveAppTitle(settings, env) || 'Pay Personal';
     const accountName = adminAuth.accessEmail || url.hostname || 'admin';
@@ -2171,7 +2295,7 @@ async function handleVisionVerifyReceipt(params: {
     });
     const qrDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     const setupToken = await signMfaToken(
-      { purpose: 'mfa_setup', exp: Date.now() + 10 * 60_000, secret },
+      { purpose: 'mfa_setup', exp: Date.now() + 10 * 60_000, secret, reauth_verified: reauthVerified },
       secrets.sessionSecret,
     );
     return json({
@@ -2183,8 +2307,11 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/mfa/enable') {
-    const body = await readJsonBody<{ setup_token?: string; code?: string }>(request, 4096);
-    const secrets = await resolveRuntimeSecrets(env.DB, env);
+    const body = await readJsonBody<{ setup_token?: string; code?: string; current_code?: string }>(request, 4096);
+    const [secrets, existingMfa] = await Promise.all([
+      resolveRuntimeSecrets(env.DB, env),
+      getMfaConfig(env.DB),
+    ]);
     const setupPayload = await verifyMfaToken(
       String(body.setup_token || ''),
       'mfa_setup',
@@ -2192,6 +2319,17 @@ async function handleVisionVerifyReceipt(params: {
     );
     if (!setupPayload || !setupPayload.secret) {
       return json({ error: 'Phiên thiết lập QR đã hết hạn. Vui lòng tạo mã QR mới.' }, 400);
+    }
+    if (existingMfa.enabled && existingMfa.secret && !setupPayload.reauth_verified) {
+      const rawCurrent = String(body.current_code || '').trim();
+      const currentOk = rawCurrent ? await verifyTotpCode(existingMfa.secret, rawCurrent) : false;
+      const recoveryOk =
+        !currentOk && rawCurrent
+          ? (await verifyAndConsumeRecoveryCode(rawCurrent, existingMfa.recoveryHashes)).matched
+          : false;
+      if (!currentOk && !recoveryOk) {
+        return json({ error: '2FA đang bật. Cần xác minh mã OTP hiện tại trước khi thay đổi.' }, 401);
+      }
     }
     const validOtp = await verifyTotpCode(setupPayload.secret, String(body.code || ''));
     if (!validOtp) {
@@ -2459,6 +2597,27 @@ async function handleVisionVerifyReceipt(params: {
       );
     }
     const nextSecrets = await resolveRuntimeSecrets(env.DB, env);
+    const nowRevokeIso = new Date().toISOString();
+    const currentSettingsForRevoke = await getSettings(env.DB, env);
+    await ensureSchema(env.DB);
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM admin_passkeys'),
+      env.DB.prepare('DELETE FROM passkey_challenges'),
+      env.DB.prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE revoked_at IS NULL').bind(nowRevokeIso),
+      env.DB.prepare('DELETE FROM mcp_oauth_codes'),
+      env.DB.prepare('UPDATE api_keys SET is_active = 0, updated_at = ? WHERE is_active = 1').bind(nowRevokeIso),
+    ]);
+    await updateSettings(
+      env.DB,
+      {
+        mcp_api_key: generateRandomSecret('pp_mcp_', 24),
+        ...(currentSettingsForRevoke.staff_viewer_token
+          ? { staff_viewer_token: generateRandomSecret('stf_', 16) }
+          : {}),
+      },
+      env,
+    );
+    invalidateApiKeysCache(env.DB);
     await revokeOtherAdminSessions(env.DB, null);
     await deleteAllOtherAdminPushSubscriptions(env.DB, null);
     const issued = await issueTrackedAdminSession({
@@ -4076,7 +4235,7 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'GET' && path === '/api/backup') {
-    const includeSecrets = url.searchParams.get('include_secrets') !== '0';
+    const includeSecrets = url.searchParams.get('include_secrets') === '1' || url.searchParams.get('include_secrets') === 'true';
     const format = (url.searchParams.get('format') || 'json').toLowerCase() === 'sql' ? 'sql' : 'json';
     const compress = url.searchParams.get('compress') === '1' || url.searchParams.get('compress') === 'true';
     const backup = await exportFullBackup(env.DB, { includeSecrets });
@@ -4129,7 +4288,7 @@ async function handleVisionVerifyReceipt(params: {
       }>(request).catch(
         () => ({} as { include_secrets?: boolean; password?: string; format?: 'json' | 'sql'; compress?: boolean }),
       );
-      const includeSecrets = body.include_secrets !== false;
+      const includeSecrets = body.include_secrets === true;
       const password = typeof body.password === 'string' ? body.password.trim() : '';
       const settings = await getSettings(env.DB, env);
       const format = body.format === 'sql' ? 'sql' : body.format === 'json' ? 'json' : (settings.backup_auto_format || 'json');
@@ -4365,14 +4524,15 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/restore') {
+    const MAX_RESTORE_BYTES = 10 * 1024 * 1024;
     try {
       const contentType = (request.headers.get('content-type') || '').toLowerCase();
       let plainBackup: unknown;
       if (contentType.includes('application/sql') || contentType.includes('text/plain')) {
-        const sqlText = await request.text();
+        const sqlText = await readBoundedText(request, MAX_RESTORE_BYTES);
         plainBackup = parseSqlBackupToPayload(sqlText);
       } else {
-        const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request);
+        const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request, MAX_RESTORE_BYTES);
         if (body && typeof body === 'object' && typeof body.sql === 'string') {
           plainBackup = parseSqlBackupToPayload(body.sql);
         } else {
@@ -5786,9 +5946,8 @@ const worker = {
         }
         const rawCode = Number(url.searchParams.get('code'));
         const status = Number.isInteger(rawCode) && rawCode >= 400 && rawCode <= 599 ? rawCode : 404;
-        const msg = url.searchParams.get('msg') || undefined;
         const errPath = url.searchParams.get('path') || `${url.pathname}${url.search}`;
-        return themedErrorResponse(request, status, msg, undefined, errPath);
+        return themedErrorResponse(request, status, undefined, undefined, errPath);
       }
 
       if (url.pathname === '/openapi.json') {
@@ -6200,7 +6359,7 @@ async function runAutoBackupIfDue(
   const autoPassword = (settings.backup_auto_password || '').trim();
   const autoFormat = settings.backup_auto_format === 'sql' ? 'sql' : 'json';
   const autoCompress = settings.backup_auto_compress !== false;
-  const includeSecrets = settings.backup_auto_include_secrets !== false;
+  const includeSecrets = settings.backup_auto_include_secrets === true;
   const backup = await exportFullBackup(env.DB, { includeSecrets });
   const artifact = await buildBackupArtifact({
     backup,
@@ -6294,7 +6453,7 @@ export default {
       return response;
     }
     const secured = new Response(response.body, response);
-    secured.headers.set('Strict-Transport-Security', 'max-age=86400');
+    secured.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     return secured;
   },
 } satisfies ExportedHandler<Env>;

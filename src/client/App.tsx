@@ -844,7 +844,7 @@ function WorkspaceShell() {
           googleAuthEnabled={googleAuthEnabled}
           googleClientId={googleClientId}
           onDismissGeneratedPassword={() => setGeneratedPassword(null)}
-          onSuccess={() => void checkSession(true)}
+          onSuccess={() => checkSession(true)}
         />
     );
   }
@@ -1480,12 +1480,11 @@ export default function App() {
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
     const rawCode = Number(params.get('code'));
     const status = Number.isInteger(rawCode) && rawCode >= 400 && rawCode <= 599 ? rawCode : 404;
-    const msg = params.get('msg') || undefined;
     const errPath = params.get('path') || pathname;
     return (
       <ToastProvider>
         <Suspense fallback={<RouteFallback />}>
-          <ErrorView status={status} message={msg} path={errPath} />
+          <ErrorView status={status} path={errPath} />
         </Suspense>
       </ToastProvider>
     );

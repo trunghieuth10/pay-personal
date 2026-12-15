@@ -61,7 +61,7 @@ async function setup() {
   };
   const cookie = await password();
   const options = async () => {
-    const result = await request('passkeys/register/options', cookie, {});
+    const result = await request('passkeys/register/options', cookie, { current_password: env.ADMIN_PASSWORD });
     expect(result.status).toBe(200);
     return result.json();
   };
@@ -82,6 +82,7 @@ describe('Admin passkeys', () => {
     const { request, password, cookie, options, db } = await setup();
     expect((await request('passkeys')).status).toBe(401);
     expect((await request('passkeys/register/options', '', {})).status).toBe(401);
+    expect((await request('passkeys/register/options', cookie, {})).status).toBe(401);
     expect((await request('passkeys/1', '', undefined, 'DELETE')).status).toBe(401);
     // The cookie auth gate treats a cross-origin mutation as unauthenticated.
     expect((await request('passkeys/1', cookie, undefined, 'DELETE', 'https://other.example.com')).status).toBe(401);

@@ -671,11 +671,31 @@ describe('Security Audit Remediations & Performance Optimizations (F-001 .. F-00
     );
     expect(evilClaim.status).toBe(403);
 
-    const claimRes = await worker.fetch(
+    const noOriginClaim = await worker.fetch(
+      new Request('http://localhost/api/auth/claim-bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: initialPass }),
+      }),
+      freshEnv,
+    );
+    expect(noOriginClaim.status).toBe(403);
+
+    const noPwClaim = await worker.fetch(
       new Request('http://localhost/api/auth/claim-bootstrap', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' },
         body: '{}',
+      }),
+      freshEnv,
+    );
+    expect(noPwClaim.status).toBe(401);
+
+    const claimRes = await worker.fetch(
+      new Request('http://localhost/api/auth/claim-bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' },
+        body: JSON.stringify({ password: initialPass }),
       }),
       freshEnv,
     );

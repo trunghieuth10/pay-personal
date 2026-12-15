@@ -194,10 +194,10 @@ export const api = {
       sidebar_layout?: SidebarGroupConfig[];
     }>('/api/auth/me', { cache: 'no-store' }),
 
-  claimBootstrapPassword: () =>
+  claimBootstrapPassword: (password?: string) =>
     requestJson<{ ok: boolean; claimed: boolean }>('/api/auth/claim-bootstrap', {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify(password ? { password } : {}),
     }),
 
   login: (password: string, turnstileToken?: string) =>
@@ -242,7 +242,7 @@ export const api = {
     }),
 
   loginWithGoogle: (credential: string, turnstileToken?: string) =>
-    requestJson<{ ok: boolean; email?: string }>('/api/auth/google', {
+    requestJson<{ ok: boolean; requires_mfa?: boolean; mfa_token?: string; email?: string }>('/api/auth/google', {
       method: 'POST',
       body: JSON.stringify({ credential, turnstile_token: turnstileToken || undefined }),
     }),
@@ -270,10 +270,10 @@ export const api = {
 
   listPasskeys: () => requestJson<{ data: AdminPasskey[] }>('/api/auth/passkeys', { cache: 'no-store' }),
 
-  addPasskey: async (name: string) => {
+  addPasskey: async (name: string, currentPassword?: string) => {
     const optionsJSON = await requestJson<PublicKeyCredentialCreationOptionsJSON>(
       '/api/auth/passkeys/register/options',
-      { method: 'POST', body: '{}' },
+      { method: 'POST', body: JSON.stringify(currentPassword ? { current_password: currentPassword } : {}) },
     );
     const credential = await startRegistration({ optionsJSON });
     return requestJson<{ data: AdminPasskey[] }>('/api/auth/passkeys/register/verify', {
