@@ -535,7 +535,7 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
     const env: Env = { DB: db, ADMIN_PASSWORD: 'bench-pass-12345' };
     await ensureSchema(db);
 
-    // 1. Session touch threshold (60s) & revocation helpers
+    // 1. Session touch threshold (10m) & revocation helpers
     await createAdminSessionRecord(db, {
       sessionId: 'sess_fresh',
       rawToken: 'tok_fresh',
@@ -550,7 +550,7 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
     });
     await db
       .prepare('UPDATE admin_sessions SET last_used_at = ? WHERE session_id = ?')
-      .bind(new Date(Date.now() - 120_000).toISOString(), 'sess_stale')
+      .bind(new Date(Date.now() - 11 * 60_000).toISOString(), 'sess_stale')
       .run();
 
     const freshCheck = await validateTrackedAdminSessionWithTouch(db, 'sess_fresh', 'tok_fresh');

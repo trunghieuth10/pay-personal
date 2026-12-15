@@ -144,6 +144,7 @@ import {
   getInboundEvent,
   getPublicPaymentLinkBySlug,
   getMfaConfig,
+  getDomainLockSettings,
   getSettings,
   saveMfaConfig,
   updateMfaRecoveryHashes,
@@ -5920,7 +5921,7 @@ const worker = {
         isHtmlBrowserRequest(request);
       const waitUntil = ctx ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined;
       if (env?.DB) try {
-        const domainSettings = await getSettings(env.DB, env);
+        const domainSettings = await getDomainLockSettings(env.DB);
         if (!isRequestHostAllowed(url.hostname, domainSettings.allowed_domains, domainSettings.domain_lock_enabled)) {
           if (isHtmlBrowserRequest(request)) {
             return themedErrorResponse(request, 403, 'Tên miền hiện tại chưa được phép truy cập hệ thống.');
@@ -6211,7 +6212,9 @@ const worker = {
           if (shouldRunPreciousCron(s.precious_cron_minutes, s.precious_last_sync_at, schedDate.getTime())) {
             await syncPreciousMarketPrices(env.DB, env);
           }
-          await sendPreciousTelegramAlertIfDue(env.DB, env, schedDate.getTime(), false);
+          if (s.precious_telegram_enabled) {
+            await sendPreciousTelegramAlertIfDue(env.DB, env, schedDate.getTime(), false, s);
+          }
         },
       },
       {

@@ -1588,9 +1588,13 @@ export async function sendPreciousTelegramAlertIfDue(
   env?: Env,
   nowMs: number = Date.now(),
   force: boolean = false,
+  preloadedSettings?: Awaited<ReturnType<typeof getSettings>>,
 ): Promise<{ sent: boolean; reason?: string; chats?: number }> {
+  const settings = preloadedSettings ?? (await getSettings(db, env ?? ({} as Env)));
+  if (!force && !settings.precious_telegram_enabled) {
+    return { sent: false, reason: 'Cảnh báo giá vàng/bạc Telegram đang tắt' };
+  }
   await ensurePreciousDefaults(db);
-  const settings = await getSettings(db, env ?? ({} as Env));
   const token = settings.telegram_bot_token.trim();
   const chatIds = parseTelegramChatIds(settings.telegram_chat_id);
   if (!token || chatIds.length === 0) {

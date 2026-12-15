@@ -112,8 +112,10 @@ export const TX_SUMMARY_COLUMNS =
 
 const CACHE_TTL_MS = 5000;
 const SETTINGS_CACHE_TTL_MS = 5_000;
+const DOMAIN_LOCK_CACHE_TTL_MS = 30_000;
 const KNOWN_ACCOUNTS_CACHE_TTL_MS = 30_000;
 const settingsCache = new WeakMap<object, Map<string, { value: AppSettings; expiresAt: number }>>();
+const domainLockCache = new WeakMap<object, { value: { domain_lock_enabled: boolean; allowed_domains: string[] }; expiresAt: number }>();
 const secretsCache = new WeakMap<object, Map<string, { value: RuntimeSecrets; expiresAt: number }>>();
 const universalParserCache = new WeakMap<object, { value: UniversalParserConfig; expiresAt: number }>();
 const bankAccountsCache = new WeakMap<object, { value: BankAccountRecord[]; expiresAt: number }>();
@@ -143,6 +145,7 @@ export function invalidateTransactionCaches(db: D1Database): void {
 export function invalidateSettingsCache(db: D1Database): void {
   const dbKey = db as unknown as object;
   settingsCache.delete(dbKey);
+  domainLockCache.delete(dbKey);
   secretsCache.delete(dbKey);
   universalParserCache.delete(dbKey);
   bankAccountsCache.delete(dbKey);
@@ -361,7 +364,6 @@ const BOOTSTRAP_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_lookup ON admin_sessions(revoked_at, expires_at, last_used_at DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(transaction_date DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_order_id ON transactions(order_id)`,
-  `CREATE INDEX IF NOT EXISTS idx_transactions_bank_code ON transactions(bank_code)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_type_date_id ON transactions(transaction_type, transaction_date DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_bank_type_date ON transactions(bank_code, transaction_type, transaction_date DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_acc_date ON transactions(bank_code, account_number, transaction_date DESC, id DESC)`,
@@ -505,6 +507,127 @@ const BOOTSTRAP_STATEMENTS = [
           - CASE WHEN OLD.webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END
           + CASE WHEN NEW.webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END)
     WHERE id = 1;
+  END`,
+  `CREATE TABLE IF NOT EXISTS account_balance_snapshots (
+    bank_code TEXT NOT NULL,
+    account_number TEXT NOT NULL,
+    bank_name TEXT,
+    last_tx_at TEXT,
+    latest_balance REAL,
+    latest_balance_at TEXT,
+    latest_balance_tx_id INTEGER,
+    PRIMARY KEY (bank_code, account_number)
+  )`,
+  `CREATE TRIGGER IF NOT EXISTS trg_acc_bal_snap_ai AFTER INSERT ON transactions BEGIN
+    INSERT INTO account_balance_snapshots (
+      bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at, latest_balance_tx_id
+    ) VALUES (
+      COALESCE(NEW.bank_code, ''),
+      COALESCE(NEW.account_number, ''),
+      NEW.bank_name,
+      NEW.transaction_date,
+      NEW.balance_after,
+      CASE WHEN NEW.balance_after IS NOT NULL THEN NEW.transaction_date ELSE NULL END,
+      CASE WHEN NEW.balance_after IS NOT NULL THEN NEW.id ELSE NULL END
+    )
+    ON CONFLICT(bank_code, account_number) DO UPDATE SET
+      bank_name = COALESCE(excluded.bank_name, account_balance_snapshots.bank_name),
+      last_tx_at = CASE
+        WHEN account_balance_snapshots.last_tx_at IS NULL OR excluded.last_tx_at > account_balance_snapshots.last_tx_at
+        THEN excluded.last_tx_at
+        ELSE account_balance_snapshots.last_tx_at
+      END,
+      latest_balance = CASE
+        WHEN excluded.latest_balance IS NOT NULL AND (
+          account_balance_snapshots.latest_balance_at IS NULL
+          OR excluded.latest_balance_at > account_balance_snapshots.latest_balance_at
+          OR (excluded.latest_balance_at = account_balance_snapshots.latest_balance_at AND excluded.latest_balance_tx_id >= COALESCE(account_balance_snapshots.latest_balance_tx_id, 0))
+        )
+        THEN excluded.latest_balance
+        ELSE account_balance_snapshots.latest_balance
+      END,
+      latest_balance_at = CASE
+        WHEN excluded.latest_balance IS NOT NULL AND (
+          account_balance_snapshots.latest_balance_at IS NULL
+          OR excluded.latest_balance_at > account_balance_snapshots.latest_balance_at
+          OR (excluded.latest_balance_at = account_balance_snapshots.latest_balance_at AND excluded.latest_balance_tx_id >= COALESCE(account_balance_snapshots.latest_balance_tx_id, 0))
+        )
+        THEN excluded.latest_balance_at
+        ELSE account_balance_snapshots.latest_balance_at
+      END,
+      latest_balance_tx_id = CASE
+        WHEN excluded.latest_balance IS NOT NULL AND (
+          account_balance_snapshots.latest_balance_at IS NULL
+          OR excluded.latest_balance_at > account_balance_snapshots.latest_balance_at
+          OR (excluded.latest_balance_at = account_balance_snapshots.latest_balance_at AND excluded.latest_balance_tx_id >= COALESCE(account_balance_snapshots.latest_balance_tx_id, 0))
+        )
+        THEN excluded.latest_balance_tx_id
+        ELSE account_balance_snapshots.latest_balance_tx_id
+      END;
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS trg_acc_bal_snap_ad AFTER DELETE ON transactions BEGIN
+    DELETE FROM account_balance_snapshots
+    WHERE bank_code = COALESCE(OLD.bank_code, '') AND account_number = COALESCE(OLD.account_number, '');
+    INSERT INTO account_balance_snapshots (
+      bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at, latest_balance_tx_id
+    )
+    SELECT
+      COALESCE(t.bank_code, ''),
+      COALESCE(t.account_number, ''),
+      COALESCE(
+        (SELECT b.bank_name FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+        t.bank_name
+      ),
+      t.transaction_date,
+      (SELECT b.balance_after FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+      (SELECT b.transaction_date FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+      (SELECT b.id FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1)
+    FROM transactions t
+    WHERE t.bank_code = OLD.bank_code AND t.account_number IS OLD.account_number
+    ORDER BY t.transaction_date DESC, t.id DESC
+    LIMIT 1;
+  END`,
+  `CREATE TRIGGER IF NOT EXISTS trg_acc_bal_snap_au AFTER UPDATE OF bank_code, account_number, bank_name, balance_after, transaction_date ON transactions BEGIN
+    DELETE FROM account_balance_snapshots
+    WHERE bank_code = COALESCE(OLD.bank_code, '') AND account_number = COALESCE(OLD.account_number, '');
+    DELETE FROM account_balance_snapshots
+    WHERE bank_code = COALESCE(NEW.bank_code, '') AND account_number = COALESCE(NEW.account_number, '');
+    INSERT OR REPLACE INTO account_balance_snapshots (
+      bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at, latest_balance_tx_id
+    )
+    SELECT
+      COALESCE(t.bank_code, ''),
+      COALESCE(t.account_number, ''),
+      COALESCE(
+        (SELECT b.bank_name FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+        t.bank_name
+      ),
+      t.transaction_date,
+      (SELECT b.balance_after FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+      (SELECT b.transaction_date FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+      (SELECT b.id FROM transactions b WHERE b.bank_code = OLD.bank_code AND b.account_number IS OLD.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1)
+    FROM transactions t
+    WHERE t.bank_code = OLD.bank_code AND t.account_number IS OLD.account_number
+    ORDER BY t.transaction_date DESC, t.id DESC
+    LIMIT 1;
+    INSERT OR REPLACE INTO account_balance_snapshots (
+      bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at, latest_balance_tx_id
+    )
+    SELECT
+      COALESCE(t.bank_code, ''),
+      COALESCE(t.account_number, ''),
+      COALESCE(
+        (SELECT b.bank_name FROM transactions b WHERE b.bank_code = NEW.bank_code AND b.account_number IS NEW.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+        t.bank_name
+      ),
+      t.transaction_date,
+      (SELECT b.balance_after FROM transactions b WHERE b.bank_code = NEW.bank_code AND b.account_number IS NEW.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+      (SELECT b.transaction_date FROM transactions b WHERE b.bank_code = NEW.bank_code AND b.account_number IS NEW.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1),
+      (SELECT b.id FROM transactions b WHERE b.bank_code = NEW.bank_code AND b.account_number IS NEW.account_number AND b.balance_after IS NOT NULL ORDER BY b.transaction_date DESC, b.id DESC LIMIT 1)
+    FROM transactions t
+    WHERE t.bank_code = NEW.bank_code AND t.account_number IS NEW.account_number
+    ORDER BY t.transaction_date DESC, t.id DESC
+    LIMIT 1;
   END`,
 ];
 
@@ -660,7 +783,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   return initPromise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-15-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-15-v2';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -910,6 +1033,37 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   alterStmts.push(
     db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_wallet_id ON transactions (wallet_id)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_tx_code ON transactions (tx_code)'),
+    db.prepare('DROP INDEX IF EXISTS idx_transactions_bank_code'),
+    db.prepare('DELETE FROM account_balance_snapshots'),
+    db.prepare(
+      `INSERT OR REPLACE INTO account_balance_snapshots (
+         bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at, latest_balance_tx_id
+       )
+       WITH latest_tx AS (
+         SELECT COALESCE(bank_code, '') AS bank_code, COALESCE(account_number, '') AS account_number,
+           bank_name, transaction_date AS last_tx_at,
+           ROW_NUMBER() OVER (PARTITION BY COALESCE(bank_code, ''), COALESCE(account_number, '') ORDER BY transaction_date DESC, id DESC) AS rn
+         FROM transactions
+       ),
+       latest_bal AS (
+         SELECT COALESCE(bank_code, '') AS bank_code, COALESCE(account_number, '') AS account_number,
+           bank_name, balance_after, transaction_date AS latest_balance_at, id AS latest_balance_tx_id,
+           ROW_NUMBER() OVER (PARTITION BY COALESCE(bank_code, ''), COALESCE(account_number, '') ORDER BY transaction_date DESC, id DESC) AS rn
+         FROM transactions
+         WHERE balance_after IS NOT NULL
+       )
+       SELECT
+         t.bank_code,
+         t.account_number,
+         COALESCE(b.bank_name, t.bank_name),
+         t.last_tx_at,
+         b.balance_after,
+         b.latest_balance_at,
+         b.latest_balance_tx_id
+       FROM latest_tx t
+       LEFT JOIN latest_bal b ON b.bank_code = t.bank_code AND b.account_number = t.account_number AND b.rn = 1
+       WHERE t.rn = 1`,
+    ),
   );
 
   const ftsReady = String((ftsFlagRes.results[0] as { value?: string } | undefined)?.value || '') === '1';
@@ -1379,6 +1533,42 @@ export function resolveAllowedAdminEmails(settings: AppSettings, env: Env): stri
 
 export function resolveGoogleClientId(settings: AppSettings, env: Env): string {
   return settings.google_client_id.trim() || env.GOOGLE_CLIENT_ID?.trim() || '';
+}
+
+export async function getDomainLockSettings(
+  db: D1Database,
+): Promise<{ domain_lock_enabled: boolean; allowed_domains: string[] }> {
+  const dbKey = db as unknown as object;
+  const nowMs = Date.now();
+  const cached = domainLockCache.get(dbKey);
+  if (cached && nowMs < cached.expiresAt) {
+    return cached.value;
+  }
+  const warmSettingsMap = settingsCache.get(dbKey);
+  if (warmSettingsMap) {
+    for (const entry of warmSettingsMap.values()) {
+      if (nowMs < entry.expiresAt) {
+        const val = {
+          domain_lock_enabled: entry.value.domain_lock_enabled,
+          allowed_domains: entry.value.allowed_domains,
+        };
+        domainLockCache.set(dbKey, { value: val, expiresAt: nowMs + DOMAIN_LOCK_CACHE_TTL_MS });
+        return val;
+      }
+    }
+  }
+  await ensureSchema(db);
+  const { results } = await db
+    .prepare("SELECT key, value FROM settings WHERE key IN ('domain_lock_enabled', 'allowed_domains')")
+    .all<{ key: string; value: string }>();
+  const map = new Map<string, string>();
+  for (const r of results || []) map.set(r.key, r.value);
+  const val = {
+    domain_lock_enabled: map.get('domain_lock_enabled') === 'true',
+    allowed_domains: parseAllowedDomains(map.get('allowed_domains') ?? ''),
+  };
+  domainLockCache.set(dbKey, { value: val, expiresAt: nowMs + DOMAIN_LOCK_CACHE_TTL_MS });
+  return val;
 }
 
 export async function getSettings(
@@ -3456,8 +3646,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     weekAggRes,
     confirmationRes,
     savedAccountsRes,
-    lastTxRes,
-    rankedBalRes,
+    accSnapRes,
   ] = await db.batch([
     db.prepare('SELECT total_count, wh_success_count, wh_failed_count FROM tx_global_stats WHERE id = 1'),
     db.prepare('SELECT COUNT(*) AS cnt FROM webhooks WHERE is_active = 1'),
@@ -3485,18 +3674,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     ),
     db.prepare('SELECT * FROM bank_accounts ORDER BY is_default DESC, id ASC'),
     db.prepare(
-      'SELECT bank_code, account_number, MAX(transaction_date) AS last_tx_at FROM transactions GROUP BY bank_code, account_number',
-    ),
-    db.prepare(
-      `WITH ranked_bal AS (
-        SELECT bank_code, account_number, bank_name, balance_after, transaction_date,
-          ROW_NUMBER() OVER (PARTITION BY bank_code, account_number ORDER BY transaction_date DESC, id DESC) AS rn
-        FROM transactions
-        WHERE balance_after IS NOT NULL
-      )
-      SELECT bank_code, account_number, bank_name, balance_after, transaction_date
-      FROM ranked_bal
-      WHERE rn = 1`,
+      'SELECT bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at FROM account_balance_snapshots',
     ),
   ]);
 
@@ -3560,36 +3738,34 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     }
   }
 
-  for (const r of lastTxRes.results as Array<{ bank_code: string; account_number: string | null; last_tx_at: string }>) {
+  const latestBalanceDates = new Map<string, string>();
+  for (const r of accSnapRes.results as Array<{
+    bank_code: string;
+    account_number: string | null;
+    bank_name: string | null;
+    last_tx_at: string | null;
+    latest_balance: number | null;
+    latest_balance_at: string | null;
+  }>) {
     const code = String(r.bank_code || 'OTHER').toUpperCase();
-    if (isCreditCardTxAccount(code, r.account_number)) continue;
-    const { entry } = resolveAccountSummaryEntry(
+    const accNum = r.account_number || null;
+    if (isCreditCardTxAccount(code, accNum)) continue;
+    const { key, entry } = resolveAccountSummaryEntry(
       accSummaryMap,
       code,
-      r.account_number,
-      recentBankNameByCode.get(code),
+      accNum,
+      r.bank_name || recentBankNameByCode.get(code),
       nonCardSavedAccounts,
     );
     if (!entry.last_tx_at || (r.last_tx_at && r.last_tx_at > entry.last_tx_at)) {
       entry.last_tx_at = r.last_tx_at;
     }
-  }
-
-  const latestBalanceDates = new Map<string, string>();
-  for (const r of rankedBalRes.results as Array<{
-    bank_code: string;
-    account_number: string | null;
-    bank_name: string | null;
-    balance_after: number | null;
-    transaction_date: string;
-  }>) {
-    if (r.balance_after === null || r.balance_after === undefined) continue;
-    if (isCreditCardTxAccount(r.bank_code, r.account_number)) continue;
-    const { key, entry } = resolveAccountSummaryEntry(accSummaryMap, r.bank_code, r.account_number, r.bank_name, nonCardSavedAccounts);
-    const prevBalDate = latestBalanceDates.get(key);
-    if (!prevBalDate || r.transaction_date > prevBalDate) {
-      latestBalanceDates.set(key, r.transaction_date);
-      entry.latest_balance = Number(r.balance_after);
+    if (r.latest_balance !== null && r.latest_balance !== undefined && r.latest_balance_at) {
+      const prevBalDate = latestBalanceDates.get(key);
+      if (!prevBalDate || r.latest_balance_at > prevBalDate) {
+        latestBalanceDates.set(key, r.latest_balance_at);
+        entry.latest_balance = Number(r.latest_balance);
+      }
     }
   }
 
@@ -4727,7 +4903,7 @@ export async function validateTrackedAdminSessionWithTouch(
     .first<{ id: number; last_used_at: string | null }>();
   if (!row) return { active: false, needsTouch: false };
   const lastUsedMs = row.last_used_at ? Date.parse(row.last_used_at) : NaN;
-  const needsTouch = !Number.isFinite(lastUsedMs) || nowMs - lastUsedMs >= 60_000;
+  const needsTouch = !Number.isFinite(lastUsedMs) || nowMs - lastUsedMs >= 10 * 60_000;
   return { active: true, needsTouch };
 }
 

@@ -239,6 +239,36 @@ export async function restoreFullBackup(
          COALESCE(SUM(CASE WHEN webhook_status IN ('failed', 'dead', 'partial') THEN 1 ELSE 0 END), 0)
        FROM transactions`,
     ),
+    db.prepare('DELETE FROM account_balance_snapshots'),
+    db.prepare(
+      `INSERT OR REPLACE INTO account_balance_snapshots (
+         bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at, latest_balance_tx_id
+       )
+       WITH latest_tx AS (
+         SELECT COALESCE(bank_code, '') AS bank_code, COALESCE(account_number, '') AS account_number,
+           bank_name, transaction_date AS last_tx_at,
+           ROW_NUMBER() OVER (PARTITION BY COALESCE(bank_code, ''), COALESCE(account_number, '') ORDER BY transaction_date DESC, id DESC) AS rn
+         FROM transactions
+       ),
+       latest_bal AS (
+         SELECT COALESCE(bank_code, '') AS bank_code, COALESCE(account_number, '') AS account_number,
+           bank_name, balance_after, transaction_date AS latest_balance_at, id AS latest_balance_tx_id,
+           ROW_NUMBER() OVER (PARTITION BY COALESCE(bank_code, ''), COALESCE(account_number, '') ORDER BY transaction_date DESC, id DESC) AS rn
+         FROM transactions
+         WHERE balance_after IS NOT NULL
+       )
+       SELECT
+         t.bank_code,
+         t.account_number,
+         COALESCE(b.bank_name, t.bank_name),
+         t.last_tx_at,
+         b.balance_after,
+         b.latest_balance_at,
+         b.latest_balance_tx_id
+       FROM latest_tx t
+       LEFT JOIN latest_bal b ON b.bank_code = t.bank_code AND b.account_number = t.account_number AND b.rn = 1
+       WHERE t.rn = 1`,
+    ),
   ]);
 
   invalidateSettingsCache(db);
@@ -341,6 +371,7 @@ export async function resetSelectedData(
       );
     }
     stmts.push(db.prepare('DELETE FROM transactions'));
+    stmts.push(db.prepare('DELETE FROM account_balance_snapshots'));
     stmts.push(db.prepare('DELETE FROM tx_global_stats'));
     stmts.push(
       db.prepare('INSERT INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count) VALUES (1, 0, 0, 0)'),
