@@ -964,7 +964,7 @@ describe('v1.4.0 security hardening (money-routing MCP gate, CSP, domain-lock fa
       INGEST_SECRET: 'pp_live_hardening_ingest_2026',
       APP_TITLE: 'Pay Personal',
     };
-    const cookie = await loginAdmin(env);
+    const cookie = await loginAndGetCookie(env);
     await worker.fetch(
       new Request('http://localhost/api/settings', {
         method: 'PUT',
@@ -1034,7 +1034,7 @@ describe('v1.4.0 security hardening (money-routing MCP gate, CSP, domain-lock fa
     expect(appCsp).toContain('wss://pay.example.com');
     expect(appCsp).not.toMatch(/connect-src[^;]*wss:\s/);
 
-    const cookie = await loginAdmin(env);
+    const cookie = await loginAndGetCookie(env);
     // Rotate env INGEST_SECRET without changing D1 -> diagnostics flags ingest_secret_mismatch
     const envRotated: Env = { ...env, INGEST_SECRET: 'pp_live_rotated_env_secret' };
     const diagRes = await worker.fetch(

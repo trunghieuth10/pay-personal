@@ -239,7 +239,10 @@ describe('Pay Personal Cloudflare Worker Integration Suite', () => {
       referenceCode: 'FT26330112233',
     });
 
-    const sig = await hmacSha256Hex('pp_live_test_ingest_key', payload);
+    const settingsForHmac = (await (
+      await worker.fetch(new Request('http://localhost/api/settings', { headers: { Cookie: sessionCookie } }), env)
+    ).json()) as { data: { ingest_hmac_secret: string } };
+    const sig = await hmacSha256Hex(settingsForHmac.data.ingest_hmac_secret, payload);
 
     // First delivery -> processed
     const res1 = await worker.fetch(
