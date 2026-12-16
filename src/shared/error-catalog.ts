@@ -24,7 +24,7 @@ export const ERROR_CATALOG: Record<number, Omit<ErrorPageInfo, 'status'>> = {
   404: {
     title: 'Không tìm thấy trang',
     subtitle: 'Đường dẫn bạn truy cập không tồn tại, đã bị di chuyển hoặc đã hết hạn.',
-    hint: 'Kiểm tra lại URL hoặc quay về trang tổng quan Pay Personal.',
+    hint: 'Kiểm tra lại URL hoặc quay về trang chủ.',
   },
   405: {
     title: 'Phương thức không được hỗ trợ',

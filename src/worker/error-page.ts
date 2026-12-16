@@ -11,15 +11,6 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function sanitizeLogoUrl(raw?: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('data:image/') || trimmed.startsWith('/')) {
-    return trimmed;
-  }
-  return '';
-}
-
 export function renderThemedErrorHtml(params: {
   status: number;
   message?: string;
@@ -29,9 +20,6 @@ export function renderThemedErrorHtml(params: {
   logoUrl?: string;
 }): string {
   const info = resolveErrorPageInfo(params.status);
-  const appTitle = (params.appTitle || '').trim() || 'Pay Personal';
-  const safeAppTitle = escapeHtml(appTitle);
-  const logoSrc = sanitizeLogoUrl(params.logoUrl) || '/icons/icon.svg';
   const subtitle = params.message?.trim() ? params.message.trim() : info.subtitle;
   const pathText = params.path ? escapeHtml(params.path) : '/';
   const methodText = params.method ? escapeHtml(params.method.toUpperCase()) : 'GET';
@@ -51,7 +39,7 @@ export function renderThemedErrorHtml(params: {
     href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <title>Lỗi ${info.status} · ${escapeHtml(info.title)} — ${safeAppTitle}</title>
+  <title>Lỗi ${info.status} · ${escapeHtml(info.title)}</title>
   <script>
     (function(){
       var valid = ['light','dark','lavender','sand','cake','vpbank','mbbank'];
@@ -152,30 +140,6 @@ export function renderThemedErrorHtml(params: {
       padding: 32px 28px;
       text-align: center;
     }
-    .brand-bar {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      margin-bottom: 18px;
-      padding: 6px 14px 6px 8px;
-      border-radius: 999px;
-      background: var(--bg-subtle);
-      border: 1px solid var(--border-subtle);
-    }
-    .brand-logo {
-      width: 24px;
-      height: 24px;
-      border-radius: 6px;
-      object-fit: cover;
-      flex-shrink: 0;
-    }
-    .brand-name {
-      font-size: 13.5px;
-      font-weight: 700;
-      color: var(--ink-primary);
-      letter-spacing: -0.01em;
-    }
     .badge {
       display: inline-flex;
       align-items: center;
@@ -267,12 +231,6 @@ export function renderThemedErrorHtml(params: {
 </head>
 <body>
   <main class="card" role="main">
-    <div>
-      <div class="brand-bar">
-        <img class="brand-logo" src="${escapeHtml(logoSrc)}" alt="" />
-        <span class="brand-name">${safeAppTitle}</span>
-      </div>
-    </div>
     <span class="badge">HTTP ${info.status}</span>
     <div class="code">${info.status}</div>
     <h1>${escapeHtml(info.title)}</h1>

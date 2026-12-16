@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { AlertTriangle, Home, RotateCw } from 'lucide-react';
 import { resolveErrorPageInfo } from '../../shared/error-catalog';
-import { api } from '../api';
 import { ThemePicker } from '../theme';
 
 interface ErrorViewProps {
@@ -19,8 +18,6 @@ export function ErrorView({
   message,
   path,
   method = 'GET',
-  appTitle: initialAppTitle,
-  logoUrl: initialLogoUrl,
   onGoHome,
 }: ErrorViewProps) {
   const info = resolveErrorPageInfo(status);
@@ -28,33 +25,9 @@ export function ErrorView({
   const resolvedPath =
     path || (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}${window.location.hash}` : '/');
 
-  const [resolvedTitle, setResolvedTitle] = useState(() => (initialAppTitle || '').trim() || 'Pay Personal');
-  const [resolvedLogo] = useState(() => (initialLogoUrl || '').trim() || '/icons/icon.svg');
-
   useEffect(() => {
-    if (initialAppTitle?.trim()) {
-      setResolvedTitle(initialAppTitle.trim());
-      return;
-    }
-    let cancelled = false;
-    void api
-      .authMe()
-      .then((res) => {
-        if (!cancelled && res.app_title?.trim()) {
-          setResolvedTitle(res.app_title.trim());
-        }
-      })
-      .catch(() => {
-        // Keep fallback title when auth endpoint is unavailable
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [initialAppTitle]);
-
-  useEffect(() => {
-    document.title = `Lỗi ${info.status} · ${info.title} — ${resolvedTitle}`;
-  }, [info.status, info.title, resolvedTitle]);
+    document.title = `Lỗi ${info.status} · ${info.title}`;
+  }, [info.status, info.title]);
 
   const handleGoHome = () => {
     if (onGoHome) {
@@ -99,30 +72,6 @@ export function ErrorView({
           textAlign: 'center',
         }}
       >
-        <div style={{ marginBottom: '18px' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '10px',
-              padding: '6px 14px 6px 8px',
-              borderRadius: '999px',
-              background: 'var(--bg-subtle)',
-              border: '1px solid var(--border-subtle)',
-            }}
-          >
-            <img
-              src={resolvedLogo}
-              alt=""
-              style={{ width: '24px', height: '24px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }}
-            />
-            <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink-primary)', letterSpacing: '-0.01em' }}>
-              {resolvedTitle}
-            </span>
-          </div>
-        </div>
-
         <div
           style={{
             display: 'inline-flex',

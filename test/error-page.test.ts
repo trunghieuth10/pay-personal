@@ -24,7 +24,7 @@ describe('error-page', () => {
     expect(resolveErrorPageInfo(NaN).status).toBe(500);
   });
 
-  it('renders all 7 app themes, defaults to light like main app, and syncs admin branding', () => {
+  it('renders all 7 app themes, defaults to light like main app, and omits app name', () => {
     const html405 = renderThemedErrorHtml({
       status: 405,
       path: '/api/demo',
@@ -38,8 +38,9 @@ describe('error-page', () => {
     expect(html405).toContain("localStorage.getItem('pp_theme')");
     expect(html405).not.toContain('Math.random()');
     expect(html405).toContain("t = 'light'");
-    expect(html405).toContain('Cửa hàng ABC');
-    expect(html405).toContain('/icons/icon.svg');
+    expect(html405).not.toContain('Cửa hàng ABC');
+    expect(html405).not.toContain('Pay Personal');
+    expect(html405).not.toContain('brand-bar');
     expect(html405).toContain('fonts.googleapis.com');
     expect(html405).not.toContain('Về trang chủ');
     expect(html405).toContain('HTTP 405');
@@ -48,6 +49,7 @@ describe('error-page', () => {
 
     const html404 = renderThemedErrorHtml({ status: 404, path: '/missing' });
     expect(html404).toContain('Về trang chủ');
+    expect(html404).not.toContain('Pay Personal');
 
     const html500 = renderThemedErrorHtml({ status: 500, path: '/boom' });
     expect(html500).toContain('Về trang chủ');
