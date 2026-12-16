@@ -189,11 +189,21 @@ export class RealtimeHub extends DurableObject<Env> {
       }
     }
 
+    const upgradeHeaders = new Headers();
+    if (role === 'staff') {
+      const requestedProtocols = (request.headers.get('sec-websocket-protocol') || '')
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (requestedProtocols.includes('staff-v1')) {
+        upgradeHeaders.set('Sec-WebSocket-Protocol', 'staff-v1');
+      }
+    }
     try {
-      return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+      return new Response(null, { status: 101, webSocket: client, headers: upgradeHeaders } as ResponseInit);
     } catch {
       // Node.js undici Response rejects status 101 in unit tests while Cloudflare workerd accepts it natively
-      return { status: 101, webSocket: client, headers: new Headers() } as unknown as Response;
+      return { status: 101, webSocket: client, headers: upgradeHeaders } as unknown as Response;
     }
   }
 

@@ -173,7 +173,9 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
 
     // Disabled by default -> 401
     const disabledRes = await worker.fetch(
-      new Request(`http://localhost/api/staff/feed?staff_token=${staffToken}`),
+      new Request('http://localhost/api/staff/feed', {
+        headers: { 'X-Staff-Token': staffToken },
+      }),
       env,
     );
     expect(disabledRes.status).toBe(401);
@@ -229,8 +231,17 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
       env,
     );
 
-    const feedRes = await worker.fetch(
+    // Query string staff_token is rejected even when staff viewer is enabled
+    const queryRejectedRes = await worker.fetch(
       new Request(`http://localhost/api/staff/feed?staff_token=${staffToken}`),
+      env,
+    );
+    expect(queryRejectedRes.status).toBe(401);
+
+    const feedRes = await worker.fetch(
+      new Request('http://localhost/api/staff/feed', {
+        headers: { 'X-Staff-Token': staffToken },
+      }),
       env,
     );
     expect(feedRes.status).toBe(200);

@@ -102,11 +102,12 @@ export function useRealtimeTransactions(
       if (closed) return;
       setStatus('connecting');
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const qs = staffToken ? `?staff_token=${encodeURIComponent(staffToken)}` : '';
-      const url = `${proto}//${window.location.host}/api/realtime/ws${qs}`;
+      const url = `${proto}//${window.location.host}/api/realtime/ws`;
 
       try {
-        ws = new WebSocket(url);
+        ws = staffToken
+          ? new WebSocket(url, ['staff-v1', `staff-token.${staffToken}`])
+          : new WebSocket(url);
       } catch {
         setStatus('offline');
         reconnectTimer = window.setTimeout(connect, retryMs);

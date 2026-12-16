@@ -814,7 +814,7 @@ export function McpControlView({
     return () => window.removeEventListener('message', handleMessage);
   }, [pushPendingToolPayloadToIframe]);
 
-  const handleToggleSetting = async (patch: Partial<Pick<AppSettingsWithOtter, 'mcp_enabled' | 'mcp_allow_write'>>) => {
+  const handleToggleSetting = async (patch: Partial<Pick<AppSettingsWithOtter, 'mcp_enabled' | 'mcp_allow_write' | 'mcp_allow_money_routing'>>) => {
     setSavingToggle(true);
     try {
       const res = await api.updateSettings(patch);
@@ -1190,8 +1190,21 @@ export function McpControlView({
               <input
                 type="checkbox"
                 disabled={savingToggle || !settings}
-                checked={settings?.mcp_allow_write ?? true}
+                checked={settings?.mcp_allow_write ?? false}
                 onChange={(e) => void handleToggleSetting({ mcp_allow_write: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row" style={{ cursor: 'pointer' }}>
+              <div className="switch-copy">
+                <strong>Cho phép AI chỉnh luồng tiền &amp; xác nhận thanh toán</strong>
+                <span>Bật nếu muốn AI được sửa/xoá tài khoản ngân hàng, tạo/sửa webhook, đổi đích Telegram/whitelist email hoặc ghi nhận giao dịch thủ công. Mặc định tắt để bảo vệ luồng tiền.</span>
+              </div>
+              <input
+                type="checkbox"
+                disabled={savingToggle || !settings || !settings.mcp_allow_write}
+                checked={settings?.mcp_allow_money_routing ?? false}
+                onChange={(e) => void handleToggleSetting({ mcp_allow_money_routing: e.target.checked })}
               />
             </label>
 

@@ -4,6 +4,8 @@ import { generateRandomSecret, hmacSha256Hex, sha256Hex, timingSafeEqualStr } fr
 import {
   checkLoginRateLimit,
   clearLoginFailures,
+  consumeLoginAttempt,
+  consumeSingleUseGuard,
   ensureSchema,
   getMfaConfig,
   getSettings,
@@ -19,7 +21,7 @@ import type { Env } from './env';
 import { verifyTurnstileToken } from './security';
 
 const CODE_TTL_MS = 5 * 60 * 1000;
-const ACCESS_TOKEN_TTL_SEC = 30 * 24 * 3600;
+const ACCESS_TOKEN_TTL_SEC = 3600;
 const REFRESH_TOKEN_TTL_SEC = 90 * 24 * 3600;
 const CSRF_TTL_SEC = 15 * 60;
 const MAX_OAUTH_BODY_BYTES = 32 * 1024;
@@ -945,7 +947,7 @@ async function handleAuthorize(
       });
     }
     const clientIp = getClientIp(request);
-    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    const rate = await consumeLoginAttempt(env.DB, clientIp);
     if (!rate.allowed) {
       return renderErrorHtml(
         'Quá nhiều lần nhập sai',
@@ -987,7 +989,6 @@ async function handleAuthorize(
       }
     }
     if (!submittedPassword || !(await verifyAdminPasswordInput(submittedPassword, secrets))) {
-      await recordLoginFailure(env.DB, clientIp);
       const freshCsrf = await signAuthorizeCsrfToken(secrets.sessionSecret, {
         clientId: client.client_id,
         redirectUri,
@@ -1016,13 +1017,20 @@ async function handleAuthorize(
       let totpMatched = rawTotp ? await verifyTotpCode(mfaConfig.secret, rawTotp) : false;
       if (!totpMatched && rawTotp) {
         const recovery = await verifyAndConsumeRecoveryCode(rawTotp, mfaConfig.recoveryHashes);
-        if (recovery.matched) {
-          totpMatched = true;
-          await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+        if (recovery.matched && recovery.matchedHash) {
+          const freshRecovery = await consumeSingleUseGuard(
+            env.DB,
+            `mfa_rec:${recovery.matchedHash}`,
+            'mfa_recovery',
+            365 * 24 * 3600_000,
+          );
+          if (freshRecovery) {
+            totpMatched = true;
+            await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+          }
         }
       }
       if (!totpMatched) {
-        await recordLoginFailure(env.DB, clientIp);
         const freshCsrf = await signAuthorizeCsrfToken(secrets.sessionSecret, {
           clientId: client.client_id,
           redirectUri,

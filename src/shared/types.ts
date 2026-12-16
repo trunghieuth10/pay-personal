@@ -552,6 +552,7 @@ export interface AppSettings {
   halftone_presets: HalftonePreset[];
   mcp_enabled: boolean;
   mcp_allow_write: boolean;
+  mcp_allow_money_routing: boolean;
   mcp_api_key: string;
   mcp_disabled_groups: McpToolGroupId[];
   google_auth_enabled: boolean;
@@ -839,6 +840,7 @@ export interface SystemDiagnosticsSnapshot {
   skipped_inbound_24h: number;
   mcp_enabled: boolean;
   staff_viewer_enabled: boolean;
+  ingest_secret_mismatch?: boolean;
   edge_capabilities: EdgeCapabilities;
 }
 

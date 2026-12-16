@@ -7,26 +7,39 @@ on:
         description: Kho gốc phát hành phiên bản mới (owner/repo)
         required: false
         default: trunghieuth10/pay-personal
+      allow_custom_upstream:
+        description: Cho phép đồng bộ từ kho nguồn khác ngoài trunghieuth10/pay-personal
+        type: boolean
+        required: false
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  sync:
+  verify:
     if: github.repository != 'trunghieuth10/pay-personal'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Fetch and merge upstream main
+      - name: Fetch and merge upstream prod
         env:
           UPSTREAM_REPO: ${{ inputs.upstream_repo || 'trunghieuth10/pay-personal' }}
+          ALLOW_CUSTOM: ${{ inputs.allow_custom_upstream || false }}
         run: |
           if ! printf '%s' "$UPSTREAM_REPO" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,98}/[A-Za-z0-9][A-Za-z0-9_.-]{0,98}$' || printf '%s' "$UPSTREAM_REPO" | grep -Fq '..'; then
             echo "Invalid upstream_repo format: $UPSTREAM_REPO"
+            exit 1
+          fi
+          if [ "$UPSTREAM_REPO" != "trunghieuth10/pay-personal" ] && [ "$ALLOW_CUSTOM" != "true" ]; then
+            echo "Refusing custom upstream_repo ($UPSTREAM_REPO) without allow_custom_upstream=true"
             exit 1
           fi
           git config user.name "github-actions[bot]"
@@ -44,12 +57,12 @@ jobs:
           fi
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
@@ -60,6 +73,45 @@ jobs:
           pnpm run typecheck
           pnpm test
           pnpm run build
+
+  push:
+    if: github.repository != 'trunghieuth10/pay-personal'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch and merge upstream prod
+        env:
+          UPSTREAM_REPO: ${{ inputs.upstream_repo || 'trunghieuth10/pay-personal' }}
+          ALLOW_CUSTOM: ${{ inputs.allow_custom_upstream || false }}
+        run: |
+          if ! printf '%s' "$UPSTREAM_REPO" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,98}/[A-Za-z0-9][A-Za-z0-9_.-]{0,98}$' || printf '%s' "$UPSTREAM_REPO" | grep -Fq '..'; then
+            echo "Invalid upstream_repo format: $UPSTREAM_REPO"
+            exit 1
+          fi
+          if [ "$UPSTREAM_REPO" != "trunghieuth10/pay-personal" ] && [ "$ALLOW_CUSTOM" != "true" ]; then
+            echo "Refusing custom upstream_repo ($UPSTREAM_REPO) without allow_custom_upstream=true"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" || git remote set-url upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch upstream prod
+          if ! git merge-base HEAD upstream/prod >/dev/null 2>&1; then
+            echo "Refusing to merge unrelated repository history from $UPSTREAM_REPO"
+            exit 1
+          fi
+          if ! git merge upstream/prod --no-edit; then
+            echo "Merge conflict detected while syncing $UPSTREAM_REPO. Please resolve conflicts manually."
+            git merge --abort || true
+            exit 1
+          fi
 
       - name: Push synced branch
         run: git push origin HEAD:prod

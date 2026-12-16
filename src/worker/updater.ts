@@ -151,7 +151,7 @@ export async function checkSystemVersion(params: {
       }
     } else if (releaseRes.status === 404) {
       const pkgRes = await fetchJsonSafely<{ version?: unknown }>(
-        `https://raw.githubusercontent.com/${repo}/main/package.json`,
+        `https://raw.githubusercontent.com/${repo}/prod/package.json`,
       );
       if (pkgRes.ok && pkgRes.data) {
         const pkgVer = normalizeVersionLabel(pkgRes.data.version);

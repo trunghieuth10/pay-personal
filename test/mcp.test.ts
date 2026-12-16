@@ -70,7 +70,7 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
       new Request('http://localhost/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
-        body: JSON.stringify({ mcp_allow_write: true }),
+        body: JSON.stringify({ mcp_allow_write: true, mcp_allow_money_routing: true }),
       }),
       env,
     );

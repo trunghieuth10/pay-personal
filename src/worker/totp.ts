@@ -177,7 +177,7 @@ export async function hashRecoveryCodes(codes: string[]): Promise<string[]> {
 export async function verifyAndConsumeRecoveryCode(
   code: string,
   storedHashes: string[],
-): Promise<{ matched: boolean; remainingHashes: string[] }> {
+): Promise<{ matched: boolean; remainingHashes: string[]; matchedHash?: string }> {
   const normalized = normalizeRecoveryCode(code);
   if (!/^[A-Z0-9]{8}$/.test(normalized) || storedHashes.length === 0) {
     return { matched: false, remainingHashes: storedHashes };
@@ -193,7 +193,7 @@ export async function verifyAndConsumeRecoveryCode(
     return { matched: false, remainingHashes: storedHashes };
   }
   const remainingHashes = storedHashes.filter((_, idx) => idx !== matchedIndex);
-  return { matched: true, remainingHashes };
+  return { matched: true, remainingHashes, matchedHash: storedHashes[matchedIndex] };
 }
 
 function toBase64UrlBytes(bytes: Uint8Array): string {

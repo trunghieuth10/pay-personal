@@ -204,6 +204,7 @@ export interface PublicMcpSettingsView {
   staff_allowed_banks: string[];
   mcp_enabled: boolean;
   mcp_allow_write: boolean;
+  mcp_allow_money_routing: boolean;
   can_write: boolean;
   inbound_email_address: string;
   email_backup_forward_to: string;
@@ -257,6 +258,7 @@ function toPublicMcpSettings(s: AppSettings, canWrite = s.mcp_allow_write): Publ
     staff_allowed_banks: s.staff_allowed_banks,
     mcp_enabled: s.mcp_enabled,
     mcp_allow_write: s.mcp_allow_write,
+    mcp_allow_money_routing: s.mcp_allow_money_routing,
     can_write: canWrite,
     inbound_email_address: s.inbound_email_address,
     email_backup_forward_to: s.email_backup_forward_to,
@@ -1602,6 +1604,32 @@ async function executeMcpTool(
       : `Công cụ "${name}" bị chặn vì OAuth token hiện tại chỉ có quyền Chỉ đọc (scope mcp:read, thiếu mcp:write). Hãy cấp quyền mcp:write khi uỷ quyền OAuth để thực hiện thao tác này.`;
     return {
       result: toolErr(reason),
+    };
+  }
+
+  const isMoneyRoutingCall =
+    name === 'upsert_bank_account' ||
+    name === 'set_default_bank_account' ||
+    name === 'delete_bank_account' ||
+    name === 'record_manual_transaction' ||
+    name === 'ingest_notification' ||
+    (name === 'manage_webhook' && (args.action === 'create' || args.action === 'update')) ||
+    (name === 'configure_alerts_and_security' &&
+      (args.telegram_enabled !== undefined ||
+        args.telegram_bot_token !== undefined ||
+        args.telegram_chat_id !== undefined ||
+        args.strict_email_whitelist !== undefined ||
+        args.inbound_email_address !== undefined ||
+        args.email_backup_forward_to !== undefined ||
+        args.senders !== undefined ||
+        args.allowed_email_senders !== undefined ||
+        args.senders_action !== undefined));
+
+  if (isMoneyRoutingCall && !settings.mcp_allow_money_routing) {
+    return {
+      result: toolErr(
+        `Công cụ "${name}" bị chặn vì tác động tới luồng tiền hoặc xác nhận thanh toán (mcp_allow_money_routing = false). Hãy bật tùy chọn "Cho phép AI chỉnh luồng tiền & xác nhận thanh toán" trong trang MCP nếu bạn thực sự muốn cho phép thao tác này.`,
+      ),
     };
   }
 

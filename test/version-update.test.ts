@@ -186,7 +186,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
       if (u === 'https://api.github.com/repos/ptn1411/pay-personal/releases/latest') {
         return new Response('Not Found', { status: 404 });
       }
-      if (u === 'https://raw.githubusercontent.com/ptn1411/pay-personal/main/package.json') {
+      if (u === 'https://raw.githubusercontent.com/ptn1411/pay-personal/prod/package.json') {
         return new Response(JSON.stringify({ version: '1.4.1' }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },

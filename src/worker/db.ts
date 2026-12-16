@@ -706,6 +706,13 @@ export async function recordLoginFailure(db: D1Database, ip: string): Promise<vo
     .run();
 }
 
+export async function consumeLoginAttempt(
+  db: D1Database,
+  ip: string,
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  return consumeActionRateLimit(db, ip, LOGIN_MAX_FAILS, LOGIN_WINDOW_SEC);
+}
+
 export async function clearLoginFailures(db: D1Database, ip: string): Promise<void> {
   await ensureSchema(db);
   await db.prepare('DELETE FROM auth_rate_limits WHERE ip = ?').bind(ip).run();
@@ -1602,7 +1609,7 @@ export async function getSettings(
     missingDefaults.push(['ingest_api_key', apiKey]);
   }
   if (!hmacSecret) {
-    hmacSecret = env.INGEST_SECRET?.trim() || generateRandomSecret('whsec_', 16);
+    hmacSecret = generateRandomSecret('whsec_', 16);
     missingDefaults.push(['ingest_hmac_secret', hmacSecret]);
   }
   if (!staffToken) {
@@ -1917,6 +1924,7 @@ export async function getSettings(
     halftone_presets: halftonePresets,
     mcp_enabled: map.has('mcp_enabled') ? map.get('mcp_enabled') === 'true' : true,
     mcp_allow_write: map.has('mcp_allow_write') ? map.get('mcp_allow_write') === 'true' : false,
+    mcp_allow_money_routing: map.has('mcp_allow_money_routing') ? map.get('mcp_allow_money_routing') === 'true' : false,
     mcp_api_key: mcpApiKey,
     mcp_disabled_groups: mcpDisabledGroups,
     google_auth_enabled: map.get('google_auth_enabled') === 'true',
@@ -2548,6 +2556,9 @@ export async function updateSettings(
   }
   if (patch.mcp_allow_write !== undefined) {
     entries.push(['mcp_allow_write', patch.mcp_allow_write ? 'true' : 'false']);
+  }
+  if (patch.mcp_allow_money_routing !== undefined) {
+    entries.push(['mcp_allow_money_routing', patch.mcp_allow_money_routing ? 'true' : 'false']);
   }
   if (patch.mcp_api_key !== undefined) {
     if (typeof patch.mcp_api_key !== 'string' || patch.mcp_api_key.trim().length < 16) {

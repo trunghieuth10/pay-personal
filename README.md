@@ -106,7 +106,7 @@ pnpm test
    - Clone kho mã nguồn này về GitHub cá nhân của bạn.
    - Tự khởi tạo cơ sở dữ liệu **Cloudflare D1** (`pay-personal-db`) và gắn vào binding `DB`.
    - Build giao diện React Admin UI và deploy Worker kèm Cron Trigger `*/5 * * * *`.
-3. Lần mở trang đầu tiên, nếu chưa có secret **`ADMIN_PASSWORD`**, Worker tự tạo mật khẩu quản trị và khóa phiên rồi lưu vào D1. Mật khẩu hiện trên màn đăng nhập để bạn vào được ngay. Khóa nhận webhook (`ingest_api_key`) cũng được tạo trong D1 khi chưa có `INGEST_SECRET`. Khi muốn mật khẩu riêng, vào **Cloudflare Dashboard → Workers & Pages → `pay-personal` → Settings → Variables and Secrets** và thêm **`ADMIN_PASSWORD`**.
+3. Lần mở trang đầu tiên, nếu chưa có secret **`ADMIN_PASSWORD`**, Worker tự tạo mật khẩu quản trị và khóa phiên rồi lưu vào D1. Mật khẩu hiện trên màn đăng nhập để bạn vào được ngay. Khóa nhận webhook (`ingest_api_key`) cũng được tạo trong D1 khi chưa có `INGEST_SECRET` (lưu ý: sau lần khởi tạo đầu tiên, D1 là nguồn sự thật duy nhất — đổi `INGEST_SECRET` trong env sẽ không tự ghi đè khoá đã lưu trong D1, và `/api/system/diagnostics` sẽ báo `ingest_secret_mismatch` nếu hai giá trị lệch nhau). Khi muốn mật khẩu riêng, vào **Cloudflare Dashboard → Workers & Pages → `pay-personal` → Settings → Variables and Secrets** và thêm **`ADMIN_PASSWORD`**.
 
 ---
 

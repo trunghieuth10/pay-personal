@@ -117,6 +117,7 @@ import {
   cancelPaymentLink,
   checkLoginRateLimit,
   clearLoginFailures,
+  consumeLoginAttempt,
   consumeSingleUseGuard,
   consumeActionRateLimit,
   createAdminSessionRecord,
@@ -307,13 +308,29 @@ const SESSION_COOKIE = 'pp_session';
 const MAX_JSON_BYTES = 256 * 1024;
 const MAX_EMAIL_BYTES = 2 * 1024 * 1024;
 
+function buildAppCsp(requestUrl?: URL): string {
+  const wsSource = requestUrl
+    ? `${requestUrl.protocol === 'https:' ? 'wss:' : 'ws:'}//${requestUrl.host}`
+    : '';
+  const connectSources = [
+    "'self'",
+    wsSource,
+    'https://challenges.cloudflare.com',
+    'https://fonts.googleapis.com',
+    'https://fonts.gstatic.com',
+    'https://accounts.google.com',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return `default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://cdn.vietqr.io https://img.vietqr.io https://vietqr.net https://lh3.googleusercontent.com; media-src 'self' blob: data:; connect-src ${connectSources}; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'`;
+}
+
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://cdn.vietqr.io https://img.vietqr.io https://vietqr.net https://lh3.googleusercontent.com; media-src 'self' blob: data:; connect-src 'self' wss: https://challenges.cloudflare.com https://fonts.googleapis.com https://fonts.gstatic.com https://accounts.google.com; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'",
+  'Content-Security-Policy': buildAppCsp(),
 };
 
 class HttpError extends Error {
@@ -326,10 +343,14 @@ class HttpError extends Error {
   }
 }
 
-function withSecurityHeaders(res: Response): Response {
+function withSecurityHeaders(res: Response, requestUrl?: URL): Response {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
-    if (!headers.has(k)) headers.set(k, v);
+    if (k === 'Content-Security-Policy') {
+      headers.set(k, buildAppCsp(requestUrl));
+    } else if (!headers.has(k)) {
+      headers.set(k, v);
+    }
   }
   return new Response(res.body, {
     status: res.status,
@@ -339,7 +360,7 @@ function withSecurityHeaders(res: Response): Response {
 }
 
 const ERROR_PAGE_CSP =
-  "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'";
+  "default-src 'self'; script-src 'self' 'sha256-rDizunbsv/g2hYTWUNSL1DZruiJTGZSEouXQFy/gD7o='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'";
 
 const STANDARD_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
@@ -882,19 +903,33 @@ function buildSepayCorsHeaders(corsOrigin?: string | null, extraHeaders?: Record
   return out;
 }
 
+function extractStaffTokenFromWsProtocol(headerValue: string | null): string {
+  if (!headerValue) return '';
+  for (const part of headerValue.split(',')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith('staff-token.')) {
+      return trimmed.slice('staff-token.'.length).trim();
+    }
+  }
+  return '';
+}
+
 async function verifyStaffToken(
   request: Request,
   env: Env,
   recordEmpty = false,
 ): Promise<{ ok: boolean; allowedBanks: string[]; appTitle: string }> {
   const url = new URL(request.url);
+  if (url.searchParams.has('staff_token')) {
+    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal' };
+  }
   const supplied =
     request.headers.get('x-staff-token')?.trim() ||
     request.headers
       .get('authorization')
       ?.replace(/^Bearer\s+/i, '')
       .trim() ||
-    url.searchParams.get('staff_token')?.trim() ||
+    extractStaffTokenFromWsProtocol(request.headers.get('sec-websocket-protocol')) ||
     '';
   if (!supplied && !recordEmpty) {
     return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal' };
@@ -1151,15 +1186,22 @@ async function handleApiRequest(
     );
     if (turnstileError) return turnstileError;
 
+    const attempt = await consumeLoginAttempt(env.DB, clientIp);
+    if (!attempt.allowed) {
+      return json(
+        { error: `Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ${attempt.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(attempt.retryAfterSec) },
+      );
+    }
+
     if (passkeyLogin) {
       await ensureSchema(env.DB);
       const [status, data] = await passkeyRequest(env.DB, passkeyInput);
       if (status !== 200 || !('verified' in data) || (data as { verified?: boolean }).verified !== true) {
-        await recordLoginFailure(env.DB, clientIp);
         return json({ error: 'Passkey không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.' }, 401);
       }
     } else if (!(await verifyAdminPasswordInput(String(body.password || ''), secrets))) {
-      await recordLoginFailure(env.DB, clientIp);
       return json({ error: 'Mật khẩu quản trị không chính xác' }, 401);
     }
     await clearLoginFailures(env.DB, clientIp);
@@ -1192,7 +1234,7 @@ async function handleApiRequest(
     }
     const secrets = await resolveRuntimeSecrets(env.DB, env);
     const clientIp = getClientIp(request);
-    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    const rate = await consumeLoginAttempt(env.DB, clientIp);
     if (!rate.allowed) {
       return json(
         { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
@@ -1216,7 +1258,7 @@ async function handleApiRequest(
         .bind(tokenPayload.jti, Date.now())
         .first();
       if (alreadyUsed) {
-        return json({ error: 'Phiên xác thực 2 lớp đã được sử dụng. Vui lòng đăng nhập lại.' }, 401);
+        return json({ error: 'Phiên xác thực 2 lớp đã được sử dụng hoặc bị huỷ. Vui lòng đăng nhập lại.' }, 401);
       }
     }
     const mfaConfig = await getMfaConfig(env.DB);
@@ -1236,15 +1278,32 @@ async function handleApiRequest(
     let recoveryRemaining = mfaConfig.recoveryHashes.length;
     if (!matched) {
       const recovery = await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes);
-      if (recovery.matched) {
-        matched = true;
-        usedRecovery = true;
-        recoveryRemaining = recovery.remainingHashes.length;
-        await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+      if (recovery.matched && recovery.matchedHash) {
+        const freshRecovery = await consumeSingleUseGuard(
+          env.DB,
+          `mfa_rec:${recovery.matchedHash}`,
+          'mfa_recovery',
+          365 * 24 * 3600_000,
+        );
+        if (freshRecovery) {
+          matched = true;
+          usedRecovery = true;
+          recoveryRemaining = recovery.remainingHashes.length;
+          await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+        }
       }
     }
     if (!matched) {
-      await recordLoginFailure(env.DB, clientIp);
+      if (tokenPayload.jti) {
+        const mfaFailRate = await consumeActionRateLimit(env.DB, `mfa_fail:${tokenPayload.jti}`, 4, 5 * 60);
+        if (!mfaFailRate.allowed) {
+          await consumeSingleUseGuard(env.DB, tokenPayload.jti, 'mfa_jti', 5 * 60_000);
+          return json(
+            { error: 'Bạn đã nhập sai mã xác thực 2 lớp quá 5 lần. Phiên xác thực đã bị huỷ, vui lòng đăng nhập lại.' },
+            401,
+          );
+        }
+      }
       return json({ error: 'Mã OTP 6 số hoặc mã khôi phục không chính xác hoặc đã được sử dụng.' }, 401);
     }
     if (tokenPayload.jti) {
@@ -2467,6 +2526,9 @@ async function handleVisionVerifyReceipt(params: {
       skipped_inbound_24h: countOf(skipInbRes),
       mcp_enabled: settings.mcp_enabled,
       staff_viewer_enabled: settings.staff_viewer_enabled,
+      ingest_secret_mismatch: Boolean(
+        env.INGEST_SECRET?.trim() && env.INGEST_SECRET.trim() !== settings.ingest_api_key,
+      ),
       edge_capabilities: getEdgeCapabilities(env),
     };
     return json({ data: snapshot });
@@ -4504,9 +4566,11 @@ async function handleVisionVerifyReceipt(params: {
     }
   }
 
+  const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
+
   if (method === 'POST' && path === '/api/backup/validate') {
     try {
-      const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request);
+      const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request, MAX_BACKUP_BYTES);
       let plainBackup: unknown;
       if (body && typeof body === 'object' && typeof body.sql === 'string') {
         plainBackup = parseSqlBackupToPayload(body.sql);
@@ -4525,15 +4589,14 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/restore') {
-    const MAX_RESTORE_BYTES = 10 * 1024 * 1024;
     try {
       const contentType = (request.headers.get('content-type') || '').toLowerCase();
       let plainBackup: unknown;
       if (contentType.includes('application/sql') || contentType.includes('text/plain')) {
-        const sqlText = await readBoundedText(request, MAX_RESTORE_BYTES);
+        const sqlText = await readBoundedText(request, MAX_BACKUP_BYTES);
         plainBackup = parseSqlBackupToPayload(sqlText);
       } else {
-        const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request, MAX_RESTORE_BYTES);
+        const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request, MAX_BACKUP_BYTES);
         if (body && typeof body === 'object' && typeof body.sql === 'string') {
           plainBackup = parseSqlBackupToPayload(body.sql);
         } else {
@@ -5936,7 +5999,22 @@ const worker = {
           });
         }
       } catch {
-        // Allow request to proceed if D1 is temporarily unavailable during bootstrap
+        const p = url.pathname;
+        const isSensitiveAdminOrAuthRoute =
+          p !== '/api/health' &&
+          (p.startsWith('/api/auth/') ||
+            p.startsWith('/api/settings') ||
+            p.startsWith('/oauth/') ||
+            p === '/mcp' ||
+            p.startsWith('/api/backup') ||
+            p.startsWith('/api/restore') ||
+            p.startsWith('/api/system/'));
+        if (isSensitiveAdminOrAuthRoute) {
+          return json(
+            { error: 'Dịch vụ tạm thời không khả dụng (không thể kiểm tra cấu hình khóa tên miền).' },
+            503,
+          );
+        }
       }
 
       if (url.pathname === '/error' || url.pathname === '/error/') {
@@ -6077,7 +6155,7 @@ const worker = {
         if (assetRes.status >= 400 && isHtmlBrowserRequest(request)) {
           return themedErrorResponse(request, assetRes.status);
         }
-        const secured = withSecurityHeaders(assetRes);
+        const secured = withSecurityHeaders(assetRes, url);
         if (url.pathname === '/sw.js') {
           const headers = new Headers(secured.headers);
           headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');

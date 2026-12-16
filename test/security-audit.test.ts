@@ -954,3 +954,116 @@ describe('Security Audit Regression Suite Phase 3 (2026-12-04 Post-MCP/Studio)',
     expect(sanitizedPhoto?.rgb_pack).toBe(maxPhoto);
   });
 });
+
+describe('v1.4.0 security hardening (money-routing MCP gate, CSP, domain-lock fail-closed, INGEST_SECRET)', () => {
+  it('blocks money-routing MCP tools by default even when mcp_allow_write is enabled (2.7)', async () => {
+    const env: Env = {
+      DB: createMemoryD1(),
+      ADMIN_PASSWORD: 'hardening-admin-password-2026',
+      SESSION_SECRET: 'hardening-session-secret-2026',
+      INGEST_SECRET: 'pp_live_hardening_ingest_2026',
+      APP_TITLE: 'Pay Personal',
+    };
+    const cookie = await loginAdmin(env);
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ mcp_enabled: true, mcp_allow_write: true }),
+      }),
+      env,
+    );
+    const settingsRes = await worker.fetch(
+      new Request('http://localhost/api/settings', { headers: { Cookie: cookie } }),
+      env,
+    );
+    const settingsJson = (await settingsRes.json()) as {
+      data: { mcp_api_key: string; mcp_allow_money_routing: boolean; ingest_hmac_secret: string };
+    };
+    expect(settingsJson.data.mcp_allow_money_routing).toBe(false);
+    // 2.44: ingest_hmac_secret is generated independently of INGEST_SECRET
+    expect(settingsJson.data.ingest_hmac_secret).not.toBe(env.INGEST_SECRET);
+    expect(settingsJson.data.ingest_hmac_secret.startsWith('whsec_')).toBe(true);
+
+    const mcpKey = settingsJson.data.mcp_api_key;
+    const blockedRes = await worker.fetch(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mcpKey}` },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'upsert_bank_account',
+            arguments: { bank_code: 'MB', account_number: '9999888877', account_name: 'TEST USER' },
+          },
+        }),
+      }),
+      env,
+    );
+    expect(blockedRes.status).toBe(200);
+    const blockedJson = (await blockedRes.json()) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> };
+    };
+    expect(blockedJson.result?.isError).toBe(true);
+    expect(blockedJson.result?.content?.[0]?.text || '').toContain('mcp_allow_money_routing');
+  });
+
+  it('uses SHA-256 hash CSP on /error (2.38), dynamic same-host wss CSP on assets (2.36), and reports ingest_secret_mismatch (2.45)', async () => {
+    const db = createMemoryD1();
+    const env: Env = {
+      DB: db,
+      ADMIN_PASSWORD: 'hardening-admin-password-2026',
+      SESSION_SECRET: 'hardening-session-secret-2026',
+      INGEST_SECRET: 'pp_live_initial_secret',
+      ASSETS: {
+        fetch: async () => new Response('<html>ok</html>', { headers: { 'Content-Type': 'text/html' } }),
+      } as unknown as Fetcher,
+    };
+
+    const errRes = await worker.fetch(new Request('https://pay.example.com/error?code=404'), env);
+    expect(errRes.status).toBe(404);
+    const errCsp = errRes.headers.get('content-security-policy') || '';
+    expect(errCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(errCsp).toContain("'sha256-rDizunbsv/g2hYTWUNSL1DZruiJTGZSEouXQFy/gD7o='");
+
+    const assetRes = await worker.fetch(new Request('https://pay.example.com/'), env);
+    expect(assetRes.status).toBe(200);
+    const appCsp = assetRes.headers.get('content-security-policy') || '';
+    expect(appCsp).toContain('wss://pay.example.com');
+    expect(appCsp).not.toMatch(/connect-src[^;]*wss:\s/);
+
+    const cookie = await loginAdmin(env);
+    // Rotate env INGEST_SECRET without changing D1 -> diagnostics flags ingest_secret_mismatch
+    const envRotated: Env = { ...env, INGEST_SECRET: 'pp_live_rotated_env_secret' };
+    const diagRes = await worker.fetch(
+      new Request('http://localhost/api/system/diagnostics', { headers: { Cookie: cookie } }),
+      envRotated,
+    );
+    expect(diagRes.status).toBe(200);
+    const diagJson = (await diagRes.json()) as { data: { ingest_secret_mismatch?: boolean } };
+    expect(diagJson.data.ingest_secret_mismatch).toBe(true);
+  });
+
+  it('fails closed (503) on sensitive admin/auth routes when domain-lock D1 lookup throws (2.28)', async () => {
+    const brokenDb = {
+      prepare: () => {
+        throw new Error('D1 temporarily unavailable');
+      },
+      batch: async () => {
+        throw new Error('D1 temporarily unavailable');
+      },
+      exec: async () => {
+        throw new Error('D1 temporarily unavailable');
+      },
+    } as unknown as D1Database;
+    const env: Env = {
+      DB: brokenDb,
+      ADMIN_PASSWORD: 'hardening-admin-password-2026',
+      SESSION_SECRET: 'hardening-session-secret-2026',
+    };
+    const res = await worker.fetch(new Request('https://evil.example.com/api/auth/me'), env);
+    expect(res.status).toBe(503);
+  });
+});

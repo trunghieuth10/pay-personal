@@ -1150,7 +1150,9 @@ export const api = {
         bank_accounts: BankAccountRecord[];
         transactions: TransactionRecord[];
       };
-    }>(`/api/staff/feed?staff_token=${encodeURIComponent(staffToken)}`),
+    }>('/api/staff/feed', {
+      headers: { 'X-Staff-Token': staffToken },
+    }),
 
   getCatalogItems: () =>
     requestJson<{

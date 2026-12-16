@@ -257,7 +257,7 @@ describe('Webhook First-Attempt Realtime Sync & Status Display Regression Suite'
       expect(adminWsRes.status).toBe(101);
       const adminSocket = getLastServer()!;
 
-      const staffWsRes = await worker.fetch(
+      const staffWsQueryRejected = await worker.fetch(
         new Request(`https://pay.example.com/api/realtime/ws?staff_token=${staffToken}`, {
           headers: {
             Upgrade: 'websocket',
@@ -266,7 +266,20 @@ describe('Webhook First-Attempt Realtime Sync & Status Display Regression Suite'
         }),
         rtEnv,
       );
+      expect(staffWsQueryRejected.status).toBe(401);
+
+      const staffWsRes = await worker.fetch(
+        new Request('https://pay.example.com/api/realtime/ws', {
+          headers: {
+            Upgrade: 'websocket',
+            Origin: 'https://pay.example.com',
+            'Sec-WebSocket-Protocol': `staff-v1, staff-token.${staffToken}`,
+          },
+        }),
+        rtEnv,
+      );
       expect(staffWsRes.status).toBe(101);
+      expect(staffWsRes.headers.get('sec-websocket-protocol')).toBe('staff-v1');
       const staffSocket = getLastServer()!;
 
       const openApiWsRes = await worker.fetch(
