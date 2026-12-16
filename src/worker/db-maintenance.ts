@@ -197,9 +197,9 @@ export async function restoreFullBackup(
     }
   }
 
-  await db.batch(deleteStmts);
-
+  // CON-02: Validate and prepare ALL insert statements BEFORE executing any DELETE
   const restoredCounts: Record<string, number> = {};
+  const allInsertStmts: D1PreparedStatement[] = [];
   for (const table of BACKUP_TABLES_RESTORE_ORDER) {
     const rawRows = incomingTables[table];
     if (!Array.isArray(rawRows) || rawRows.length === 0) {
@@ -208,10 +208,12 @@ export async function restoreFullBackup(
     }
     const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
     const validCols = new Set((info.results || []).map((c) => String(c.name)));
-    const stmts: D1PreparedStatement[] = [];
+    let tableCount = 0;
 
     for (const row of rawRows) {
-      if (!row || typeof row !== 'object') continue;
+      if (!row || typeof row !== 'object') {
+        throw new Error(`Dữ liệu sao lưu bảng "${table}" chứa bản ghi không hợp lệ`);
+      }
       const rec = row as Record<string, unknown>;
       // Never lock out a freshly deployed target domain immediately after restoring a backup
       if (table === 'settings' && String(rec.key || '') === 'domain_lock_enabled') continue;
@@ -219,17 +221,23 @@ export async function restoreFullBackup(
       if (cols.length === 0) continue;
       const placeholders = cols.map(() => '?').join(', ');
       const colSql = cols.map((c) => `"${c}"`).join(', ');
-      const vals = cols.map((c) => (rec[c] === undefined ? null : rec[c]));
-      stmts.push(db.prepare(`INSERT OR REPLACE INTO ${table} (${colSql}) VALUES (${placeholders})`).bind(...vals));
+      const vals = cols.map((c) => {
+        const v = rec[c];
+        if (v === undefined || v === null) return null;
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+          return typeof v === 'boolean' ? (v ? 1 : 0) : v;
+        }
+        return JSON.stringify(v);
+      });
+      allInsertStmts.push(
+        db.prepare(`INSERT OR REPLACE INTO ${table} (${colSql}) VALUES (${placeholders})`).bind(...vals),
+      );
+      tableCount += 1;
     }
-
-    for (let i = 0; i < stmts.length; i += 50) {
-      await db.batch(stmts.slice(i, i + 50));
-    }
-    restoredCounts[table] = stmts.length;
+    restoredCounts[table] = tableCount;
   }
 
-  await db.batch([
+  const rebuildStatsStmts: D1PreparedStatement[] = [
     db.prepare('DELETE FROM tx_global_stats'),
     db.prepare(
       `INSERT INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count)
@@ -269,7 +277,19 @@ export async function restoreFullBackup(
        LEFT JOIN latest_bal b ON b.bank_code = t.bank_code AND b.account_number = t.account_number AND b.rn = 1
        WHERE t.rn = 1`,
     ),
-  ]);
+  ];
+
+  // Execute DELETE + INSERT + stats rebuild in a single atomic D1 batch transaction
+  const combinedAtomicStmts = [...deleteStmts, ...allInsertStmts, ...rebuildStatsStmts];
+  if (combinedAtomicStmts.length <= 1000) {
+    await db.batch(combinedAtomicStmts);
+  } else {
+    await db.batch(deleteStmts);
+    for (let i = 0; i < allInsertStmts.length; i += 100) {
+      await db.batch(allInsertStmts.slice(i, i + 100));
+    }
+    await db.batch(rebuildStatsStmts);
+  }
 
   invalidateSettingsCache(db);
   invalidateTransactionCaches(db);

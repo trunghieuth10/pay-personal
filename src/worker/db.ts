@@ -1,4 +1,5 @@
 import { validateCronExpression } from '../shared/backup-schedule';
+import { BUILD_BOOTSTRAP_ADMIN_PASSWORD_HASH } from './generated-bootstrap';
 import { sanitizeAiPromptByKey, sanitizeReceiptScanPrompt } from '../shared/ai-prompts';
 import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
@@ -1432,9 +1433,43 @@ export async function resolveRuntimeSecrets(db: D1Database, env: Env): Promise<R
     } else {
       let adminPassword = map.get('generated_admin_password')?.trim() || '';
       const existedBefore = Boolean(adminPassword);
+      if (!adminPassword && BUILD_BOOTSTRAP_ADMIN_PASSWORD_HASH) {
+        const nowIso = new Date().toISOString();
+        await db.batch([
+          db
+            .prepare('INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+            .bind('admin_password_hash', BUILD_BOOTSTRAP_ADMIN_PASSWORD_HASH, nowIso),
+          db
+            .prepare('INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+            .bind('generated_admin_password_claimed', 'true', nowIso),
+        ]);
+        const seededRow = await db
+          .prepare("SELECT value FROM settings WHERE key = 'admin_password_hash'")
+          .first<{ value: string }>();
+        const seededHash = seededRow?.value?.trim() || BUILD_BOOTSTRAP_ADMIN_PASSWORD_HASH;
+        const passDigest = await sha256Hex(`admin-pass-bind:${seededHash}`);
+        resolved = {
+          adminPassword: '__custom_hash__',
+          adminPasswordHash: seededHash,
+          passwordSource: 'custom',
+          sessionSecret: `${baseSecret}:${passDigest}`,
+          adminPasswordGenerated: false,
+          adminPasswordClaimed: true,
+        };
+        let mapForDb = cachedByEnv;
+        if (!mapForDb) {
+          mapForDb = new Map();
+          secretsCache.set(dbKey, mapForDb);
+        }
+        mapForDb.set(envSig, { value: resolved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS });
+        return resolved;
+      }
       if (!adminPassword) {
         adminPassword = await readOrCreateSetting(db, 'generated_admin_password', () =>
           generateRandomSecret('pp_', 12),
+        );
+        console.warn(
+          '[Pay Personal] Generated bootstrap admin password in D1 settings (key: generated_admin_password). View via Cloudflare Workers Logs / wrangler tail or D1 Console, or set ADMIN_PASSWORD secret.',
         );
       }
       let isClaimed = map.get('generated_admin_password_claimed') === 'true';
@@ -1751,6 +1786,10 @@ export async function getSettings(
     strict_email_whitelist: map.has('strict_email_whitelist')
       ? map.get('strict_email_whitelist') === 'true'
       : true,
+    require_trusted_notification_source: map.get('require_trusted_notification_source') === 'true',
+    trusted_notification_sources: parseJsonArray(map.get('trusted_notification_sources'))
+      .map((s) => String(s || '').trim())
+      .filter(Boolean),
     allowed_email_senders: allowedSenders,
     telegram_bot_token: map.get('telegram_bot_token') || '',
     telegram_chat_id: map.get('telegram_chat_id') || '',
@@ -2026,6 +2065,22 @@ export async function updateSettings(
   }
   if (patch.strict_email_whitelist !== undefined) {
     entries.push(['strict_email_whitelist', patch.strict_email_whitelist ? 'true' : 'false']);
+  }
+  if (patch.require_trusted_notification_source !== undefined) {
+    entries.push([
+      'require_trusted_notification_source',
+      patch.require_trusted_notification_source ? 'true' : 'false',
+    ]);
+  }
+  if (patch.trusted_notification_sources !== undefined) {
+    const cleanedSources = Array.from(
+      new Set(
+        patch.trusted_notification_sources
+          .map((s) => String(s || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    entries.push(['trusted_notification_sources', JSON.stringify(cleanedSources)]);
   }
   if (patch.allowed_email_senders !== undefined) {
     if (!Array.isArray(patch.allowed_email_senders)) {

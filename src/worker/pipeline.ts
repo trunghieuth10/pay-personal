@@ -1872,6 +1872,59 @@ export async function ingestWebhookJson(params: {
   await ensureSchema(db);
   const settings = await getSettings(db, env);
 
+  // SEC-11 (opt-in): Require notification/webhook source or app package to match trusted_notification_sources
+  if (settings.require_trusted_notification_source && settings.trusted_notification_sources.length > 0) {
+    const trustedList = settings.trusted_notification_sources
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const candidateSources = [
+      body.package_name,
+      body.package,
+      body.app_package,
+      body.appName,
+      body.app_name,
+      body.source,
+      body.sender,
+      body.gateway,
+    ]
+      .map((v) => (typeof v === 'string' ? v.trim().toLowerCase() : ''))
+      .filter(Boolean);
+    const isTrusted = candidateSources.some((cand) =>
+      trustedList.some((allowed) => cand === allowed || cand.startsWith(`${allowed}.`)),
+    );
+    if (!isTrusted) {
+      const eventId =
+        typeof body.event_id === 'string' && body.event_id.trim()
+          ? body.event_id.trim()
+          : `untrusted_${await sha256Hex(rawBody)}`;
+      const senderLabel = candidateSources[0] || 'unknown';
+      const reason = 'Nguồn thông báo chưa nằm trong danh sách tin cậy (trusted_notification_sources)';
+      const nowIso = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO inbound_events
+             (source, external_event_id, sender, subject, raw_preview, raw_payload, status, error_message, received_at, processed_at)
+           VALUES ('webhook', ?, ?, ?, ?, ?, 'skipped', ?, ?, ?)`,
+        )
+        .bind(
+          eventId,
+          senderLabel,
+          typeof body.title === 'string' ? body.title : null,
+          rawBody.slice(0, 300),
+          rawBody.slice(0, 16000),
+          reason,
+          nowIso,
+          nowIso,
+        )
+        .run();
+      return {
+        status: 'skipped',
+        duplicate: false,
+        message: reason,
+      };
+    }
+  }
+
   // Check if free-text notification payload contains multiple concatenated notifications (e.g. iPhone Notification Center batch)
   const isFreeTextNotification =
     !body.transaction &&

@@ -443,6 +443,8 @@ export interface AppSettings {
   order_prefixes: string[];
   strict_email_whitelist: boolean;
   allowed_email_senders: string[];
+  require_trusted_notification_source: boolean;
+  trusted_notification_sources: string[];
   telegram_bot_token: string;
   telegram_chat_id: string;
   telegram_enabled: boolean;

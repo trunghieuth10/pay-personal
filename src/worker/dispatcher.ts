@@ -12,7 +12,7 @@ import { hmacSha256Hex } from './crypto';
 import { ensureSchema, getWebhookById, listBankAccounts, listTransactionTags, listWebhooks, mapDeliveryRow } from './db';
 import { listActiveWallets } from './wallets-db';
 
-const RETRY_DELAYS_SECONDS = [0, 5, 15, 45, 120, 300, 480, 780] as const;
+const RETRY_DELAYS_SECONDS = [0, 300, 600, 900, 1800, 3600, 7200, 14400] as const;
 const MAX_ATTEMPTS = 8;
 const MAX_RESPONSE_LOG_BYTES = 32 * 1024;
 const responseTextDecoder = new TextDecoder();

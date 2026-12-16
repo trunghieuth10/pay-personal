@@ -455,16 +455,21 @@ describe('Security Audit Regression Suite Phase 2 (F-001 .. F-009)', () => {
     vi.restoreAllMocks();
   });
 
-  it('F-001: hides generated_admin_password from unauthenticated /api/auth/me once claimed by first login', async () => {
+  it('F-001 / SEC-01: never exposes generated_admin_password on unauthenticated /api/auth/me', async () => {
     const freshEnv: Env = { DB: createMemoryD1() };
 
     const beforeClaim = await worker.fetch(new Request('http://localhost/api/auth/me'), freshEnv);
     expect(beforeClaim.status).toBe(200);
     const beforeJson = (await beforeClaim.json()) as { generated_admin_password: string | null };
-    expect(beforeJson.generated_admin_password).toMatch(/^pp_/);
+    expect(beforeJson.generated_admin_password).toBeNull();
 
-    // First successful login claims the bootstrap password
-    await loginAndGetCookie(freshEnv, beforeJson.generated_admin_password!);
+    const storedBoot = await freshEnv.DB
+      .prepare("SELECT value FROM settings WHERE key = 'generated_admin_password'")
+      .first<{ value: string }>();
+    expect(storedBoot?.value).toMatch(/^pp_/);
+
+    // First successful login with D1 bootstrap password succeeds and claims it
+    await loginAndGetCookie(freshEnv, storedBoot!.value);
 
     const afterClaim = await worker.fetch(new Request('http://localhost/api/auth/me'), freshEnv);
     expect(afterClaim.status).toBe(200);
@@ -1065,5 +1070,109 @@ describe('v1.4.0 security hardening (money-routing MCP gate, CSP, domain-lock fa
     };
     const res = await worker.fetch(new Request('https://evil.example.com/api/auth/me'), env);
     expect(res.status).toBe(503);
+  });
+});
+
+describe('SEC-11 trusted_notification_sources & SEC-07 restore credential re-auth', () => {
+  it('enforces opt-in trusted_notification_sources on webhook/notification ingest (SEC-11)', async () => {
+    const env: Env = {
+      DB: createMemoryD1(),
+      ADMIN_PASSWORD: 'sec11-admin-password-2026',
+      SESSION_SECRET: 'sec11-session-secret-2026',
+      INGEST_SECRET: 'pp_live_sec11_ingest_key',
+    };
+    const cookie = await loginAndGetCookie(env);
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          require_trusted_notification_source: true,
+          trusted_notification_sources: ['com.mbmobile'],
+        }),
+      }),
+      env,
+    );
+
+    // Untrusted source -> skipped, no transaction created
+    const untrustedRes = await worker.fetch(
+      new Request('http://localhost/api/ingest/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': env.INGEST_SECRET! },
+        body: JSON.stringify({
+          event_id: 'sec11-untrusted-1',
+          package_name: 'com.fake.sms',
+          sender: 'MBBank',
+          message: 'TK 0123456789|GD: +200,000VND|SD: 5,000,000VND|ND: DH901',
+        }),
+      }),
+      env,
+    );
+    expect(untrustedRes.status).toBe(200);
+    const untrustedJson = (await untrustedRes.json()) as { status: string; message?: string };
+    expect(untrustedJson.status).toBe('skipped');
+    expect(untrustedJson.message || '').toContain('trusted_notification_sources');
+
+    // Trusted package -> processed normally
+    const trustedRes = await worker.fetch(
+      new Request('http://localhost/api/ingest/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': env.INGEST_SECRET! },
+        body: JSON.stringify({
+          event_id: 'sec11-trusted-1',
+          package_name: 'com.mbmobile',
+          sender: 'MBBank',
+          message: 'TK 0123456789|GD: +200,000VND|SD: 5,000,000VND|ND: DH902',
+        }),
+      }),
+      env,
+    );
+    expect(trustedRes.status).toBe(200);
+    const trustedJson = (await trustedRes.json()) as { status: string };
+    expect(trustedJson.status).toBe('processed');
+  });
+
+  it('requires X-Current-Password when restoring backup containing admin_password_hash (SEC-07)', async () => {
+    const env: Env = {
+      DB: createMemoryD1(),
+      ADMIN_PASSWORD: 'sec07-restore-password-2026',
+      SESSION_SECRET: 'sec07-restore-secret-2026',
+    };
+    const cookie = await loginAndGetCookie(env);
+    const credBackup = {
+      schema_version: 1,
+      include_secrets: true,
+      tables: {
+        settings: [
+          { key: 'admin_password_hash', value: 'pbkdf2$100000$' + 'a'.repeat(32) + '$' + 'b'.repeat(64), updated_at: new Date().toISOString() },
+        ],
+      },
+    };
+
+    const blocked = await worker.fetch(
+      new Request('http://localhost/api/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ backup: credBackup }),
+      }),
+      env,
+    );
+    expect(blocked.status).toBe(403);
+    const blockedJson = (await blocked.json()) as { requires_reauth?: boolean };
+    expect(blockedJson.requires_reauth).toBe(true);
+
+    const allowed = await worker.fetch(
+      new Request('http://localhost/api/restore', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookie,
+          'X-Current-Password': env.ADMIN_PASSWORD!,
+        },
+        body: JSON.stringify({ backup: credBackup }),
+      }),
+      env,
+    );
+    expect(allowed.status).toBe(200);
   });
 });

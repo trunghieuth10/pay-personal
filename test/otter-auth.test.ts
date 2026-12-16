@@ -533,16 +533,23 @@ describe('Otter Auth Upgrade — Crypto, Persistence, Sessions & Google ID Token
     };
     expect(initialMe.authenticated).toBe(false);
     expect(initialMe.password_source).toBeNull();
-    expect(initialMe.generated_admin_password).toBeTruthy();
+    expect(initialMe.generated_admin_password).toBeNull();
     expect(initialMe.google_auth_enabled).toBe(false);
     expect(initialMe.google_client_id).toBeNull();
+
+    const storedBootPass = (
+      await env.DB
+        .prepare("SELECT value FROM settings WHERE key = 'generated_admin_password'")
+        .first<{ value: string }>()
+    )?.value;
+    expect(storedBootPass).toMatch(/^pp_/);
 
     // 2. Login twice -> 2 tracked sessions, revoke-others invalidates older cookie
     const login1 = await worker.fetch(
       new Request('https://pay.example.com/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: initialMe.generated_admin_password }),
+        body: JSON.stringify({ password: storedBootPass }),
       }),
       env,
     );
@@ -553,7 +560,7 @@ describe('Otter Auth Upgrade — Crypto, Persistence, Sessions & Google ID Token
       new Request('https://pay.example.com/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': 'TestBrowser/2.0' },
-        body: JSON.stringify({ password: initialMe.generated_admin_password }),
+        body: JSON.stringify({ password: storedBootPass }),
       }),
       env,
     );
@@ -603,7 +610,7 @@ describe('Otter Auth Upgrade — Crypto, Persistence, Sessions & Google ID Token
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: cookie2 },
         body: JSON.stringify({
-          current_password: initialMe.generated_admin_password,
+          current_password: storedBootPass,
           new_password: 'NewStrongPassword!99',
         }),
       }),
@@ -627,7 +634,7 @@ describe('Otter Auth Upgrade — Crypto, Persistence, Sessions & Google ID Token
       new Request('https://pay.example.com/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: initialMe.generated_admin_password }),
+        body: JSON.stringify({ password: storedBootPass }),
       }),
       env,
     );

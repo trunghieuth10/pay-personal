@@ -86,18 +86,19 @@ describe('Pay Personal Cloudflare Worker Integration Suite', () => {
     };
     expect(first.authenticated).toBe(false);
     expect(first.password_configured).toBe(true);
-    expect(first.generated_admin_password).toMatch(/^pp_[0-9a-f]{24}$/);
+    expect(first.generated_admin_password).toBeNull();
 
-    const second = (await (
-      await worker.fetch(new Request('http://localhost/api/auth/me'), bare)
-    ).json()) as { generated_admin_password: string | null };
-    expect(second.generated_admin_password).toBe(first.generated_admin_password);
+    const storedBootRow = await bare.DB
+      .prepare("SELECT value FROM settings WHERE key = 'generated_admin_password'")
+      .first<{ value: string }>();
+    const generatedPass = storedBootRow?.value || '';
+    expect(generatedPass).toMatch(/^pp_[0-9a-f]{24}$/);
 
     const loginRes = await worker.fetch(
       new Request('http://localhost/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: first.generated_admin_password }),
+        body: JSON.stringify({ password: generatedPass }),
       }),
       bare,
     );

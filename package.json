@@ -17,7 +17,7 @@
   "scripts": {
     "dev": "vite",
     "dev:worker": "wrangler dev --port 8787",
-    "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit && vite build",
+    "build": "node scripts/gen-bootstrap-password.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
@@ -25,19 +25,6 @@
     "deploy": "pnpm run build && wrangler deploy",
     "mcp:stdio": "node scripts/mcp-stdio.mjs",
     "email:setup": "node scripts/setup-email-routing.mjs"
-  },
-  "cloudflare": {
-    "bindings": {
-      "ADMIN_PASSWORD": {
-        "description": "Mật khẩu đăng nhập trang quản trị. Bỏ trống để Worker tự tạo mật khẩu, lưu trong D1 và hiện trên màn đăng nhập."
-      },
-      "SESSION_SECRET": {
-        "description": "Chuỗi bí mật ký session cookie (tuỳ chọn — có thể tạo bằng `openssl rand -hex 32`)."
-      },
-      "INGEST_SECRET": {
-        "description": "Khoá X-Api-Key mặc định ban đầu cho cổng nhận Webhook (tuỳ chọn — nếu bỏ trống hệ thống sẽ tự sinh ngẫu nhiên)."
-      }
-    }
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.2.0",

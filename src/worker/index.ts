@@ -307,6 +307,47 @@ export { RealtimeHub } from './realtime';
 
 const SESSION_COOKIE = 'pp_session';
 const MAX_JSON_BYTES = 256 * 1024;
+
+async function checkRestoreCredentialReauth(
+  request: Request,
+  env: Env,
+  plainBackup: unknown,
+): Promise<Response | null> {
+  const backupTables =
+    plainBackup && typeof plainBackup === 'object' && 'tables' in plainBackup
+      ? ((plainBackup as { tables?: Record<string, unknown> }).tables ?? {})
+      : {};
+  const backupSettingsRows = Array.isArray(backupTables.settings) ? backupTables.settings : [];
+  const overwritesAdminCredentials =
+    backupSettingsRows.some((row) => {
+      if (!row || typeof row !== 'object') return false;
+      const k = String((row as { key?: unknown }).key || '');
+      return k === 'admin_password_hash' || k === 'generated_admin_password';
+    }) ||
+    (Array.isArray(backupTables.admin_sessions) && backupTables.admin_sessions.length > 0);
+  if (!overwritesAdminCredentials) return null;
+  const suppliedCurrentPwd =
+    (request.headers.get('x-current-password') || '').trim() ||
+    (plainBackup &&
+    typeof plainBackup === 'object' &&
+    typeof (plainBackup as { current_password?: unknown }).current_password === 'string'
+      ? String((plainBackup as { current_password?: unknown }).current_password).trim()
+      : '');
+  const secrets = await resolveRuntimeSecrets(env.DB, env);
+  if (!suppliedCurrentPwd || !(await verifyAdminPasswordInput(suppliedCurrentPwd, secrets))) {
+    return json(
+      {
+        error:
+          'File sao lưu có chứa thông tin đăng nhập quản trị (admin_password_hash). Vui lòng xác nhận bằng mật khẩu quản trị hiện tại (header X-Current-Password) trước khi khôi phục.',
+        requires_reauth: true,
+      },
+      403,
+    );
+  }
+  return null;
+}
+
+
 const MAX_EMAIL_BYTES = 2 * 1024 * 1024;
 
 function buildAppCsp(requestUrl?: URL): string {
@@ -1111,10 +1152,7 @@ async function handleApiRequest(
       enabled_modules: auth.authenticated ? settings.enabled_modules : [],
       sidebar_layout: auth.authenticated ? settings.sidebar_layout : [],
       password_configured: Boolean(secrets.adminPassword),
-      generated_admin_password:
-        !auth.authenticated && secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed
-          ? secrets.adminPassword
-          : null,
+      generated_admin_password: null,
       turnstile_site_key: env.TURNSTILE_SITE_KEY?.trim() || null,
       edge_capabilities: auth.authenticated ? getEdgeCapabilities(env) : undefined,
     });
@@ -4443,6 +4481,8 @@ async function handleVisionVerifyReceipt(params: {
         key,
       );
       const plainBackup = await decodeBackupBytes(rawBytes, key, password);
+      const reauthErr = await checkRestoreCredentialReauth(request, env, plainBackup);
+      if (reauthErr) return reauthErr;
       const result = await restoreFullBackup(env.DB, plainBackup);
       return json({ ok: true, data: result });
     } catch (err) {
@@ -4530,6 +4570,8 @@ async function handleVisionVerifyReceipt(params: {
       if (!obj) return json({ error: 'Không tìm thấy bản sao lưu trên R2' }, 404);
       const rawBytes = new Uint8Array(await obj.arrayBuffer());
       const plainBackup = await decodeBackupBytes(rawBytes, key, password);
+      const reauthErr = await checkRestoreCredentialReauth(request, env, plainBackup);
+      if (reauthErr) return reauthErr;
       const result = await restoreFullBackup(env.DB, plainBackup);
       return json({ ok: true, data: result });
     } catch (err) {
@@ -4622,6 +4664,8 @@ async function handleVisionVerifyReceipt(params: {
             : raw;
         }
       }
+      const reauthErr = await checkRestoreCredentialReauth(request, env, plainBackup);
+      if (reauthErr) return reauthErr;
       const result = await restoreFullBackup(env.DB, plainBackup);
       return json({ ok: true, data: result });
     } catch (err) {
