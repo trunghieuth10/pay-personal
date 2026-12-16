@@ -1026,7 +1026,7 @@ describe('v1.4.0 security hardening (money-routing MCP gate, CSP, domain-lock fa
     expect(errRes.status).toBe(404);
     const errCsp = errRes.headers.get('content-security-policy') || '';
     expect(errCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
-    expect(errCsp).toContain("'sha256-rDizunbsv/g2hYTWUNSL1DZruiJTGZSEouXQFy/gD7o='");
+    expect(errCsp).toContain("'sha256-99yldeRGNBebaA/+/jntPKTybehh3gRcrFAXWfBi0CM='");
 
     const assetRes = await worker.fetch(new Request('https://pay.example.com/'), env);
     expect(assetRes.status).toBe(200);

@@ -146,6 +146,7 @@ import {
   getPublicPaymentLinkBySlug,
   getMfaConfig,
   getDomainLockSettings,
+  getPublicBranding,
   getSettings,
   saveMfaConfig,
   updateMfaRecoveryHashes,
@@ -360,7 +361,7 @@ function withSecurityHeaders(res: Response, requestUrl?: URL): Response {
 }
 
 const ERROR_PAGE_CSP =
-  "default-src 'self'; script-src 'self' 'sha256-rDizunbsv/g2hYTWUNSL1DZruiJTGZSEouXQFy/gD7o='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'";
+  "default-src 'self'; script-src 'self' 'sha256-99yldeRGNBebaA/+/jntPKTybehh3gRcrFAXWfBi0CM='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com data:; frame-ancestors 'none'; base-uri 'self'";
 
 const STANDARD_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
@@ -372,19 +373,33 @@ function isHtmlBrowserRequest(request: Request): boolean {
   return accept.includes('text/html') && !accept.includes('application/json');
 }
 
-function themedErrorResponse(
+async function themedErrorResponse(
   request: Request,
   status: number,
   message?: string,
   extraHeaders?: Record<string, string>,
   overridePath?: string,
-): Response {
+  env?: Env,
+): Promise<Response> {
   const url = new URL(request.url);
+  let appTitle = (env?.APP_TITLE || '').trim() || 'Pay Personal';
+  let logoUrl = '';
+  if (env?.DB) {
+    try {
+      const branding = await getPublicBranding(env.DB, env);
+      appTitle = branding.appTitle;
+      logoUrl = branding.logoUrl;
+    } catch {
+      // Fallback to env.APP_TITLE / default when D1 is temporarily unavailable
+    }
+  }
   const html = renderThemedErrorHtml({
     status,
     message,
     path: overridePath ?? `${url.pathname}${url.search}`,
     method: request.method,
+    appTitle,
+    logoUrl,
   });
   return new Response(html, {
     status,
@@ -5987,7 +6002,7 @@ const worker = {
         const domainSettings = await getDomainLockSettings(env.DB);
         if (!isRequestHostAllowed(url.hostname, domainSettings.allowed_domains, domainSettings.domain_lock_enabled)) {
           if (isHtmlBrowserRequest(request)) {
-            return themedErrorResponse(request, 403, 'Tên miền hiện tại chưa được phép truy cập hệ thống.');
+            return await themedErrorResponse(request, 403, 'Tên miền hiện tại chưa được phép truy cập hệ thống.', undefined, undefined, env);
           }
           return new Response('Forbidden: Host not allowed', {
             status: 403,
@@ -6020,13 +6035,13 @@ const worker = {
       if (url.pathname === '/error' || url.pathname === '/error/') {
         if (reqMethod !== 'GET' && reqMethod !== 'HEAD') {
           return isHtmlBrowserRequest(request)
-            ? themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' })
+            ? await themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' }, undefined, env)
             : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
         }
         const rawCode = Number(url.searchParams.get('code'));
         const status = Number.isInteger(rawCode) && rawCode >= 400 && rawCode <= 599 ? rawCode : 404;
         const errPath = url.searchParams.get('path') || `${url.pathname}${url.search}`;
-        return themedErrorResponse(request, status, undefined, undefined, errPath);
+        return await themedErrorResponse(request, status, undefined, undefined, errPath, env);
       }
 
       if (url.pathname === '/openapi.json') {
@@ -6041,7 +6056,7 @@ const worker = {
         }
         if (reqMethod !== 'GET') {
           return isNavigateHtml
-            ? themedErrorResponse(request, 405, undefined, { Allow: 'GET, OPTIONS' })
+            ? await themedErrorResponse(request, 405, undefined, { Allow: 'GET, OPTIONS' }, undefined, env)
             : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, OPTIONS', ...openApiCorsHeaders });
         }
         const settings = await getSettings(env.DB, env);
@@ -6083,7 +6098,7 @@ const worker = {
         } catch (err) {
           console.error('[pay-personal] Unhandled OAuth error:', err);
           return isNavigateHtml
-            ? themedErrorResponse(request, 500)
+            ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
             : json({ error: 'server_error', error_description: 'Internal OAuth error' }, 500);
         }
       }
@@ -6097,7 +6112,7 @@ const worker = {
         } catch (err) {
           console.error('[pay-personal] Unhandled MCP error:', err);
           return isNavigateHtml
-            ? themedErrorResponse(request, 500)
+            ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
             : json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal MCP error' } }, 500);
         }
       }
@@ -6120,25 +6135,25 @@ const worker = {
             } catch {
               // ignore non-json body
             }
-            return themedErrorResponse(request, apiRes.status, apiMsg);
+            return await themedErrorResponse(request, apiRes.status, apiMsg, undefined, undefined, env);
           }
           return apiRes;
         } catch (err) {
           if (err instanceof HttpError) {
             return isNavigateHtml
-              ? themedErrorResponse(request, err.status, err.message, err.extraHeaders)
+              ? await themedErrorResponse(request, err.status, err.message, err.extraHeaders, undefined, env)
               : json({ error: err.message }, err.status, err.extraHeaders);
           }
           console.error('[pay-personal] Unhandled API error:', err);
           return isNavigateHtml
-            ? themedErrorResponse(request, 500)
+            ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
             : json({ error: 'Lỗi máy chủ nội bộ' }, 500);
         }
       }
 
       if (!STANDARD_HTTP_METHODS.has(reqMethod)) {
         return isHtmlBrowserRequest(request)
-          ? themedErrorResponse(request, 501)
+          ? await themedErrorResponse(request, 501, undefined, undefined, undefined, env)
           : json({ error: 'Not Implemented' }, 501);
       }
 
@@ -6148,12 +6163,12 @@ const worker = {
         }
         if (reqMethod !== 'GET' && reqMethod !== 'HEAD') {
           return isHtmlBrowserRequest(request)
-            ? themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' })
+            ? await themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' }, undefined, env)
             : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
         }
         const assetRes = await env.ASSETS.fetch(request);
         if (assetRes.status >= 400 && isHtmlBrowserRequest(request)) {
-          return themedErrorResponse(request, assetRes.status);
+          return await themedErrorResponse(request, assetRes.status, undefined, undefined, undefined, env);
         }
         const secured = withSecurityHeaders(assetRes, url);
         if (url.pathname === '/sw.js') {
@@ -6179,7 +6194,7 @@ const worker = {
       }
 
       if (isHtmlBrowserRequest(request) && url.pathname !== '/') {
-        return themedErrorResponse(request, 404);
+        return await themedErrorResponse(request, 404, undefined, undefined, undefined, env);
       }
 
       return json({
@@ -6189,7 +6204,7 @@ const worker = {
     } catch (err) {
       console.error('[pay-personal] Unhandled worker fetch error:', err);
       return isHtmlBrowserRequest(request)
-        ? themedErrorResponse(request, 500)
+        ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
         : json({ error: 'Lỗi máy chủ nội bộ' }, 500);
     }
   },

@@ -11,17 +11,31 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function sanitizeLogoUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/') || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  return '';
+}
+
 export function renderThemedErrorHtml(params: {
   status: number;
   message?: string;
   path?: string;
   method?: string;
+  appTitle?: string;
+  logoUrl?: string;
 }): string {
   const info = resolveErrorPageInfo(params.status);
+  const appTitle = (params.appTitle || '').trim() || 'Pay Personal';
+  const safeAppTitle = escapeHtml(appTitle);
+  const logoSrc = sanitizeLogoUrl(params.logoUrl) || '/icons/icon.svg';
   const subtitle = params.message?.trim() ? params.message.trim() : info.subtitle;
   const pathText = params.path ? escapeHtml(params.path) : '/';
   const methodText = params.method ? escapeHtml(params.method.toUpperCase()) : 'GET';
-  const showHomeAction = info.status === 404;
+  const showHomeAction = info.status === 404 || info.status >= 500;
 
   return `<!doctype html>
 <html lang="vi" data-theme="light">
@@ -29,7 +43,15 @@ export function renderThemedErrorHtml(params: {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#f4f7fb" />
-  <title>Lỗi ${info.status} · ${escapeHtml(info.title)} — Pay Personal</title>
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <title>Lỗi ${info.status} · ${escapeHtml(info.title)} — ${safeAppTitle}</title>
   <script>
     (function(){
       var valid = ['light','dark','lavender','sand','cake','vpbank','mbbank'];
@@ -40,7 +62,7 @@ export function renderThemedErrorHtml(params: {
       var t = null;
       try { t = localStorage.getItem('pp_theme'); } catch (e) {}
       if (!t || valid.indexOf(t) === -1) {
-        t = valid[Math.floor(Math.random() * valid.length)];
+        t = 'light';
       }
       document.documentElement.dataset.theme = t;
       var m = document.querySelector('meta[name="theme-color"]');
@@ -127,8 +149,32 @@ export function renderThemedErrorHtml(params: {
       border: 1px solid var(--border-subtle);
       border-radius: 18px;
       box-shadow: var(--shadow-lg);
-      padding: 36px 28px;
+      padding: 32px 28px;
       text-align: center;
+    }
+    .brand-bar {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 18px;
+      padding: 6px 14px 6px 8px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+    }
+    .brand-logo {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .brand-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
     }
     .badge {
       display: inline-flex;
@@ -145,7 +191,7 @@ export function renderThemedErrorHtml(params: {
       font-weight: 700;
     }
     .code {
-      margin: 16px 0 6px;
+      margin: 14px 0 6px;
       font-family: var(--font-mono);
       font-size: 60px;
       line-height: 1;
@@ -196,7 +242,9 @@ export function renderThemedErrorHtml(params: {
     .actions {
       margin-top: 22px;
       display: flex;
+      flex-wrap: wrap;
       justify-content: center;
+      gap: 10px;
     }
     .btn-primary {
       display: inline-flex;
@@ -219,6 +267,12 @@ export function renderThemedErrorHtml(params: {
 </head>
 <body>
   <main class="card" role="main">
+    <div>
+      <div class="brand-bar">
+        <img class="brand-logo" src="${escapeHtml(logoSrc)}" alt="" />
+        <span class="brand-name">${safeAppTitle}</span>
+      </div>
+    </div>
     <span class="badge">HTTP ${info.status}</span>
     <div class="code">${info.status}</div>
     <h1>${escapeHtml(info.title)}</h1>

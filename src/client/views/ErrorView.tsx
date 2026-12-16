@@ -1,23 +1,26 @@
-import { useEffect } from 'react';
-import { AlertTriangle, Home } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Home, RotateCw } from 'lucide-react';
 import { resolveErrorPageInfo } from '../../shared/error-catalog';
-import { themes, type Theme } from '../theme';
+import { api } from '../api';
+import { ThemePicker } from '../theme';
 
 interface ErrorViewProps {
   status?: number;
   message?: string;
   path?: string;
   method?: string;
+  appTitle?: string;
+  logoUrl?: string;
   onGoHome?: () => void;
 }
-
-const THEME_KEYS = Object.keys(themes) as Theme[];
 
 export function ErrorView({
   status = 404,
   message,
   path,
   method = 'GET',
+  appTitle: initialAppTitle,
+  logoUrl: initialLogoUrl,
   onGoHome,
 }: ErrorViewProps) {
   const info = resolveErrorPageInfo(status);
@@ -25,23 +28,33 @@ export function ErrorView({
   const resolvedPath =
     path || (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}${window.location.hash}` : '/');
 
-  useEffect(() => {
-    document.title = `Lỗi ${info.status} · ${info.title} — Pay Personal`;
-  }, [info.status, info.title]);
+  const [resolvedTitle, setResolvedTitle] = useState(() => (initialAppTitle || '').trim() || 'Pay Personal');
+  const [resolvedLogo] = useState(() => (initialLogoUrl || '').trim() || '/icons/icon.svg');
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem('pp_theme');
-      if (saved && THEME_KEYS.includes(saved as Theme)) {
-        document.documentElement.dataset.theme = saved;
-        return;
-      }
-    } catch {
-      // Ignore storage access errors
+    if (initialAppTitle?.trim()) {
+      setResolvedTitle(initialAppTitle.trim());
+      return;
     }
-    const randomTheme = THEME_KEYS[Math.floor(Math.random() * THEME_KEYS.length)];
-    document.documentElement.dataset.theme = randomTheme;
-  }, []);
+    let cancelled = false;
+    void api
+      .authMe()
+      .then((res) => {
+        if (!cancelled && res.app_title?.trim()) {
+          setResolvedTitle(res.app_title.trim());
+        }
+      })
+      .catch(() => {
+        // Keep fallback title when auth endpoint is unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialAppTitle]);
+
+  useEffect(() => {
+    document.title = `Lỗi ${info.status} · ${info.title} — ${resolvedTitle}`;
+  }, [info.status, info.title, resolvedTitle]);
 
   const handleGoHome = () => {
     if (onGoHome) {
@@ -51,6 +64,9 @@ export function ErrorView({
     window.location.href = '/';
   };
 
+  const showHomeAction = info.status === 404 || info.status >= 500;
+  const showReloadAction = info.status >= 500;
+
   return (
     <div
       style={{
@@ -58,18 +74,24 @@ export function ErrorView({
         background: 'var(--bg-canvas)',
         color: 'var(--ink-primary)',
         display: 'flex',
+        flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
         padding: '24px',
+        position: 'relative',
       }}
     >
+      <div style={{ position: 'fixed', top: '16px', right: '16px', zIndex: 10 }}>
+        <ThemePicker />
+      </div>
+
       <main
         role="main"
         className="card"
         style={{
           width: '100%',
           maxWidth: '480px',
-          padding: '36px 28px',
+          padding: '32px 28px',
           boxShadow: 'var(--shadow-lg)',
           borderRadius: '18px',
           border: '1px solid var(--border-subtle)',
@@ -77,6 +99,30 @@ export function ErrorView({
           textAlign: 'center',
         }}
       >
+        <div style={{ marginBottom: '18px' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '10px',
+              padding: '6px 14px 6px 8px',
+              borderRadius: '999px',
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <img
+              src={resolvedLogo}
+              alt=""
+              style={{ width: '24px', height: '24px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }}
+            />
+            <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--ink-primary)', letterSpacing: '-0.01em' }}>
+              {resolvedTitle}
+            </span>
+          </div>
+        </div>
+
         <div
           style={{
             display: 'inline-flex',
@@ -99,7 +145,7 @@ export function ErrorView({
 
         <div
           style={{
-            margin: '16px 0 6px',
+            margin: '14px 0 6px',
             fontFamily: 'var(--font-mono)',
             fontSize: '60px',
             lineHeight: 1,
@@ -170,12 +216,20 @@ export function ErrorView({
           </span>
         </div>
 
-        {info.status === 404 && (
-          <div style={{ marginTop: '22px', display: 'flex', justifyContent: 'center' }}>
-            <button type="button" className="btn btn-primary" onClick={handleGoHome}>
-              <Home size={15} aria-hidden="true" />
-              <span>Về trang chủ</span>
-            </button>
+        {(showHomeAction || showReloadAction) && (
+          <div style={{ marginTop: '22px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '10px' }}>
+            {showHomeAction && (
+              <button type="button" className="btn btn-primary" onClick={handleGoHome}>
+                <Home size={15} aria-hidden="true" />
+                <span>Về trang chủ</span>
+              </button>
+            )}
+            {showReloadAction && (
+              <button type="button" className="btn btn-secondary" onClick={() => window.location.reload()}>
+                <RotateCw size={15} aria-hidden="true" />
+                <span>Thử tải lại</span>
+              </button>
+            )}
           </div>
         )}
       </main>

@@ -24,19 +24,23 @@ describe('error-page', () => {
     expect(resolveErrorPageInfo(NaN).status).toBe(500);
   });
 
-  it('renders all 7 app themes, picks admin or random theme, and omits external theme picker', () => {
+  it('renders all 7 app themes, defaults to light like main app, and syncs admin branding', () => {
     const html405 = renderThemedErrorHtml({
       status: 405,
       path: '/api/demo',
       method: 'DELETE',
+      appTitle: 'Cửa hàng ABC',
     });
 
     for (const theme of ['light', 'dark', 'lavender', 'sand', 'cake', 'vpbank', 'mbbank']) {
       expect(html405).toContain(theme);
     }
     expect(html405).toContain("localStorage.getItem('pp_theme')");
-    expect(html405).toContain('Math.random()');
-    expect(html405).not.toContain('pp-err-theme');
+    expect(html405).not.toContain('Math.random()');
+    expect(html405).toContain("t = 'light'");
+    expect(html405).toContain('Cửa hàng ABC');
+    expect(html405).toContain('/icons/icon.svg');
+    expect(html405).toContain('fonts.googleapis.com');
     expect(html405).not.toContain('Về trang chủ');
     expect(html405).toContain('HTTP 405');
     expect(html405).toContain('DELETE');
@@ -44,6 +48,9 @@ describe('error-page', () => {
 
     const html404 = renderThemedErrorHtml({ status: 404, path: '/missing' });
     expect(html404).toContain('Về trang chủ');
+
+    const html500 = renderThemedErrorHtml({ status: 500, path: '/boom' });
+    expect(html500).toContain('Về trang chủ');
   });
 
   it('escapes HTML special characters in path, method, and custom message', () => {

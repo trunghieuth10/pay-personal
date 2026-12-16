@@ -812,6 +812,7 @@ function WorkspaceShell() {
         <ErrorView
           status={404}
           path={`/#${invalidHash}`}
+          appTitle={appTitle}
           onGoHome={() => {
             window.location.hash = '#dashboard';
             setInvalidHash(null);

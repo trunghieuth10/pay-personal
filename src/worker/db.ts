@@ -116,6 +116,7 @@ const DOMAIN_LOCK_CACHE_TTL_MS = 30_000;
 const KNOWN_ACCOUNTS_CACHE_TTL_MS = 30_000;
 const settingsCache = new WeakMap<object, Map<string, { value: AppSettings; expiresAt: number }>>();
 const domainLockCache = new WeakMap<object, { value: { domain_lock_enabled: boolean; allowed_domains: string[] }; expiresAt: number }>();
+const publicBrandingCache = new WeakMap<object, { value: { appTitle: string; logoUrl: string }; expiresAt: number }>();
 const secretsCache = new WeakMap<object, Map<string, { value: RuntimeSecrets; expiresAt: number }>>();
 const universalParserCache = new WeakMap<object, { value: UniversalParserConfig; expiresAt: number }>();
 const bankAccountsCache = new WeakMap<object, { value: BankAccountRecord[]; expiresAt: number }>();
@@ -146,6 +147,7 @@ export function invalidateSettingsCache(db: D1Database): void {
   const dbKey = db as unknown as object;
   settingsCache.delete(dbKey);
   domainLockCache.delete(dbKey);
+  publicBrandingCache.delete(dbKey);
   secretsCache.delete(dbKey);
   universalParserCache.delete(dbKey);
   bankAccountsCache.delete(dbKey);
@@ -1575,6 +1577,44 @@ export async function getDomainLockSettings(
     allowed_domains: parseAllowedDomains(map.get('allowed_domains') ?? ''),
   };
   domainLockCache.set(dbKey, { value: val, expiresAt: nowMs + DOMAIN_LOCK_CACHE_TTL_MS });
+  return val;
+}
+
+export async function getPublicBranding(
+  db: D1Database,
+  env?: Pick<Env, 'APP_TITLE'>,
+): Promise<{ appTitle: string; logoUrl: string }> {
+  const fallbackTitle = (env?.APP_TITLE || '').trim() || 'Pay Personal';
+  const dbKey = db as unknown as object;
+  const nowMs = Date.now();
+  const cached = publicBrandingCache.get(dbKey);
+  if (cached && nowMs < cached.expiresAt) {
+    return cached.value;
+  }
+  const warmSettingsMap = settingsCache.get(dbKey);
+  if (warmSettingsMap) {
+    for (const entry of warmSettingsMap.values()) {
+      if (nowMs < entry.expiresAt) {
+        const val = {
+          appTitle: (entry.value.app_title || '').trim() || (entry.value.shop_name || '').trim() || fallbackTitle,
+          logoUrl: (entry.value.receipt_logo || '').trim(),
+        };
+        publicBrandingCache.set(dbKey, { value: val, expiresAt: nowMs + DOMAIN_LOCK_CACHE_TTL_MS });
+        return val;
+      }
+    }
+  }
+  await ensureSchema(db);
+  const { results } = await db
+    .prepare("SELECT key, value FROM settings WHERE key IN ('app_title', 'shop_name', 'receipt_logo')")
+    .all<{ key: string; value: string }>();
+  const map = new Map<string, string>();
+  for (const r of results || []) map.set(r.key, r.value);
+  const val = {
+    appTitle: (map.get('app_title') || '').trim() || (map.get('shop_name') || '').trim() || fallbackTitle,
+    logoUrl: (map.get('receipt_logo') || '').trim(),
+  };
+  publicBrandingCache.set(dbKey, { value: val, expiresAt: nowMs + DOMAIN_LOCK_CACHE_TTL_MS });
   return val;
 }
 
