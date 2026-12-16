@@ -1903,8 +1903,8 @@ export async function ingestWebhookJson(params: {
       await db
         .prepare(
           `INSERT OR IGNORE INTO inbound_events
-             (source, external_event_id, sender, subject, raw_preview, raw_payload, status, error_message, received_at, processed_at)
-           VALUES ('webhook', ?, ?, ?, ?, ?, 'skipped', ?, ?, ?)`,
+             (channel, external_event_id, sender, subject, preview, payload_json, status, error_message, parse_method, received_at, processed_at)
+           VALUES ('webhook', ?, ?, ?, ?, ?, 'skipped', ?, 'filter', ?, ?)`,
         )
         .bind(
           eventId,

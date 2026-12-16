@@ -695,8 +695,8 @@ describe('Cloudflare Free Power-Ups (Edge Cache, DO Alarms + WS, Web Push, AI Vi
     expect(delivery?.status).toBe('pending');
     expect(delivery?.attempt_number).toBe(1);
     const delayMs = Date.parse(delivery!.next_attempt_at) - beforeIngestMs;
-    expect(delayMs).toBeGreaterThanOrEqual(2000);
-    expect(delayMs).toBeLessThan(15_000); // 5s retry, NOT 60s
+    expect(delayMs).toBeGreaterThanOrEqual(295_000);
+    expect(delayMs).toBeLessThan(315_000); // 5m (300s) retry synced with */5 cron
     expect(scheduledAlarmMs).not.toBeNull();
 
     webhookShouldPass = true;

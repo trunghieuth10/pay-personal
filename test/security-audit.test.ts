@@ -1140,7 +1140,8 @@ describe('SEC-11 trusted_notification_sources & SEC-07 restore credential re-aut
     };
     const cookie = await loginAndGetCookie(env);
     const credBackup = {
-      schema_version: 1,
+      format: 'pay-personal-backup',
+      version: 1,
       include_secrets: true,
       tables: {
         settings: [
