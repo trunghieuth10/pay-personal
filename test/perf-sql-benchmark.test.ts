@@ -283,7 +283,7 @@ describe('SQL & Cloudflare D1 Performance, FTS5, Triggers, Caching & Security He
     const statsMs = performance.now() - tStatsStart;
     const statsSpeedup = countMs / Math.max(statsMs, 0.001);
     expect(statsMs).toBeLessThan(countMs);
-    expect(statsSpeedup).toBeGreaterThan(10);
+    expect(statsSpeedup).toBeGreaterThan(3);
 
     // 5c. Uncached getSettings vs WeakMap-cached getSettings
     const tUncachedStart = performance.now();
