@@ -1,6 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Bug, RotateCw } from 'lucide-react';
-import { openBugReport, recordClientError } from '../error-tracker';
+import { AlertTriangle, RotateCw } from 'lucide-react';
 
 interface ErrorBoundaryProps {
   activeTab?: string;
@@ -61,7 +60,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     }
   }
 
-  componentDidCatch(error: Error, info: React.ErrorInfo) {
+  componentDidCatch(error: Error) {
     if (isStaleChunkError(error)) {
       try {
         const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
@@ -77,15 +76,6 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       }
     }
 
-    recordClientError(
-      {
-        kind: 'ui_crash',
-        source: this.props.activeTab || 'workspace',
-        message: error.message || 'Unexpected React UI crash',
-        stack: `${error.stack || ''}\n${info.componentStack || ''}`.slice(0, 1500),
-      },
-      false,
-    );
   }
 
   render() {
@@ -105,7 +95,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <strong style={{ fontSize: '15px' }}>Màn hình này vừa gặp sự cố tạm thời</strong>
           </div>
           <p style={{ margin: 0, color: 'var(--ink-secondary)', fontSize: '13.5px', lineHeight: 1.55 }}>
-            Dữ liệu giao dịch trên Worker và D1 vẫn an toàn. Bạn có thể tải lại màn hình này hoặc gửi nhanh báo cáo lỗi (đã tự động ẩn thông tin nhạy cảm) để tác giả khắc phục.
+            Dữ liệu giao dịch trên Worker và D1 vẫn an toàn. Bạn có thể tải lại màn hình này hoặc tải lại toàn bộ trang.
           </p>
           <pre
             className="flat-well mono"
@@ -142,21 +132,6 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             >
               <RotateCw size={14} aria-hidden="true" />
               <span>Tải lại trang</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() =>
-                openBugReport({
-                  category: 'ui_crash',
-                  title: `Crash giao diện (${this.props.activeTab || 'workspace'}): ${msg.slice(0, 75)}`,
-                  errorStack: this.state.error?.stack || msg,
-                  activeTab: this.props.activeTab,
-                })
-              }
-            >
-              <Bug size={14} aria-hidden="true" />
-              <span>Báo lỗi sự cố này</span>
             </button>
           </div>
         </div>

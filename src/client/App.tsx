@@ -25,7 +25,6 @@ import {
   WifiOff,
   Sparkles,
   FlaskConical,
-  Bug,
   Wallet,
   Coins,
   HelpCircle,
@@ -33,7 +32,6 @@ import {
   Camera,
 } from 'lucide-react';
 import type {
-  BugReportInitialContext,
   CounterOrderDraft,
   EdgeCapabilities,
   SystemVersionStatus,
@@ -70,11 +68,6 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { QuickGuideModal } from './components/QuickGuideModal';
 import { ToastProvider, useToast } from './components/Toast';
 import {
-  installGlobalErrorListeners,
-  OPEN_BUG_REPORT_EVENT,
-  openBugReport,
-} from './error-tracker';
-import {
   loadVoicePrefs,
   saveVoicePrefs,
   useRealtimeTransactions,
@@ -98,9 +91,6 @@ const MobileQuickNavModal = lazy(() =>
 );
 const UpdateModal = lazy(() =>
   import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })),
-);
-const BugReportModal = lazy(() =>
-  import('./components/BugReportModal').then((m) => ({ default: m.BugReportModal })),
 );
 const PreciousAssetsView = lazy(() =>
   import('./views/PreciousAssetsView').then((m) => ({ default: m.PreciousAssetsView })),
@@ -364,8 +354,6 @@ function WorkspaceShell() {
   const [showIosInstallHint, setShowIosInstallHint] = useState(false);
   const [versionStatus, setVersionStatus] = useState<SystemVersionStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [bugModalOpen, setBugModalOpen] = useState(false);
-  const [bugInitialContext, setBugInitialContext] = useState<BugReportInitialContext | null>(null);
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [dismissedUpdateVer, setDismissedUpdateVer] = useState<string>(() => {
     try {
@@ -448,20 +436,6 @@ function WorkspaceShell() {
     void checkSession();
     return () => setOnUnauthorized(null);
   }, [checkSession]);
-
-  useEffect(() => {
-    const cleanupListeners = installGlobalErrorListeners();
-    const onOpenBugReport = (e: Event) => {
-      const detail = (e as CustomEvent<BugReportInitialContext>).detail || null;
-      setBugInitialContext(detail);
-      setBugModalOpen(true);
-    };
-    window.addEventListener(OPEN_BUG_REPORT_EVENT, onOpenBugReport);
-    return () => {
-      cleanupListeners();
-      window.removeEventListener(OPEN_BUG_REPORT_EVENT, onOpenBugReport);
-    };
-  }, []);
 
   const checkForUpdates = useCallback(
     async (force = false) => {
@@ -989,15 +963,6 @@ function WorkspaceShell() {
           <button
             type="button"
             className="nav-btn"
-            onClick={() => openBugReport({ activeTab: tab })}
-            title="Báo lỗi phần mềm, lỗi tách tin ngân hàng hoặc góp ý tính năng"
-          >
-            <Bug size={15} strokeWidth={1.85} aria-hidden="true" />
-            <span>Báo lỗi / Góp ý</span>
-          </button>
-          <button
-            type="button"
-            className="nav-btn"
             onClick={() => setUpdateModalOpen(true)}
             title="Kiểm tra cập nhật phiên bản mới từ GitHub"
             style={{ justifyContent: 'space-between' }}
@@ -1450,17 +1415,6 @@ function WorkspaceShell() {
             onClose={() => setUpdateModalOpen(false)}
             onCheckNow={() => void checkForUpdates(true)}
             onDismissVersion={handleDismissUpdateVersion}
-          />
-        )}
-        {bugModalOpen && (
-          <BugReportModal
-            open={bugModalOpen}
-            initialContext={bugInitialContext}
-            activeTab={tab}
-            upstreamRepo="trunghieuth10/pay-personal"
-            realtimeStatus={realtimeStatus}
-            isOnline={pwa.isOnline}
-            onClose={() => setBugModalOpen(false)}
           />
         )}
       </Suspense>

@@ -23,7 +23,6 @@ import {
   Upload,
   Wand2,
   X,
-  Bug,
 } from 'lucide-react';
 import type {
   AiTestMode,
@@ -54,7 +53,6 @@ import {
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
-import { openBugReport } from '../error-tracker';
 
 type ParserSubTab = 'rules' | 'ai' | 'test' | 'logs';
 
@@ -3063,27 +3061,6 @@ export const UniversalParserView: React.FC<UniversalParserViewProps> = ({
                             {ev.error_message && (
                               <div className="up-icon-danger" style={{ fontSize: 12, fontWeight: 600, marginTop: 4 }}>
                                 {ev.error_message}
-                              </div>
-                            )}
-                            {ev.status !== 'processed' && ev.status !== 'duplicate' && (
-                              <div style={{ marginTop: 6 }}>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  onClick={() =>
-                                    openBugReport({
-                                      category: 'parser_mismatch',
-                                      title: `Lỗi tách tin Universal Parser (${ev.sender || ev.channel})`,
-                                      sourceChannel: ev.channel,
-                                      sender: ev.sender || '',
-                                      sampleText: ev.payload_json || ev.preview || '',
-                                      parsedSummary: ev.error_message || `status=${ev.status}`,
-                                    })
-                                  }
-                                >
-                                  <Bug size={13} aria-hidden="true" />
-                                  <span>Báo mẫu tin lỗi</span>
-                                </button>
                               </div>
                             )}
                           </td>

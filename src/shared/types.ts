@@ -822,8 +822,6 @@ export interface UniversalParserEngineResult {
   rule_traces: UniversalRuleTrace[];
 }
 
-export type BugReportCategory = 'parser_mismatch' | 'ui_crash' | 'api_webhook' | 'feedback';
-
 export interface SystemDiagnosticsSnapshot {
   app_version: string;
   upstream_repo: string;
@@ -844,28 +842,6 @@ export interface SystemDiagnosticsSnapshot {
   staff_viewer_enabled: boolean;
   ingest_secret_mismatch?: boolean;
   edge_capabilities: EdgeCapabilities;
-}
-
-export interface ClientErrorLogEntry {
-  id: number;
-  timestamp: string;
-  kind: 'runtime' | 'unhandled_rejection' | 'api_5xx' | 'network' | 'ui_crash';
-  message: string;
-  source?: string;
-  status?: number;
-  stack?: string;
-}
-
-export interface BugReportInitialContext {
-  category?: BugReportCategory;
-  title?: string;
-  description?: string;
-  sourceChannel?: string;
-  sender?: string;
-  sampleText?: string;
-  parsedSummary?: string;
-  errorStack?: string;
-  activeTab?: string;
 }
 
 export interface ReportExcludeRule {

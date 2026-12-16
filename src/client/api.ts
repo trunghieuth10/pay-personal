@@ -84,7 +84,6 @@ import type {
 } from '../shared/types';
 
 import type { OpenApiKeyRecord, OpenApiKeysMeta, OpenApiScope } from '../shared/open-api';
-import { recordClientError } from './error-tracker';
 
 export type {
   AdminAuthMethod,
@@ -125,7 +124,6 @@ function isTransientNetworkError(err: unknown): boolean {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const isDiagnostics = path.startsWith('/api/system/diagnostics');
   let res: Response;
   try {
     res = await fetchWithRetry(path, {
@@ -140,13 +138,6 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch (err) {
     const isCallerAbort = err instanceof DOMException && err.name === 'AbortError';
-    if (!isCallerAbort && !isDiagnostics) {
-      recordClientError({
-        kind: 'network',
-        source: path,
-        message: err instanceof Error ? err.message : 'Network request failed',
-      });
-    }
     if (!isCallerAbort && isTransientNetworkError(err)) {
       throw new Error('Mất kết nối mạng tạm thời, vui lòng thử lại');
     }
@@ -161,14 +152,6 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const errMsg = (data as { error?: string }).error || `Lỗi HTTP ${res.status}`;
-    if (res.status >= 500 && !isDiagnostics) {
-      recordClientError({
-        kind: 'api_5xx',
-        status: res.status,
-        source: path,
-        message: errMsg,
-      });
-    }
     throw new Error(errMsg);
   }
   return data as T;
