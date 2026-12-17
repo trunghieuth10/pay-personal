@@ -1,6 +1,6 @@
-// Pay Personal PWA Service Worker (static shell & assets only — never caches authenticated API or payment checkout traffic)
-const CACHE_SHELL = 'pay-personal-shell-v4';
-const CACHE_ASSETS = 'pay-personal-assets-v4';
+// Finmark PWA Service Worker (static shell & assets only — never caches authenticated API or payment checkout traffic)
+const CACHE_SHELL = 'finmark-shell-v4';
+const CACHE_ASSETS = 'finmark-assets-v4';
 const PRECACHE_SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 function isNeverCachedPath(pathname) {
@@ -139,9 +139,9 @@ function sanitizeNotificationPath(rawUrl) {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Pay Personal',
+    title: 'Finmark',
     body: 'Có biến động số dư mới',
-    tag: 'pay-personal-tx',
+    tag: 'finmark-tx',
     url: '/#transactions',
   };
   try {

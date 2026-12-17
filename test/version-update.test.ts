@@ -1,9 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { UpdateModal } from '../src/client/components/UpdateModal';
 import { APP_VERSION, isNewerSemver, normalizeUpstreamRepo } from '../src/shared/version';
 import worker from '../src/worker/index';
 import type { Env } from '../src/worker/env';
@@ -81,7 +78,9 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
       fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
     ) as { version: string };
     expect(APP_VERSION).toBe(pkg.version);
-    expect(APP_VERSION).toBe('1.3.7');
+    expect(APP_VERSION).toBe('1.0.0');
+    expect(isNewerSemver('0.9.9', APP_VERSION)).toBe(true);
+    expect(isNewerSemver(APP_VERSION, 'v1.0.0')).toBe(false);
 
     expect(isNewerSemver('1.2.0', 'v1.3.0')).toBe(true);
     expect(isNewerSemver('1.2.0', '1.10.0')).toBe(true);
@@ -90,7 +89,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     expect(isNewerSemver('1.2.0', '1.3.0-rc.1')).toBe(false);
     expect(isNewerSemver('1.2.0', 'nightly')).toBe(false);
 
-    expect(normalizeUpstreamRepo('evil.com/../../x')).toBe('ptn1411/pay-personal');
+    expect(normalizeUpstreamRepo('evil.com/../../x')).toBe('trunghieuth10/finmark');
     expect(normalizeUpstreamRepo('myuser/my-fork')).toBe('myuser/my-fork');
   });
 
@@ -102,12 +101,12 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     const origFetch = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (u === 'https://api.github.com/repos/ptn1411/pay-personal/releases/latest') {
+      if (u === 'https://api.github.com/repos/trunghieuth10/finmark/releases/latest') {
         githubCalls += 1;
         return new Response(
           JSON.stringify({
-            tag_name: 'v1.4.0',
-            name: 'Pay Personal v1.4.0',
+            tag_name: 'v1.4.1',
+            name: 'Finmark v1.4.1',
             body: '### Mới\n- Web Push',
             html_url: 'https://evil.example/phish',
             draft: false,
@@ -137,9 +136,9 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
       };
     };
     expect(json1.data.current_version).toBe(APP_VERSION);
-    expect(json1.data.latest_version).toBe('1.4.0');
+    expect(json1.data.latest_version).toBe('1.4.1');
     expect(json1.data.update_available).toBe(true);
-    expect(json1.data.release_url).toBe('https://github.com/ptn1411/pay-personal/releases');
+    expect(json1.data.release_url).toBe('https://github.com/trunghieuth10/finmark/releases');
     expect(json1.data.cached).toBe(false);
     expect(json1.data.source).toBe('github_release');
     expect(githubCalls).toBe(1);
@@ -151,7 +150,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     );
     const json2 = (await res2.json()) as { data: { cached: boolean; latest_version: string } };
     expect(json2.data.cached).toBe(true);
-    expect(json2.data.latest_version).toBe('1.4.0');
+    expect(json2.data.latest_version).toBe('1.4.1');
     expect(githubCalls).toBe(1);
 
     // ?force=1 bypasses cache and enforces 6/60s rate limit per IP
@@ -181,11 +180,11 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     vi.restoreAllMocks();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (u === 'https://api.github.com/repos/ptn1411/pay-personal/releases/latest') {
+      if (u === 'https://api.github.com/repos/trunghieuth10/finmark/releases/latest') {
         return new Response('Not Found', { status: 404 });
       }
-      if (u === 'https://raw.githubusercontent.com/ptn1411/pay-personal/main/package.json') {
-        return new Response(JSON.stringify({ version: '1.4.0' }), {
+      if (u === 'https://raw.githubusercontent.com/trunghieuth10/finmark/prod/package.json') {
+        return new Response(JSON.stringify({ version: '1.4.1' }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -201,7 +200,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     const pkgFallbackJson = (await pkgFallbackRes.json()) as {
       data: { latest_version: string; update_available: boolean; source: string };
     };
-    expect(pkgFallbackJson.data.latest_version).toBe('1.4.0');
+    expect(pkgFallbackJson.data.latest_version).toBe('1.4.1');
     expect(pkgFallbackJson.data.update_available).toBe(true);
     expect(pkgFallbackJson.data.source).toBe('github_package_json');
 
@@ -230,29 +229,4 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     expect(cacheStore.size).toBe(0);
   });
 
-  it('renders Facebook author, Facebook community group, and MoMo Donate links safely in UpdateModal', () => {
-    const html = renderToStaticMarkup(
-      React.createElement(UpdateModal, {
-        open: true,
-        status: null,
-        checking: false,
-        onClose: () => {},
-        onCheckNow: () => {},
-        onDismissVersion: () => {},
-      }),
-    );
-
-    const expectedUrls = [
-      'https://www.facebook.com/ptn1411/',
-      'https://www.facebook.com/groups/1131270302617994',
-      'https://me.momo.vn/ptn1411',
-    ];
-    for (const url of expectedUrls) {
-      expect(html).toContain(`href="${url}"`);
-      const anchorRe = new RegExp(`<a[^>]*href="${url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`);
-      const match = html.match(anchorRe);
-      expect(match?.[0]).toContain('target="_blank"');
-      expect(match?.[0]).toContain('rel="noopener noreferrer"');
-    }
-  });
 });

@@ -36,7 +36,7 @@ interface StoredPushRow {
 const VAPID_PUBLIC_SETTING_KEY = 'vapid_public_key';
 const VAPID_PRIVATE_SETTING_KEY = 'vapid_private_jwk';
 const MAX_SUBS_PER_ROLE = 10;
-const NEUTRAL_VAPID_SUBJECT = 'mailto:webpush@pay-personal.app';
+const NEUTRAL_VAPID_SUBJECT = 'mailto:webpush@finmark.app';
 const VAPID_CACHE_TTL_MS = 60_000;
 const MAX_VAPID_CRYPTO_KEYS = 8;
 const vapidKeysCache = new WeakMap<object, { expiresAt: number; keys: { publicKey: string; privateJwk: JsonWebKey } }>();
@@ -545,7 +545,7 @@ export async function sendTestWebPush(
   const vapid = await getOrCreateVapidKeys(db);
 
   const payload: PushNotificationPayload = {
-    title: `+150.000 đ · ${settings.shop_name.trim() || 'Pay Personal'}`,
+    title: `+150.000 đ · ${settings.shop_name.trim() || 'Finmark'}`,
     body: 'Kiểm tra thông báo đẩy màn hình khoá thành công (PWA Web Push)',
     tag: `push-test-${Date.now()}`,
     url: '/#voice',

@@ -21,7 +21,6 @@ import {
   Save,
   ZoomIn,
   X,
-  Bug,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -34,7 +33,6 @@ import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { ReceiptVisionChecker } from '../components/ReceiptVisionChecker';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
-import { openBugReport } from '../error-tracker';
 import { BankBadge, formatShortDateTime, isTrustedGoogleConfirmUrl, StatusBadge } from './DashboardView';
 
 interface SimulateResultPayload {
@@ -94,14 +92,14 @@ interface IphoneShortcutScreenshot {
 
 const IPHONE_SHORTCUT_SCREENSHOTS: IphoneShortcutScreenshot[] = [
   {
-    src: '/anh-thong-bao-iphone.png',
+    src: '/anh-thong-bao-iphone.webp',
     alt: 'Ảnh cấu hình Phím tắt iPhone mẫu nhận thông báo từ ứng dụng ngân hàng TPBank Mobile',
     title: 'Mẫu 1: Thông báo App Ngân hàng (TPBank Mobile)',
     caption:
       'Kích hoạt khi nhận thông báo từ TPBank Mobile (bật Tự động hóa, tắt Thông báo), gửi POST dạng Biểu mẫu gồm title = Iphone và message = biến Thông báo.',
   },
   {
-    src: '/hd-cau-hinh-nhan-thong-bao-iphone.png',
+    src: '/hd-cau-hinh-nhan-thong-bao-iphone.webp',
     alt: 'Ảnh cấu hình Phím tắt iPhone mẫu nhận thông báo từ ví điện tử MoMo',
     title: 'Mẫu 2: Thông báo Ví điện tử (MoMo)',
     caption:
@@ -145,7 +143,7 @@ export function InboundView({
   const [emailDomain, setEmailDomain] = useState('');
   const [emailLocalPart, setEmailLocalPart] = useState('pay');
   const [emailCatchAll, setEmailCatchAll] = useState(false);
-  const [emailWorkerName, setEmailWorkerName] = useState('pay-personal');
+  const [emailWorkerName, setEmailWorkerName] = useState('finmark');
   const [cfApiToken, setCfApiToken] = useState('');
   const [showCfToken, setShowCfToken] = useState(false);
   const [backupForwardTo, setBackupForwardTo] = useState('');
@@ -383,6 +381,8 @@ export function InboundView({
 
   const macroNotifBody = 'APP: [not_app_name]\nTITLE: [not_title]\nBIG: [not_text_big]\nTEXT: [notification]';
   const macroSmsBody = 'SMS_FROM: [sms_number]\nSMS_BODY: [sms_message]';
+  const macroExcludeRegex =
+    '(?is).*(otp|mã xác thực|verification code|security code|one-time password|không chia sẻ|khong chia se|do not share|never share|khám phá ngay|xem ngay|explore now|learn more|apply now|quay số|lucky draw|tặng đến|tặng tới|tặng phí|giảm đến|flash sale|săn vé|cashback up to|hoàn tới|hoàn đến|hoàn tiền đến|hoàn tiền tới|giảm tới|ưu đãi|khuyến mãi|voucher|mã giảm|đặt phòng|dùng thẻ|kiếm tiền|tiền triệu|giới thiệu bạn bè|tiền lẻ sinh lời|tích điểm|starpoint|thưởng ngay|nhận quà|vào app|chuyển khoản ngay|mở app ngay|thêm data|gói cước|thần số học|chưa xem báo cáo|điều chỉnh chi tiêu|monthly report|spending report|thẻ áp dụng|thời gian chương trình|thời gian ưu đãi|mở thẻ|đến kỳ thanh toán|bill due|payment due|login alert|new sign-in|declined|unsuccessful|nâng cấp hệ thống|bảo trì|gián đoạn).*';
 
   const emlDryInputRef = useRef<HTMLInputElement>(null);
   const emlPersistInputRef = useRef<HTMLInputElement>(null);
@@ -414,8 +414,8 @@ export function InboundView({
     : '';
   const cliSetupCommand = normalizedDomainPreview
     ? emailCatchAll
-      ? `pnpm run email:setup -- --domain ${normalizedDomainPreview} --catch-all --worker ${emailWorkerName.trim() || 'pay-personal'}`
-      : `pnpm run email:setup -- --domain ${normalizedDomainPreview} --address ${previewFixedAddress} --worker ${emailWorkerName.trim() || 'pay-personal'}`
+      ? `pnpm run email:setup -- --domain ${normalizedDomainPreview} --catch-all --worker ${emailWorkerName.trim() || 'finmark'}`
+      : `pnpm run email:setup -- --domain ${normalizedDomainPreview} --address ${previewFixedAddress} --worker ${emailWorkerName.trim() || 'finmark'}`
     : 'pnpm run email:setup -- --domain notify.tenmien-cuaban.com --address pay@notify.tenmien-cuaban.com';
 
   const handleAutoBindEmailDomain = async (e: React.FormEvent) => {
@@ -431,7 +431,7 @@ export function InboundView({
         domain: emailDomain.trim(),
         local_part: emailLocalPart.trim() || 'pay',
         catch_all: emailCatchAll,
-        worker_name: emailWorkerName.trim() || 'pay-personal',
+        worker_name: emailWorkerName.trim() || 'finmark',
         api_token: cfApiToken.trim() || undefined,
         backup_forward_to: backupForwardTo.trim(),
       });
@@ -1263,6 +1263,24 @@ export function InboundView({
                   </table>
                 </div>
 
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: '13.5px', color: 'var(--ink-primary)' }}>
+                      Bộ lọc chặn tin rác / OTP / quảng cáo ngay trên MacroDroid (Khuyên dùng)
+                    </strong>
+                    <CopyButton value={macroExcludeRegex} label="Regex lọc spam MacroDroid" text="Chép Regex lọc spam" size="sm" />
+                  </div>
+                  <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                    Trong Trigger <em>Notification Received</em> → mục <strong>Tiêu đề</strong> và <strong>Nội dung tin nhắn</strong>, chọn{' '}
+                    <strong>Không bao gồm (Excludes)</strong>, tích chọn <strong>Enable Regex</strong> và dán nguyên chuỗi bên dưới.{' '}
+                    <strong>Quan trọng:</strong> MacroDroid so khớp toàn bộ chuỗi, nên bắt buộc phải có <code className="mono">(?is).*(</code> ở đầu và{' '}
+                    <code className="mono">).*</code> ở cuối — nếu chỉ dùng <code className="mono">(?i)(...)</code> thì các tin quảng cáo có chữ xung quanh (như Starpoint, Flash sale) vẫn lọt qua.
+                  </p>
+                  <pre className="code-block" style={{ margin: 0, padding: '8px 10px', fontSize: '11.5px', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                    {macroExcludeRegex}
+                  </pre>
+                </div>
+
                 <div className="notice notice-info" style={{ marginBottom: 0 }}>
                   <div style={{ fontSize: '13px', lineHeight: 1.55 }}>
                     <strong>Lưu ý cho máy Samsung / Xiaomi / OPPO:</strong> Tắt mục <em>Làm mờ / Ẩn nội dung thông báo ngoài màn hình khóa</em> (Show sensitive content) để <code className="mono">[not_text_big]</code> đọc đủ nội dung chuyển khoản &amp; mã <code className="mono">Ref</code>. Với VCB Digibank trên một số máy, hãy thử bằng chuyển 1.000đ rồi kiểm tra ngay tab <strong>Nhật ký tin nhận</strong>.
@@ -1822,32 +1840,11 @@ export function InboundView({
                         {ev.transaction_id && (
                           <span className="badge badge-success mono">GD #{ev.transaction_id}</span>
                         )}
-                        {ev.channel === 'email' && onOpenMail ? (
+                        {onOpenMail ? (
                           <button type="button" className="btn btn-sm" onClick={() => onOpenMail(ev.id)}>
-                            Đọc thư
+                            {ev.channel === 'email' ? 'Đọc thư' : 'Xem chi tiết'}
                           </button>
                         ) : null}
-                        {!ev.transaction_id &&
-                          ev.status !== 'forward_confirmation' &&
-                          ev.status !== 'duplicate' && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() =>
-                                openBugReport({
-                                  category: 'parser_mismatch',
-                                  title: `Không tách được tin từ ${ev.sender || ev.channel}`,
-                                  sourceChannel: ev.channel,
-                                  sender: ev.sender || '',
-                                  sampleText: ev.payload_json || ev.preview || '',
-                                  parsedSummary: `status=${ev.status}; reason=${friendlyEventExplanation(ev)}`,
-                                })
-                              }
-                            >
-                              <Bug size={13} aria-hidden="true" />
-                              <span>Báo mẫu tin lỗi</span>
-                            </button>
-                          )}
                       </div>
                     </div>
                   );
@@ -1905,32 +1902,11 @@ export function InboundView({
                               ) : (
                                 friendlyEventExplanation(ev)
                               )}
-                              {ev.channel === 'email' && onOpenMail ? (
+                              {onOpenMail ? (
                                 <button type="button" className="btn btn-sm" onClick={() => onOpenMail(ev.id)}>
-                                  Đọc thư
+                                  {ev.channel === 'email' ? 'Đọc thư' : 'Xem chi tiết'}
                                 </button>
                               ) : null}
-                              {!ev.transaction_id &&
-                                ev.status !== 'forward_confirmation' &&
-                                ev.status !== 'duplicate' && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    onClick={() =>
-                                      openBugReport({
-                                        category: 'parser_mismatch',
-                                        title: `Không tách được tin từ ${ev.sender || ev.channel}`,
-                                        sourceChannel: ev.channel,
-                                        sender: ev.sender || '',
-                                        sampleText: ev.payload_json || ev.preview || '',
-                                        parsedSummary: `status=${ev.status}; reason=${friendlyEventExplanation(ev)}`,
-                                      })
-                                    }
-                                  >
-                                    <Bug size={13} aria-hidden="true" />
-                                    <span>Báo mẫu tin lỗi</span>
-                                  </button>
-                                )}
                             </div>
                           </td>
                         </tr>

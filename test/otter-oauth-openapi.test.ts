@@ -150,7 +150,7 @@ describe('Otter OAuth 2.1 + MCP Tool Groups + OpenAPI GPT Actions', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Shop',
+      APP_TITLE: 'Finmark Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -496,6 +496,7 @@ describe('Otter OAuth 2.1 + MCP Tool Groups + OpenAPI GPT Actions', () => {
     const baseSettings = await db.getSettings(env.DB, env);
     const settingsWithDisabled = {
       ...baseSettings,
+      mcp_allow_write: true,
       mcp_disabled_groups: ['ops', 'studio'],
     } as typeof baseSettings & { mcp_disabled_groups: string[] };
 
@@ -569,7 +570,7 @@ describe('Otter OAuth 2.1 + MCP Tool Groups + OpenAPI GPT Actions', () => {
   });
 
   it('builds OpenAPI 3.1.0 spec and handles GPT Action requests (401 challenge, scope check, execution)', async () => {
-    const baseSettings = await db.getSettings(env.DB, env);
+    const baseSettings = await db.updateSettings(env.DB, { mcp_allow_write: true }, env);
     const spec = buildOpenApiSpec('https://pay.example.com/', 'Otter Shop', baseSettings) as {
       openapi: string;
       servers: Array<{ url: string }>;

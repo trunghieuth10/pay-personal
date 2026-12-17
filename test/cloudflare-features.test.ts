@@ -47,7 +47,7 @@ describe('Cloudflare Workers AI, Durable Objects Realtime, Turnstile & Access', 
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'true',
-      APP_TITLE: 'Pay Personal Test',
+      APP_TITLE: 'Finmark Test',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -345,8 +345,7 @@ describe('Cloudflare Workers AI, Durable Objects Realtime, Turnstile & Access', 
       edge_capabilities: { turnstile_configured: boolean; smart_placement: boolean };
     };
     expect(meJson.turnstile_site_key).toBe('0x4AAAAAAATestSiteKey');
-    expect(meJson.edge_capabilities.turnstile_configured).toBe(true);
-    expect(meJson.edge_capabilities.smart_placement).toBe(true);
+    expect(meJson.edge_capabilities).toBeUndefined();
 
     // Missing token -> 403
     const missingRes = await worker.fetch(
@@ -439,13 +438,13 @@ describe('Cloudflare Workers AI, Durable Objects Realtime, Turnstile & Access', 
     const accessEnv: Env = {
       ...env,
       CF_ACCESS_TEAM_DOMAIN: 'myshop',
-      CF_ACCESS_AUD: 'aud-pay-personal-001',
+      CF_ACCESS_AUD: 'aud-finmark-001',
     };
 
     const nowSec = Math.floor(Date.now() / 1000);
     const validJwt = await signAccessJwt({
       iss: 'https://myshop.cloudflareaccess.com',
-      aud: ['aud-pay-personal-001'],
+      aud: ['aud-finmark-001'],
       email: 'owner@myshop.vn',
       exp: nowSec + 300,
     });

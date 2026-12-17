@@ -1,21 +1,27 @@
+import { escapeHtml } from '../shared/html';
 import { readResponseBytesBounded } from './catalog-fetcher';
 import { generateRandomSecret, hmacSha256Hex, sha256Hex, timingSafeEqualStr } from './crypto';
 import {
   checkLoginRateLimit,
   clearLoginFailures,
+  consumeLoginAttempt,
+  consumeSingleUseGuard,
   ensureSchema,
+  getMfaConfig,
   getSettings,
   markGeneratedAdminPasswordClaimed,
   recordLoginFailure,
   resolveRuntimeSecrets,
+  updateMfaRecoveryHashes,
   verifyAdminPasswordInput,
 } from './db';
+import { verifyAndConsumeRecoveryCode, verifyTotpCodeWithStep } from './totp';
 import { assertAllowedWebhookUrl } from './dispatcher';
 import type { Env } from './env';
 import { verifyTurnstileToken } from './security';
 
 const CODE_TTL_MS = 5 * 60 * 1000;
-const ACCESS_TOKEN_TTL_SEC = 30 * 24 * 3600;
+const ACCESS_TOKEN_TTL_SEC = 3600;
 const REFRESH_TOKEN_TTL_SEC = 90 * 24 * 3600;
 const CSRF_TTL_SEC = 15 * 60;
 const MAX_OAUTH_BODY_BYTES = 32 * 1024;
@@ -110,15 +116,6 @@ function oauthError(
   extra?: Record<string, string>,
 ): Response {
   return oauthJson({ error, error_description: description }, status, extra);
-}
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function getClientIp(request: Request): string {
@@ -282,13 +279,13 @@ async function resolveOauthClient(clientId: string, env: Env): Promise<ResolvedO
         method: 'GET',
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'PayPersonal-OAuth/1.0',
+          'User-Agent': 'Finmark-OAuth/1.0',
         },
         redirect: 'manual',
         signal: AbortSignal.timeout(5000),
       });
       if (res.status < 200 || res.status >= 300) {
-        console.warn('[pay-personal] CIMD fetch non-2xx:', trimmed, res.status);
+        console.warn('[finmark] CIMD fetch non-2xx:', trimmed, res.status);
         if (res.status >= 300 && res.status < 400) return null;
         if (res.status === 403 || res.status === 429 || res.status >= 500) {
           return resolveWellKnownChatGptCimdFallback(trimmed);
@@ -317,7 +314,7 @@ async function resolveOauthClient(clientId: string, env: Env): Promise<ResolvedO
         is_cimd: true,
       };
     } catch (err) {
-      console.warn('[pay-personal] CIMD fetch error:', trimmed, err instanceof Error ? err.message : String(err));
+      console.warn('[finmark] CIMD fetch error:', trimmed, err instanceof Error ? err.message : String(err));
       if (!fetchedOk) {
         return resolveWellKnownChatGptCimdFallback(trimmed);
       }
@@ -488,6 +485,7 @@ function renderConsentHtml(opts: {
   resource: string;
   defaultScope: 'mcp:read' | 'mcp:read mcp:write';
   isAdminAuthenticated: boolean;
+  mfaRequired?: boolean;
   csrfToken: string;
   turnstileSiteKey?: string | null;
   errorMessage?: string;
@@ -510,8 +508,15 @@ function renderConsentHtml(opts: {
        </div>`
     : `<div class="field">
          <label for="admin-password">Mật khẩu quản trị viên</label>
-         <input id="admin-password" type="password" name="password" placeholder="Nhập mật khẩu quản trị Pay Personal" autocomplete="current-password" required />
-       </div>${turnstileWidget}`;
+         <input id="admin-password" type="password" name="password" placeholder="Nhập mật khẩu quản trị Finmark" autocomplete="current-password" required />
+       </div>${
+         opts.mfaRequired
+           ? `<div class="field">
+                <label for="admin-totp">Mã xác thực 2 lớp (OTP 6 số hoặc mã khôi phục)</label>
+                <input id="admin-totp" type="text" name="totp_code" placeholder="Nhập mã OTP 6 số hoặc mã khôi phục" autocomplete="one-time-code" required />
+              </div>`
+           : ''
+       }${turnstileWidget}`;
 
   const errorBanner = opts.errorMessage
     ? `<div class="error-box" role="alert">${escapeHtml(opts.errorMessage)}</div>`
@@ -825,10 +830,14 @@ async function handleAuthorize(
     );
   }
 
-  const secrets = await resolveRuntimeSecrets(env.DB, env);
+  const [secrets, mfaConfig] = await Promise.all([
+    resolveRuntimeSecrets(env.DB, env),
+    getMfaConfig(env.DB),
+  ]);
+  const mfaRequired = !isAdminAuthenticated && mfaConfig.enabled && Boolean(mfaConfig.secret);
   const turnstileSecret = env.TURNSTILE_SECRET_KEY?.trim() || '';
   const turnstileSiteKey = turnstileSecret ? (env.TURNSTILE_SITE_KEY?.trim() || null) : null;
-  const appTitle = settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal';
+  const appTitle = settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Finmark';
   const redirectHost = new URL(redirectUri).host;
   const normalizedResource = resource ? resource.replace(/\/+$/, '') : '';
   const defaultScope: 'mcp:read' | 'mcp:read mcp:write' = requestedScope.split(/\s+/).includes('mcp:write')
@@ -853,6 +862,7 @@ async function handleAuthorize(
       resource: normalizedResource,
       defaultScope,
       isAdminAuthenticated,
+      mfaRequired,
       csrfToken,
       turnstileSiteKey,
     });
@@ -905,13 +915,15 @@ async function handleAuthorize(
       });
     }
   } else {
+    const requireCsrfOnEdge = Boolean(request.headers.get('cf-ray'));
     if (
-      submittedCsrf &&
-      !(await verifyAuthorizeCsrfToken(submittedCsrf, secrets.sessionSecret, {
+      (requireCsrfOnEdge && !submittedCsrf) ||
+      (submittedCsrf &&
+        !(await verifyAuthorizeCsrfToken(submittedCsrf, secrets.sessionSecret, {
         clientId: client.client_id,
         redirectUri,
         codeChallenge,
-      }))
+      })))
     ) {
       const freshCsrf = await signAuthorizeCsrfToken(secrets.sessionSecret, {
         clientId: client.client_id,
@@ -930,13 +942,14 @@ async function handleAuthorize(
         resource: normalizedResource,
         defaultScope: submittedScope,
         isAdminAuthenticated: false,
+        mfaRequired,
         csrfToken: freshCsrf,
         turnstileSiteKey,
         errorMessage: 'Phiên xác nhận đã hết hạn hoặc CSRF token không hợp lệ. Vui lòng thử lại.',
       });
     }
     const clientIp = getClientIp(request);
-    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    const rate = await consumeLoginAttempt(env.DB, clientIp);
     if (!rate.allowed) {
       return renderErrorHtml(
         'Quá nhiều lần nhập sai',
@@ -970,6 +983,7 @@ async function handleAuthorize(
           resource: normalizedResource,
           defaultScope: submittedScope,
           isAdminAuthenticated: false,
+          mfaRequired,
           csrfToken: freshCsrf,
           turnstileSiteKey,
           errorMessage: tsCheck.error || 'Vui lòng hoàn tất xác minh bảo mật Turnstile.',
@@ -977,7 +991,6 @@ async function handleAuthorize(
       }
     }
     if (!submittedPassword || !(await verifyAdminPasswordInput(submittedPassword, secrets))) {
-      await recordLoginFailure(env.DB, clientIp);
       const freshCsrf = await signAuthorizeCsrfToken(secrets.sessionSecret, {
         clientId: client.client_id,
         redirectUri,
@@ -995,10 +1008,63 @@ async function handleAuthorize(
         resource: normalizedResource,
         defaultScope: submittedScope,
         isAdminAuthenticated: false,
+        mfaRequired,
         csrfToken: freshCsrf,
         turnstileSiteKey,
         errorMessage: 'Mật khẩu quản trị viên không chính xác.',
       });
+    }
+    if (mfaConfig.enabled && mfaConfig.secret) {
+      const rawTotp = (params.totp_code || '').trim();
+      const totpCheck = rawTotp
+        ? await verifyTotpCodeWithStep(mfaConfig.secret, rawTotp)
+        : { valid: false, step: null };
+      let totpMatched = totpCheck.valid;
+      if (totpMatched && totpCheck.step !== null) {
+        const freshStep = await consumeSingleUseGuard(env.DB, `totp:${totpCheck.step}`, 'totp_used', 120_000);
+        if (!freshStep) {
+          totpMatched = false;
+        }
+      }
+      if (!totpMatched && rawTotp) {
+        const recovery = await verifyAndConsumeRecoveryCode(rawTotp, mfaConfig.recoveryHashes);
+        if (recovery.matched && recovery.matchedHash) {
+          const freshRecovery = await consumeSingleUseGuard(
+            env.DB,
+            `mfa_rec:${recovery.matchedHash}`,
+            'mfa_recovery',
+            365 * 24 * 3600_000,
+          );
+          if (freshRecovery) {
+            totpMatched = true;
+            await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+          }
+        }
+      }
+      if (!totpMatched) {
+        const freshCsrf = await signAuthorizeCsrfToken(secrets.sessionSecret, {
+          clientId: client.client_id,
+          redirectUri,
+          codeChallenge,
+        });
+        return renderConsentHtml({
+          appTitle,
+          clientName: client.client_name,
+          clientId: client.client_id,
+          isCimd: client.is_cimd,
+          redirectUri,
+          redirectHost,
+          codeChallenge,
+          state,
+          resource: normalizedResource,
+          defaultScope: submittedScope,
+          isAdminAuthenticated: false,
+          mfaRequired,
+          csrfToken: freshCsrf,
+          turnstileSiteKey,
+          errorMessage: 'Mã OTP 6 số hoặc mã khôi phục 2FA không chính xác.',
+        });
+      }
     }
     await clearLoginFailures(env.DB, clientIp);
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {

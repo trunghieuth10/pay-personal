@@ -1,11 +1,13 @@
 import PostalMime from 'postal-mime';
-import { buildStoredMailPayload } from '../shared/mail';
+import { buildStoredMailPayload, parseStoredMail } from '../shared/mail';
+import { generateDisplayCode } from '../shared/display-code';
 import type {
   AiTestMode,
   AppSettings,
   DuplicateCheckPreview,
   InboundChannel,
   NotificationPipelineStages,
+  ParseMethod,
   ParsedTransactionResult,
   TransactionRecord,
   UniversalParsedTransaction,
@@ -24,7 +26,10 @@ import {
   validateUniversalOutput,
 } from '../shared/universal-parser';
 import { findBank } from '../shared/banks';
-import { normalizeAccountNumber } from '../shared/vietqr';
+import { isCreditCardRepaymentText } from '../shared/credit-cards';
+import { shouldAutoExcludeFromReport } from '../shared/report-exclude';
+import { matchWalletForTransaction } from '../shared/wallets';
+import { matchSavedBankAccount, normalizeAccountNumber } from '../shared/vietqr';
 import {
   buildAiClassifierPrompts,
   classifyWithWorkersAi,
@@ -36,8 +41,13 @@ import {
   ensureSchema,
   getSettings,
   getTransactionDetail,
+  getInboundEvent,
   getUniversalParserConfig,
+  invalidateTransactionCaches,
+  listActiveWallets,
+  listBankAccounts,
   mapTransactionRow,
+  maybeAutoCreateCreditCard,
   reconcilePaymentLinkForTransaction,
   TX_SUMMARY_COLUMNS,
 } from './db';
@@ -78,7 +88,7 @@ async function maybeRefineWithAi(params: {
   const { env, settings, sender, subject, text, parsed, customPrefixes } = params;
   if (!settings.ai_fallback_enabled || !isAiRuntimeAvailable(env, settings)) return parsed;
   if (!shouldInvokeAiFallback(parsed, subject, text)) return parsed;
-  const { result } = await classifyWithWorkersAi({
+  const { result, usedAi } = await classifyWithWorkersAi({
     ai: env.AI,
     model: settings.ai_model,
     settings,
@@ -89,10 +99,17 @@ async function maybeRefineWithAi(params: {
     customPrefixes: customPrefixes ?? settings.order_prefixes,
     fallback: parsed,
   });
-  return result;
+  return usedAi ? { ...result, parse_method: 'ai' } : result;
 }
 
-const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
+export const DEFAULT_DEDUPE_WINDOW_SECONDS = 600;
+
+export function resolveDedupeWindowMs(seconds?: number | null): number {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) {
+    return DEFAULT_DEDUPE_WINDOW_SECONDS * 1000;
+  }
+  return Math.min(86400, Math.max(0, Math.round(seconds))) * 1000;
+}
 const STORED_PAYLOAD_LIMIT = 16000;
 const CLEAN_ACC_SQL =
   "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(COALESCE(account_number, '')), ' ', ''), '-', ''), '.', ''), '*', ''), 'X', '')";
@@ -113,14 +130,21 @@ async function saveInboundEmailSnapshot(
     preview: string;
     payload: string;
     errorMessage: string | null;
+    parseMethod?: ParseMethod | null;
     nowIso: string;
   },
 ): Promise<void> {
+  const method: ParseMethod | null =
+    params.parseMethod !== undefined
+      ? params.parseMethod
+      : params.status === 'skipped' || params.status === 'rejected_spoof'
+        ? 'filter'
+        : null;
   await db
     .prepare(
       `INSERT INTO inbound_events (
-        channel, external_event_id, status, sender, recipient, subject, preview, payload_json, error_message, received_at, processed_at
-      ) VALUES ('email', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        channel, external_event_id, status, sender, recipient, subject, preview, payload_json, error_message, parse_method, received_at, processed_at
+      ) VALUES ('email', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(channel, external_event_id) DO UPDATE SET
         payload_json = CASE
           WHEN inbound_events.payload_json IS NULL OR inbound_events.payload_json = '' THEN excluded.payload_json
@@ -140,6 +164,7 @@ async function saveInboundEmailSnapshot(
       params.preview.slice(0, 400),
       params.payload,
       params.errorMessage,
+      method,
       params.nowIso,
       params.nowIso,
     )
@@ -181,13 +206,20 @@ export async function computeEventKey(
 ): Promise<string> {
   const trimmed = explicitEventId.trim();
   if (trimmed) return trimmed;
-  const timeAnchor =
-    parsed.transaction_date ||
-    (parsed.balance_after !== null && parsed.balance_after !== undefined
-      ? `bal:${parsed.balance_after}`
-      : `min:${Math.floor(Date.now() / 60000)}`);
+  const cleanRef = (parsed.reference_code || '').trim();
+  const hasStrongRef = cleanRef.length >= 4;
+  const hasBalance =
+    typeof parsed.balance_after === 'number' && Number.isFinite(parsed.balance_after) && parsed.balance_after > 0;
+  // When neither a bank reference_code nor a post-transaction balance is present,
+  // anchor to second-level timestamp + description so two distinct real transactions
+  // with identical amount/content in the same minute do not collide at Layer 1.
+  const timeAnchor = hasStrongRef
+    ? `ref:${cleanRef.toUpperCase()}`
+    : hasBalance
+      ? `bal:${Math.round(parsed.balance_after as number)}:${parsed.transaction_date || ''}`
+      : `sec:${Math.floor(Date.now() / 1000)}:${parsed.transaction_date || ''}:${(parsed.description || '').slice(0, 80)}`;
   const hash = await sha256Hex(
-    `${channel}:${parsed.bank_code}:${parsed.account_number || ''}:${parsed.transaction_type}:${parsed.amount}:${parsed.order_id || ''}:${parsed.reference_code || ''}:${parsed.balance_after ?? ''}:${timeAnchor}`,
+    `${channel}:${parsed.bank_code}:${parsed.account_number || ''}:${parsed.transaction_type}:${parsed.amount}:${parsed.order_id || ''}:${cleanRef}:${parsed.balance_after ?? ''}:${timeAnchor}`,
   );
   return `derived:${hash.slice(0, 32)}`;
 }
@@ -244,19 +276,104 @@ export async function previewDuplicateTransaction(params: {
     }
   }
 
-  if (parsed.order_id) {
-    const windowStartIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();
-    const orderDup = await db
-      .prepare(
-        'SELECT id FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
-      )
-      .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
+  const settings = await getSettings(db, {} as Env).catch(() => null);
+  const dedupeWindowMs = resolveDedupeWindowMs(settings?.dedupe_window_seconds);
+
+  if (dedupeWindowMs > 0) {
+    const windowStartIso = new Date(Date.now() - dedupeWindowMs).toISOString();
+    const hasStrongRef = cleanRef.length >= 4;
+
+    if (parsed.order_id) {
+      const orderDup = await db
+        .prepare(
+          'SELECT id FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
+        )
+        .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
+        .first<{ id: number }>();
+      if (orderDup) {
+        return {
+          would_be_duplicate: true,
+          reason: 'order_window_10m',
+          matched_transaction_id: Number(orderDup.id),
+          derived_event_key: derivedKey,
+        };
+      }
+    }
+
+    if (typeof parsed.balance_after === 'number' && Number.isFinite(parsed.balance_after) && parsed.balance_after > 0) {
+      const roundedBalance = Math.round(parsed.balance_after);
+      const balClauses = [
+        'bank_code = ?',
+        'transaction_type = ?',
+        'amount = ?',
+        'balance_after IS NOT NULL',
+        'ROUND(balance_after) = ?',
+        'created_at >= ?',
+      ];
+      const balBinds: unknown[] = [
+        parsed.bank_code,
+        parsed.transaction_type,
+        roundedAmount,
+        roundedBalance,
+        windowStartIso,
+      ];
+      if (accTail4) {
+        balClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+        balBinds.push(accTail4);
+      }
+      if (hasStrongRef) {
+        balClauses.push(
+          `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+        );
+        balBinds.push(cleanRef);
+      }
+      const balDup = await db
+        .prepare(`SELECT id FROM transactions WHERE ${balClauses.join(' AND ')} LIMIT 1`)
+        .bind(...balBinds)
+        .first<{ id: number }>();
+      if (balDup) {
+        return {
+          would_be_duplicate: true,
+          reason: 'balance_window',
+          matched_transaction_id: Number(balDup.id),
+          derived_event_key: derivedKey,
+        };
+      }
+    }
+
+    const crossClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'source != ?',
+      'created_at >= ?',
+    ];
+    const crossBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      channel,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      crossClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      crossBinds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      crossClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      crossBinds.push(cleanRef);
+    }
+    const crossDup = await db
+      .prepare(`SELECT id FROM transactions WHERE ${crossClauses.join(' AND ')} LIMIT 1`)
+      .bind(...crossBinds)
       .first<{ id: number }>();
-    if (orderDup) {
+    if (crossDup) {
       return {
         would_be_duplicate: true,
-        reason: 'order_window_10m',
-        matched_transaction_id: Number(orderDup.id),
+        reason: 'cross_channel_window',
+        matched_transaction_id: Number(crossDup.id),
         derived_event_key: derivedKey,
       };
     }
@@ -282,9 +399,11 @@ async function commitParsedTransaction(params: {
   rawData: string;
   parsed: ParsedTransactionResult;
   settings?: AppSettings;
+  skipDedupe?: boolean;
+  existingEventId?: number;
   waitUntil?: (promise: Promise<unknown>) => void;
 }): Promise<IngestOutcome> {
-  const { db, env, channel, sender, recipient, subject, preview, rawData, parsed, waitUntil } = params;
+  const { db, env, channel, sender, recipient, subject, preview, rawData, parsed, skipDedupe, existingEventId, waitUntil } = params;
   const settings = params.settings ?? (await (async () => {
     await ensureSchema(db);
     return getSettings(db, env);
@@ -293,28 +412,39 @@ async function commitParsedTransaction(params: {
 
   const eventKey = await computeEventKey(String(channel), params.externalEventId, parsed);
 
-  // Layer 1 Idempotency check on (channel, external_event_id): atomic claim via ON CONFLICT DO NOTHING
-  const insEv = await db
-    .prepare(
-      `INSERT INTO inbound_events (
-        channel, external_event_id, status, sender, recipient, subject, preview, payload_json, received_at
-      ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(channel, external_event_id) DO NOTHING`,
-    )
-    .bind(
-      channel,
-      eventKey,
-      sender || null,
-      recipient || null,
-      subject || null,
-      preview.slice(0, 400),
-      rawData.slice(0, STORED_PAYLOAD_LIMIT),
-      nowIso,
-    )
-    .run();
+  const parseMethod: ParseMethod = parsed.parse_method || 'regex';
 
-  let eventRowId = Number(insEv.meta.last_row_id);
-  if (Number(insEv.meta.changes || 0) === 0) {
+  let eventRowId = 0;
+  if (existingEventId && Number.isInteger(existingEventId) && existingEventId > 0) {
+    eventRowId = existingEventId;
+    await db
+      .prepare("UPDATE inbound_events SET status = 'pending', parse_method = ?, error_message = NULL WHERE id = ?")
+      .bind(parseMethod, eventRowId)
+      .run();
+  } else {
+    // Layer 1 Idempotency check on (channel, external_event_id): atomic claim via ON CONFLICT DO NOTHING
+    const insEv = await db
+      .prepare(
+        `INSERT INTO inbound_events (
+          channel, external_event_id, status, sender, recipient, subject, preview, payload_json, parse_method, received_at
+        ) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(channel, external_event_id) DO NOTHING`,
+      )
+      .bind(
+        channel,
+        eventKey,
+        sender || null,
+        recipient || null,
+        subject || null,
+        preview.slice(0, 400),
+        rawData.slice(0, STORED_PAYLOAD_LIMIT),
+        parseMethod,
+        nowIso,
+      )
+      .run();
+
+    eventRowId = Number(insEv.meta.last_row_id);
+    if (Number(insEv.meta.changes || 0) === 0) {
     const existingEvent = await db
       .prepare('SELECT id, status, transaction_id FROM inbound_events WHERE channel = ? AND external_event_id = ?')
       .bind(channel, eventKey)
@@ -354,14 +484,15 @@ async function commitParsedTransaction(params: {
         parsed,
       };
     }
-    eventRowId = Number(existingEvent.id);
+      eventRowId = Number(existingEvent.id);
+    }
   }
 
   if (!parsed.is_transaction || parsed.amount <= 0) {
     const customErr = parsed.raw_fields?._validation_error?.trim();
     await db
-      .prepare("UPDATE inbound_events SET status = 'skipped', error_message = ?, processed_at = ? WHERE id = ?")
-      .bind(customErr || 'Không chứa biến động số dư hợp lệ (số tiền <= 0)', nowIso, eventRowId)
+      .prepare("UPDATE inbound_events SET status = 'skipped', parse_method = ?, error_message = ?, processed_at = ? WHERE id = ?")
+      .bind(parseMethod, customErr || 'Không chứa biến động số dư hợp lệ (số tiền <= 0)', nowIso, eventRowId)
       .run();
     return {
       status: 'skipped',
@@ -374,14 +505,38 @@ async function commitParsedTransaction(params: {
     };
   }
 
+  const savedAccounts = await listBankAccounts(db);
+  const matchedSavedAcc = matchSavedBankAccount(parsed.bank_code, parsed.account_number, savedAccounts);
+  const resolvedAccountNumber = matchedSavedAcc
+    ? normalizeAccountNumber(matchedSavedAcc.account_number)
+    : parsed.account_number;
+  if (matchedSavedAcc && resolvedAccountNumber) {
+    parsed.account_number = resolvedAccountNumber;
+  }
+
+  const autoExclude =
+    shouldAutoExcludeFromReport(parsed, settings.report_exclude_rules) ||
+    isCreditCardRepaymentText(parsed.description, matchedSavedAcc, parsed.transaction_type)
+      ? 1
+      : 0;
+
+  const activeWallets = await listActiveWallets(db);
+  const matchedWallet = matchWalletForTransaction(parsed, activeWallets);
+  const autoWalletId = matchedWallet ? matchedWallet.id : null;
+
   // Layer 2 Dedupe:
   //   (a) strong reference_code match across channels (bank_code, transaction_type, amount, reference_code)
-  //   (b) 10-minute window on (bank_code, transaction_type, amount, order_id) when order_id exists
-  const windowStartIso = new Date(Date.now() - DEDUPE_WINDOW_MS).toISOString();
+  //   (b) configurable time window on order_id, balance_after, or cross-channel (e.g. app notification + email)
+  const dedupeWindowMs = resolveDedupeWindowMs(settings.dedupe_window_seconds);
+  const hasTimeWindow = dedupeWindowMs > 0;
+  const windowStartIso = new Date(Date.now() - dedupeWindowMs).toISOString();
   const roundedAmount = Math.round(parsed.amount);
   const cleanRef = (parsed.reference_code || '').trim();
   const hasStrongRef = cleanRef.length >= 4;
   const accTail4 = extractAccountTail4(parsed.account_number);
+  const hasPositiveBalance =
+    typeof parsed.balance_after === 'number' && Number.isFinite(parsed.balance_after) && parsed.balance_after > 0;
+  const roundedBalance = hasPositiveBalance ? Math.round(parsed.balance_after as number) : null;
 
   const findRefDup = async () => {
     if (!hasStrongRef) return null;
@@ -394,23 +549,114 @@ async function commitParsedTransaction(params: {
     return db.prepare(sql).bind(...binds).first<Record<string, unknown>>();
   };
 
-  const findWindowDup = async () =>
-    parsed.order_id
-      ? db
-          .prepare(
-            'SELECT * FROM transactions WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ? LIMIT 1',
-          )
-          .bind(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso)
-          .first<Record<string, unknown>>()
-      : null;
+  const findWindowDup = async () => {
+    if (!hasTimeWindow || !parsed.order_id) return null;
+    const clauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'order_id = ?',
+      'created_at >= ?',
+    ];
+    const binds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      parsed.order_id,
+      windowStartIso,
+    ];
+    if (roundedBalance !== null) {
+      clauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      binds.push(roundedBalance);
+    }
+    if (hasStrongRef) {
+      clauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      binds.push(cleanRef);
+    }
+    return db
+      .prepare(`SELECT * FROM transactions WHERE ${clauses.join(' AND ')} LIMIT 1`)
+      .bind(...binds)
+      .first<Record<string, unknown>>();
+  };
+
+  const findBalanceDup = async () => {
+    if (!hasTimeWindow || roundedBalance === null) return null;
+    const clauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'balance_after IS NOT NULL',
+      'ROUND(balance_after) = ?',
+      'created_at >= ?',
+    ];
+    const binds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      roundedBalance,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      clauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      binds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      clauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      binds.push(cleanRef);
+    }
+    return db
+      .prepare(`SELECT * FROM transactions WHERE ${clauses.join(' AND ')} LIMIT 1`)
+      .bind(...binds)
+      .first<Record<string, unknown>>();
+  };
+
+  const findCrossChannelDup = async () => {
+    if (!hasTimeWindow) return null;
+    const clauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'source != ?',
+      'created_at >= ?',
+    ];
+    const binds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      channel,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      clauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      binds.push(accTail4);
+    }
+    if (roundedBalance !== null) {
+      clauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      binds.push(roundedBalance);
+    }
+    if (hasStrongRef) {
+      clauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      binds.push(cleanRef);
+    }
+    return db
+      .prepare(`SELECT * FROM transactions WHERE ${clauses.join(' AND ')} LIMIT 1`)
+      .bind(...binds)
+      .first<Record<string, unknown>>();
+  };
 
   const markDuplicate = async (dupRow: Record<string, unknown>, reason: string, message: string): Promise<IngestOutcome> => {
     const dupTx = mapTransactionRow(dupRow);
     await db
       .prepare(
-        "UPDATE inbound_events SET status = 'duplicate', transaction_id = ?, error_message = ?, processed_at = ? WHERE id = ?",
+        "UPDATE inbound_events SET status = 'duplicate', transaction_id = ?, parse_method = ?, error_message = ?, processed_at = ? WHERE id = ?",
       )
-      .bind(dupTx.id, reason, nowIso, eventRowId)
+      .bind(dupTx.id, parseMethod, reason, nowIso, eventRowId)
       .run();
     return {
       status: 'duplicate',
@@ -432,6 +678,7 @@ async function commitParsedTransaction(params: {
 
   const notExistsClauses: string[] = [];
   const notExistsBinds: unknown[] = [];
+  if (!skipDedupe) {
   if (hasStrongRef) {
     if (accTail4) {
       notExistsClauses.push(
@@ -452,29 +699,112 @@ async function commitParsedTransaction(params: {
       notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, cleanRef);
     }
   }
-  if (parsed.order_id) {
-    notExistsClauses.push(
-      `NOT EXISTS (
-        SELECT 1 FROM transactions
-        WHERE bank_code = ? AND transaction_type = ? AND amount = ? AND order_id = ? AND created_at >= ?
-      )`,
-    );
-    notExistsBinds.push(parsed.bank_code, parsed.transaction_type, roundedAmount, parsed.order_id, windowStartIso);
+  if (hasTimeWindow && parsed.order_id) {
+    const winSubClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'order_id = ?',
+      'created_at >= ?',
+    ];
+    const winSubBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      parsed.order_id,
+      windowStartIso,
+    ];
+    if (roundedBalance !== null) {
+      winSubClauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      winSubBinds.push(roundedBalance);
+    }
+    if (hasStrongRef) {
+      winSubClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      winSubBinds.push(cleanRef);
+    }
+    notExistsClauses.push(`NOT EXISTS (SELECT 1 FROM transactions WHERE ${winSubClauses.join(' AND ')})`);
+    notExistsBinds.push(...winSubBinds);
   }
+  if (hasTimeWindow && roundedBalance !== null) {
+    const balSubClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'balance_after IS NOT NULL',
+      'ROUND(balance_after) = ?',
+      'created_at >= ?',
+    ];
+    const balSubBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      roundedBalance,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      balSubClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      balSubBinds.push(accTail4);
+    }
+    if (hasStrongRef) {
+      balSubClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      balSubBinds.push(cleanRef);
+    }
+    notExistsClauses.push(`NOT EXISTS (SELECT 1 FROM transactions WHERE ${balSubClauses.join(' AND ')})`);
+    notExistsBinds.push(...balSubBinds);
+  }
+  if (hasTimeWindow) {
+    const crossSubClauses = [
+      'bank_code = ?',
+      'transaction_type = ?',
+      'amount = ?',
+      'source != ?',
+      'created_at >= ?',
+    ];
+    const crossSubBinds: unknown[] = [
+      parsed.bank_code,
+      parsed.transaction_type,
+      roundedAmount,
+      channel,
+      windowStartIso,
+    ];
+    if (accTail4) {
+      crossSubClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
+      crossSubBinds.push(accTail4);
+    }
+    if (roundedBalance !== null) {
+      crossSubClauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
+      crossSubBinds.push(roundedBalance);
+    }
+    if (hasStrongRef) {
+      crossSubClauses.push(
+        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
+      );
+      crossSubBinds.push(cleanRef);
+    }
+    notExistsClauses.push(`NOT EXISTS (SELECT 1 FROM transactions WHERE ${crossSubClauses.join(' AND ')})`);
+    notExistsBinds.push(...crossSubBinds);
+  }
+  } // end if (!skipDedupe)
 
+  const txCode = generateDisplayCode('GD', txDateIso);
   const txInsert =
     notExistsClauses.length > 0
       ? await db
           .prepare(
             `INSERT INTO transactions (
-              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, raw_data, created_at
+              parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
             )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?
             WHERE ${notExistsClauses.join(' AND ')}`,
           )
           .bind(
+            txCode,
             parsed.order_id,
             parsed.reference_code,
             roundedAmount,
@@ -486,7 +816,10 @@ async function commitParsedTransaction(params: {
             txDateIso,
             parsed.description,
             parsed.balance_after,
+            parseMethod,
             channel,
+            autoExclude,
+            autoWalletId,
             rawData.slice(0, STORED_PAYLOAD_LIMIT),
             nowIso,
             ...notExistsBinds,
@@ -495,12 +828,13 @@ async function commitParsedTransaction(params: {
       : await db
           .prepare(
             `INSERT INTO transactions (
-              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number,
               sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, raw_data, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+              parse_method, source, webhook_status, exclude_from_report, wallet_id, raw_data, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
           )
           .bind(
+            txCode,
             parsed.order_id,
             parsed.reference_code,
             roundedAmount,
@@ -512,7 +846,10 @@ async function commitParsedTransaction(params: {
             txDateIso,
             parsed.description,
             parsed.balance_after,
+            parseMethod,
             channel,
+            autoExclude,
+            autoWalletId,
             rawData.slice(0, STORED_PAYLOAD_LIMIT),
             nowIso,
           )
@@ -531,8 +868,24 @@ async function commitParsedTransaction(params: {
     if (winDup) {
       return markDuplicate(
         winDup,
-        'Trùng giao dịch trong cửa sổ 10 phút',
-        'Giao dịch trùng lặp trong cửa sổ 10 phút',
+        'Trùng mã đơn trong cửa sổ thời gian chống trùng',
+        'Giao dịch trùng lặp trong cửa sổ thời gian cấu hình',
+      );
+    }
+    const balDup = await findBalanceDup();
+    if (balDup) {
+      return markDuplicate(
+        balDup,
+        'Trùng số tiền và số dư sau giao dịch trong cửa sổ thời gian',
+        'Giao dịch trùng số dư sau giao dịch',
+      );
+    }
+    const crossDup = await findCrossChannelDup();
+    if (crossDup) {
+      return markDuplicate(
+        crossDup,
+        'Trùng giao dịch khác kênh (thông báo / email) trong cửa sổ thời gian',
+        'Giao dịch trùng giữa các kênh nhận tin',
       );
     }
   }
@@ -540,8 +893,8 @@ async function commitParsedTransaction(params: {
   const txId = Number(txInsert.meta.last_row_id);
   const [, createdTxRes] = await db.batch([
     db
-      .prepare("UPDATE inbound_events SET status = 'processed', transaction_id = ?, processed_at = ? WHERE id = ?")
-      .bind(txId, nowIso, eventRowId),
+      .prepare("UPDATE inbound_events SET status = 'processed', transaction_id = ?, parse_method = ?, processed_at = ? WHERE id = ?")
+      .bind(txId, parseMethod, nowIso, eventRowId),
     db.prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`).bind(txId),
   ]);
 
@@ -549,8 +902,22 @@ async function commitParsedTransaction(params: {
   const createdTx = createdRow ? mapTransactionRow(createdRow) : null;
 
   if (createdTx) {
+    if (settings.auto_create_credit_cards) {
+      try {
+        await maybeAutoCreateCreditCard(db, {
+          bank_code: parsed.bank_code,
+          bank_name: parsed.bank_name,
+          account_number: parsed.account_number,
+          subject,
+          rawData,
+          description: parsed.description,
+        });
+      } catch (err) {
+        console.warn('[finmark] Auto-create credit card failed:', err);
+      }
+    }
     const matchedLink = await reconcilePaymentLinkForTransaction(db, createdTx).catch((err) => {
-      console.error('[pay-personal] Payment link reconcile error:', err);
+      console.error('[finmark] Payment link reconcile error:', err);
       return null;
     });
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
@@ -563,7 +930,7 @@ async function commitParsedTransaction(params: {
       },
     );
     const pushPromise = dispatchTransactionWebPush(db, createdTx, settings, allowLocal).catch((err) => {
-      console.warn('[pay-personal] Web Push dispatch error:', err instanceof Error ? err.message : err);
+      console.warn('[finmark] Web Push dispatch error:', err instanceof Error ? err.message : err);
     });
     const linkBroadcastPromise = matchedLink
       ? broadcastRealtimePaymentLink(env, matchedLink)
@@ -585,7 +952,7 @@ async function commitParsedTransaction(params: {
           try {
             await dispatchAndSchedule;
           } catch (err) {
-            console.error('[pay-personal] Async webhook dispatch error:', err);
+            console.error('[finmark] Async webhook dispatch error:', err);
           }
           await initialBroadcastPromise;
           try {
@@ -599,7 +966,7 @@ async function commitParsedTransaction(params: {
             }
           } catch (err) {
             console.warn(
-              '[pay-personal] Post-dispatch realtime update error:',
+              '[finmark] Post-dispatch realtime update error:',
               err instanceof Error ? err.message : err,
             );
           }
@@ -648,11 +1015,21 @@ function domainMatches(candidate: string, expected: string): boolean {
   return c === e || c.endsWith(`.${e}`);
 }
 
-function extractOutermostAuthResults(raw: string | undefined): string {
+const CLOUDFLARE_AUTHSERV_RE = /^(?:[a-z0-9.-]+\.)?cloudflare(?:mail)?\.net$/i;
+
+function extractOutermostAuthResults(raw: string | undefined, requireCloudflareAuthserv = false): string {
   if (!raw || !raw.trim()) return '';
   // Fetch Headers.get('authentication-results') joins multiple headers with ', '.
   // Only trust the outermost edge MTA header (first segment before any subsequent "<authserv-id>;").
-  return raw.split(/,\s*(?=[a-z0-9._-]+\s*;)/i)[0].trim();
+  const outermost = raw.split(/,\s*(?=[a-z0-9._-]+\s*;)/i)[0].trim();
+  if (!outermost) return '';
+  if (requireCloudflareAuthserv) {
+    const semiIdx = outermost.indexOf(';');
+    if (semiIdx <= 0) return '';
+    const authservId = outermost.slice(0, semiIdx).trim().toLowerCase();
+    if (!CLOUDFLARE_AUTHSERV_RE.test(authservId)) return '';
+  }
+  return outermost;
 }
 
 function isMimeSenderAligned(mimeDomain: string, envDomain: string, authHeader: string): boolean {
@@ -714,7 +1091,7 @@ export async function ingestRawMimeEmail(params: {
   // For external SMTP deliveries via Cloudflare Email Routing (including MAIL FROM:<>),
   // ONLY trust the outermost edge-supplied Authentication-Results header — never fall back to MIME headers.
   const authHeader = externalSmtp
-    ? extractOutermostAuthResults(trustedAuthResults)
+    ? extractOutermostAuthResults(trustedAuthResults, true)
     : typeof trustedAuthResults === 'string' && trustedAuthResults.trim()
       ? extractOutermostAuthResults(trustedAuthResults)
       : typeof mimeAuthHeader === 'string'
@@ -801,6 +1178,7 @@ export async function ingestRawMimeEmail(params: {
         nowIso,
       )
       .run();
+    invalidateTransactionCaches(db);
     return {
       status: 'forward_confirmation',
       message: 'Đã lưu email xác nhận chuyển tiếp Gmail',
@@ -953,6 +1331,7 @@ export async function ingestJsonEmail(params: {
       )
       .bind(key, fromAddr, toAddr, subject, `Mã xác nhận: ${confirmation.confirmationCode || ''}`, payloadJson, nowIso, nowIso)
       .run();
+    invalidateTransactionCaches(db);
     return {
       status: 'forward_confirmation',
       message: 'Đã lưu email xác nhận chuyển tiếp',
@@ -1198,6 +1577,107 @@ export function parseWebhookPayload(
   preview: string;
 } {
   const body = unwrapNestedNotificationJson(rawInputBody);
+  // Shape A0: Cake shared-fund / statement monitor JSON
+  // { event: 'new_transaction', timestamp, source: { account_id, balance, alias_name, encoded_id, owner_name }, transaction: { tx_hash, tx_type, amount, description, detail, tx_time_str, tx_timestamp } }
+  if (
+    body.source &&
+    typeof body.source === 'object' &&
+    body.transaction &&
+    typeof body.transaction === 'object'
+  ) {
+    const s = body.source as Record<string, unknown>;
+    const t = body.transaction as Record<string, unknown>;
+    const isStatementMonitorShape =
+      t.tx_hash !== undefined ||
+      t.tx_type !== undefined ||
+      t.tx_timestamp !== undefined ||
+      t.tx_time_str !== undefined ||
+      s.account_id !== undefined ||
+      s.encoded_id !== undefined;
+    if (isStatementMonitorShape) {
+      const explicitBank = String(s.bank_code || s.bank || t.bank || '').trim();
+      const bankInfo = findBank(explicitBank || 'CAKE');
+      const rawNum = Number(t.amount ?? 0);
+      const amount = Number.isFinite(rawNum) ? Math.abs(rawNum) : 0;
+      const rawTxType = String(t.tx_type || t.direction || '').trim().toLowerCase();
+      const direction: 'credit' | 'debit' =
+        rawTxType === 'expense' || rawTxType === 'debit' || rawTxType === 'out' || rawNum < 0
+          ? 'debit'
+          : 'credit';
+
+      const detailStr = t.detail ? String(t.detail).trim() : '';
+      const rawDescStr = t.description ? String(t.description).trim() : '';
+      let combinedDesc = '';
+      if (detailStr && rawDescStr) {
+        combinedDesc = detailStr.toLowerCase().includes(rawDescStr.toLowerCase())
+          ? detailStr
+          : `${detailStr} · ${rawDescStr}`;
+      } else {
+        combinedDesc = detailStr || rawDescStr;
+      }
+
+      const aliasName = s.alias_name ? String(s.alias_name).trim() : '';
+      const counterpartyMatch = rawDescStr.match(/^(?:t[ớo]i|t[ừu]|to|from)\s+(.+)$/i);
+      const senderName = counterpartyMatch
+        ? counterpartyMatch[1].trim()
+        : (t.sender_name ? String(t.sender_name).trim() : null);
+
+      const rawAcc = s.account_id ?? s.account_number ?? t.account_number ?? null;
+      const accountNumber = rawAcc ? normalizeAccountNumber(String(rawAcc)) || null : null;
+      const rawBal = s.balance !== null && s.balance !== undefined ? Number(s.balance) : null;
+      const balanceAfter = rawBal !== null && Number.isFinite(rawBal) ? rawBal : null;
+
+      let txDateIso: string | null = null;
+      const rawTs = Number(t.tx_timestamp);
+      if (Number.isFinite(rawTs) && rawTs > 0) {
+        const ms = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+        txDateIso = new Date(ms).toISOString();
+      } else if (typeof t.tx_time_str === 'string' && t.tx_time_str.trim()) {
+        const m = t.tx_time_str
+          .trim()
+          .match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+        if (m) {
+          const [, dd, mm, yyyy, hh, mi, ss = '00'] = m;
+          txDateIso = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
+        }
+      }
+      if (!txDateIso && typeof body.timestamp === 'string' && body.timestamp.trim()) {
+        txDateIso = body.timestamp.trim();
+      }
+
+      const txHash = t.tx_hash ? String(t.tx_hash).trim() : '';
+      const orderId = extractOrderId(combinedDesc, orderPrefixes);
+      const parsed: ParsedTransactionResult = {
+        is_transaction: amount > 0,
+        bank_code: bankInfo?.code || (explicitBank || 'CAKE').toUpperCase(),
+        bank_name: bankInfo?.shortName || explicitBank || 'CAKE',
+        amount,
+        transaction_type: direction,
+        order_id: orderId,
+        reference_code: txHash ? txHash.slice(0, 64) : (t.transaction_id ? String(t.transaction_id).trim() : null),
+        account_number: accountNumber,
+        sender_name: senderName || null,
+        sender_account: null,
+        sender_bank: null,
+        transaction_date: txDateIso,
+        balance_after: balanceAfter,
+        description: combinedDesc || null,
+        parse_method: 'json',
+        raw_fields: {},
+      };
+
+      const signChar = direction === 'debit' ? '-' : '+';
+      return {
+        parsed,
+        eventKey: txHash ? `cake:${txHash}` : '',
+        sender: aliasName ? `${parsed.bank_name} (${aliasName})` : parsed.bank_name,
+        recipient: accountNumber,
+        subject: aliasName ? `Quỹ ${parsed.bank_name} · ${aliasName}` : `Sao kê ${parsed.bank_name}`,
+        preview: combinedDesc || `${parsed.bank_code} ${signChar}${amount}`,
+      };
+    }
+  }
+
   // Shape A: Nested transaction JSON format { event, transaction: {...}, email?: {...} }
   if (body.transaction && typeof body.transaction === 'object') {
     const t = body.transaction as Record<string, unknown>;
@@ -1233,6 +1713,7 @@ export function parseWebhookPayload(
       transaction_date: t.transaction_time ? String(t.transaction_time) : null,
       balance_after: rawBalance !== null && Number.isFinite(rawBalance) ? rawBalance : null,
       description: desc || null,
+      parse_method: 'json',
       raw_fields: {},
     };
 
@@ -1276,6 +1757,7 @@ export function parseWebhookPayload(
       transaction_date: body.transactionDate ? String(body.transactionDate).replace(' ', 'T') + '+07:00' : null,
       balance_after: rawAcc !== null && Number.isFinite(rawAcc) ? rawAcc : null,
       description: desc || null,
+      parse_method: 'json',
       raw_fields: {},
     };
 
@@ -1345,6 +1827,7 @@ export function parseWebhookPayload(
       transaction_date: body.occurred_at || body.transaction_date ? String(body.occurred_at || body.transaction_date) : null,
       balance_after: rawBal !== null && Number.isFinite(rawBal) ? rawBal : null,
       description: freeText || null,
+      parse_method: 'json',
       raw_fields: {},
     };
 
@@ -1388,6 +1871,59 @@ export async function ingestWebhookJson(params: {
   const body = unwrapNestedNotificationJson(params.body);
   await ensureSchema(db);
   const settings = await getSettings(db, env);
+
+  // SEC-11 (opt-in): Require notification/webhook source or app package to match trusted_notification_sources
+  if (settings.require_trusted_notification_source && settings.trusted_notification_sources.length > 0) {
+    const trustedList = settings.trusted_notification_sources
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const candidateSources = [
+      body.package_name,
+      body.package,
+      body.app_package,
+      body.appName,
+      body.app_name,
+      body.source,
+      body.sender,
+      body.gateway,
+    ]
+      .map((v) => (typeof v === 'string' ? v.trim().toLowerCase() : ''))
+      .filter(Boolean);
+    const isTrusted = candidateSources.some((cand) =>
+      trustedList.some((allowed) => cand === allowed || cand.startsWith(`${allowed}.`)),
+    );
+    if (!isTrusted) {
+      const eventId =
+        typeof body.event_id === 'string' && body.event_id.trim()
+          ? body.event_id.trim()
+          : `untrusted_${await sha256Hex(rawBody)}`;
+      const senderLabel = candidateSources[0] || 'unknown';
+      const reason = 'Nguồn thông báo chưa nằm trong danh sách tin cậy (trusted_notification_sources)';
+      const nowIso = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO inbound_events
+             (channel, external_event_id, sender, subject, preview, payload_json, status, error_message, parse_method, received_at, processed_at)
+           VALUES ('webhook', ?, ?, ?, ?, ?, 'skipped', ?, 'filter', ?, ?)`,
+        )
+        .bind(
+          eventId,
+          senderLabel,
+          typeof body.title === 'string' ? body.title : null,
+          rawBody.slice(0, 300),
+          rawBody.slice(0, 16000),
+          reason,
+          nowIso,
+          nowIso,
+        )
+        .run();
+      return {
+        status: 'skipped',
+        duplicate: false,
+        message: reason,
+      };
+    }
+  }
 
   // Check if free-text notification payload contains multiple concatenated notifications (e.g. iPhone Notification Center batch)
   const isFreeTextNotification =
@@ -1602,7 +2138,7 @@ export async function tryUniversalRulesOverride(params: {
 
   if (res.matched && !res.used_builtin_fallback && res.validation.valid) {
     return {
-      parsed: universalToLegacyParsed(res, extractOrder),
+      parsed: { ...universalToLegacyParsed(res, extractOrder), parse_method: 'rule' },
       stop: true,
     };
   }
@@ -1622,6 +2158,7 @@ export async function tryUniversalRulesOverride(params: {
         ...legacy,
         is_transaction: false,
         amount: 0,
+        parse_method: 'rule',
         raw_fields: { ...legacy.raw_fields, _validation_error: skipReason },
       },
       stop: true,
@@ -1713,6 +2250,7 @@ export async function evaluateNotificationPipeline(params: {
     sender: effectiveSender,
     subject: effectiveSubject,
     text: envelope.normalizedText,
+    customSystemPrompt: settings.ai_classifier_prompt,
   });
   const ruleGenPrompt = buildAiRuleGeneratorPrompt({
     sampleText: envelope.normalizedText,
@@ -1945,5 +2483,172 @@ export async function ingestUniversalPayload(params: {
     ...outcome,
     universal: evalRes.engine,
     stages: evalRes.stages,
+  };
+}
+
+export async function reparseInboundEventWithAi(params: {
+  db: D1Database;
+  env: Env;
+  eventId: number;
+  forceOverrideDuplicate?: boolean;
+  waitUntil?: (promise: Promise<unknown>) => void;
+}): Promise<{
+  ok: boolean;
+  status: 'processed' | 'skipped' | 'duplicate' | 'already_linked';
+  message: string;
+  used_ai: boolean;
+  transaction?: TransactionRecord | null;
+  parsed?: ParsedTransactionResult;
+}> {
+  const { db, env, eventId, forceOverrideDuplicate, waitUntil } = params;
+  await ensureSchema(db);
+  const row = await getInboundEvent(db, eventId);
+  if (!row) {
+    throw new Error('Không tìm thấy tin đến');
+  }
+  const overridingDup = Boolean(forceOverrideDuplicate && row.status === 'duplicate');
+  if (row.transaction_id && !overridingDup) {
+    const tx = await getTransactionDetail(db, row.transaction_id);
+    return {
+      ok: true,
+      status: 'already_linked',
+      message: `Tin này đã gắn với giao dịch ${tx?.tx_code || `#${row.transaction_id}`}`,
+      used_ai: false,
+      transaction: tx,
+    };
+  }
+
+  const settings = await getSettings(db, env);
+  const effectivePrefixes = await resolveMergedOrderPrefixes(db, settings);
+  const sender = row.sender || '';
+  const subject = row.subject || '';
+  let text = row.preview || '';
+
+  if (row.channel === 'email') {
+    const mail = parseStoredMail(row.payload_json);
+    if (mail?.text?.trim()) {
+      text = mail.text;
+    }
+  } else if (row.payload_json) {
+    try {
+      const parsedJson = JSON.parse(row.payload_json) as Record<string, unknown>;
+      const unwrapped = unwrapNestedNotificationJson(parsedJson);
+      text = String(
+        unwrapped.message ||
+          unwrapped.text ||
+          unwrapped.body ||
+          unwrapped.content ||
+          unwrapped.description ||
+          row.payload_json,
+      );
+    } catch {
+      const macro = parseMacroDroidTextEnvelope(row.payload_json);
+      if (macro) {
+        text = String(macro.message || macro.text || row.payload_json);
+      } else {
+        text = row.payload_json;
+      }
+    }
+  }
+
+  let structuredWebhookParsed: ParsedTransactionResult | null = null;
+  if (row.channel !== 'email' && row.payload_json) {
+    try {
+      const parsedJson = JSON.parse(row.payload_json) as Record<string, unknown>;
+      if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+        const candidate = parseWebhookPayload(parsedJson, effectivePrefixes).parsed;
+        if (candidate.is_transaction && candidate.amount > 0 && candidate.bank_code !== 'OTHER') {
+          structuredWebhookParsed = candidate;
+        }
+      }
+    } catch {
+      // Not JSON; fall through to text regex parser
+    }
+  }
+
+  const regexParsed =
+    structuredWebhookParsed ||
+    parseBankNotification({
+      sender,
+      subject,
+      text,
+      customPrefixes: effectivePrefixes,
+    });
+
+  let finalParsed = regexParsed;
+  let usedAi = false;
+  let aiReason: string | undefined;
+  let aiError: string | undefined;
+  const aiAvailable = isAiRuntimeAvailable(env, settings);
+
+  if (aiAvailable && (!regexParsed.is_transaction || shouldInvokeAiFallback(regexParsed, subject, text))) {
+    const aiOut = await classifyWithWorkersAi({
+      waitUntil,
+      ai: env.AI,
+      model: settings.ai_model,
+      settings,
+      allowLocal: env.ALLOW_LOCAL_WEBHOOKS === 'true',
+      sender,
+      subject,
+      text,
+      customPrefixes: effectivePrefixes,
+      fallback: regexParsed,
+    });
+    finalParsed = aiOut.usedAi ? { ...aiOut.result, parse_method: 'ai' } : aiOut.result;
+    usedAi = aiOut.usedAi;
+    aiReason = aiOut.aiReason;
+    aiError = aiOut.aiError;
+  }
+
+  if (!finalParsed.is_transaction || finalParsed.amount <= 0) {
+    const msg = aiReason
+      ? `AI xác nhận không phải giao dịch: ${aiReason}`
+      : aiError
+        ? `Không nhận diện được giao dịch (AI lỗi: ${aiError})`
+        : !aiAvailable
+          ? 'Không nhận diện được bằng regex và AI chưa được kích hoạt trên Worker'
+          : 'Không nhận diện được biến động số dư hợp lệ từ nội dung tin này';
+    await db
+      .prepare("UPDATE inbound_events SET status = 'skipped', parse_method = ?, error_message = ?, processed_at = ? WHERE id = ?")
+      .bind(usedAi ? 'ai' : finalParsed.parse_method || 'regex', msg, new Date().toISOString(), eventId)
+      .run();
+    return {
+      ok: false,
+      status: 'skipped',
+      message: msg,
+      used_ai: usedAi,
+      parsed: finalParsed,
+    };
+  }
+
+  await db
+    .prepare("UPDATE inbound_events SET status = 'reprocessing', error_message = NULL WHERE id = ?")
+    .bind(eventId)
+    .run();
+
+  const outcome = await commitParsedTransaction({
+    db,
+    env,
+    channel: (row.channel === 'email' ? 'email' : 'webhook') as InboundChannel,
+    externalEventId: row.external_event_id,
+    sender,
+    recipient: row.recipient,
+    subject: row.subject,
+    preview: row.preview || text.slice(0, 300),
+    rawData: row.payload_json || text,
+    parsed: finalParsed,
+    settings,
+    skipDedupe: overridingDup,
+    existingEventId: overridingDup ? eventId : undefined,
+    waitUntil,
+  });
+
+  return {
+    ok: outcome.status === 'processed',
+    status: outcome.status === 'duplicate' ? 'duplicate' : outcome.status === 'processed' ? 'processed' : 'skipped',
+    message: outcome.message,
+    used_ai: usedAi,
+    transaction: outcome.transaction || null,
+    parsed: finalParsed,
   };
 }

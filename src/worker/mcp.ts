@@ -127,7 +127,7 @@ const SUPPORTED_MCP_VERSIONS = ['2025-03-26', '2024-11-05'] as const;
 const MAX_BATCH_SIZE = 20;
 const MAX_MCP_BYTES = 256 * 1024;
 const MCP_SERVER_INSTRUCTIONS =
-  'Pay Personal MCP (VietQR, VND, SePay, Regex & Workers AI). VND uses integers. Order codes: uppercase alphanumeric (e.g. DH1024). QR/links require shop bank_accounts allowlist. Read: get_dashboard_summary, list_transactions, check_order_payment, generate_vietqr, parse_bank_message, get_regex_and_ai_config. Write: create_payment_link, ingest_notification, manage_regex_rules, manage_workers_ai, update_shop_settings.';
+  'Finmark MCP (VietQR, VND, SePay, Regex & Workers AI). VND uses integers. Order codes: uppercase alphanumeric (e.g. DH1024). QR/links require shop bank_accounts allowlist. Read: get_dashboard_summary, list_transactions, check_order_payment, generate_vietqr, parse_bank_message, get_regex_and_ai_config. Write: create_payment_link, ingest_notification, manage_regex_rules, manage_workers_ai, update_shop_settings.';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -204,6 +204,7 @@ export interface PublicMcpSettingsView {
   staff_allowed_banks: string[];
   mcp_enabled: boolean;
   mcp_allow_write: boolean;
+  mcp_allow_money_routing: boolean;
   can_write: boolean;
   inbound_email_address: string;
   email_backup_forward_to: string;
@@ -257,6 +258,7 @@ function toPublicMcpSettings(s: AppSettings, canWrite = s.mcp_allow_write): Publ
     staff_allowed_banks: s.staff_allowed_banks,
     mcp_enabled: s.mcp_enabled,
     mcp_allow_write: s.mcp_allow_write,
+    mcp_allow_money_routing: s.mcp_allow_money_routing,
     can_write: canWrite,
     inbound_email_address: s.inbound_email_address,
     email_backup_forward_to: s.email_backup_forward_to,
@@ -458,8 +460,8 @@ export const MCP_TOOLS: McpToolDef[] = [
       'openai/outputTemplate': MCP_WIDGET_URIS.dashboard,
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'aux_pane', title: 'Pay Personal — Dòng tiền' },
-          { type: 'global', title: 'Pay Personal — Dòng tiền' },
+          { type: 'aux_pane', title: 'Finmark — Dòng tiền' },
+          { type: 'global', title: 'Finmark — Dòng tiền' },
         ],
       },
     },
@@ -671,7 +673,7 @@ export const MCP_TOOLS: McpToolDef[] = [
       ui: { resourceUri: MCP_WIDGET_URIS.shopStudio, visibility: ['model', 'app'] },
       'openai/outputTemplate': MCP_WIDGET_URIS.shopStudio,
       'com.google.antigravity/ui': {
-        entrypoints: [{ type: 'aux_pane', title: 'Pay Personal — Mẫu hoá đơn' }],
+        entrypoints: [{ type: 'aux_pane', title: 'Finmark — Mẫu hoá đơn' }],
       },
     },
   },
@@ -891,7 +893,7 @@ export const MCP_TOOLS: McpToolDef[] = [
         sample_json: { description: 'Chuỗi JSON hoặc object/array mẫu để kiểm tra thử ánh xạ mà không cần gọi mạng' },
         mapping: {
           type: 'object',
-          description: 'Cấu hình ghép cột JSON sang bảng giá Pay Personal',
+          description: 'Cấu hình ghép cột JSON sang bảng giá Finmark',
           properties: {
             preset: { type: 'string', enum: ['auto', 'woocommerce', 'shopify', 'airtable', 'sheets', 'custom'] },
             items_path: { type: 'string', description: 'Đường dẫn mảng món (VD: data.items, products, records)' },
@@ -1605,13 +1607,39 @@ async function executeMcpTool(
     };
   }
 
+  const isMoneyRoutingCall =
+    name === 'upsert_bank_account' ||
+    name === 'set_default_bank_account' ||
+    name === 'delete_bank_account' ||
+    name === 'record_manual_transaction' ||
+    name === 'ingest_notification' ||
+    (name === 'manage_webhook' && (args.action === 'create' || args.action === 'update')) ||
+    (name === 'configure_alerts_and_security' &&
+      (args.telegram_enabled !== undefined ||
+        args.telegram_bot_token !== undefined ||
+        args.telegram_chat_id !== undefined ||
+        args.strict_email_whitelist !== undefined ||
+        args.inbound_email_address !== undefined ||
+        args.email_backup_forward_to !== undefined ||
+        args.senders !== undefined ||
+        args.allowed_email_senders !== undefined ||
+        args.senders_action !== undefined));
+
+  if (isMoneyRoutingCall && !settings.mcp_allow_money_routing) {
+    return {
+      result: toolErr(
+        `Công cụ "${name}" bị chặn vì tác động tới luồng tiền hoặc xác nhận thanh toán (mcp_allow_money_routing = false). Hãy bật tùy chọn "Cho phép AI chỉnh luồng tiền & xác nhận thanh toán" trong trang MCP nếu bạn thực sự muốn cho phép thao tác này.`,
+      ),
+    };
+  }
+
   const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
 
   try {
     switch (name) {
       case 'get_profile': {
         const id = await getOrCreateStableProfileId(env.DB);
-        const nameLabel = settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal';
+        const nameLabel = settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Finmark';
         const emailRaw = settings.inbound_email_address.trim();
         let host = '';
         try {
@@ -1702,7 +1730,7 @@ async function executeMcpTool(
             accountHolder: accHolder,
             amount: qrAmount > 0 ? qrAmount : undefined,
             addInfo: report.order_code || undefined,
-            shopName: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+            shopName: settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Finmark',
           });
           const imgParams = new URLSearchParams({ bank: bank.code, acc: accNumber, template: 'sepay' });
           if (qrAmount > 0) imgParams.set('amount', String(qrAmount));
@@ -1805,7 +1833,7 @@ async function executeMcpTool(
           accountHolder: accHolder,
           amount: amountNum > 0 ? amountNum : undefined,
           addInfo: content || undefined,
-          shopName: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+          shopName: settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Finmark',
           badge: badgeText,
           dither: typeof args.dither === 'string' && args.dither.trim() ? normalizeDitherMethod(args.dither) : undefined,
           contrast:
@@ -2081,7 +2109,7 @@ async function executeMcpTool(
           accountHolder: created.account_holder,
           amount: created.expected_amount > 0 ? created.expected_amount : undefined,
           addInfo: created.order_code || undefined,
-          shopName: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+          shopName: settings.shop_name.trim() || settings.app_title.trim() || env.APP_TITLE || 'Finmark',
         });
 
         return {
@@ -2410,10 +2438,10 @@ async function executeMcpTool(
               return { result: toolErr('sample_json không phải dữ liệu JSON hợp lệ') };
             }
           }
-          report = inspectCatalogPayload(parsedSample, nextMapping);
+          report = inspectCatalogPayload(parsedSample, nextMapping, 'sorted');
         } else if (targetUrl) {
           const rawPayload = await fetchRemoteCatalogPayload(targetUrl, keyRes.secret, allowLocal);
-          report = inspectCatalogPayload(rawPayload, nextMapping);
+          report = inspectCatalogPayload(rawPayload, nextMapping, 'sorted');
         } else if (args.url !== '') {
           return {
             result: toolErr('Chưa có catalog_api_url. Hãy truyền url hoặc sample_json để kiểm tra và ánh xạ cấu trúc.'),
@@ -3380,7 +3408,7 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy làm theo 3 bước sau bằng Pay Personal MCP:\n1. Gọi configure_catalog_api với ${targetUrl ? `url="${targetUrl}", ` : ''}save=false để đọc detected_array_paths, sample_keys và raw_sample.\n2. Quan sát dữ liệu gốc để suy luận đúng đường dẫn (items_path, name_path, price_path, sku_path, category_path, unit_path và price_multiplier nếu giá lưu theo nghìn đồng).\n3. Gọi lại configure_catalog_api với mapping vừa suy luận và save=true để lưu vào D1, sau đó báo lại danh sách sản phẩm mẫu đã đọc được bằng tiếng Việt.`,
+              text: `Hãy làm theo 3 bước sau bằng Finmark MCP:\n1. Gọi configure_catalog_api với ${targetUrl ? `url="${targetUrl}", ` : ''}save=false để đọc detected_array_paths, sample_keys và raw_sample.\n2. Quan sát dữ liệu gốc để suy luận đúng đường dẫn (items_path, name_path, price_path, sku_path, category_path, unit_path và price_multiplier nếu giá lưu theo nghìn đồng).\n3. Gọi lại configure_catalog_api với mapping vừa suy luận và save=true để lưu vào D1, sau đó báo lại danh sách sản phẩm mẫu đã đọc được bằng tiếng Việt.`,
             },
           },
         ],
@@ -3391,13 +3419,13 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
       const bizType = typeof args.business_type === 'string' && args.business_type.trim() ? args.business_type.trim() : '';
       const hint = [shopName ? `tên "${shopName}"` : '', bizType ? `loại hình "${bizType}"` : ''].filter(Boolean).join(', ');
       return {
-        description: 'Hướng dẫn AI kiểm tra hiện trạng và cấu hình toàn diện cửa hàng Pay Personal',
+        description: 'Hướng dẫn AI kiểm tra hiện trạng và cấu hình toàn diện cửa hàng Finmark',
         messages: [
           {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy kiểm tra và cấu hình trọn gói cửa hàng Pay Personal giúp tôi${hint ? ` (${hint})` : ''} theo 5 bước:\n1. Đọc hiện trạng bằng get_shop_settings, list_bank_accounts, get_product_catalog, list_inbound_events và tài nguyên pay://receipt/templates.\n2. Báo ngắn gọn những gì đã có và hỏi hoặc cập nhật ngay thông tin cửa hàng (update_shop_settings) + tài khoản ngân hàng mặc định (upsert_bank_account).\n3. Đề xuất & lưu mẫu hoá đơn phù hợp (configure_receipt_style), kèm mẫu QR quầy hoặc Halftone nghệ thuật (manage_halftone_presets + generate_vietqr).\n4. Nhập hoặc chuẩn hoá bảng giá món/dịch vụ (manage_product_catalog / configure_catalog_api) nếu tôi cung cấp.\n5. Rà soát cảnh báo Telegram, Workers AI, whitelist email & quyền thu ngân (configure_alerts_and_security) và kiểm tra xem có email xác nhận chuyển tiếp Gmail (forward_confirmation) hay email lỗi nào trong list_inbound_events không.`,
+              text: `Hãy kiểm tra và cấu hình trọn gói cửa hàng Finmark giúp tôi${hint ? ` (${hint})` : ''} theo 5 bước:\n1. Đọc hiện trạng bằng get_shop_settings, list_bank_accounts, get_product_catalog, list_inbound_events và tài nguyên pay://receipt/templates.\n2. Báo ngắn gọn những gì đã có và hỏi hoặc cập nhật ngay thông tin cửa hàng (update_shop_settings) + tài khoản ngân hàng mặc định (upsert_bank_account).\n3. Đề xuất & lưu mẫu hoá đơn phù hợp (configure_receipt_style), kèm mẫu QR quầy hoặc Halftone nghệ thuật (manage_halftone_presets + generate_vietqr).\n4. Nhập hoặc chuẩn hoá bảng giá món/dịch vụ (manage_product_catalog / configure_catalog_api) nếu tôi cung cấp.\n5. Rà soát cảnh báo Telegram, Workers AI, whitelist email & quyền thu ngân (configure_alerts_and_security) và kiểm tra xem có email xác nhận chuyển tiếp Gmail (forward_confirmation) hay email lỗi nào trong list_inbound_events không.`,
             },
           },
         ],
@@ -3414,7 +3442,7 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy phân tích mẫu thông báo iPhone sau qua Pay Personal MCP theo 4 bước:\n1. Gọi parse_bank_message với source="${source}"${sender ? `, sender="${sender}"` : ''}, ai_mode="force" và text=${JSON.stringify(sampleText)} để xem kết quả Tiền xử lý -> Regex Engine -> Workers AI -> Kiểm tra trùng (reference_code).\n2. Đọc pay://parser/rules hoặc gọi get_regex_and_ai_config để xem quy tắc hiện có và trạng thái Workers AI.\n3. Nếu Regex chưa khớp chuẩn, gọi manage_workers_ai (action="generate_regex_rule", sample_text=..., source="${source}"${sender ? `, sender="${sender}"` : ''}, save=false) hoặc tự viết Regex tuyến tính an toàn ReDoS rồi kiểm thử lại qua parse_bank_message với draft_rule.\n4. Khi đã khớp chính xác số tiền, ngân hàng, mã đơn và mã tham chiếu, lưu quy tắc bằng manage_regex_rules (action="create") hoặc generate_regex_rule (save=true) và lưu mẫu test hồi quy (action="save_sample").`,
+              text: `Hãy phân tích mẫu thông báo iPhone sau qua Finmark MCP theo 4 bước:\n1. Gọi parse_bank_message với source="${source}"${sender ? `, sender="${sender}"` : ''}, ai_mode="force" và text=${JSON.stringify(sampleText)} để xem kết quả Tiền xử lý -> Regex Engine -> Workers AI -> Kiểm tra trùng (reference_code).\n2. Đọc pay://parser/rules hoặc gọi get_regex_and_ai_config để xem quy tắc hiện có và trạng thái Workers AI.\n3. Nếu Regex chưa khớp chuẩn, gọi manage_workers_ai (action="generate_regex_rule", sample_text=..., source="${source}"${sender ? `, sender="${sender}"` : ''}, save=false) hoặc tự viết Regex tuyến tính an toàn ReDoS rồi kiểm thử lại qua parse_bank_message với draft_rule.\n4. Khi đã khớp chính xác số tiền, ngân hàng, mã đơn và mã tham chiếu, lưu quy tắc bằng manage_regex_rules (action="create") hoặc generate_regex_rule (save=true) và lưu mẫu test hồi quy (action="save_sample").`,
             },
           },
         ],
@@ -3468,7 +3496,7 @@ async function dispatchSingleRpc(
             prompts: { listChanged: false },
           },
           serverInfo: {
-            name: 'pay-personal-mcp',
+            name: 'finmark-mcp',
             version: '1.0.0',
           },
           instructions: MCP_SERVER_INSTRUCTIONS,
@@ -3707,7 +3735,7 @@ export async function handleMcpRequest(
       );
     }
     return mcpJson({
-      service: 'pay-personal-mcp',
+      service: 'finmark-mcp',
       protocol: 'MCP Streamable HTTP (JSON-RPC 2.0)',
       versions: SUPPORTED_MCP_VERSIONS,
       endpoint: `${url.origin}/mcp`,
@@ -3908,7 +3936,7 @@ export function buildOpenApiSpec(
       title: `${appTitle} — ChatGPT Actions & MCP API`,
       version: '1.0.0',
       description:
-        'REST bridge over Pay Personal MCP tools for ChatGPT Custom GPT Actions and OAuth 2.1 clients.',
+        'REST bridge over Finmark MCP tools for ChatGPT Custom GPT Actions and OAuth 2.1 clients.',
     },
     servers: [{ url: cleanOrigin }],
     components: {

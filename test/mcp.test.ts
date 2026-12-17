@@ -51,7 +51,7 @@ async function callMcp(
   );
 }
 
-describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
+describe('Finmark Streamable HTTP MCP Server (/mcp)', () => {
   let env: Env;
   let sessionCookie: string;
   let mcpKey: string;
@@ -63,9 +63,17 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Shop',
+      APP_TITLE: 'Finmark Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+        body: JSON.stringify({ mcp_allow_write: true, mcp_allow_money_routing: true }),
+      }),
+      env,
+    );
     const settings = await getSettingsJson(env, sessionCookie);
     mcpKey = String(settings.mcp_api_key || '');
     expect(mcpKey.startsWith('mcp_live_')).toBe(true);
@@ -182,7 +190,7 @@ describe('Pay Personal Streamable HTTP MCP Server (/mcp)', () => {
       result: { protocolVersion: string; serverInfo: { name: string } };
     };
     expect(initJson.result.protocolVersion).toBe('2025-03-26');
-    expect(initJson.result.serverInfo.name).toBe('pay-personal-mcp');
+    expect(initJson.result.serverInfo.name).toBe('finmark-mcp');
 
     // Notification returns 202 empty
     const notifRes = await callMcp(

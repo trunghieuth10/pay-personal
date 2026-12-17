@@ -18,7 +18,7 @@ function detectIosSafari(): boolean {
   return isIos && !detectStandalone();
 }
 
-export function registerPayPersonalServiceWorker(): void {
+export function registerFinmarkServiceWorker(): void {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   const isLocal = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
   if (window.location.protocol !== 'https:' && !isLocal) return;

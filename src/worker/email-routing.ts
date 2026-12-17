@@ -108,7 +108,7 @@ export async function autoBindCloudflareEmailDomain(
     );
   }
 
-  const workerName = (input.workerName || 'pay-personal').trim() || 'pay-personal';
+  const workerName = (input.workerName || 'finmark').trim() || 'finmark';
   const catchAll = Boolean(input.catchAll);
   const cleanLocal = (input.localPart || 'pay')
     .trim()
@@ -180,7 +180,7 @@ export async function autoBindCloudflareEmailDomain(
       {
         method: 'PUT',
         body: JSON.stringify({
-          name: `Pay Personal Catch-All (${domain})`,
+          name: `Finmark Catch-All (${domain})`,
           enabled: true,
           matchers: [{ type: 'all' }],
           actions: [{ type: 'worker', value: [workerName] }],
@@ -225,7 +225,7 @@ export async function autoBindCloudflareEmailDomain(
   );
 
   const ruleBody = {
-    name: `Pay Personal Auto (${targetEmail})`,
+    name: `Finmark Auto (${targetEmail})`,
     enabled: true,
     matchers: [{ type: 'literal', field: 'to', value: targetEmail }],
     actions: [{ type: 'worker', value: [workerName] }],

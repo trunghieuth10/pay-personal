@@ -125,7 +125,7 @@ const WIDGET_SPECS: readonly WidgetPreviewSpec[] = [
   {
     id: 'qr-checkout',
     label: 'Thẻ VietQR & Đối soát',
-    uri: 'ui://pay-personal/qr-checkout.html',
+    uri: 'ui://finmark/qr-checkout.html',
     toolName: 'generate_vietqr',
     toolArgs: { amount: 150000, content: 'DH1024', template: 'standee', badge: 'PAY' },
     caption: 'Đổi mẫu QR trực tiếp hoặc bấm Kiểm tra tiền về để gọi MCP tools/call thật.',
@@ -133,7 +133,7 @@ const WIDGET_SPECS: readonly WidgetPreviewSpec[] = [
   {
     id: 'dashboard',
     label: 'Bảng Doanh thu 7 ngày',
-    uri: 'ui://pay-personal/dashboard.html',
+    uri: 'ui://finmark/dashboard.html',
     toolName: 'get_dashboard_summary',
     toolArgs: {},
     caption: 'Biểu đồ thu/chi 7 ngày, số dư tài khoản và lọc giao dịch trực tiếp từ D1.',
@@ -141,7 +141,7 @@ const WIDGET_SPECS: readonly WidgetPreviewSpec[] = [
   {
     id: 'shop-studio',
     label: 'Xưởng Mẫu hoá đơn',
-    uri: 'ui://pay-personal/shop-studio.html',
+    uri: 'ui://finmark/shop-studio.html',
     toolName: 'get_shop_settings',
     toolArgs: {},
     caption: 'Chọn 1 trong 10 mẫu hoá đơn và màu chủ đạo rồi lưu cấu hình qua MCP.',
@@ -471,18 +471,18 @@ export function McpControlView({
 
   const { notify, copyText } = useToast();
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://pay-personal.workers.dev';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://finmark.workers.dev';
   const mcpUrl = `${origin}/mcp`;
   const openApiUrl = `${origin}/openapi.json`;
   const oauthAuthorizeUrl = `${origin}/oauth/authorize`;
   const oauthTokenUrl = `${origin}/oauth/token`;
   const oauthDiscoveryUrl = `${origin}/.well-known/oauth-protected-resource`;
-  const codexAddCommand = `codex mcp add pay-personal --url ${mcpUrl}`;
+  const codexAddCommand = `codex mcp add finmark --url ${mcpUrl}`;
 
   const pluginCreatorPrompt = useMemo(
     () =>
       [
-        'Create a ChatGPT Plugin / MCP Connector named "Pay Personal — VietQR & Sổ Thu Chi".',
+        'Create a ChatGPT Plugin / MCP Connector named "Finmark — VietQR & Sổ Thu Chi".',
         `- Streamable HTTP MCP endpoint: ${mcpUrl}`,
         `- Authentication: OAuth 2.1 + PKCE (auto-discovered via ${oauthDiscoveryUrl}, scopes: mcp:read mcp:write).`,
         '- Core workflows to expose clearly:',
@@ -490,7 +490,7 @@ export function McpControlView({
         '  2) Itemized VietQR payment links & studio QR cards (list_bank_accounts, get_product_catalog, create_payment_link, generate_vietqr).',
         '  3) Catalog API JSON inspection & mapping (configure_catalog_api dry-run first, manage_product_catalog).',
         '  4) Customizing the 10 receipt templates & shop settings (pay://receipt/templates, get_shop_settings, configure_receipt_style, update_shop_settings).',
-        '- Render interactive MCP Apps UI widgets (ui://pay-personal/qr-checkout.html, ui://pay-personal/dashboard.html, ui://pay-personal/shop-studio.html) whenever returned in _meta.ui.resourceUri.',
+        '- Render interactive MCP Apps UI widgets (ui://finmark/qr-checkout.html, ui://finmark/dashboard.html, ui://finmark/shop-studio.html) whenever returned in _meta.ui.resourceUri.',
       ].join('\n'),
     [mcpUrl, oauthDiscoveryUrl],
   );
@@ -702,7 +702,7 @@ export function McpControlView({
             id: msg.id ?? null,
             result: {
               protocolVersion: '2025-03-26',
-              hostInfo: { name: 'pay-personal-preview', version: '1.0.0' },
+              hostInfo: { name: 'finmark-preview', version: '1.0.0' },
               hostCapabilities: {
                 openLinks: {},
                 serverTools: {},
@@ -814,7 +814,7 @@ export function McpControlView({
     return () => window.removeEventListener('message', handleMessage);
   }, [pushPendingToolPayloadToIframe]);
 
-  const handleToggleSetting = async (patch: Partial<Pick<AppSettingsWithOtter, 'mcp_enabled' | 'mcp_allow_write'>>) => {
+  const handleToggleSetting = async (patch: Partial<Pick<AppSettingsWithOtter, 'mcp_enabled' | 'mcp_allow_write' | 'mcp_allow_money_routing'>>) => {
     setSavingToggle(true);
     try {
       const res = await api.updateSettings(patch);
@@ -1098,7 +1098,7 @@ export function McpControlView({
       return JSON.stringify(
         {
           mcpServers: {
-            'pay-personal': {
+            'finmark': {
               serverUrl: mcpUrl,
               headers: {
                 Authorization: `Bearer ${tokenDisplay}`,
@@ -1114,12 +1114,12 @@ export function McpControlView({
       return JSON.stringify(
         {
           mcpServers: {
-            'pay-personal': {
+            'finmark': {
               command: 'node',
               args: ['scripts/mcp-stdio.mjs'],
               env: {
-                PAY_PERSONAL_URL: mcpUrl,
-                PAY_PERSONAL_MCP_KEY: tokenDisplay,
+                FINMARK_URL: mcpUrl,
+                FINMARK_MCP_KEY: tokenDisplay,
               },
             },
           },
@@ -1190,8 +1190,21 @@ export function McpControlView({
               <input
                 type="checkbox"
                 disabled={savingToggle || !settings}
-                checked={settings?.mcp_allow_write ?? true}
+                checked={settings?.mcp_allow_write ?? false}
                 onChange={(e) => void handleToggleSetting({ mcp_allow_write: e.target.checked })}
+              />
+            </label>
+
+            <label className="switch-row" style={{ cursor: 'pointer' }}>
+              <div className="switch-copy">
+                <strong>Cho phép AI chỉnh luồng tiền &amp; xác nhận thanh toán</strong>
+                <span>Bật nếu muốn AI được sửa/xoá tài khoản ngân hàng, tạo/sửa webhook, đổi đích Telegram/whitelist email hoặc ghi nhận giao dịch thủ công. Mặc định tắt để bảo vệ luồng tiền.</span>
+              </div>
+              <input
+                type="checkbox"
+                disabled={savingToggle || !settings || !settings.mcp_allow_write}
+                checked={settings?.mcp_allow_money_routing ?? false}
+                onChange={(e) => void handleToggleSetting({ mcp_allow_money_routing: e.target.checked })}
               />
             </label>
 
@@ -1871,7 +1884,7 @@ export function McpControlView({
           <div>
             <h2>Xem trước 3 Widget giao diện trong khung chat (MCP Apps UI)</h2>
             <p className="panel-sub">
-              Chạy thử trực tiếp 3 thẻ giao diện <code className="mono">ui://pay-personal/*.html</code> với dữ liệu thật và tương tác <code className="mono">tools/call</code> qua <code className="mono">postMessage</code>.
+              Chạy thử trực tiếp 3 thẻ giao diện <code className="mono">ui://finmark/*.html</code> với dữ liệu thật và tương tác <code className="mono">tools/call</code> qua <code className="mono">postMessage</code>.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -2031,15 +2044,13 @@ export function McpControlView({
 
               <div
                 style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                  maxHeight: 380,
+                  display: 'block',
+                  maxHeight: 440,
                   overflowY: 'auto',
                   paddingRight: 4,
                 }}
               >
-                {filteredTools.map((t) => {
+                {filteredTools.map((t, idx) => {
                   const active = selectedTool === t.name;
                   const isRead = Boolean(t.annotations?.readOnlyHint);
                   return (
@@ -2047,13 +2058,19 @@ export function McpControlView({
                       key={t.name}
                       type="button"
                       onClick={() => selectTool(t.name)}
-                      className="flat-well"
                       style={{
+                        display: 'block',
+                        width: '100%',
+                        height: 'auto',
+                        minHeight: 'auto',
+                        overflow: 'visible',
+                        marginBottom: idx < filteredTools.length - 1 ? 8 : 0,
+                        borderRadius: 'var(--radius-md)',
                         textAlign: 'left',
                         cursor: 'pointer',
-                        padding: '9px 12px',
+                        padding: '10px 12px',
                         border: active ? '1.5px solid var(--brand)' : '1px solid var(--border-subtle)',
-                        background: active ? 'var(--brand-soft)' : undefined,
+                        background: active ? 'var(--brand-soft)' : 'var(--bg-subtle)',
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

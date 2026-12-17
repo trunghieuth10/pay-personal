@@ -171,7 +171,7 @@ describe('Open API v1, Scoped ppk_ Keys, Zero-Cost Invariants & DO WebSocket Hib
       SESSION_SECRET: 'open-api-test-session-secret',
       INGEST_SECRET: 'pp_live_open_api_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal OpenAPI',
+      APP_TITLE: 'Finmark OpenAPI',
     };
     sessionCookie = await loginAndGetCookie(env);
 

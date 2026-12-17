@@ -16,7 +16,7 @@ function extractSessionCookie(res: Response): string {
   return `pp_session=${match[1]}`;
 }
 
-describe('Pay Personal Cloudflare Worker Integration Suite', () => {
+describe('Finmark Cloudflare Worker Integration Suite', () => {
   let env: Env;
   let sessionCookie: string;
 
@@ -27,7 +27,7 @@ describe('Pay Personal Cloudflare Worker Integration Suite', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'true',
-      APP_TITLE: 'Pay Personal Test',
+      APP_TITLE: 'Finmark Test',
     };
 
     const loginRes = await worker.fetch(
@@ -74,7 +74,7 @@ describe('Pay Personal Cloudflare Worker Integration Suite', () => {
   it('creates an admin password and session secret in D1 when none are configured', async () => {
     const bare: Env = {
       DB: createMemoryD1(),
-      APP_TITLE: 'Pay Personal Test',
+      APP_TITLE: 'Finmark Test',
     };
 
     const first = (await (
@@ -86,18 +86,19 @@ describe('Pay Personal Cloudflare Worker Integration Suite', () => {
     };
     expect(first.authenticated).toBe(false);
     expect(first.password_configured).toBe(true);
-    expect(first.generated_admin_password).toMatch(/^pp_[0-9a-f]{24}$/);
+    expect(first.generated_admin_password).toBeNull();
 
-    const second = (await (
-      await worker.fetch(new Request('http://localhost/api/auth/me'), bare)
-    ).json()) as { generated_admin_password: string | null };
-    expect(second.generated_admin_password).toBe(first.generated_admin_password);
+    const storedBootRow = await bare.DB
+      .prepare("SELECT value FROM settings WHERE key = 'generated_admin_password'")
+      .first<{ value: string }>();
+    const generatedPass = storedBootRow?.value || '';
+    expect(generatedPass).toMatch(/^pp_[0-9a-f]{24}$/);
 
     const loginRes = await worker.fetch(
       new Request('http://localhost/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: first.generated_admin_password }),
+        body: JSON.stringify({ password: generatedPass }),
       }),
       bare,
     );
@@ -239,7 +240,10 @@ describe('Pay Personal Cloudflare Worker Integration Suite', () => {
       referenceCode: 'FT26330112233',
     });
 
-    const sig = await hmacSha256Hex('pp_live_test_ingest_key', payload);
+    const settingsForHmac = (await (
+      await worker.fetch(new Request('http://localhost/api/settings', { headers: { Cookie: sessionCookie } }), env)
+    ).json()) as { data: { ingest_hmac_secret: string } };
+    const sig = await hmacSha256Hex(settingsForHmac.data.ingest_hmac_secret, payload);
 
     // First delivery -> processed
     const res1 = await worker.fetch(

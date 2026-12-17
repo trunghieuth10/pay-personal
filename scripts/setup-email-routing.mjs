@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency CLI script to automatically bind a fixed domain email address
- * (or Catch-All) to the `pay-personal` Cloudflare Worker via `wrangler email routing`.
+ * (or Catch-All) to the `finmark` Cloudflare Worker via `wrangler email routing`.
  *
  * Uses your existing `wrangler login` session — no manual API token copy required!
  *
@@ -39,12 +39,12 @@ function readDefaultWorkerName() {
   } catch {
     // ignore
   }
-  return 'pay-personal';
+  return 'finmark';
 }
 
 if (hasFlag('--help') || hasFlag('-h')) {
   console.log(`
-Pay Personal — Tự động gắn Mail Domain cố định vào Worker qua Cloudflare Email Routing
+Finmark — Tự động gắn Mail Domain cố định vào Worker qua Cloudflare Email Routing
 
 Cách dùng:
   pnpm run email:setup -- --domain <tenmien> [tuỳ chọn]
@@ -140,7 +140,7 @@ if (catchAll) {
       'create',
       domain,
       '--name',
-      `Pay Personal (${address})`,
+      `Finmark (${address})`,
       '--enabled',
       'true',
       '--match-type',
@@ -155,5 +155,5 @@ if (catchAll) {
       workerName,
     ]);
   }
-  console.log(`\n✅ Hoàn tất! Email gửi tới ${address} sẽ tự động đi vào pay-personal (cả bank trực tiếp lẫn Gmail chuyển tiếp).`);
+  console.log(`\n✅ Hoàn tất! Email gửi tới ${address} sẽ tự động đi vào finmark (cả bank trực tiếp lẫn Gmail chuyển tiếp).`);
 }

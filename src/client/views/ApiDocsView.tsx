@@ -12,7 +12,6 @@ import {
   Layers,
   Lock,
   Menu,
-  Moon,
   Play,
   Radio,
   RefreshCw,
@@ -20,7 +19,6 @@ import {
   Server,
   Shield,
   Sparkles,
-  Sun,
   Terminal,
   Trash2,
   Wifi,
@@ -28,6 +26,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { ThemePicker } from '../theme';
 import { APP_VERSION } from '../../shared/version';
 import type {
   OpenApiBankAccount,
@@ -283,7 +282,7 @@ const SCHEMAS_DATA: SchemaDefinition[] = [
       { field: 'sender_name', type: 'string | null', nullable: 'Yes', description: 'Tên người chuyển (nếu parser nhận diện được).' },
       { field: 'description', type: 'string', nullable: 'No', description: 'Nội dung chuyển khoản gốc (chuỗi rỗng nếu không có).' },
       { field: 'transaction_date', type: 'string', nullable: 'No', description: 'Thời điểm ngân hàng ghi nhận giao dịch (ISO 8601).' },
-      { field: 'created_at', type: 'string', nullable: 'No', description: 'Thời điểm Pay Personal lưu vào hệ thống (ISO 8601).' },
+      { field: 'created_at', type: 'string', nullable: 'No', description: 'Thời điểm Finmark lưu vào hệ thống (ISO 8601).' },
       { field: 'balance_after', type: 'number | null', nullable: 'Yes', description: 'Số dư sau giao dịch; luôn trả null khi allow_sensitive = false.' },
     ],
   },
@@ -332,7 +331,7 @@ const SCHEMAS_DATA: SchemaDefinition[] = [
   },
   {
     name: 'OpenApiBankAccount',
-    subtitle: 'Thông tin tài khoản ngân hàng cấu hình trong Pay Personal.',
+    subtitle: 'Thông tin tài khoản ngân hàng cấu hình trong Finmark.',
     fields: [
       { field: 'id', type: 'number', nullable: 'No', description: 'ID tài khoản ngân hàng.' },
       { field: 'bank_code', type: 'string', nullable: 'No', description: 'Mã ngân hàng (MB, VCB, ACB...).' },
@@ -396,7 +395,7 @@ const ENDPOINTS_DATA: EndpointDoc[] = [
       JSON.stringify(
         {
           openapi: '3.1.0',
-          info: { title: 'Pay Personal Open API', version: APP_VERSION },
+          info: { title: 'Finmark Open API', version: APP_VERSION },
           servers: [{ url: origin }],
           paths: { '/api/v1/events': {}, '/api/v1/transactions': {}, '/api/v1/payment-links': {} },
         },
@@ -1248,7 +1247,7 @@ function buildAiMarkdownSpec(origin: string): string {
     return `### \`${ep.method} ${ep.path}\` (Scope: \`${ep.scope}\`)\n\n${ep.summary}\n\n${paramRows}\n\n**Request:**\n\`\`\`bash\n${ep.requestExample(origin)}\n\`\`\`\n\n**Response (${ep.responseStatus}):**\n\`\`\`json\n${ep.responseExample(origin)}\n\`\`\`\n`;
   }).join('\n');
 
-  return `# Pay Personal — Open API & Realtime v1 Specification
+  return `# Finmark — Open API & Realtime v1 Specification
 
 - **Base URL:** \`${origin}\`
 - **WebSocket URL:** \`${wsOrigin}/api/v1/stream?since_id=0\`
@@ -1421,20 +1420,6 @@ type WsStatus = 'disconnected' | 'connecting' | 'connected';
    Theme & Helpers
    ═══════════════════════════════════════════════════════════════════════════ */
 
-function readDocTheme(): 'light' | 'dark' {
-  if (typeof document !== 'undefined') {
-    const attr = document.documentElement.dataset.theme;
-    if (attr === 'dark' || attr === 'light') return attr;
-  }
-  try {
-    const saved = window.localStorage.getItem('pp_theme');
-    if (saved === 'dark' || saved === 'light') return saved;
-  } catch {
-    // ignore
-  }
-  return 'light';
-}
-
 function nowClock(): string {
   return new Date().toLocaleTimeString('vi-VN', { hour12: false });
 }
@@ -1479,7 +1464,6 @@ function CodeSnippet({
 
 export function ApiDocsView() {
   const { notify, copyText } = useToast();
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => readDocTheme());
   const [mobileTocOpen, setMobileTocOpen] = useState(false);
   const [activeToc, setActiveToc] = useState<string>('architecture');
   const [copiedAiMd, setCopiedAiMd] = useState(false);
@@ -1521,21 +1505,8 @@ export function ApiDocsView() {
   const codeExamples = useMemo(() => buildCodeExamples(origin), [origin]);
 
   useEffect(() => {
-    document.title = 'Tài liệu API Mở & Realtime v1 — Pay Personal';
+    document.title = 'Tài liệu API Mở & Realtime v1 — Finmark';
   }, []);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      window.localStorage.setItem('pp_theme', theme);
-    } catch {
-      // ignore storage errors
-    }
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#09101d' : '#ffffff');
-    }
-  }, [theme]);
 
   // Cleanup WebSocket on unmount
   useEffect(() => {
@@ -1590,10 +1561,6 @@ export function ApiDocsView() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [mobileTocOpen]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
 
   const handleCopyAiMarkdown = () => {
     const md = buildAiMarkdownSpec(origin);
@@ -1864,7 +1831,7 @@ export function ApiDocsView() {
             </span>
             <div style={{ minWidth: 0 }}>
               <div className="docs-title-row">
-                <h1 className="docs-main-title">Pay Personal — Tài liệu API Mở &amp; Realtime v1</h1>
+                <h1 className="docs-main-title">Finmark — Tài liệu API Mở &amp; Realtime v1</h1>
                 <span className="badge badge-brand mono">v{APP_VERSION}</span>
               </div>
               <div className="docs-subtitle">
@@ -1874,16 +1841,7 @@ export function ApiDocsView() {
           </div>
 
           <div className="docs-actions">
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={toggleTheme}
-              title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
-              aria-label="Chuyển đổi giao diện Sáng / Tối"
-            >
-              {theme === 'dark' ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
-              <span className="docs-hide-xs">{theme === 'dark' ? 'Sáng' : 'Tối'}</span>
-            </button>
+            <ThemePicker />
 
             <a href="/" className="btn btn-sm">
               <ArrowLeft size={14} aria-hidden="true" />
@@ -2139,7 +2097,7 @@ export function ApiDocsView() {
               <CopyButton value={TYPESCRIPT_DICTIONARY_CODE} label="toàn bộ TypeScript interfaces" size="sm" text="Sao chép tất cả Types" />
             </div>
             <div className="panel-body docs-stack">
-              <CodeSnippet code={TYPESCRIPT_DICTIONARY_CODE} title="types/pay-personal-v1.d.ts" label="TypeScript Types" />
+              <CodeSnippet code={TYPESCRIPT_DICTIONARY_CODE} title="types/finmark-v1.d.ts" label="TypeScript Types" />
 
               {SCHEMAS_DATA.map((schema) => (
                 <div key={schema.name} className="docs-schema-card">

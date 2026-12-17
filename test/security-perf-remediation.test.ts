@@ -85,7 +85,7 @@ describe('Security Audit Remediations & Performance Optimizations (F-001 .. F-00
       ADMIN_PASSWORD: 'StrongAdminPass!2026',
       INGEST_SECRET: 'pp_live_rem_ingest_2026',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Remediation',
+      APP_TITLE: 'Finmark Remediation',
     };
   });
 
@@ -658,7 +658,12 @@ describe('Security Audit Remediations & Performance Optimizations (F-001 .. F-00
     const firstMe = (await (
       await worker.fetch(new Request('http://localhost/api/auth/me'), freshEnv)
     ).json()) as { generated_admin_password: string | null };
-    const initialPass = firstMe.generated_admin_password!;
+    expect(firstMe.generated_admin_password).toBeNull();
+    const initialPass = (
+      await freshEnv.DB
+        .prepare("SELECT value FROM settings WHERE key = 'generated_admin_password'")
+        .first<{ value: string }>()
+    )?.value!;
     expect(initialPass).toMatch(/^pp_[0-9a-f]{24}$/);
 
     const evilClaim = await worker.fetch(
@@ -671,11 +676,31 @@ describe('Security Audit Remediations & Performance Optimizations (F-001 .. F-00
     );
     expect(evilClaim.status).toBe(403);
 
-    const claimRes = await worker.fetch(
+    const noOriginClaim = await worker.fetch(
+      new Request('http://localhost/api/auth/claim-bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: initialPass }),
+      }),
+      freshEnv,
+    );
+    expect(noOriginClaim.status).toBe(403);
+
+    const noPwClaim = await worker.fetch(
       new Request('http://localhost/api/auth/claim-bootstrap', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' },
         body: '{}',
+      }),
+      freshEnv,
+    );
+    expect(noPwClaim.status).toBe(401);
+
+    const claimRes = await worker.fetch(
+      new Request('http://localhost/api/auth/claim-bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' },
+        body: JSON.stringify({ password: initialPass }),
       }),
       freshEnv,
     );
@@ -730,7 +755,7 @@ describe('Security Audit Remediations & Performance Optimizations (F-001 .. F-00
     const googleBefore = (await (
       await worker.fetch(new Request('http://localhost/api/auth/me'), googleEnv)
     ).json()) as { generated_admin_password: string | null };
-    expect(googleBefore.generated_admin_password).toMatch(/^pp_/);
+    expect(googleBefore.generated_admin_password).toBeNull();
 
     const gClientId = 'boot-claim.apps.googleusercontent.com';
     const gSigner = await createEphemeralRsaSigner('boot-claim-kid');
@@ -784,7 +809,12 @@ describe('Security Audit Remediations & Performance Optimizations (F-001 .. F-00
     const oauthBefore = (await (
       await worker.fetch(new Request('http://localhost/api/auth/me'), oauthEnv)
     ).json()) as { generated_admin_password: string | null };
-    const oauthBootPass = oauthBefore.generated_admin_password!;
+    expect(oauthBefore.generated_admin_password).toBeNull();
+    const oauthBootPass = (
+      await oauthEnv.DB
+        .prepare("SELECT value FROM settings WHERE key = 'generated_admin_password'")
+        .first<{ value: string }>()
+    )?.value!;
     expect(oauthBootPass).toMatch(/^pp_/);
 
     const regRes = await worker.fetch(

@@ -145,7 +145,7 @@ describe('Cloudflare Free Power-Ups (Edge Cache, DO Alarms + WS, Web Push, AI Vi
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Cafe',
+      APP_TITLE: 'Finmark Cafe',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -200,10 +200,20 @@ describe('Cloudflare Free Power-Ups (Edge Cache, DO Alarms + WS, Web Push, AI Vi
     // Stored in Edge Cache with public Cache-Control
     expect(cacheStore.size).toBe(1);
 
-    // Second request (as Staff) hits Edge Cache without calling upstream Google TTS again
-    const tts2 = await worker.fetch(
+    // Query string staff_token is rejected (2.40)
+    const ttsQueryRejected = await worker.fetch(
       new Request(
         'https://pay.example.com/api/tts?voice=google-vi&text=Da%20nhan%20mot%20tram%20nghin&staff_token=stf_edge_cache_test_token',
+      ),
+      env,
+    );
+    expect(ttsQueryRejected.status).toBe(401);
+
+    // Second request (as Staff via X-Staff-Token header) hits Edge Cache without calling upstream Google TTS again
+    const tts2 = await worker.fetch(
+      new Request(
+        'https://pay.example.com/api/tts?voice=google-vi&text=Da%20nhan%20mot%20tram%20nghin',
+        { headers: { 'X-Staff-Token': 'stf_edge_cache_test_token' } },
       ),
       env,
     );
@@ -685,8 +695,8 @@ describe('Cloudflare Free Power-Ups (Edge Cache, DO Alarms + WS, Web Push, AI Vi
     expect(delivery?.status).toBe('pending');
     expect(delivery?.attempt_number).toBe(1);
     const delayMs = Date.parse(delivery!.next_attempt_at) - beforeIngestMs;
-    expect(delayMs).toBeGreaterThanOrEqual(2000);
-    expect(delayMs).toBeLessThan(15_000); // 5s retry, NOT 60s
+    expect(delayMs).toBeGreaterThanOrEqual(295_000);
+    expect(delayMs).toBeLessThan(315_000); // 5m (300s) retry synced with */5 cron
     expect(scheduledAlarmMs).not.toBeNull();
 
     webhookShouldPass = true;

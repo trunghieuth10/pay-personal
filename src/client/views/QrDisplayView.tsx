@@ -34,7 +34,7 @@ function normalizeMatchText(s: string): string {
 }
 
 export function QrDisplayView({
-  appTitle = 'Pay Personal',
+  appTitle = 'Finmark',
   refreshTrigger = 0,
   realtimeStatus,
   lastRealtimeTx,

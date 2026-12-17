@@ -1,13 +1,16 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { ThemeProvider } from './theme';
 import App from './App';
-import { registerPayPersonalServiceWorker } from './pwa';
+import { registerFinmarkServiceWorker } from './pwa';
 import './styles.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <ThemeProvider>
+      <App />
+    </ThemeProvider>
   </React.StrictMode>,
 );
 
-registerPayPersonalServiceWorker();
+registerFinmarkServiceWorker();

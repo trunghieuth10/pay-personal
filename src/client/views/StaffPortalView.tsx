@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Volume2,
@@ -32,7 +32,7 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
   const [subTab, setSubTab] = useState<'feed' | 'qr'>('feed');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [appTitle, setAppTitle] = useState('Pay Personal');
+  const [appTitle, setAppTitle] = useState('Finmark');
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [search, setSearch] = useState('');
@@ -114,17 +114,49 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
 
   const { status: realtimeStatus } = useRealtimeTransactions(!error, handleStaffRealtimeTx, staffToken);
 
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const current = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (current) {
+        void current.release().catch(() => undefined);
+      }
+    };
+  }, []);
+
   const activateStaffSpeaker = async () => {
     await unlockAudioEngine();
     setSpeakerActive(true);
     const navWithWake = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<{ addEventListener?: (e: string, cb: () => void) => void }> };
+      wakeLock?: {
+        request: (type: 'screen') => Promise<{
+          release: () => Promise<void>;
+          addEventListener?: (e: string, cb: () => void) => void;
+        }>;
+      };
     };
     if (navWithWake.wakeLock?.request) {
       try {
+        if (wakeLockRef.current) {
+          void wakeLockRef.current.release().catch(() => undefined);
+          wakeLockRef.current = null;
+        }
         const s = await navWithWake.wakeLock.request('screen');
+        if (!mountedRef.current) {
+          void s.release().catch(() => undefined);
+          return;
+        }
+        wakeLockRef.current = s;
         setWakeLockOn(true);
-        s.addEventListener?.('release', () => setWakeLockOn(false));
+        s.addEventListener?.('release', () => {
+          if (wakeLockRef.current === s) wakeLockRef.current = null;
+          if (mountedRef.current) setWakeLockOn(false);
+        });
       } catch {
         // ignore
       }

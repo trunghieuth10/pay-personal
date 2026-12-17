@@ -4,7 +4,7 @@ import type { PublicLegalInfo } from '../../shared/types';
 import { api } from '../api';
 
 const FALLBACK_LEGAL: PublicLegalInfo = {
-  app_title: 'Pay Personal',
+  app_title: 'Finmark',
   shop_name: '',
   shop_tax_id: '',
   shop_address: '',
@@ -52,7 +52,7 @@ export function PrivacyPolicyView() {
     };
   }, []);
 
-  const displayName = info.shop_name.trim() || info.app_title || 'Pay Personal';
+  const displayName = info.shop_name.trim() || info.app_title || 'Finmark';
 
   useEffect(() => {
     document.title = `Chính sách bảo vệ dữ liệu & Giao dịch — ${displayName}`;
@@ -97,7 +97,7 @@ export function PrivacyPolicyView() {
         <div className="public-body" style={{ display: 'flex', flexDirection: 'column', gap: 18, fontSize: '13.5px', lineHeight: 1.65 }}>
           <div className="notice notice-warning" style={{ marginBottom: 0 }}>
             <div>
-              <strong>Bản mẫu đi theo phần mềm tự chạy (self-hosted) Pay Personal · Phiên bản {info.policy_version}.</strong>{' '}
+              <strong>Bản mẫu đi theo phần mềm tự chạy (self-hosted) Finmark · Phiên bản {info.policy_version}.</strong>{' '}
               Chủ sở hữu trang web cần điền đầy đủ thông tin đơn vị trong <em>Cài đặt cửa hàng</em> và tham vấn người làm luật trước khi sử dụng công khai cho mục đích thương mại.
               {!loaded ? ' (Đang tải cấu hình thực tế của máy chủ...)' : ''}
             </div>
@@ -244,7 +244,7 @@ export function PrivacyPolicyView() {
             <h2 style={{ margin: '0 0 8px', fontSize: '15.5px' }}>6. Cookie &amp; bộ nhớ trình duyệt</h2>
             <ul style={{ margin: 0, paddingLeft: 20 }}>
               <li><strong>Cookie thiết yếu:</strong> Chỉ sử dụng cookie <code>pp_session</code> (<code>HttpOnly</code>, <code>SameSite=Lax</code>, <code>Secure</code> khi chạy HTTPS) để duy trì phiên đăng nhập của quản trị viên. Khách hàng mở link thanh toán <code>/pay/:slug</code> không bị gắn cookie quảng cáo hay phân tích hành vi.</li>
-              <li><strong>Bộ nhớ trình duyệt (localStorage):</strong> Lưu tuỳ chọn giao diện sáng/tối (<code>pp_theme</code>), app ngân hàng khách vừa chọn (<code>pp_last_bank_app</code>) hoặc cấu hình loa nội bộ để thuận tiện khi dùng lại.</li>
+              <li><strong>Bộ nhớ trình duyệt (localStorage):</strong> Lưu tuỳ chọn giao diện (<code>pp_theme</code>), app ngân hàng khách vừa chọn (<code>pp_last_bank_app</code>) hoặc cấu hình loa nội bộ để thuận tiện khi dùng lại.</li>
             </ul>
           </section>
 
@@ -280,7 +280,7 @@ export function PrivacyPolicyView() {
               Khi phát hiện sự cố vi phạm hoặc lộ, mất dữ liệu cá nhân, đơn vị vận hành thực hiện thông báo tới cơ quan chuyên trách bảo vệ dữ liệu cá nhân chậm nhất trong <strong>72 giờ</strong> theo khoản 1 Điều 23 Luật 91/2025/QH15.
             </p>
             <p style={{ margin: 0, color: 'var(--ink-secondary)' }}>
-              <strong>Tuyên bố độc lập:</strong> Hệ thống này vận hành trên mã nguồn mở <em>Pay Personal</em> tự lưu trữ trên tài khoản Cloudflare riêng của chủ cửa hàng, là dự án độc lập, không phải dịch vụ trung gian thanh toán bên thứ ba và không liên kết hay đại diện cho thương hiệu SePay (các tuỳ chọn định dạng webhook chỉ phục vụ khả năng tương thích kỹ thuật).
+              <strong>Tuyên bố độc lập:</strong> Hệ thống này vận hành trên mã nguồn mở <em>Finmark</em> tự lưu trữ trên tài khoản Cloudflare riêng của chủ cửa hàng, là dự án độc lập, không phải dịch vụ trung gian thanh toán bên thứ ba và không liên kết hay đại diện cho thương hiệu SePay (các tuỳ chọn định dạng webhook chỉ phục vụ khả năng tương thích kỹ thuật).
             </p>
           </section>
         </div>

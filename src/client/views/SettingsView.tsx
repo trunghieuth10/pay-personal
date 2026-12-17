@@ -1,7 +1,19 @@
+import { PasskeySettings } from '../components/PasskeySettings';
+import { TelegramMenuCustomizer } from '../components/TelegramMenuCustomizer';
+import {
+  DEFAULT_TELEGRAM_MENU_BUTTONS,
+  normalizeTelegramMenuButtons,
+  normalizeTelegramMenuColumns,
+  type TelegramMenuButtonId,
+} from '../../shared/telegram-menu';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
+  Cloud,
+  Copy,
+  Database,
+  Download,
   Eye,
   EyeOff,
   Image as ImageIcon,
@@ -20,17 +32,42 @@ import {
   Save,
   Send,
   Shield,
+  SlidersHorizontal,
   ShoppingBag,
   Sparkles,
   Star,
   Store,
+  Mail,
   Trash2,
   Upload,
   Users,
   Volume2,
   Camera,
   X,
+  Zap,
 } from 'lucide-react';
+import { findInvalidDomainTokens, isLocalDevHost, isRequestHostAllowed, normalizeDomainHost, parseAllowedDomains, validateDomainLockConfig } from '../../shared/allowed-domains';
+import { encryptBackupPayload, isEncryptedBackupEnvelope } from '../../shared/backup-crypto';
+import { parseSqlBackupToPayload, serializeBackupToSql } from '../../shared/sql-backup';
+import { gzipCompress, gzipDecompressText, isGzipBytes } from '../../shared/backup-compression';
+import {
+  AI_PROMPT_DEFINITIONS,
+  resolveAiPrompt,
+  sanitizeAiPromptByKey,
+  type AiPromptKey,
+} from '../../shared/ai-prompts';
+import {
+  ALL_MODULE_IDS,
+  normalizeEnabledModules,
+  type ToggleableModuleId,
+} from '../../shared/modules';
+import {
+  normalizeSidebarLayout,
+  type SidebarGroupConfig,
+} from '../../shared/sidebar-layout';
+import { MobileQuickNavEditor } from '../components/MobileQuickNavModal';
+import { SidebarManagerPanel } from '../components/SidebarManagerPanel';
+import { TotpMfaSettings } from '../components/TotpMfaSettings';
 import type {
   AiProviderMode,
   BankAccountRecord,
@@ -40,10 +77,15 @@ import type {
   CatalogMappingPreset,
   EdgeCapabilities,
   ParsedTransactionResult,
+  BackupValidationResult,
+  FullBackupPayload,
   ReceiptDividerStyle,
+  S3BackupItem,
   ReceiptFontStyle,
   ReceiptLogoShape,
   ReceiptStyleConfig,
+  ReportExcludeRule,
+  TelegramHiddenRoutingMode,
 } from '../../shared/types';
 import { DEFAULT_AUTHORIZED_EMAIL_SENDERS, VIETQR_BANKS } from '../../shared/banks';
 import { normalizeAccountNumber } from '../../shared/vietqr';
@@ -67,7 +109,22 @@ import {
   resolveEffectiveStyle,
   type ReceiptTemplateMeta,
 } from '../receipt-templates';
+import {
+  describeBackupSchedule,
+  validateCronExpression,
+  type BackupAutoTarget,
+  type BackupScheduleMode,
+} from '../../shared/backup-schedule';
 import { formatVND } from '../../shared/vietqr';
+import { ResetDataPanel } from '../components/ResetDataPanel';
+import { normalizeFloatingQuickNav, normalizeFloatingQuickNavLayout, normalizeMobileQuickNav, resolveMobileQuickNavLabel, type FloatingQuickNavLayout, type MobileQuickNavItem } from '../../shared/mobile-quick-nav';
+import {
+  CHART_IMAGE_PRESETS,
+  DEFAULT_CHART_IMAGE_SCALE,
+  getChartImageDimensions,
+  normalizeChartImageScale,
+  parseChartImageQualityInput,
+} from '../../shared/report-charts';
 import { amountToVietnameseWords, buildTransactionTtsPrompt } from '../../shared/vn-speech';
 import {
   api,
@@ -94,13 +151,35 @@ import {
   type VoicePrefs,
 } from '../realtime';
 
-export type SettingsSection = 'accounts' | 'receipt' | 'alerts' | 'parser' | 'security';
+export type SettingsSection =
+  | 'store'
+  | 'navigation'
+  | 'receipt'
+  | 'telegram'
+  | 'voice'
+  | 'inbound'
+  | 'ai'
+  | 'staff'
+  | 'backup'
+  | 'reset'
+  | 'security'
+  | 'accounts'
+  | 'alerts'
+  | 'parser';
+
+type NormalizedSettingsTab = 'store' | 'navigation' | 'receipt' | 'telegram' | 'voice' | 'inbound' | 'ai' | 'staff' | 'backup' | 'reset' | 'security';
+
+function normalizeSettingsSection(sec?: SettingsSection): NormalizedSettingsTab {
+  if (sec === 'accounts' || sec === 'store' || !sec) return 'store';
+  if (sec === 'alerts' || sec === 'telegram') return 'telegram';
+  if (sec === 'parser' || sec === 'inbound') return 'inbound';
+  return sec;
+}
 
 const AI_MODEL_OPTIONS = [
-  { value: '@cf/meta/llama-3.1-8b-instruct-fp8', label: 'Tiêu chuẩn (Nhanh, nhẹ)' },
-  { value: '@cf/meta/llama-3.2-3b-instruct', label: 'Gọn nhẹ (Tốc độ cao)' },
-  { value: '@cf/google/gemma-3-12b-it', label: 'Hiểu tiếng Việt chi tiết' },
-  { value: '@cf/qwen/qwen3-30b-a3b-fp8', label: 'Độ chính xác cao nhất' },
+  { value: '@cf/meta/llama-3.2-3b-instruct', label: 'Tiêu chuẩn — Llama 3.2 3B (Nhanh, nhẹ)' },
+  { value: '@cf/meta/llama-4-scout-17b-16e-instruct', label: 'Cân bằng — Llama 4 Scout 17B (Đa ngôn ngữ)' },
+  { value: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Độ chính xác cao — Llama 3.3 70B Fast' },
 ] as const;
 
 interface OpenAiProviderPreset {
@@ -123,7 +202,7 @@ const OPENAI_PROVIDER_PRESETS: readonly OpenAiProviderPreset[] = [
     textModel: 'gemini-2.5-flash',
     visionModel: '',
     models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'],
-    keyHint: 'Dùng API Key từ Google AI Studio (aistudio.google.com) — đọc tiếng Việt và soi ảnh bill rất chuẩn.',
+    keyHint: 'Dùng API Key từ Google AI Studio (aistudio.google.com). Lưu ý: Cloudflare Worker chạy từ node châu Á/Hong Kong có thể bị Google chặn vùng (400 User location is not supported) — nếu gặp lỗi này hãy dùng OpenRouter, Groq hoặc Proxy.',
   },
   {
     id: 'openai',
@@ -270,9 +349,26 @@ function formatSessionTime(iso: string | null): string {
 }
 
 function authMethodLabel(method: AdminAuthMethod | null | undefined): string {
+  if (method === 'passkey') return 'Passkey';
   if (method === 'google') return 'Google';
   if (method === 'cf_access') return 'Cloudflare Access';
   return 'Mật khẩu quản trị';
+}
+
+type DedupeTimeUnit = 'seconds' | 'minutes' | 'hours';
+
+function splitDedupeWindow(totalSeconds: number): { value: string; unit: DedupeTimeUnit } {
+  const s = Math.min(86400, Math.max(0, Math.round(totalSeconds)));
+  if (s > 0 && s % 3600 === 0) return { value: String(s / 3600), unit: 'hours' };
+  if (s > 0 && s % 60 === 0) return { value: String(s / 60), unit: 'minutes' };
+  return { value: String(s), unit: 'seconds' };
+}
+
+function toDedupeWindowSeconds(valueStr: string, unit: DedupeTimeUnit): number {
+  const num = Number(valueStr);
+  if (!Number.isFinite(num) || num < 0) return 600;
+  const mul = unit === 'hours' ? 3600 : unit === 'minutes' ? 60 : 1;
+  return Math.min(86400, Math.max(0, Math.round(num * mul)));
 }
 
 export function SettingsView({
@@ -285,6 +381,9 @@ export function SettingsView({
   initialSection = 'accounts',
   onSettingsSaved,
   onNavigate,
+  onOpenQuickNavModal,
+  onQuickNavSaved,
+  onFloatingQuickNavSaved,
 }: {
   refreshTrigger?: number;
   edgeCapabilities?: EdgeCapabilities;
@@ -295,15 +394,21 @@ export function SettingsView({
   initialSection?: SettingsSection;
   onSettingsSaved?: () => void;
   onNavigate?: (tab: string) => void;
+  onOpenQuickNavModal?: () => void;
+  onQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean) => void;
+  onFloatingQuickNavSaved?: (next: MobileQuickNavItem[], hidden: boolean, layout: FloatingQuickNavLayout, showCustomize?: boolean) => void;
 }) {
-  const [subTab, setSubTab] = useState<SettingsSection>(initialSection);
+  const [subTab, setSubTab] = useState<NormalizedSettingsTab>(() => normalizeSettingsSection(initialSection));
 
   useEffect(() => {
-    setSubTab(initialSection);
+    setSubTab(normalizeSettingsSection(initialSection));
   }, [initialSection]);
 
   // D1 Settings state
   const [settings, setSettings] = useState<AppSettingsWithOtter | null>(null);
+  const [appTitleInput, setAppTitleInput] = useState('');
+  const [enabledModules, setEnabledModules] = useState<ToggleableModuleId[]>(ALL_MODULE_IDS);
+  const [sidebarLayout, setSidebarLayout] = useState<SidebarGroupConfig[]>(() => normalizeSidebarLayout(null));
   const [shopName, setShopName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
   const [shopAddress, setShopAddress] = useState('');
@@ -312,6 +417,65 @@ export function SettingsView({
   const [shopRefundPolicy, setShopRefundPolicy] = useState('');
   const [checkoutTaxNote, setCheckoutTaxNote] = useState('');
   const [publicMaskCustomerName, setPublicMaskCustomerName] = useState(true);
+  const [searchDebounceMs, setSearchDebounceMs] = useState('250');
+  const [dedupeWindowValue, setDedupeWindowValue] = useState('10');
+  const [preciousCronMinutes, setPreciousCronMinutes] = useState('30');
+  const [dedupeWindowUnit, setDedupeWindowUnit] = useState<DedupeTimeUnit>('minutes');
+  const [backupIncludeSecrets, setBackupIncludeSecrets] = useState(true);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [showBackupPassword, setShowBackupPassword] = useState(false);
+  const [restorePassword, setRestorePassword] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<{
+    fileName: string;
+    encrypted: boolean;
+    payload: FullBackupPayload | Record<string, unknown>;
+    exported_at: string;
+    counts: Record<string, number>;
+  } | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreValidation, setRestoreValidation] = useState<BackupValidationResult | null>(null);
+  const [validatingRestore, setValidatingRestore] = useState(false);
+  const restoreFileInputRef = useRef<HTMLInputElement>(null);
+  const [s3Endpoint, setS3Endpoint] = useState('');
+  const [s3Region, setS3Region] = useState('auto');
+  const [s3Bucket, setS3Bucket] = useState('');
+  const [s3Prefix, setS3Prefix] = useState('finmark/');
+  const [s3AccessKey, setS3AccessKey] = useState('');
+  const [s3SecretKey, setS3SecretKey] = useState('');
+  const [s3HasSecret, setS3HasSecret] = useState(false);
+  const [showS3Secret, setShowS3Secret] = useState(false);
+  const [s3Saving, setS3Saving] = useState(false);
+  const [r2ApiToken, setR2ApiToken] = useState('');
+  const [r2AutoBucket, setR2AutoBucket] = useState('finmark-backups');
+  const [r2AutoBusy, setR2AutoBusy] = useState(false);
+  const [s3Uploading, setS3Uploading] = useState(false);
+  const [s3LoadingList, setS3LoadingList] = useState(false);
+  const [s3Items, setS3Items] = useState<S3BackupItem[]>([]);
+  const [s3RestoringKey, setS3RestoringKey] = useState<string | null>(null);
+  const [r2Uploading, setR2Uploading] = useState(false);
+  const [r2LoadingList, setR2LoadingList] = useState(false);
+  const [r2Items, setR2Items] = useState<S3BackupItem[]>([]);
+  const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
+  const [autoBackupTarget, setAutoBackupTarget] = useState<BackupAutoTarget>('s3');
+  const [autoBackupMode, setAutoBackupMode] = useState<BackupScheduleMode>('daily');
+  const [autoBackupInterval, setAutoBackupInterval] = useState('1');
+  const [autoBackupTime, setAutoBackupTime] = useState('02:00');
+  const [autoBackupDow, setAutoBackupDow] = useState(1);
+  const [autoBackupDom, setAutoBackupDom] = useState(1);
+  const [autoBackupCron, setAutoBackupCron] = useState('0 2 * * *');
+  const [autoBackupIncludeSecrets, setAutoBackupIncludeSecrets] = useState(true);
+  const [autoBackupFormat, setAutoBackupFormat] = useState<'json' | 'sql'>('json');
+  const [autoBackupCompress, setAutoBackupCompress] = useState(true);
+  const [autoBackupLastRunAt, setAutoBackupLastRunAt] = useState('');
+  const [autoBackupLastStatus, setAutoBackupLastStatus] = useState('');
+  const [autoBackupSaving, setAutoBackupSaving] = useState(false);
+  const [retentionCount, setRetentionCount] = useState('7');
+  const [retentionDays, setRetentionDays] = useState('7');
+  const [autoBackupPassword, setAutoBackupPassword] = useState('');
+  const [autoBackupHasPassword, setAutoBackupHasPassword] = useState(false);
+  const [showAutoBackupPassword, setShowAutoBackupPassword] = useState(false);
+  const [r2RestoringKey, setR2RestoringKey] = useState<string | null>(null);
   const [receiptFooter, setReceiptFooter] = useState('Cảm ơn Quý khách và hẹn gặp lại!');
   const [qrSubtitle, setQrSubtitle] = useState('Quét mã VietQR để thanh toán');
   const [qrPresetTags, setQrPresetTags] = useState<string[]>(DEFAULT_QR_TAGS);
@@ -348,19 +512,56 @@ export function SettingsView({
   const [prefixes, setPrefixes] = useState<string[]>(['DH', 'ORD', 'PAY']);
   const [newPrefixInput, setNewPrefixInput] = useState('');
   const [strictWhitelist, setStrictWhitelist] = useState(true);
+  const [reportExcludeRules, setReportExcludeRules] = useState<ReportExcludeRule[]>([]);
+  const [newExcludeName, setNewExcludeName] = useState('');
+  const [newExcludeKeyword, setNewExcludeKeyword] = useState('');
+  const [newExcludeBank, setNewExcludeBank] = useState('');
+  const [newExcludeAccount, setNewExcludeAccount] = useState('');
+  const [newExcludeType, setNewExcludeType] = useState<'all' | 'credit' | 'debit'>('all');
+  const [applyingExcludeRules, setApplyingExcludeRules] = useState(false);
   const [allowedSendersText, setAllowedSendersText] = useState('');
   const [teleEnabled, setTeleEnabled] = useState(false);
   const [teleToken, setTeleToken] = useState('');
   const [teleChatId, setTeleChatId] = useState('');
+  const [teleHiddenChatId, setTeleHiddenChatId] = useState('');
+  const [teleHiddenMode, setTeleHiddenMode] = useState<TelegramHiddenRoutingMode>('same');
+  const [teleAllowedUsers, setTeleAllowedUsers] = useState('');
+  const [teleQrTtl, setTeleQrTtl] = useState('10');
+  const [teleMenuButtons, setTeleMenuButtons] = useState<TelegramMenuButtonId[]>(() => [...DEFAULT_TELEGRAM_MENU_BUTTONS]);
+  const [teleMenuColumns, setTeleMenuColumns] = useState<2 | 3>(3);
+  const [chartImageScale, setChartImageScale] = useState(String(DEFAULT_CHART_IMAGE_SCALE));
+  const [settingUpBot, setSettingUpBot] = useState(false);
+  const [teleWebhookSecret, setTeleWebhookSecret] = useState('');
+  const [showTeleWebhookSecret, setShowTeleWebhookSecret] = useState(false);
+  const [revealingTeleWebhookSecret, setRevealingTeleWebhookSecret] = useState(false);
+  const [teleWebhookInfo, setTeleWebhookInfo] = useState<{
+    url: string;
+    pending_update_count: number;
+    last_error_message?: string;
+  } | null>(null);
   const [aiFallbackEnabled, setAiFallbackEnabled] = useState(true);
-  const [aiModel, setAiModel] = useState('@cf/meta/llama-3.1-8b-instruct-fp8');
+  const [aiModel, setAiModel] = useState('@cf/meta/llama-3.2-3b-instruct');
   const [aiProvider, setAiProvider] = useState<AiProviderMode>('workers_ai');
   const [aiCustomBaseUrl, setAiCustomBaseUrl] = useState('');
   const [aiCustomApiKey, setAiCustomApiKey] = useState('');
   const [aiCustomTextModel, setAiCustomTextModel] = useState('');
   const [aiCustomVisionModel, setAiCustomVisionModel] = useState('');
   const [aiWorkersFallback, setAiWorkersFallback] = useState(true);
+  const [aiFallbackTelegramNotify, setAiFallbackTelegramNotify] = useState(false);
+  const [activeAiPromptKey, setActiveAiPromptKey] = useState<AiPromptKey>('receipt_scan');
+  const [aiSystemPrompts, setAiSystemPrompts] = useState<Record<AiPromptKey, string>>(() => ({
+    receipt_scan: resolveAiPrompt('receipt_scan'),
+    classifier: resolveAiPrompt('classifier'),
+    rule_generator: resolveAiPrompt('rule_generator'),
+    verify_receipt: resolveAiPrompt('verify_receipt'),
+    scan_menu: resolveAiPrompt('scan_menu'),
+    savings_book: resolveAiPrompt('savings_book'),
+  }));
   const [showCustomAiKey, setShowCustomAiKey] = useState(false);
+  const [revealingAiKey, setRevealingAiKey] = useState(false);
+  const [revealedAiKeyValue, setRevealedAiKeyValue] = useState<string | null>(null);
+  const [revealingCatalogKey, setRevealingCatalogKey] = useState(false);
+  const [revealedCatalogKeyValue, setRevealedCatalogKeyValue] = useState<string | null>(null);
   const [fetchedAiModels, setFetchedAiModels] = useState<string[]>([]);
   const [loadingAiModels, setLoadingAiModels] = useState(false);
   const [savingAiConfig, setSavingAiConfig] = useState(false);
@@ -378,12 +579,25 @@ export function SettingsView({
   // Bank Accounts CRUD state
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [newBankCode, setNewBankCode] = useState('VCB');
+  const [newCustomBankCode, setNewCustomBankCode] = useState('');
+  const [newCustomBankName, setNewCustomBankName] = useState('');
   const [newAccNum, setNewAccNum] = useState('');
   const [newHolder, setNewHolder] = useState('');
   const [newAccPrefix, setNewAccPrefix] = useState('DH');
+  const [newAccAliases, setNewAccAliases] = useState('');
+  const [newAccType, setNewAccType] = useState<'bank' | 'credit_card' | 'ewallet'>('bank');
+  const [newCreditLimit, setNewCreditLimit] = useState('');
+  const [newStmtDay, setNewStmtDay] = useState('25');
+  const [newDueDay, setNewDueDay] = useState('10');
+  const [newCashbackRate, setNewCashbackRate] = useState('');
+  const [newCashbackCap, setNewCashbackCap] = useState('');
   const [newMakeDefault, setNewMakeDefault] = useState(true);
   const [savingAcc, setSavingAcc] = useState(false);
   const [confirmDelId, setConfirmDelId] = useState<number | null>(null);
+  const [deleteAccWithTx, setDeleteAccWithTx] = useState(false);
+  const [editingAliasAccId, setEditingAliasAccId] = useState<number | null>(null);
+  const [editingAliasInput, setEditingAliasInput] = useState('');
+  const [savingAliasId, setSavingAliasId] = useState<number | null>(null);
 
   // Voice Announcer (device-local preferences synced across tabs via VOICE_PREFS_EVENT)
   const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => loadVoicePrefs());
@@ -410,6 +624,50 @@ export function SettingsView({
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
+  const [mobileQuickNav, setMobileQuickNav] = useState<MobileQuickNavItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_mobile_quick_nav');
+      return raw ? normalizeMobileQuickNav(JSON.parse(raw)) : normalizeMobileQuickNav();
+    } catch {
+      return normalizeMobileQuickNav();
+    }
+  });
+  const [mobileQuickNavHidden, setMobileQuickNavHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_mobile_quick_nav_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [floatingQuickNav, setFloatingQuickNav] = useState<MobileQuickNavItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pp_floating_quick_nav');
+      return raw ? normalizeFloatingQuickNav(JSON.parse(raw)) : normalizeFloatingQuickNav();
+    } catch {
+      return normalizeFloatingQuickNav();
+    }
+  });
+  const [floatingQuickNavHidden, setFloatingQuickNavHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_floating_quick_nav_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [floatingQuickNavLayout, setFloatingQuickNavLayout] = useState<FloatingQuickNavLayout>(() => {
+    try {
+      return normalizeFloatingQuickNavLayout(window.localStorage.getItem('pp_floating_quick_nav_layout'));
+    } catch {
+      return 'vertical';
+    }
+  });
+  const [floatingQuickNavShowCustomize, setFloatingQuickNavShowCustomize] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pp_floating_quick_nav_show_customize') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [testingTele, setTestingTele] = useState(false);
 
   const [showApiKey, setShowApiKey] = useState(false);
@@ -422,6 +680,13 @@ export function SettingsView({
   const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
   const [googleClientId, setGoogleClientId] = useState('');
   const [adminAllowedEmailsText, setAdminAllowedEmailsText] = useState('');
+  const [domainLockEnabled, setDomainLockEnabled] = useState(false);
+  const [allowedDomainsText, setAllowedDomainsText] = useState('');
+  const [newDomainInput, setNewDomainInput] = useState('');
+  const currentBrowserHost = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return normalizeDomainHost(window.location.hostname) || '';
+  }, []);
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
@@ -438,6 +703,41 @@ export function SettingsView({
 
   const applyLoaded = (s: AppSettingsWithOtter) => {
     setSettings(s);
+    if (s.mobile_quick_nav) {
+      const cleanNav = normalizeMobileQuickNav(s.mobile_quick_nav);
+      setMobileQuickNav(cleanNav);
+      try { window.localStorage.setItem('pp_mobile_quick_nav', JSON.stringify(cleanNav)); } catch { /* ignore */ }
+    }
+    if (typeof s.mobile_quick_nav_hidden === 'boolean') {
+      setMobileQuickNavHidden(s.mobile_quick_nav_hidden);
+      try { window.localStorage.setItem('pp_mobile_quick_nav_hidden', s.mobile_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
+    }
+    if (s.floating_quick_nav) {
+      const cleanFloat = normalizeFloatingQuickNav(s.floating_quick_nav);
+      setFloatingQuickNav(cleanFloat);
+      try { window.localStorage.setItem('pp_floating_quick_nav', JSON.stringify(cleanFloat)); } catch { /* ignore */ }
+    }
+    if (typeof s.floating_quick_nav_hidden === 'boolean') {
+      setFloatingQuickNavHidden(s.floating_quick_nav_hidden);
+      try { window.localStorage.setItem('pp_floating_quick_nav_hidden', s.floating_quick_nav_hidden ? '1' : '0'); } catch { /* ignore */ }
+    }
+    if (s.floating_quick_nav_layout) {
+      const cleanLayout = normalizeFloatingQuickNavLayout(s.floating_quick_nav_layout);
+      setFloatingQuickNavLayout(cleanLayout);
+      try { window.localStorage.setItem('pp_floating_quick_nav_layout', cleanLayout); } catch { /* ignore */ }
+    }
+    if (typeof s.floating_quick_nav_show_customize === 'boolean') {
+      setFloatingQuickNavShowCustomize(s.floating_quick_nav_show_customize);
+      try {
+        window.localStorage.setItem(
+          'pp_floating_quick_nav_show_customize',
+          s.floating_quick_nav_show_customize ? '1' : '0',
+        );
+      } catch { /* ignore */ }
+    }
+    setAppTitleInput(s.app_title || '');
+    setEnabledModules(normalizeEnabledModules(s.enabled_modules));
+    setSidebarLayout(normalizeSidebarLayout(s.sidebar_layout));
     setShopName(s.shop_name || '');
     setShopPhone(s.shop_phone || '');
     setShopAddress(s.shop_address || '');
@@ -446,6 +746,35 @@ export function SettingsView({
     setShopRefundPolicy(s.shop_refund_policy || '');
     setCheckoutTaxNote(s.checkout_tax_note || '');
     setPublicMaskCustomerName(s.public_mask_customer_name !== false);
+    setS3Endpoint(s.backup_s3_endpoint || '');
+    setS3Region(s.backup_s3_region || 'auto');
+    setS3Bucket(s.backup_s3_bucket || '');
+    setS3Prefix(s.backup_s3_prefix ?? 'finmark/');
+    setS3AccessKey(s.backup_s3_access_key || '');
+    setS3SecretKey(s.backup_s3_secret_key || '');
+    setS3HasSecret(Boolean(s.backup_s3_has_secret));
+    setAutoBackupEnabled(Boolean(s.backup_auto_enabled));
+    setAutoBackupTarget((s.backup_auto_target as BackupAutoTarget) || 's3');
+    setAutoBackupMode((s.backup_auto_mode as BackupScheduleMode) || 'daily');
+    setAutoBackupInterval(String(s.backup_auto_interval || 1));
+    setAutoBackupTime(s.backup_auto_time || '02:00');
+    setAutoBackupDow(typeof s.backup_auto_dow === 'number' ? s.backup_auto_dow : 1);
+    setAutoBackupDom(typeof s.backup_auto_dom === 'number' ? s.backup_auto_dom : 1);
+    setAutoBackupCron(s.backup_auto_cron || '0 2 * * *');
+    setAutoBackupIncludeSecrets(s.backup_auto_include_secrets !== false);
+    setAutoBackupFormat(s.backup_auto_format === 'sql' ? 'sql' : 'json');
+    setAutoBackupCompress(s.backup_auto_compress !== false);
+    setAutoBackupLastRunAt(s.backup_auto_last_run_at || '');
+    setAutoBackupLastStatus(s.backup_auto_last_status || '');
+    setRetentionCount(String(s.backup_retention_count ?? 7));
+    setRetentionDays(String(s.backup_retention_days ?? 7));
+    setAutoBackupHasPassword(Boolean(s.backup_auto_has_password));
+    setAutoBackupPassword('');
+    setSearchDebounceMs(
+      typeof s.search_debounce_ms === 'number' && Number.isFinite(s.search_debounce_ms)
+        ? String(Math.min(5000, Math.max(0, Math.round(s.search_debounce_ms))))
+        : '250',
+    );
     setReceiptFooter(s.receipt_footer || 'Cảm ơn Quý khách và hẹn gặp lại!');
     setQrSubtitle(s.qr_subtitle || 'Quét mã VietQR để thanh toán');
     setQrPresetTags(s.qr_preset_tags?.length ? s.qr_preset_tags : DEFAULT_QR_TAGS);
@@ -459,19 +788,43 @@ export function SettingsView({
     setCatalogPresetItems(Array.isArray(s.catalog_preset_items) ? s.catalog_preset_items : []);
     setPrefixes(s.order_prefixes);
     setStrictWhitelist(s.strict_email_whitelist);
+    const dedupeParts = splitDedupeWindow(typeof s.dedupe_window_seconds === 'number' ? s.dedupe_window_seconds : 600);
+    setDedupeWindowValue(dedupeParts.value);
+    setDedupeWindowUnit(dedupeParts.unit);
+    setPreciousCronMinutes(String(typeof s.precious_cron_minutes === 'number' ? s.precious_cron_minutes : 30));
+    setReportExcludeRules(Array.isArray(s.report_exclude_rules) ? s.report_exclude_rules : []);
     setAllowedSendersText(s.allowed_email_senders.join('\n'));
     setTeleEnabled(s.telegram_enabled);
     setTeleToken(s.telegram_bot_token);
     setTeleChatId(s.telegram_chat_id);
+    setTeleHiddenChatId(s.telegram_hidden_chat_id || '');
+    setTeleHiddenMode(s.telegram_hidden_mode || 'same');
+    setTeleAllowedUsers((s.telegram_allowed_users || []).join(', '));
+    setTeleQrTtl(String(s.telegram_qr_ttl_minutes || 10));
+    setTeleMenuButtons(normalizeTelegramMenuButtons(s.telegram_menu_buttons));
+    setTeleMenuColumns(normalizeTelegramMenuColumns(s.telegram_menu_columns));
+    setChartImageScale(String(normalizeChartImageScale(s.chart_image_scale)));
     setAiFallbackEnabled(s.ai_fallback_enabled);
-    setAiModel(s.ai_model || '@cf/meta/llama-3.1-8b-instruct-fp8');
+    setAiModel(s.ai_model && !['@cf/meta/llama-3.1-8b-instruct-fp8', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/google/gemma-3-12b-it'].includes(s.ai_model) ? s.ai_model : '@cf/meta/llama-3.2-3b-instruct');
     setAiProvider(s.ai_provider === 'openai_compatible' ? 'openai_compatible' : 'workers_ai');
     setAiCustomBaseUrl(s.ai_custom_base_url || '');
     setAiCustomApiKey(s.ai_custom_api_key || '');
     setAiCustomTextModel(s.ai_custom_text_model || '');
     setAiCustomVisionModel(s.ai_custom_vision_model || '');
     setAiWorkersFallback(s.ai_workers_fallback !== false);
+    setAiFallbackTelegramNotify(Boolean(s.ai_fallback_telegram_notify));
+    setAiSystemPrompts({
+      receipt_scan: resolveAiPrompt('receipt_scan', s.ai_receipt_prompt),
+      classifier: resolveAiPrompt('classifier', s.ai_classifier_prompt),
+      rule_generator: resolveAiPrompt('rule_generator', s.ai_rule_generator_prompt),
+      verify_receipt: resolveAiPrompt('verify_receipt', s.ai_verify_receipt_prompt),
+      scan_menu: resolveAiPrompt('scan_menu', s.ai_scan_menu_prompt),
+      savings_book: resolveAiPrompt('savings_book', s.ai_savings_book_prompt),
+    });
     setShowCustomAiKey(false);
+    setRevealedAiKeyValue(null);
+    setShowCatalogKey(false);
+    setRevealedCatalogKeyValue(null);
     setStaffViewerEnabled(s.staff_viewer_enabled);
     setStaffAllowedBanks(s.staff_allowed_banks || []);
     setReceiptStyle(s.receipt_style || DEFAULT_RECEIPT_STYLE);
@@ -480,6 +833,17 @@ export function SettingsView({
     setGoogleAuthEnabled(Boolean(s.google_auth_enabled));
     setGoogleClientId(s.google_client_id || '');
     setAdminAllowedEmailsText(Array.isArray(s.admin_allowed_emails) ? s.admin_allowed_emails.join('\n') : '');
+    setDomainLockEnabled(Boolean(s.domain_lock_enabled));
+    const loadedDomains = Array.isArray(s.allowed_domains) ? s.allowed_domains : [];
+    if (loadedDomains.length > 0) {
+      setAllowedDomainsText(loadedDomains.join('\n'));
+    } else {
+      const autoHost =
+        typeof window !== 'undefined' && !isLocalDevHost(window.location.hostname)
+          ? normalizeDomainHost(window.location.hostname) || ''
+          : '';
+      setAllowedDomainsText(autoHost);
+    }
   };
 
   const load = useCallback(async () => {
@@ -489,6 +853,9 @@ export function SettingsView({
         api.listBankAccounts(),
       ]);
       applyLoaded(settingsRes.data);
+      if (settingsRes.data.telegram_bot_token) {
+        void api.getTelegramWebhookInfo().then((w) => setTeleWebhookInfo(w.data)).catch(() => {});
+      }
       setAccounts(accountsRes.data);
       if (accountsRes.data.length > 0) {
         setNewMakeDefault(false);
@@ -550,6 +917,24 @@ export function SettingsView({
     [allowedSendersText],
   );
 
+  const parsedAllowedDomains = useMemo(
+    () => parseAllowedDomains(allowedDomainsText),
+    [allowedDomainsText],
+  );
+  const invalidDomainTokens = useMemo(
+    () => findInvalidDomainTokens(allowedDomainsText),
+    [allowedDomainsText],
+  );
+  const domainLockValidation = useMemo(
+    () =>
+      validateDomainLockConfig({
+        enabled: domainLockEnabled,
+        allowedDomains: parsedAllowedDomains,
+        currentHost: typeof window !== 'undefined' ? window.location.hostname : '',
+      }),
+    [domainLockEnabled, parsedAllowedDomains],
+  );
+
   const parsedAdminAllowedEmails = useMemo(
     () =>
       adminAllowedEmailsText
@@ -559,9 +944,43 @@ export function SettingsView({
     [adminAllowedEmailsText],
   );
 
+  const sidebarLayoutJson = useMemo(() => JSON.stringify(sidebarLayout), [sidebarLayout]);
+  const savedSidebarLayoutJson = useMemo(
+    () => (settings ? JSON.stringify(normalizeSidebarLayout(settings.sidebar_layout)) : ''),
+    [settings?.sidebar_layout],
+  );
+  const catalogMappingJson = useMemo(() => JSON.stringify(sanitizeCatalogMapping(catalogMapping)), [catalogMapping]);
+  const savedCatalogMappingJson = useMemo(
+    () => (settings ? JSON.stringify(sanitizeCatalogMapping(settings.catalog_mapping || DEFAULT_CATALOG_MAPPING)) : ''),
+    [settings?.catalog_mapping],
+  );
+  const catalogPresetItemsJson = useMemo(() => JSON.stringify(catalogPresetItems), [catalogPresetItems]);
+  const savedCatalogPresetItemsJson = useMemo(
+    () => (settings ? JSON.stringify(settings.catalog_preset_items || []) : ''),
+    [settings?.catalog_preset_items],
+  );
+  const reportExcludeRulesJson = useMemo(() => JSON.stringify(reportExcludeRules), [reportExcludeRules]);
+  const savedReportExcludeRulesJson = useMemo(
+    () => (settings ? JSON.stringify(settings.report_exclude_rules || []) : ''),
+    [settings?.report_exclude_rules],
+  );
+  const teleMenuButtonsJson = useMemo(() => JSON.stringify(teleMenuButtons), [teleMenuButtons]);
+  const savedTeleMenuButtonsJson = useMemo(
+    () => (settings ? JSON.stringify(normalizeTelegramMenuButtons(settings.telegram_menu_buttons)) : ''),
+    [settings?.telegram_menu_buttons],
+  );
+  const receiptStyleJson = useMemo(() => JSON.stringify(receiptStyle), [receiptStyle]);
+  const savedReceiptStyleJson = useMemo(
+    () => (settings ? JSON.stringify(settings.receipt_style || DEFAULT_RECEIPT_STYLE) : ''),
+    [settings?.receipt_style],
+  );
+
   const isDirty = useMemo(() => {
     if (!settings) return false;
     return (
+      appTitleInput.trim() !== (settings.app_title || '') ||
+      enabledModules.join(',') !== normalizeEnabledModules(settings.enabled_modules).join(',') ||
+      sidebarLayoutJson !== savedSidebarLayoutJson ||
       shopName.trim() !== (settings.shop_name || '') ||
       shopPhone.trim() !== (settings.shop_phone || '') ||
       shopAddress.trim() !== (settings.shop_address || '') ||
@@ -570,6 +989,15 @@ export function SettingsView({
       shopRefundPolicy.trim() !== (settings.shop_refund_policy || '') ||
       checkoutTaxNote.trim() !== (settings.checkout_tax_note || '') ||
       publicMaskCustomerName !== (settings.public_mask_customer_name !== false) ||
+      (() => {
+        const parsed = Number(searchDebounceMs);
+        const cur = Number.isFinite(parsed) ? Math.min(5000, Math.max(0, Math.round(parsed))) : 250;
+        const saved =
+          typeof settings.search_debounce_ms === 'number' && Number.isFinite(settings.search_debounce_ms)
+            ? Math.min(5000, Math.max(0, Math.round(settings.search_debounce_ms)))
+            : 250;
+        return cur !== saved;
+      })() ||
       receiptFooter.trim() !== (settings.receipt_footer || '') ||
       qrSubtitle.trim() !== (settings.qr_subtitle || '') ||
       qrPresetTags.join(',') !== (settings.qr_preset_tags || []).join(',') ||
@@ -577,68 +1005,135 @@ export function SettingsView({
       billSeqMode !== (settings.bill_seq_mode || 'date_random') ||
       billNextSeq !== (settings.bill_next_seq || 1) ||
       catalogApiUrl.trim() !== (settings.catalog_api_url || '') ||
-      catalogApiKey.trim() !== (settings.catalog_api_key || '') ||
-      JSON.stringify(sanitizeCatalogMapping(catalogMapping)) !==
-        JSON.stringify(sanitizeCatalogMapping(settings.catalog_mapping || DEFAULT_CATALOG_MAPPING)) ||
-      JSON.stringify(catalogPresetItems) !== JSON.stringify(settings.catalog_preset_items || []) ||
+      (catalogApiKey.trim() !== (settings.catalog_api_key || '') && (revealedCatalogKeyValue === null || catalogApiKey.trim() !== revealedCatalogKeyValue.trim())) ||
+      catalogMappingJson !== savedCatalogMappingJson ||
+      catalogPresetItemsJson !== savedCatalogPresetItemsJson ||
       prefixes.join(',') !== settings.order_prefixes.join(',') ||
       strictWhitelist !== settings.strict_email_whitelist ||
+      toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) !==
+        (typeof settings.dedupe_window_seconds === 'number' ? settings.dedupe_window_seconds : 600) ||
+      (Number(preciousCronMinutes) || 0) !== (typeof settings.precious_cron_minutes === 'number' ? settings.precious_cron_minutes : 30) ||
+      reportExcludeRulesJson !== savedReportExcludeRulesJson ||
       parsedSenders.join('\n') !== settings.allowed_email_senders.join('\n') ||
       teleEnabled !== settings.telegram_enabled ||
       teleToken.trim() !== settings.telegram_bot_token ||
       teleChatId.trim() !== settings.telegram_chat_id ||
+      teleHiddenChatId.trim() !== (settings.telegram_hidden_chat_id || '') ||
+      teleHiddenMode !== (settings.telegram_hidden_mode || 'same') ||
+      teleAllowedUsers
+        .split(/[\s,;]+/)
+        .map((v) => v.trim())
+        .filter((v) => /^-?\d{4,20}$/.test(v))
+        .join(',') !== (settings.telegram_allowed_users || []).join(',') ||
+      Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)) !== (settings.telegram_qr_ttl_minutes || 10) ||
+      teleMenuButtonsJson !== savedTeleMenuButtonsJson ||
+      teleMenuColumns !== normalizeTelegramMenuColumns(settings.telegram_menu_columns) ||
+      (parseChartImageQualityInput(chartImageScale) ?? normalizeChartImageScale(settings.chart_image_scale)) !== normalizeChartImageScale(settings.chart_image_scale) ||
       aiFallbackEnabled !== settings.ai_fallback_enabled ||
       aiModel.trim() !== settings.ai_model ||
       aiProvider !== (settings.ai_provider || 'workers_ai') ||
       aiCustomBaseUrl.trim() !== (settings.ai_custom_base_url || '') ||
-      aiCustomApiKey.trim() !== (settings.ai_custom_api_key || '') ||
+      (aiCustomApiKey.trim() !== (settings.ai_custom_api_key || '') && (revealedAiKeyValue === null || aiCustomApiKey.trim() !== revealedAiKeyValue.trim())) ||
       aiCustomTextModel.trim() !== (settings.ai_custom_text_model || '') ||
       aiCustomVisionModel.trim() !== (settings.ai_custom_vision_model || '') ||
       aiWorkersFallback !== (settings.ai_workers_fallback !== false) ||
+      aiFallbackTelegramNotify !== Boolean(settings.ai_fallback_telegram_notify) ||
+      AI_PROMPT_DEFINITIONS.some(
+        (def) => sanitizeAiPromptByKey(def.key, aiSystemPrompts[def.key]) !== sanitizeAiPromptByKey(def.key, settings[def.settingKey]),
+      ) ||
       staffViewerEnabled !== settings.staff_viewer_enabled ||
       staffAllowedBanks.join(',') !== (settings.staff_allowed_banks || []).join(',') ||
       receiptLogo !== (settings.receipt_logo || '') ||
-      JSON.stringify(receiptStyle) !== JSON.stringify(settings.receipt_style || DEFAULT_RECEIPT_STYLE) ||
+      receiptStyleJson !== savedReceiptStyleJson ||
       googleAuthEnabled !== Boolean(settings.google_auth_enabled) ||
+      s3Endpoint.trim() !== (settings.backup_s3_endpoint || '') ||
+      (s3Region.trim() || 'auto') !== (settings.backup_s3_region || 'auto') ||
+      s3Bucket.trim() !== (settings.backup_s3_bucket || '') ||
+      s3Prefix !== (settings.backup_s3_prefix ?? 'finmark/') ||
+      s3AccessKey.trim() !== (settings.backup_s3_access_key || '') ||
+      s3SecretKey.trim() !== (settings.backup_s3_secret_key || '') ||
       googleClientId.trim() !== (settings.google_client_id || '') ||
-      parsedAdminAllowedEmails.join('\n') !== (settings.admin_allowed_emails || []).join('\n')
+      parsedAdminAllowedEmails.join('\n') !== (settings.admin_allowed_emails || []).join('\n') ||
+      domainLockEnabled !== Boolean(settings.domain_lock_enabled) ||
+      ((settings.allowed_domains || []).length > 0 || domainLockEnabled
+        ? parsedAllowedDomains.join('\n') !== (settings.allowed_domains || []).join('\n')
+        : parsedAllowedDomains.join('\n') !== (currentBrowserHost || ''))
     );
   }, [
     settings,
+    appTitleInput,
+    enabledModules,
     shopName,
     shopPhone,
     shopAddress,
+    shopEmail,
+    shopTaxId,
+    shopRefundPolicy,
+    checkoutTaxNote,
+    publicMaskCustomerName,
+    searchDebounceMs,
     receiptFooter,
     qrSubtitle,
     qrPresetTags,
     billPrefix,
     billSeqMode,
     billNextSeq,
+    sidebarLayoutJson,
+    savedSidebarLayoutJson,
     catalogApiUrl,
     catalogApiKey,
-    catalogMapping,
-    catalogPresetItems,
+    revealedCatalogKeyValue,
+    catalogMappingJson,
+    savedCatalogMappingJson,
+    catalogPresetItemsJson,
+    savedCatalogPresetItemsJson,
     prefixes,
     strictWhitelist,
+    dedupeWindowValue,
+    dedupeWindowUnit,
+    preciousCronMinutes,
+    reportExcludeRulesJson,
+    savedReportExcludeRulesJson,
     parsedSenders,
     teleEnabled,
     teleToken,
     teleChatId,
+    teleHiddenChatId,
+    teleHiddenMode,
+    teleAllowedUsers,
+    teleQrTtl,
+    teleMenuButtonsJson,
+    savedTeleMenuButtonsJson,
+    teleMenuColumns,
+    chartImageScale,
     aiFallbackEnabled,
     aiModel,
     aiProvider,
     aiCustomBaseUrl,
     aiCustomApiKey,
+    revealedAiKeyValue,
     aiCustomTextModel,
     aiCustomVisionModel,
     aiWorkersFallback,
+    aiFallbackTelegramNotify,
+    aiSystemPrompts,
     staffViewerEnabled,
     staffAllowedBanks,
     receiptLogo,
-    receiptStyle,
+    receiptStyleJson,
+    savedReceiptStyleJson,
+    s3Endpoint,
+    s3Region,
+    s3Bucket,
+    s3Prefix,
+    s3AccessKey,
+    s3SecretKey,
     googleAuthEnabled,
     googleClientId,
     parsedAdminAllowedEmails,
+    domainLockEnabled,
+    parsedAllowedDomains,
+    currentBrowserHost,
   ]);
 
   const addQrTag = () => {
@@ -822,19 +1317,19 @@ export function SettingsView({
       divider_style: 'auto',
     }));
     if (activePresetEmblem) {
-      setReceiptLogo(generatePresetLogoPngDataUrl(activePresetEmblem, tpl.defaultAccent, shopName.trim() || 'Pay Personal'));
+      setReceiptLogo(generatePresetLogoPngDataUrl(activePresetEmblem, tpl.defaultAccent, shopName.trim() || 'Finmark'));
     }
   };
 
   const updateAccentColor = (hex: string) => {
     setReceiptStyle((prev) => ({ ...prev, accent_color: hex }));
     if (activePresetEmblem) {
-      setReceiptLogo(generatePresetLogoPngDataUrl(activePresetEmblem, hex, shopName.trim() || 'Pay Personal'));
+      setReceiptLogo(generatePresetLogoPngDataUrl(activePresetEmblem, hex, shopName.trim() || 'Finmark'));
     }
   };
 
   const handleSelectPresetEmblem = (key: string) => {
-    const png = generatePresetLogoPngDataUrl(key, receiptStyle.accent_color, shopName.trim() || 'Pay Personal');
+    const png = generatePresetLogoPngDataUrl(key, receiptStyle.accent_color, shopName.trim() || 'Finmark');
     setActivePresetEmblem(key);
     setReceiptLogo(png);
     setReceiptStyle((prev) => ({ ...prev, show_logo: true }));
@@ -844,6 +1339,8 @@ export function SettingsView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setRestoreValidation(null);
+    setValidatingRestore(false);
     try {
       const compactUrl = await downscaleImageToLogoDataUrl(file);
       setActivePresetEmblem(null);
@@ -874,11 +1371,450 @@ export function SettingsView({
     }
   };
 
+  const handleAddExcludeRule = () => {
+    const keyword = newExcludeKeyword.trim();
+    const bankCode = newExcludeBank.trim().toUpperCase();
+    const accountNum = newExcludeAccount.trim();
+    const txType = newExcludeType;
+    if (!keyword && !bankCode && !accountNum && txType === 'all') {
+      notify('Vui lòng nhập ít nhất 1 điều kiện khớp (từ khoá, ngân hàng hoặc số tài khoản)', 'error');
+      return;
+    }
+    const name =
+      newExcludeName.trim() ||
+      [keyword && `Từ khoá: ${keyword}`, bankCode, accountNum].filter(Boolean).join(' · ') ||
+      'Quy tắc ẩn báo cáo';
+    const nextRule: ReportExcludeRule = {
+      id: `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: name.slice(0, 80),
+      enabled: true,
+      keyword: keyword || undefined,
+      bank_code: bankCode || undefined,
+      account_number: accountNum || undefined,
+      transaction_type: txType,
+    };
+    setReportExcludeRules((prev) => [...prev, nextRule].slice(0, 50));
+    setNewExcludeName('');
+    setNewExcludeKeyword('');
+    setNewExcludeBank('');
+    setNewExcludeAccount('');
+    setNewExcludeType('all');
+    notify('Đã thêm quy tắc — nhớ bấm "Lưu toàn bộ Cài đặt" hoặc "Áp dụng cho GD hiện có"');
+  };
+
+  const handleToggleExcludeRule = (ruleId: string) => {
+    setReportExcludeRules((prev) =>
+      prev.map((r) => (r.id === ruleId ? { ...r, enabled: !r.enabled } : r)),
+    );
+  };
+
+  const handleDeleteExcludeRule = (ruleId: string) => {
+    setReportExcludeRules((prev) => prev.filter((r) => r.id !== ruleId));
+  };
+
+  const handleApplyExcludeRulesNow = async () => {
+    setApplyingExcludeRules(true);
+    try {
+      const saved = await api.updateSettings({ report_exclude_rules: reportExcludeRules });
+      applyLoaded(saved.data);
+      const res = await api.applyReportExcludeRules(reportExcludeRules);
+      notify(
+        res.data.updated > 0
+          ? `Đã lưu quy tắc và ẩn ${res.data.updated} giao dịch hiện có khỏi báo cáo`
+          : 'Đã lưu quy tắc — không có thêm giao dịch nào mới khớp điều kiện',
+      );
+      onSettingsSaved?.();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Áp dụng quy tắc thất bại', 'error');
+    } finally {
+      setApplyingExcludeRules(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const res = await api.exportBackup(backupIncludeSecrets);
+      const payload = res.data;
+      const pass = backupPassword.trim();
+      const outData = pass ? await encryptBackupPayload(payload, pass) : payload;
+      const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(outData, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = pass ? `finmark-backup-${dateStr}.enc.json` : `finmark-backup-${dateStr}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      const txCount = payload.counts?.transactions ?? 0;
+      const accCount = payload.counts?.bank_accounts ?? 0;
+      notify(
+        pass
+          ? `Đã tải file sao lưu đã mã hoá (${txCount} giao dịch, ${accCount} tài khoản/thẻ)`
+          : `Đã tải file sao lưu (${txCount} giao dịch, ${accCount} tài khoản/thẻ)`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể tạo file sao lưu', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleDownloadSqlBackup = async (compress = false) => {
+    setBackupBusy(true);
+    try {
+      const res = await api.exportBackup(backupIncludeSecrets);
+      const payload = res.data;
+      const sqlText = serializeBackupToSql(payload);
+      const rawBytes = new TextEncoder().encode(sqlText);
+      const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      let blob: Blob;
+      let fileName: string;
+      let sizeNote = `${Math.max(1, Math.round(rawBytes.byteLength / 1024))} KB`;
+      if (compress) {
+        const gzBytes = await gzipCompress(rawBytes);
+        blob = new Blob([gzBytes as BlobPart], { type: 'application/gzip' });
+        fileName = `finmark-backup-${dateStr}.sql.gz`;
+        sizeNote = `${Math.max(1, Math.round(rawBytes.byteLength / 1024))} KB → ${Math.max(1, Math.round(gzBytes.byteLength / 1024))} KB`;
+      } else {
+        blob = new Blob([sqlText], { type: 'application/sql;charset=utf-8' });
+        fileName = `finmark-backup-${dateStr}.sql`;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      const txCount = payload.counts?.transactions ?? 0;
+      const walletCount = payload.counts?.wallets ?? 0;
+      const savingsCount = payload.counts?.savings_books ?? 0;
+      notify(
+        `Đã tải ${fileName} (${sizeNote} · ${txCount} giao dịch, ${walletCount} ví, ${savingsCount} sổ tiết kiệm)`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể tạo file sao lưu SQL', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleSelectRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const rawBytes = new Uint8Array(await file.arrayBuffer());
+      const text = isGzipBytes(rawBytes)
+        ? await gzipDecompressText(rawBytes)
+        : new TextDecoder().decode(rawBytes);
+      const trimmed = text.trimStart();
+      const lowerName = file.name.toLowerCase().replace(/\.gz$/, '');
+      const looksLikeSql =
+        lowerName.endsWith('.sql') ||
+        (!trimmed.startsWith('{') && /^(?:--|\/\*|DELETE|INSERT|BEGIN|PRAGMA)/i.test(trimmed));
+      if (looksLikeSql) {
+        const sqlPayload = parseSqlBackupToPayload(text);
+        setRestorePassword('');
+        setRestorePreview({
+          fileName: file.name,
+          encrypted: false,
+          payload: sqlPayload,
+          exported_at: sqlPayload.exported_at,
+          counts: sqlPayload.counts || {},
+        });
+        return;
+      }
+      const parsed = JSON.parse(text) as unknown;
+      if (isEncryptedBackupEnvelope(parsed)) {
+        setRestorePassword(backupPassword);
+        setRestorePreview({
+          fileName: file.name,
+          encrypted: true,
+          payload: parsed as unknown as Record<string, unknown>,
+          exported_at: parsed.exported_at,
+          counts: parsed.counts || {},
+        });
+        return;
+      }
+      const plain = parsed as FullBackupPayload;
+      if (!plain || plain.format !== 'finmark-backup' || plain.version !== 1 || !plain.tables) {
+        throw new Error('File không đúng định dạng sao lưu finmark-backup v1');
+      }
+      setRestorePassword('');
+      setRestorePreview({
+        fileName: file.name,
+        encrypted: false,
+        payload: plain,
+        exported_at: plain.exported_at,
+        counts: plain.counts || {},
+      });
+      setRestoreValidation(null);
+      setValidatingRestore(true);
+      api.validateBackup(plain)
+        .then((res) => setRestoreValidation(res.data))
+        .catch(() => setRestoreValidation(null))
+        .finally(() => setValidatingRestore(false));
+    } catch (err) {
+      setRestorePreview(null);
+      setRestoreValidation(null);
+      notify(err instanceof Error ? err.message : 'Không đọc được file sao lưu (.json hoặc .sql)', 'error');
+    }
+  };
+
+  const handleSaveAutoBackup = async () => {
+    if (autoBackupMode === 'cron') {
+      const check = validateCronExpression(autoBackupCron);
+      if (!check.valid) {
+        notify(check.error || 'Biểu thức Cron không hợp lệ', 'error');
+        return;
+      }
+    }
+    setAutoBackupSaving(true);
+    try {
+      const res = await api.updateSettings({
+        backup_auto_enabled: autoBackupEnabled,
+        backup_auto_target: autoBackupTarget,
+        backup_auto_mode: autoBackupMode,
+        backup_auto_interval: Math.max(1, Math.min(1440, Number(autoBackupInterval) || 1)),
+        backup_auto_time: autoBackupTime.trim() || '02:00',
+        backup_auto_dow: autoBackupDow,
+        backup_auto_dom: autoBackupDom,
+        backup_auto_cron: autoBackupCron.trim() || '0 2 * * *',
+        backup_auto_include_secrets: autoBackupIncludeSecrets,
+        backup_auto_format: autoBackupFormat,
+        backup_auto_compress: autoBackupCompress,
+        backup_retention_count: Math.max(0, Math.min(500, Math.round(Number(retentionCount) || 0))),
+        backup_retention_days: Math.max(0, Math.min(3650, Math.round(Number(retentionDays) || 0))),
+        ...(autoBackupPassword.trim() ? { backup_auto_password: autoBackupPassword.trim() } : {}),
+      });
+      setSettings(res.data);
+      notify('Đã lưu lịch sao lưu tự động');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu lịch sao lưu tự động thất bại', 'error');
+    } finally {
+      setAutoBackupSaving(false);
+    }
+  };
+
+  const handleSaveS3Config = async () => {
+    setS3Saving(true);
+    try {
+      const res = await api.updateSettings({
+        backup_s3_endpoint: s3Endpoint.trim(),
+        backup_s3_region: s3Region.trim() || 'auto',
+        backup_s3_bucket: s3Bucket.trim(),
+        backup_s3_prefix: s3Prefix.trim(),
+        backup_s3_access_key: s3AccessKey.trim(),
+        backup_s3_secret_key: s3SecretKey.trim(),
+      });
+      applyLoaded(res.data);
+      notify('Đã lưu cấu hình S3 / Cloudflare R2');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu cấu hình S3 / R2 thất bại', 'error');
+    } finally {
+      setS3Saving(false);
+    }
+  };
+
+  const handleAutoSetupR2 = async () => {
+    const token = r2ApiToken.trim();
+    if (!token) {
+      notify('Vui lòng dán Cloudflare API Token trước', 'error');
+      return;
+    }
+    setR2AutoBusy(true);
+    try {
+      const res = await api.autoSetupR2Backup({
+        api_token: token,
+        bucket: r2AutoBucket.trim() || s3Bucket.trim() || 'finmark-backups',
+        prefix: s3Prefix.trim() || 'finmark/',
+      });
+      const d = res.data;
+      setS3Endpoint(d.endpoint);
+      setS3Region(d.region);
+      setS3Bucket(d.bucket);
+      setS3Prefix(d.prefix);
+      if (d.access_key_id) setS3AccessKey(d.access_key_id);
+      if (d.has_secret) {
+        setS3HasSecret(true);
+        setS3SecretKey('');
+      }
+      setR2ApiToken('');
+      onSettingsSaved?.();
+      if (d.warning) {
+        notify(d.warning, 'info');
+      } else {
+        notify(
+          `Đã tự động cấu hình Cloudflare R2 (${d.bucket_created ? 'tạo mới' : 'kết nối'} bucket "${d.bucket}") và xác thực thành công`,
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Tự động cấu hình R2 thất bại', 'error');
+    } finally {
+      setR2AutoBusy(false);
+    }
+  };
+
+  const handleLoadS3List = async () => {
+    setS3LoadingList(true);
+    try {
+      const res = await api.listS3Backups();
+      setS3Items(res.data || []);
+      if (!res.data?.length) notify('Chưa có file sao lưu .json nào trong bucket S3 / R2', 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không đọc được danh sách S3 / R2', 'error');
+    } finally {
+      setS3LoadingList(false);
+    }
+  };
+
+  const handleUploadS3Backup = async () => {
+    setS3Uploading(true);
+    try {
+      const pass = backupPassword.trim() || undefined;
+      const res = await api.uploadS3Backup(backupIncludeSecrets, pass);
+      notify(
+        res.data.encrypted
+          ? `Đã sao lưu (đã mã hoá) lên S3 / R2: ${res.data.key}`
+          : `Đã sao lưu lên S3 / R2: ${res.data.key}`,
+      );
+      void handleLoadS3List();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Tải sao lưu lên S3 / R2 thất bại', 'error');
+    } finally {
+      setS3Uploading(false);
+    }
+  };
+
+  const handleRestoreFromS3 = async (key: string) => {
+    if (key.endsWith('.enc.json') && !backupPassword.trim()) {
+      notify('File này đã mã hoá — vui lòng nhập mật khẩu mã hoá / giải mã ở ô phía trên trước khi khôi phục', 'error');
+      return;
+    }
+    if (!window.confirm(`Khôi phục toàn bộ dữ liệu từ file "${key}" trên S3 / R2? Dữ liệu hiện tại sẽ bị thay thế.`)) {
+      return;
+    }
+    setS3RestoringKey(key);
+    try {
+      const res = await api.restoreS3Backup(key, backupPassword.trim() || undefined);
+      await load();
+      onSettingsSaved?.();
+      notify(`Đã khôi phục từ S3 / R2 (${res.data.counts?.transactions ?? 0} giao dịch)`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khôi phục từ S3 / R2 thất bại', 'error');
+    } finally {
+      setS3RestoringKey(null);
+    }
+  };
+
+  const handleLoadR2List = async () => {
+    setR2LoadingList(true);
+    try {
+      const res = await api.listR2Backups();
+      setR2Items(res.data || []);
+      if (!res.data?.length) notify('Chưa có file sao lưu .json nào trong R2 Bucket Binding', 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không đọc được danh sách R2 Binding', 'error');
+    } finally {
+      setR2LoadingList(false);
+    }
+  };
+
+  const handleUploadR2Backup = async () => {
+    setR2Uploading(true);
+    try {
+      const pass = backupPassword.trim() || undefined;
+      const res = await api.uploadR2Backup(backupIncludeSecrets, pass);
+      notify(
+        res.data.encrypted
+          ? `Đã sao lưu (đã mã hoá) lên R2 Binding: ${res.data.key}`
+          : `Đã sao lưu lên R2 Binding: ${res.data.key}`,
+      );
+      void handleLoadR2List();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Tải sao lưu lên R2 Binding thất bại', 'error');
+    } finally {
+      setR2Uploading(false);
+    }
+  };
+
+  const handleRestoreFromR2 = async (key: string) => {
+    if (key.endsWith('.enc.json') && !backupPassword.trim()) {
+      notify('File này đã mã hoá — vui lòng nhập mật khẩu mã hoá / giải mã ở ô phía trên trước khi khôi phục', 'error');
+      return;
+    }
+    if (!window.confirm(`Khôi phục toàn bộ dữ liệu từ file "${key}" trên Cloudflare R2? Dữ liệu hiện tại sẽ bị thay thế.`)) {
+      return;
+    }
+    setR2RestoringKey(key);
+    try {
+      const res = await api.restoreR2Backup(key, backupPassword.trim() || undefined);
+      await load();
+      onSettingsSaved?.();
+      notify(`Đã khôi phục từ R2 Binding (${res.data.counts?.transactions ?? 0} giao dịch)`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khôi phục từ R2 Binding thất bại', 'error');
+    } finally {
+      setR2RestoringKey(null);
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!restorePreview) return;
+    if (restorePreview.encrypted && !restorePassword.trim()) {
+      notify('Vui lòng nhập mật khẩu giải mã file sao lưu', 'error');
+      return;
+    }
+    const txCount = restorePreview.counts?.transactions ?? 0;
+    const accCount = restorePreview.counts?.bank_accounts ?? 0;
+    if (
+      !window.confirm(
+        `Khôi phục toàn bộ dữ liệu từ "${restorePreview.fileName}" (${txCount} giao dịch, ${accCount} tài khoản/thẻ)? Dữ liệu hiện tại sẽ được thay thế bằng bản sao lưu này.`,
+      )
+    ) {
+      return;
+    }
+    setRestoring(true);
+    try {
+      const res = await api.restoreBackup(
+        restorePreview.payload,
+        restorePreview.encrypted ? restorePassword.trim() : undefined,
+      );
+      setRestorePreview(null);
+      setRestoreValidation(null);
+      setRestorePassword('');
+      await load();
+      onSettingsSaved?.();
+      notify(`Đã khôi phục thành công (${res.data.counts?.transactions ?? 0} giao dịch)`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khôi phục dữ liệu thất bại', 'error');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (invalidDomainTokens.length > 0) {
+      notify(`Tên miền không hợp lệ: ${invalidDomainTokens.slice(0, 3).join(', ')}`, 'error');
+      return;
+    }
+    if (!domainLockValidation.ok) {
+      notify(domainLockValidation.error, 'error');
+      return;
+    }
     setSaving(true);
     try {
       const res = await api.updateSettings({
+        expected_revision: settings?.settings_revision,
+        app_title: appTitleInput.trim(),
+        enabled_modules: enabledModules,
+        sidebar_layout: sidebarLayout,
         shop_name: shopName.trim(),
         shop_phone: shopPhone.trim(),
         shop_address: shopAddress.trim(),
@@ -887,6 +1823,10 @@ export function SettingsView({
         shop_refund_policy: shopRefundPolicy.trim(),
         checkout_tax_note: checkoutTaxNote.trim(),
         public_mask_customer_name: publicMaskCustomerName,
+        search_debounce_ms: (() => {
+          const parsed = Number(searchDebounceMs);
+          return Number.isFinite(parsed) ? Math.min(5000, Math.max(0, Math.round(parsed))) : 250;
+        })(),
         receipt_footer: receiptFooter.trim(),
         receipt_logo: receiptLogo,
         receipt_style: receiptStyle,
@@ -901,10 +1841,23 @@ export function SettingsView({
         catalog_preset_items: catalogPresetItems,
         order_prefixes: prefixes,
         strict_email_whitelist: strictWhitelist,
+        dedupe_window_seconds: toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit),
+        precious_cron_minutes: Math.min(1440, Math.max(0, Math.round(Number(preciousCronMinutes) || 0))),
+        report_exclude_rules: reportExcludeRules,
         allowed_email_senders: parsedSenders,
         telegram_enabled: teleEnabled,
         telegram_bot_token: teleToken.trim(),
         telegram_chat_id: teleChatId.trim(),
+        telegram_hidden_chat_id: teleHiddenChatId.trim(),
+        telegram_hidden_mode: teleHiddenMode,
+        telegram_allowed_users: teleAllowedUsers
+          .split(/[\s,;]+/)
+          .map((v) => v.trim())
+          .filter((v) => /^-?\d{4,20}$/.test(v)),
+        telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
+        chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
         ai_fallback_enabled: aiFallbackEnabled,
         ai_model: aiModel.trim(),
         ai_provider: aiProvider,
@@ -913,11 +1866,31 @@ export function SettingsView({
         ai_custom_text_model: aiCustomTextModel.trim(),
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
+        ai_fallback_telegram_notify: aiFallbackTelegramNotify,
+        ai_receipt_prompt: sanitizeAiPromptByKey('receipt_scan', aiSystemPrompts.receipt_scan),
+        ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
+        ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', aiSystemPrompts.rule_generator),
+        ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', aiSystemPrompts.verify_receipt),
+        ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', aiSystemPrompts.scan_menu),
+        ai_savings_book_prompt: sanitizeAiPromptByKey('savings_book', aiSystemPrompts.savings_book),
         staff_viewer_enabled: staffViewerEnabled,
         staff_allowed_banks: staffAllowedBanks,
+        backup_s3_endpoint: s3Endpoint.trim(),
+        backup_s3_region: s3Region.trim() || 'auto',
+        backup_s3_bucket: s3Bucket.trim(),
+        backup_s3_prefix: s3Prefix.trim(),
+        backup_s3_access_key: s3AccessKey.trim(),
+        backup_s3_secret_key: s3SecretKey.trim(),
         google_auth_enabled: googleAuthEnabled,
         google_client_id: googleClientId.trim(),
         admin_allowed_emails: parsedAdminAllowedEmails,
+        domain_lock_enabled: domainLockEnabled,
+        allowed_domains:
+          domainLockEnabled || (settings?.allowed_domains || []).length > 0
+            ? parsedAllowedDomains
+            : parsedAllowedDomains.join('\n') !== (currentBrowserHost || '')
+              ? parsedAllowedDomains
+              : [],
       });
       applyLoaded(res.data);
       onSettingsSaved?.();
@@ -932,20 +1905,46 @@ export function SettingsView({
   const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanAccNum = normalizeAccountNumber(newAccNum);
-    if (!cleanAccNum || !newHolder.trim()) return;
+    const resolvedCode =
+      newBankCode === '__CUSTOM__'
+        ? newCustomBankCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '')
+        : newBankCode;
+    const resolvedName =
+      newBankCode === '__CUSTOM__' ? newCustomBankName.trim() || resolvedCode : undefined;
+    if (!resolvedCode || !cleanAccNum || !newHolder.trim()) {
+      notify('Vui lòng nhập mã ngân hàng / ví, số tài khoản và tên chủ tài khoản', 'error');
+      return;
+    }
     setSavingAcc(true);
     try {
       const cleanPrefix = newAccPrefix.trim().toUpperCase() || 'DH';
       const res = await api.createBankAccount({
-        bank_code: newBankCode,
+        bank_code: resolvedCode,
+        bank_name: resolvedName,
         account_number: cleanAccNum,
         account_holder: newHolder.trim().toUpperCase(),
         default_prefix: cleanPrefix,
+        aliases: newAccAliases,
+        account_type: newAccType,
+        credit_limit: newAccType === 'credit_card' ? Math.max(0, Number(newCreditLimit.replace(/[^\d]/g, '') || 0)) : 0,
+        statement_day: newAccType === 'credit_card' ? Number(newStmtDay || 25) : null,
+        payment_due_day: newAccType === 'credit_card' ? Number(newDueDay || 10) : null,
+        cashback_rate_pct: newAccType === 'credit_card' ? Math.max(0, Number(newCashbackRate || 0)) : 0,
+        cashback_cap_monthly: newAccType === 'credit_card' ? Math.max(0, Number(newCashbackCap.replace(/[^\d]/g, '') || 0)) : 0,
         is_default: accounts.length === 0 || newMakeDefault,
       });
       setAccounts(res.data);
       setNewAccNum('');
+      setNewCustomBankCode('');
+      setNewCustomBankName('');
       setNewHolder('');
+      setNewAccAliases('');
+      setNewAccType('bank');
+      setNewCreditLimit('');
+      setNewStmtDay('25');
+      setNewDueDay('10');
+      setNewCashbackRate('');
+      setNewCashbackCap('');
       setNewMakeDefault(false);
       onSettingsSaved?.();
       notify('Đã lưu tài khoản ngân hàng — toàn bộ màn hình QR & Thu tiền sẽ tự dùng ngay');
@@ -967,14 +1966,35 @@ export function SettingsView({
     }
   };
 
+  const handleSaveAliases = async (id: number) => {
+    setSavingAliasId(id);
+    try {
+      const res = await api.updateBankAccount(id, { aliases: editingAliasInput });
+      setAccounts(res.data);
+      setEditingAliasAccId(null);
+      onSettingsSaved?.();
+      notify('Đã cập nhật alias cho tài khoản ngân hàng');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Cập nhật alias thất bại', 'error');
+    } finally {
+      setSavingAliasId(null);
+    }
+  };
+
   const handleDeleteAcc = async (id: number) => {
     try {
-      await api.deleteBankAccount(id);
+      const res = await api.deleteBankAccount(id, deleteAccWithTx);
+      const delCount = res.data?.deleted_transactions || 0;
       setConfirmDelId(null);
+      setDeleteAccWithTx(false);
       const refreshed = await api.listBankAccounts();
       setAccounts(refreshed.data);
       onSettingsSaved?.();
-      notify('Đã xoá tài khoản khỏi danh bạ');
+      notify(
+        deleteAccWithTx
+          ? `Đã xoá tài khoản và ${delCount} giao dịch liên quan`
+          : 'Đã xoá tài khoản khỏi danh bạ (giữ nguyên giao dịch)',
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Xoá tài khoản thất bại', 'error');
     }
@@ -1116,6 +2136,13 @@ export function SettingsView({
         ai_custom_text_model: aiCustomTextModel.trim(),
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
+        ai_fallback_telegram_notify: aiFallbackTelegramNotify,
+        ai_receipt_prompt: sanitizeAiPromptByKey('receipt_scan', aiSystemPrompts.receipt_scan),
+        ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
+        ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', aiSystemPrompts.rule_generator),
+        ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', aiSystemPrompts.verify_receipt),
+        ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', aiSystemPrompts.scan_menu),
+        ai_savings_book_prompt: sanitizeAiPromptByKey('savings_book', aiSystemPrompts.savings_book),
       });
       applyLoaded(res.data);
       onSettingsSaved?.();
@@ -1146,6 +2173,8 @@ export function SettingsView({
           ai_custom_text_model: aiCustomTextModel.trim(),
           ai_custom_vision_model: aiCustomVisionModel.trim(),
           ai_workers_fallback: aiWorkersFallback,
+          ai_fallback_telegram_notify: aiFallbackTelegramNotify,
+          ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
         },
       });
       setAiTestResult(res.data);
@@ -1168,22 +2197,103 @@ export function SettingsView({
     }
   };
 
+  const handleSaveTelegram = async () => {
+    const parsedChartScale = parseChartImageQualityInput(chartImageScale);
+    if (parsedChartScale === null) {
+      notify('Chất lượng ảnh biểu đồ phải từ 1x đến 4x (hoặc chiều rộng 640 đến 2560 px)', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const parsedAllowed = teleAllowedUsers
+        .split(/[\s,;]+/)
+        .map((v) => v.trim())
+        .filter((v) => /^-?\d{4,20}$/.test(v));
+      const saved = await api.updateSettings({
+        telegram_enabled: teleEnabled,
+        telegram_bot_token: teleToken.trim(),
+        telegram_chat_id: teleChatId.trim(),
+        telegram_hidden_chat_id: teleHiddenChatId.trim(),
+        telegram_hidden_mode: teleHiddenMode,
+        telegram_allowed_users: parsedAllowed,
+        telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
+        chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
+      });
+      applyLoaded(saved.data);
+      notify('Đã lưu cấu hình Telegram!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu cấu hình Telegram thất bại', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleTestTelegram = async () => {
     setTestingTele(true);
     try {
+      const parsedAllowed = teleAllowedUsers
+        .split(/[\s,;]+/)
+        .map((v) => v.trim())
+        .filter((v) => /^-?\d{4,20}$/.test(v));
       const saved = await api.updateSettings({
         telegram_enabled: true,
         telegram_bot_token: teleToken.trim(),
         telegram_chat_id: teleChatId.trim(),
+        telegram_hidden_chat_id: teleHiddenChatId.trim(),
+        telegram_hidden_mode: teleHiddenMode,
+        telegram_allowed_users: parsedAllowed,
+        telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
+        chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
       });
       applyLoaded(saved.data);
       const res = await api.testTelegram();
-      if (res.data.ok) notify('Đã gửi tin nhắn mẫu tới Telegram của bạn!');
+      if (res.data.ok) notify('Đã gửi tin nhắn mẫu tới tất cả Chat ID Telegram!');
       else notify(res.data.description || 'Gửi Telegram thất bại — hãy kiểm tra lại mã bot và Chat ID', 'error');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi kết nối Telegram', 'error');
     } finally {
       setTestingTele(false);
+    }
+  };
+
+  const handleSetupTelegramBot = async () => {
+    setSettingUpBot(true);
+    try {
+      const parsedAllowed = teleAllowedUsers
+        .split(/[\s,;]+/)
+        .map((v) => v.trim())
+        .filter((v) => /^-?\d{4,20}$/.test(v));
+      const saved = await api.updateSettings({
+        telegram_enabled: teleEnabled,
+        telegram_bot_token: teleToken.trim(),
+        telegram_chat_id: teleChatId.trim(),
+        telegram_hidden_chat_id: teleHiddenChatId.trim(),
+        telegram_hidden_mode: teleHiddenMode,
+        telegram_allowed_users: parsedAllowed,
+        telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_menu_buttons: teleMenuButtons,
+        telegram_menu_columns: teleMenuColumns,
+        chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
+      });
+      applyLoaded(saved.data);
+      const res = await api.setupTelegramBot();
+      if (res.data.info) setTeleWebhookInfo(res.data.info);
+      if (showTeleWebhookSecret) {
+        void api.revealTelegramWebhookSecret().then((r) => setTeleWebhookSecret(r.data.telegram_webhook_secret || '')).catch(() => {});
+      }
+      if (res.data.ok) {
+        notify('Đã kích hoạt Bot Telegram, Webhook & Menu lệnh (/menu, /homnay, /the)!');
+      } else {
+        notify(res.data.description || 'Không thể kích hoạt Bot Telegram', 'error');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lỗi cài đặt Webhook Bot Telegram', 'error');
+    } finally {
+      setSettingUpBot(false);
     }
   };
 
@@ -1281,7 +2391,7 @@ export function SettingsView({
             type="button"
             className={aiFallbackEnabled ? 'badge badge-success' : 'badge badge-neutral'}
             style={{ cursor: 'pointer', border: 'none' }}
-            onClick={() => setSubTab('parser')}
+            onClick={() => setSubTab('inbound')}
             title="Mở nhanh cài đặt AI"
           >
             {!aiFallbackEnabled
@@ -1312,19 +2422,30 @@ export function SettingsView({
         )}
       </div>
 
-      {/* Sub-tabs navigation */}
+      {/* Sub-tabs navigation (8 focused tabs) */}
       <div style={{ marginBottom: 18 }}>
-        <div className="segmented" role="tablist" aria-label="Nhóm cấu hình">
+        <div className="segmented" role="tablist" aria-label="Nhóm cấu hình" style={{ flexWrap: 'wrap', gap: 4 }}>
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'accounts'}
-            className={subTab === 'accounts' ? 'is-active' : ''}
-            onClick={() => setSubTab('accounts')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            aria-selected={subTab === 'store'}
+            className={subTab === 'store' ? 'is-active' : ''}
+            onClick={() => setSubTab('store')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
-            <Landmark size={14} aria-hidden="true" />
-            <span>Tài khoản NH &amp; Cửa hàng ({accounts.length})</span>
+            <Store size={14} aria-hidden="true" />
+            <span>Cửa hàng &amp; QR</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'navigation'}
+            className={subTab === 'navigation' ? 'is-active' : ''}
+            onClick={() => setSubTab('navigation')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>Sidebar &amp; Điều hướng</span>
           </button>
           <button
             type="button"
@@ -1332,32 +2453,87 @@ export function SettingsView({
             aria-selected={subTab === 'receipt'}
             className={subTab === 'receipt' ? 'is-active' : ''}
             onClick={() => setSubTab('receipt')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <Palette size={14} aria-hidden="true" />
-            <span>Mẫu hoá đơn &amp; Logo</span>
+            <span>Hoá đơn &amp; Món</span>
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'alerts'}
-            className={subTab === 'alerts' ? 'is-active' : ''}
-            onClick={() => setSubTab('alerts')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            aria-selected={subTab === 'telegram'}
+            className={subTab === 'telegram' ? 'is-active' : ''}
+            onClick={() => setSubTab('telegram')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <Send size={14} aria-hidden="true" />
+            <span>Telegram Bot</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'voice'}
+            className={subTab === 'voice' ? 'is-active' : ''}
+            onClick={() => setSubTab('voice')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <Volume2 size={14} aria-hidden="true" />
-            <span>Telegram &amp; Loa đọc tiền</span>
+            <span>Loa &amp; Chuông</span>
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={subTab === 'parser'}
-            className={subTab === 'parser' ? 'is-active' : ''}
-            onClick={() => setSubTab('parser')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            aria-selected={subTab === 'inbound'}
+            className={subTab === 'inbound' ? 'is-active' : ''}
+            onClick={() => setSubTab('inbound')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <Mail size={14} aria-hidden="true" />
+            <span>Email &amp; Ẩn BC</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'ai'}
+            className={subTab === 'ai' ? 'is-active' : ''}
+            onClick={() => setSubTab('ai')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <Sparkles size={14} aria-hidden="true" />
-            <span>Mã đơn, Email &amp; AI</span>
+            <span>AI &amp; Lọc rác</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'staff'}
+            className={subTab === 'staff' ? 'is-active' : ''}
+            onClick={() => setSubTab('staff')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <Users size={14} aria-hidden="true" />
+            <span>Thu ngân</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'backup'}
+            className={subTab === 'backup' ? 'is-active' : ''}
+            onClick={() => setSubTab('backup')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <Database size={14} aria-hidden="true" />
+            <span>Sao lưu &amp; Khôi phục</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'reset'}
+            className={subTab === 'reset' ? 'is-active' : ''}
+            onClick={() => setSubTab('reset')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            <span>Reset dữ liệu</span>
           </button>
           <button
             type="button"
@@ -1365,189 +2541,75 @@ export function SettingsView({
             aria-selected={subTab === 'security'}
             className={subTab === 'security' ? 'is-active' : ''}
             onClick={() => setSubTab('security')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <Shield size={14} aria-hidden="true" />
-            <span>Thu ngân &amp; Bảo mật</span>
+            <span>Bảo mật &amp; Thiết bị</span>
           </button>
         </div>
       </div>
 
-      {/* Sub-tab 1 (outside settings form to avoid nested <form>): Bank Accounts CRUD */}
-      {subTab === 'accounts' && (
+      {subTab === 'navigation' && (
+        <>
         <section className="panel" style={{ marginBottom: 18 }}>
           <div className="panel-header">
             <div>
-              <h2>Tài khoản ngân hàng nhận tiền (Dùng chung toàn hệ thống)</h2>
+              <h2>Thanh điều hướng nhanh (Điện thoại)</h2>
               <p className="panel-sub">
-                Thiết lập 1 lần tại đây. Màn hình QR Quầy, Link thanh toán, Tạo mã VietQR và In hoá đơn sẽ tự chọn tài khoản mặc định mà không cần nhập lại.
+                Tuỳ chỉnh trực tiếp các nút truy cập nhanh dưới đáy màn hình điện thoại — không cần mở popup.
               </p>
             </div>
-            <span className="badge badge-neutral mono">{accounts.length} tài khoản</span>
           </div>
-
-          <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {accounts.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {accounts.map((a) => {
-                  const isDefault = Boolean(a.is_default) || (accounts.every((x) => !x.is_default) && accounts[0]?.id === a.id);
-                  return (
-                    <div
-                      key={a.id}
-                      className="flat-well"
-                      style={{
-                        padding: '11px 14px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 12,
-                        flexWrap: 'wrap',
-                        border: isDefault ? '1px solid var(--brand)' : undefined,
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                          <strong>{a.bank_name}</strong>
-                          <span className="mono" style={{ fontSize: '13.5px', fontWeight: 600 }}>
-                            {a.account_number}
-                          </span>
-                          <span className="badge badge-brand mono">{a.default_prefix}*</span>
-                          {isDefault && (
-                            <span className="badge badge-success">
-                              <CheckCircle2 size={11} aria-hidden="true" />
-                              <span>Mặc định</span>
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: '12.5px', color: 'var(--ink-muted)', marginTop: 3 }}>
-                          Chủ TK: <strong>{a.account_holder}</strong>
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        {!isDefault && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => void handleSetDefaultAcc(a.id)}
-                          >
-                            <Star size={13} aria-hidden="true" />
-                            <span>Đặt mặc định</span>
-                          </button>
-                        )}
-                        {confirmDelId !== a.id ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() => setConfirmDelId(a.id)}
-                            aria-label={`Xoá tài khoản ${a.account_number}`}
-                          >
-                            <Trash2 size={14} aria-hidden="true" />
-                          </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
-                              onClick={() => void handleDeleteAcc(a.id)}
-                            >
-                              Xoá?
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => setConfirmDelId(null)}
-                            >
-                              Huỷ
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flat-well" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
-                Chưa có tài khoản nào được lưu. Thêm tài khoản đầu tiên bên dưới để dùng ngay ở các màn hình thu tiền.
-              </div>
-            )}
-
-            <hr className="section-divider" />
-
-            <form onSubmit={handleAddAccount} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontSize: '13.5px', fontWeight: 600 }}>Thêm tài khoản ngân hàng mới</div>
-              <div className="form-grid">
-                <label className="field">
-                  <span className="field-label">Ngân hàng</span>
-                  <select
-                    className="select"
-                    value={newBankCode}
-                    onChange={(e) => setNewBankCode(e.target.value)}
-                  >
-                    {VIETQR_BANKS.map((b) => (
-                      <option key={b.code} value={b.code}>
-                        {b.shortName} ({b.code})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span className="field-label">Số tài khoản</span>
-                  <input
-                    className="input mono"
-                    placeholder="Nhập số tài khoản..."
-                    value={newAccNum}
-                    onChange={(e) => setNewAccNum(e.target.value)}
-                    required
-                  />
-                </label>
-              </div>
-
-              <div className="form-grid">
-                <label className="field">
-                  <span className="field-label">Chủ tài khoản (viết hoa không dấu)</span>
-                  <input
-                    className="input"
-                    placeholder="PHAM THANH NAM"
-                    value={newHolder}
-                    onChange={(e) => setNewHolder(e.target.value.toUpperCase())}
-                    required
-                  />
-                </label>
-                <label className="field">
-                  <span className="field-label">Tiền tố mã đơn mặc định</span>
-                  <input
-                    className="input mono"
-                    placeholder="DH"
-                    value={newAccPrefix}
-                    onChange={(e) => setNewAccPrefix(e.target.value.toUpperCase())}
-                  />
-                </label>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '13px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={accounts.length === 0 || newMakeDefault}
-                    onChange={(e) => setNewMakeDefault(e.target.checked)}
-                  />
-                  <span>Đặt làm tài khoản mặc định ngay khi thêm</span>
-                </label>
-                <button type="submit" className="btn btn-primary" disabled={savingAcc}>
-                  <Plus size={14} aria-hidden="true" />
-                  <span>{savingAcc ? 'Đang lưu...' : 'Thêm tài khoản ngân hàng'}</span>
-                </button>
-              </div>
-            </form>
+          <div className="panel-body">
+            <MobileQuickNavEditor
+              items={mobileQuickNav}
+              hidden={mobileQuickNavHidden}
+              enabledModules={enabledModules}
+              onSaved={(next, nextHidden) => {
+                setMobileQuickNav(next);
+                setMobileQuickNavHidden(nextHidden);
+                onQuickNavSaved?.(next, nextHidden);
+              }}
+            />
           </div>
         </section>
+
+        <section className="panel" style={{ marginTop: 14 }}>
+          <div className="panel-header">
+            <div>
+              <h2>Nút nổi truy cập nhanh</h2>
+              <p className="panel-sub">
+                Nút tròn nổi mặc định ở góc dưới bên phải, có thể kéo thả tự do. Bấm vào để mở nhanh Ghi giao dịch, Quét bill và các màn hình hay dùng.
+              </p>
+            </div>
+          </div>
+          <div className="panel-body">
+            <MobileQuickNavEditor
+              variant="floating"
+              items={floatingQuickNav}
+              hidden={floatingQuickNavHidden}
+              layout={floatingQuickNavLayout}
+              showCustomize={floatingQuickNavShowCustomize}
+              enabledModules={enabledModules}
+              onSaved={(next, nextHidden, nextLayout, nextShowCustomize) => {
+                const resolvedLayout = normalizeFloatingQuickNavLayout(nextLayout ?? floatingQuickNavLayout);
+                const resolvedShowCustomize =
+                  typeof nextShowCustomize === 'boolean' ? nextShowCustomize : floatingQuickNavShowCustomize;
+                setFloatingQuickNav(next);
+                setFloatingQuickNavHidden(nextHidden);
+                setFloatingQuickNavLayout(resolvedLayout);
+                setFloatingQuickNavShowCustomize(resolvedShowCustomize);
+                onFloatingQuickNavSaved?.(next, nextHidden, resolvedLayout, resolvedShowCustomize);
+              }}
+            />
+          </div>
+        </section>
+        </>
       )}
 
       {/* Centralized D1 Settings Form */}
       <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {subTab === 'accounts' && (
+        {subTab === 'store' && (
           <>
           <section className="panel">
             <div className="panel-header">
@@ -1564,6 +2626,19 @@ export function SettingsView({
 
             <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="form-grid">
+                <label className="field">
+                  <span className="field-label">Tên phần mềm / Giao diện</span>
+                  <input
+                    className="input"
+                    maxLength={80}
+                    placeholder="VD: Sổ Thu Chi Cá Nhân"
+                    value={appTitleInput}
+                    onChange={(e) => setAppTitleInput(e.target.value)}
+                  />
+                  <span className="field-hint">
+                    Hiển thị trên thanh tiêu đề, trang đăng nhập, tab trình duyệt và toàn bộ giao diện (để trống để dùng tên mặc định).
+                  </span>
+                </label>
                 <label className="field">
                   <span className="field-label">Tên cửa hàng / Shop</span>
                   <input
@@ -1645,6 +2720,50 @@ export function SettingsView({
                 />
                 <span>Che bớt tên khách hàng trên link thanh toán công khai <code>/pay/:slug</code></span>
               </label>
+
+              <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <div className="field-label" style={{ marginBottom: 2 }}>
+                      Độ trễ tìm kiếm tự động trên Lịch sử giao dịch (ms)
+                    </div>
+                    <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                      Chờ ngừng gõ đủ số mili-giây mới gọi API tìm kiếm (mặc định <strong>250ms</strong>, đặt <strong>0</strong> để tìm ngay mỗi ký tự hoặc bấm Enter để tìm tức thì).
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={5000}
+                      step={50}
+                      className="input mono"
+                      style={{ width: 96, textAlign: 'right' }}
+                      aria-label="Độ trễ tìm kiếm tự động (ms)"
+                      value={searchDebounceMs}
+                      onChange={(e) => setSearchDebounceMs(e.target.value)}
+                    />
+                    <span className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>ms</span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {[
+                    { value: '0', label: '0ms (Tức thì)' },
+                    { value: '250', label: '250ms (Mặc định)' },
+                    { value: '500', label: '500ms' },
+                    { value: '800', label: '800ms' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      className={`filter-chip${searchDebounceMs === preset.value ? ' is-active' : ''}`}
+                      onClick={() => setSearchDebounceMs(preset.value)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className="flat-well" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
                 Các thông tin pháp lý trên sẽ tự động điền vào trang{' '}
@@ -1772,7 +2891,21 @@ export function SettingsView({
             </div>
           </section>
 
-          <section className="panel" style={{ marginTop: 18 }}>
+          </>
+        )}
+
+        {subTab === 'navigation' && (
+          <SidebarManagerPanel
+            layout={sidebarLayout}
+            enabledModules={enabledModules}
+            onChangeLayout={setSidebarLayout}
+            onChangeEnabledModules={setEnabledModules}
+          />
+        )}
+
+        {subTab === 'receipt' && (
+          <>
+          <section className="panel" style={{ marginBottom: 18 }}>
             <div className="panel-header">
               <div>
                 <h2>Số hoá đơn / Mã đơn mặc định</h2>
@@ -1919,10 +3052,21 @@ export function SettingsView({
                         <button
                           type="button"
                           className="input-trailing-btn"
-                          onClick={() => {
+                          disabled={revealingCatalogKey}
+                          onClick={async () => {
                             if (catalogApiKey.includes('••••')) {
-                              setCatalogApiKey('');
-                              setShowCatalogKey(true);
+                              setRevealingCatalogKey(true);
+                              try {
+                                const res = await api.revealAiKey();
+                                const raw = res.data.catalog_api_key || '';
+                                setRevealedCatalogKeyValue(raw);
+                                setCatalogApiKey(raw);
+                                setShowCatalogKey(true);
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Không lấy được mã khoá đã lưu', 'error');
+                              } finally {
+                                setRevealingCatalogKey(false);
+                              }
                             } else {
                               setShowCatalogKey((v) => !v);
                             }
@@ -2688,14 +3832,14 @@ export function SettingsView({
                       <div className="r-logo-wrap">
                         <img
                           src={receiptLogo}
-                          alt={`Logo ${shopName.trim() || 'Pay Personal'}`}
+                          alt={`Logo ${shopName.trim() || 'Finmark'}`}
                           width={receiptStyle.logo_size}
                           height={receiptStyle.logo_size}
                           className={`r-logo-img is-${receiptStyle.logo_shape}`}
                         />
                       </div>
                     )}
-                    <div className="r-shop">{shopName.trim() || 'Pay Personal'}</div>
+                    <div className="r-shop">{shopName.trim() || 'Finmark'}</div>
                     {receiptStyle.custom_tagline && <div className="r-tagline">{receiptStyle.custom_tagline}</div>}
                     {shopAddress.trim() && <div className="r-sub">{shopAddress.trim()}</div>}
                     {shopPhone.trim() && <div className="r-sub">ĐT: {shopPhone.trim()}</div>}
@@ -2772,7 +3916,7 @@ export function SettingsView({
           </div>
         )}
 
-        {subTab === 'alerts' && (
+        {subTab === 'telegram' && (
           <>
             <section className="panel">
               <div className="panel-header">
@@ -2833,18 +3977,190 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  <label className="field">
-                    <span className="field-label">Chat ID người nhận (hoặc ID nhóm có dấu trừ -)</span>
+                  <div className="field">
+                    <label htmlFor="tele-chatid-input" className="field-label">
+                      Danh sách Chat ID nhận báo đơn (Cá nhân &amp; Nhóm)
+                    </label>
                     <input
+                      id="tele-chatid-input"
                       className="input mono"
-                      placeholder="VD: 987654321 hoặc -100123456789"
+                      placeholder="-1001234567890, 123456789 (ngăn cách bằng dấu phẩy)"
                       value={teleChatId}
                       onChange={(e) => setTeleChatId(e.target.value)}
                     />
-                  </label>
+                    <span className="field-hint">
+                      Nhập nhiều ID cá nhân hoặc ID nhóm (bắt đầu bằng -100...) cách nhau bởi dấu phẩy hoặc khoảng trắng để báo đơn đồng thời.
+                    </span>
+                  </div>
                 </div>
 
-                <div>
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div>
+                    <strong style={{ fontSize: '13.5px' }}>Định tuyến riêng cho giao dịch ẩn khỏi báo cáo</strong>
+                    <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', marginTop: 2 }}>
+                      Khi giao dịch được đánh dấu <strong>Ẩn khỏi báo cáo</strong> (thủ công hoặc tự động khớp quy tắc), bạn có thể đẩy tin sang kênh/cá nhân khác thay vì làm trôi nhóm chính.
+                    </div>
+                  </div>
+                  <div className="form-grid">
+                    <div className="field">
+                      <label htmlFor="tele-hidden-chatid-input" className="field-label">
+                        Channel / Chat ID nhận giao dịch ẩn báo cáo
+                      </label>
+                      <input
+                        id="tele-hidden-chatid-input"
+                        className="input mono"
+                        placeholder="VD: -1001234567890, @kenh_rieng, 123456789"
+                        value={teleHiddenChatId}
+                        onChange={(e) => setTeleHiddenChatId(e.target.value)}
+                      />
+                      <span className="field-hint">
+                        Để trống nếu không cần tách kênh riêng. Hỗ trợ nhiều ID hoặc @channel cách nhau bằng dấu phẩy.
+                      </span>
+                    </div>
+
+                    <div className="field">
+                      <span className="field-label">Chế độ gửi khi giao dịch bị ẩn báo cáo</span>
+                      <div className="segmented" role="group" aria-label="Chế độ gửi giao dịch ẩn báo cáo">
+                        <button
+                          type="button"
+                          aria-pressed={teleHiddenMode === 'same'}
+                          className={teleHiddenMode === 'same' ? 'is-active' : ''}
+                          onClick={() => setTeleHiddenMode('same')}
+                        >
+                          Kênh chính
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={teleHiddenMode === 'parallel'}
+                          className={teleHiddenMode === 'parallel' ? 'is-active' : ''}
+                          onClick={() => setTeleHiddenMode('parallel')}
+                        >
+                          Gửi song song
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={teleHiddenMode === 'only_hidden'}
+                          className={teleHiddenMode === 'only_hidden' ? 'is-active' : ''}
+                          onClick={() => setTeleHiddenMode('only_hidden')}
+                        >
+                          Chỉ gửi kênh ẩn giao dịch
+                        </button>
+                      </div>
+                      <span className="field-hint">
+                        {teleHiddenMode === 'only_hidden'
+                          ? 'Chỉ gửi vào Channel / Chat ID ẩn báo cáo đã nhập, không gửi vào Chat ID chính.'
+                          : teleHiddenMode === 'parallel'
+                            ? 'Gửi đồng thời vào cả Chat ID chính và Channel / Chat ID ẩn báo cáo.'
+                            : 'Gửi như bình thường vào Chat ID chính.'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="tele-qr-ttl-input" className="field-label">
+                    Thời gian chờ tự xóa mã VietQR trên Telegram (phút)
+                  </label>
+                  <input
+                    id="tele-qr-ttl-input"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    className="input mono"
+                    value={teleQrTtl}
+                    onChange={(e) => setTeleQrTtl(e.target.value)}
+                    style={{ maxWidth: 160 }}
+                  />
+                  <span className="field-hint">
+                    Mặc định 10 phút. Bot tự xóa ảnh QR và báo kết quả khi có thanh toán khớp hoặc hết thời gian chờ.
+                  </span>
+                </div>
+
+                <TelegramMenuCustomizer
+                  buttons={teleMenuButtons}
+                  columns={teleMenuColumns}
+                  onChangeButtons={setTeleMenuButtons}
+                  onChangeColumns={setTeleMenuColumns}
+                />
+
+                <div className="field">
+                  <label htmlFor="tele-chart-scale-input" className="field-label">
+                    Chất lượng ảnh biểu đồ báo cáo gửi ra
+                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                    {CHART_IMAGE_PRESETS.map((preset) => {
+                      const activeScale = parseChartImageQualityInput(chartImageScale);
+                      const isActive = activeScale === preset.scale;
+                      return (
+                        <button
+                          key={preset.scale}
+                          type="button"
+                          className={isActive ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
+                          onClick={() => setChartImageScale(String(preset.scale))}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <input
+                      id="tele-chart-scale-input"
+                      type="text"
+                      className="input mono"
+                      placeholder="VD: 1.5, 2.5 hoặc 1280, 1920"
+                      value={chartImageScale}
+                      onChange={(e) => setChartImageScale(e.target.value)}
+                      style={{ maxWidth: 220 }}
+                    />
+                    {(() => {
+                      const parsed = parseChartImageQualityInput(chartImageScale);
+                      if (parsed === null) {
+                        return (
+                          <span className="badge badge-danger">
+                            Nhập 1–4 (hệ số) hoặc 640–2560 (px)
+                          </span>
+                        );
+                      }
+                      const dim = getChartImageDimensions(parsed);
+                      return (
+                        <span className="badge badge-neutral mono">
+                          {dim.scale}× · {dim.width} × {dim.height} px
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <span className="field-hint">
+                    Chọn nhanh mức có sẵn hoặc nhập tuỳ chỉnh hệ số phóng đại (1–4, VD: <code>2.5</code>) hoặc chiều rộng px (640–2560, VD: <code>1600</code>). Mặc định 2× HD (1280×720 px).
+                  </span>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="tele-allowed-input" className="field-label">
+                    User ID được phép điều khiển Bot (Ghi GD, lọc, xem báo cáo)
+                  </label>
+                  <input
+                    id="tele-allowed-input"
+                    className="input mono"
+                    placeholder="123456789, 987654321 (bỏ trống sẽ dùng các ID ở ô trên)"
+                    value={teleAllowedUsers}
+                    onChange={(e) => setTeleAllowedUsers(e.target.value)}
+                  />
+                  <span className="field-hint">
+                    Thành viên nhắn <code>/id</code> cho Bot để lấy User ID, sau đó dán vào đây để cấp quyền dùng phím tắt &amp; lệnh.
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={saving}
+                    onClick={() => void handleSaveTelegram()}
+                  >
+                    <Save size={13} aria-hidden="true" />
+                    <span>{saving ? 'Đang lưu...' : 'Lưu cấu hình Telegram'}</span>
+                  </button>
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -2854,11 +4170,123 @@ export function SettingsView({
                     <Send size={13} aria-hidden="true" />
                     <span>{testingTele ? 'Đang gửi thử...' : 'Lưu & Gửi tin nhắn thử vào Telegram'}</span>
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={settingUpBot || !teleToken.trim()}
+                    onClick={() => void handleSetupTelegramBot()}
+                  >
+                    <Zap size={13} aria-hidden="true" />
+                    <span>{settingUpBot ? 'Đang kích hoạt...' : 'Kích hoạt Bot & Menu lệnh'}</span>
+                  </button>
+                </div>
+
+                {teleWebhookInfo ? (
+                  <div className="flat-well" style={{ fontSize: '12.5px', lineHeight: 1.5 }}>
+                    <div>
+                      <strong>Webhook Bot:</strong>{' '}
+                      <code className="mono">{teleWebhookInfo.url || '(Chưa gắn)'}</code> · Chờ xử lý:{' '}
+                      <strong>{teleWebhookInfo.pending_update_count}</strong>
+                    </div>
+                    {teleWebhookInfo.last_error_message ? (
+                      <div style={{ color: 'var(--danger, #dc2626)', marginTop: 4 }}>
+                        <strong>Lỗi từ Telegram:</strong> {teleWebhookInfo.last_error_message}
+                        {/403/.test(teleWebhookInfo.last_error_message)
+                          ? ' — Do Cloudflare WAF/Bot Fight Mode đang chặn đường dẫn /api/telegram/webhook. Hãy tạo WAF Skip rule cho URI Path chứa /api/telegram/webhook.'
+                          : ''}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="flat-well" style={{ fontSize: '12.5px', lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong>Webhook Secret Token (cấu hình Cloudflare WAF Bypass)</strong>
+                    <span className="badge badge-neutral mono" style={{ fontSize: '11px' }}>
+                      Header: X-Telegram-Bot-Api-Secret-Token
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      type={showTeleWebhookSecret ? 'text' : 'password'}
+                      readOnly
+                      className="input mono"
+                      style={{ flex: '1 1 220px', fontSize: '12px' }}
+                      value={showTeleWebhookSecret && teleWebhookSecret ? teleWebhookSecret : '••••••••••••••••••••••••'}
+                      aria-label="Telegram Webhook Secret Token"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={revealingTeleWebhookSecret}
+                      onClick={async () => {
+                        if (showTeleWebhookSecret) {
+                          setShowTeleWebhookSecret(false);
+                          return;
+                        }
+                        if (!teleWebhookSecret) {
+                          setRevealingTeleWebhookSecret(true);
+                          try {
+                            const r = await api.revealTelegramWebhookSecret();
+                            setTeleWebhookSecret(r.data.telegram_webhook_secret || '');
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Không lấy được Webhook Secret', 'error');
+                            setRevealingTeleWebhookSecret(false);
+                            return;
+                          } finally {
+                            setRevealingTeleWebhookSecret(false);
+                          }
+                        }
+                        setShowTeleWebhookSecret(true);
+                      }}
+                    >
+                      {showTeleWebhookSecret ? <EyeOff size={13} /> : <Eye size={13} />}
+                      <span>{revealingTeleWebhookSecret ? 'Đang lấy...' : showTeleWebhookSecret ? 'Ẩn' : 'Hiện'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={revealingTeleWebhookSecret}
+                      onClick={async () => {
+                        let sec = teleWebhookSecret;
+                        if (!sec) {
+                          setRevealingTeleWebhookSecret(true);
+                          try {
+                            const r = await api.revealTelegramWebhookSecret();
+                            sec = r.data.telegram_webhook_secret || '';
+                            setTeleWebhookSecret(sec);
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Không lấy được Webhook Secret', 'error');
+                            setRevealingTeleWebhookSecret(false);
+                            return;
+                          } finally {
+                            setRevealingTeleWebhookSecret(false);
+                          }
+                        }
+                        if (sec && navigator.clipboard) {
+                          await navigator.clipboard.writeText(sec);
+                          notify('Đã copy Webhook Secret Token!');
+                        }
+                      }}
+                    >
+                      <Copy size={13} />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+                    Trên Cloudflare → <strong>Security → WAF → Custom rules</strong>, tạo rule <strong>Skip</strong> (bỏ qua Bot Fight Mode / Managed Rules) khi:{' '}
+                    <code>URI Path equals /api/telegram/webhook</code> và Header <code>X-Telegram-Bot-Api-Secret-Token</code> bằng giá trị Secret trên.
+                  </div>
                 </div>
               </div>
             </section>
 
             {/* Voice Announcer Settings (per-device, synced live) */}
+          </>
+        )}
+
+        {subTab === 'voice' && (
+          <>
             <section className="panel">
               <div className="panel-header">
                 <div>
@@ -3055,7 +4483,7 @@ export function SettingsView({
           </>
         )}
 
-        {subTab === 'parser' && (
+        {subTab === 'inbound' && (
           <>
             <section className="panel">
               <div className="panel-header">
@@ -3125,6 +4553,9 @@ export function SettingsView({
                       <span>Thêm</span>
                     </button>
                   </div>
+                  <span className="field-hint">
+                    Hệ thống tự động gộp danh sách tiền tố này với các tiền tố riêng được cấu hình trong mục Universal Parser.
+                  </span>
                 </div>
 
                 <hr className="section-divider" />
@@ -3169,9 +4600,144 @@ export function SettingsView({
                     </div>
                   </details>
                 )}
+
+                <hr className="section-divider" />
+
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ flex: '1 1 260px' }}>
+                      <div className="field-label" style={{ marginBottom: 2 }}>
+                        Cửa sổ thời gian chống trùng giao dịch đa kênh
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+                        Tự động gộp khi cả <strong>thông báo điện thoại</strong> và <strong>email</strong> cùng báo một giao dịch
+                        (trùng mã đơn, trùng số dư sau GD hoặc khác kênh nhận tin). Đặt <strong>0</strong> để chỉ chặn theo mã tham chiếu.
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={dedupeWindowUnit === 'hours' ? 24 : dedupeWindowUnit === 'minutes' ? 1440 : 86400}
+                        step={1}
+                        className="input mono"
+                        style={{ width: 92, textAlign: 'right' }}
+                        aria-label="Thời gian chống trùng giao dịch"
+                        value={dedupeWindowValue}
+                        onChange={(e) => setDedupeWindowValue(e.target.value)}
+                      />
+                      <select
+                        className="input"
+                        style={{ width: 102 }}
+                        aria-label="Đơn vị thời gian chống trùng"
+                        value={dedupeWindowUnit}
+                        onChange={(e) => setDedupeWindowUnit(e.target.value as DedupeTimeUnit)}
+                      >
+                        <option value="seconds">Giây</option>
+                        <option value="minutes">Phút</option>
+                        <option value="hours">Giờ</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {[
+                        { sec: 0, value: '0', unit: 'seconds' as DedupeTimeUnit, label: 'Tắt (0s)' },
+                        { sec: 60, value: '1', unit: 'minutes' as DedupeTimeUnit, label: '1 phút' },
+                        { sec: 300, value: '5', unit: 'minutes' as DedupeTimeUnit, label: '5 phút' },
+                        { sec: 600, value: '10', unit: 'minutes' as DedupeTimeUnit, label: '10 phút (Mặc định)' },
+                        { sec: 1800, value: '30', unit: 'minutes' as DedupeTimeUnit, label: '30 phút' },
+                        { sec: 3600, value: '1', unit: 'hours' as DedupeTimeUnit, label: '1 giờ' },
+                      ].map((preset) => {
+                        const active = toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) === preset.sec;
+                        return (
+                          <button
+                            key={preset.sec}
+                            type="button"
+                            className={`filter-chip${active ? ' is-active' : ''}`}
+                            onClick={() => {
+                              setDedupeWindowValue(preset.value);
+                              setDedupeWindowUnit(preset.unit);
+                            }}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+                      {(() => {
+                        const sec = toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit);
+                        if (sec <= 0) return 'Chỉ chặn theo mã tham chiếu';
+                        return `= ${sec.toLocaleString('vi-VN')} giây`;
+                      })()}
+                    </span>
+                  </div>
+                </div>
               </div>
             </section>
 
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2>Sổ Vàng, Bạc &amp; Ngoại tệ (Cron &amp; Báo giá Telegram)</h2>
+                  <p className="panel-sub">
+                    Đồng bộ tần suất cập nhật bảng giá tự động và lịch gửi biến động giá qua Telegram.
+                  </p>
+                </div>
+                {onNavigate && (
+                  <button type="button" className="btn btn-sm" onClick={() => onNavigate('precious')}>
+                    <span>Mở Sổ Vàng &amp; Bạc →</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label className="field" style={{ maxWidth: 280 }}>
+                  <span className="field-label">Cron cập nhật giá tự động (phút, 0 = tắt)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={1440}
+                    className="input"
+                    value={preciousCronMinutes}
+                    onChange={(e) => setPreciousCronMinutes(e.target.value)}
+                  />
+                </label>
+
+                <div
+                  className="flat-well"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: '1 1 240px', fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                    <strong style={{ color: 'var(--ink-primary)' }}>
+                      Lịch gửi báo giá Telegram:{' '}
+                      {settings?.precious_telegram_enabled ? 'Đang bật' : 'Đang tắt'}
+                    </strong>
+                    <div>
+                      Chế độ gửi, khung giờ, ngưỡng biến động và danh sách mã ưu tiên được quản lý tại mục <strong>Sổ Vàng &amp; Bạc</strong>.
+                    </div>
+                  </div>
+                  {onNavigate && (
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => onNavigate('precious')}>
+                      <span>Cấu hình tại Sổ Vàng &amp; Bạc →</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </section>
+
+          </>
+        )}
+
+        {subTab === 'ai' && (
+          <>
             <section className="panel">
               <div className="panel-header">
                 <div>
@@ -3324,15 +4890,26 @@ export function SettingsView({
                           <button
                             type="button"
                             className="btn btn-sm"
-                            onClick={() => {
+                            disabled={revealingAiKey}
+                            onClick={async () => {
                               if (aiCustomApiKey.includes('••••')) {
-                                setAiCustomApiKey('');
-                                setShowCustomAiKey(true);
+                                setRevealingAiKey(true);
+                                try {
+                                  const res = await api.revealAiKey();
+                                  const raw = res.data.ai_custom_api_key || '';
+                                  setRevealedAiKeyValue(raw);
+                                  setAiCustomApiKey(raw);
+                                  setShowCustomAiKey(true);
+                                } catch (err) {
+                                  notify(err instanceof Error ? err.message : 'Không lấy được API Key đã lưu', 'error');
+                                } finally {
+                                  setRevealingAiKey(false);
+                                }
                               } else {
                                 setShowCustomAiKey((prev) => !prev);
                               }
                             }}
-                            title={aiCustomApiKey.includes('••••') ? 'Nhập khoá mới' : showCustomAiKey ? 'Ẩn khoá' : 'Hiện khoá'}
+                            title={showCustomAiKey ? 'Ẩn khoá' : 'Hiện khoá'}
                             aria-label={showCustomAiKey ? 'Ẩn API Key' : 'Hiện API Key'}
                           >
                             {showCustomAiKey ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -3431,8 +5008,154 @@ export function SettingsView({
                         onChange={(e) => setAiWorkersFallback(e.target.checked)}
                       />
                     </label>
+
+                    <label className="switch-row" style={{ cursor: 'pointer' }}>
+                      <div className="switch-copy">
+                        <strong>Gửi cảnh báo qua Telegram đã cài khi Gemini / AI riêng lỗi cần fallback</strong>
+                        <span>Mặc định tắt. Khi bật, hệ thống gửi thông báo qua Telegram Bot đã cấu hình (tối đa 1 tin/phút) mỗi lần API riêng gặp lỗi hoặc hết hạn mức.</span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={aiFallbackTelegramNotify}
+                        onChange={(e) => setAiFallbackTelegramNotify(e.target.checked)}
+                      />
+                    </label>
                   </div>
                 )}
+
+                <hr className="section-divider" />
+
+                {(() => {
+                  const customCount = AI_PROMPT_DEFINITIONS.filter((d) =>
+                    Boolean(sanitizeAiPromptByKey(d.key, aiSystemPrompts[d.key])),
+                  ).length;
+                  const activeDef =
+                    AI_PROMPT_DEFINITIONS.find((d) => d.key === activeAiPromptKey) || AI_PROMPT_DEFINITIONS[0];
+                  const activeVal = aiSystemPrompts[activeDef.key] ?? activeDef.defaultPrompt;
+                  const isActiveCustom = Boolean(sanitizeAiPromptByKey(activeDef.key, activeVal));
+                  return (
+                    <div className="field">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span>Tuỳ chỉnh Prompt AI hệ thống</span>
+                          <span className={`pill ${customCount > 0 ? 'pill-info' : 'pill-muted'}`} style={{ fontSize: 11 }}>
+                            {customCount > 0 ? `${customCount}/${AI_PROMPT_DEFINITIONS.length} tuỳ chỉnh` : 'Tất cả mặc định'}
+                          </span>
+                        </span>
+                        {customCount > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              setAiSystemPrompts({
+                                receipt_scan: resolveAiPrompt('receipt_scan'),
+                                classifier: resolveAiPrompt('classifier'),
+                                rule_generator: resolveAiPrompt('rule_generator'),
+                                verify_receipt: resolveAiPrompt('verify_receipt'),
+                                scan_menu: resolveAiPrompt('scan_menu'),
+                                savings_book: resolveAiPrompt('savings_book'),
+                              })
+                            }
+                          >
+                            <RotateCcw size={13} /> Khôi phục tất cả mặc định
+                          </button>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '6px 0 10px' }}>
+                        {AI_PROMPT_DEFINITIONS.map((def) => {
+                          const isSelected = def.key === activeDef.key;
+                          const isCustom = Boolean(sanitizeAiPromptByKey(def.key, aiSystemPrompts[def.key]));
+                          return (
+                            <button
+                              key={def.key}
+                              type="button"
+                              className={`btn btn-sm ${isSelected ? 'btn-primary' : ''}`}
+                              onClick={() => setActiveAiPromptKey(def.key)}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                            >
+                              <span>{def.shortLabel}</span>
+                              {isCustom && (
+                                <span
+                                  style={{
+                                    width: 6,
+                                    height: 6,
+                                    borderRadius: '50%',
+                                    background: isSelected ? '#fff' : 'var(--emerald-ink, #10b981)',
+                                    display: 'inline-block',
+                                  }}
+                                  title="Đang dùng prompt tuỳ chỉnh"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div
+                        style={{
+                          padding: '12px',
+                          borderRadius: 10,
+                          border: '1px solid var(--border-subtle, #dde5e0)',
+                          background: 'var(--surface-muted, #f8faf9)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 13.5 }}>{activeDef.label}</strong>
+                            <span
+                              className={`pill ${isActiveCustom ? 'pill-info' : 'pill-muted'}`}
+                              style={{ fontSize: 11 }}
+                            >
+                              {isActiveCustom ? 'Tuỳ chỉnh' : 'Mặc định'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={!isActiveCustom}
+                            onClick={() =>
+                              setAiSystemPrompts((prev) => ({
+                                ...prev,
+                                [activeDef.key]: activeDef.defaultPrompt,
+                              }))
+                            }
+                          >
+                            <RotateCcw size={13} /> Khôi phục mặc định
+                          </button>
+                        </div>
+
+                        <textarea
+                          className="input mono"
+                          rows={activeDef.rows}
+                          maxLength={activeDef.maxLen}
+                          placeholder={activeDef.defaultPrompt}
+                          value={activeVal}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAiSystemPrompts((prev) => ({
+                              ...prev,
+                              [activeDef.key]: val,
+                            }));
+                          }}
+                          style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
+                        />
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                          <span className="field-hint" style={{ flex: 1 }}>
+                            {activeDef.description} Giữ nguyên các khoá JSON (<code>{activeDef.jsonKeysHint}</code>) để hệ thống bóc tách chính xác. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
+                          </span>
+                          <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
+                            {activeVal.length}/{activeDef.maxLen}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <hr className="section-divider" />
 
@@ -3524,6 +5247,202 @@ export function SettingsView({
                 </div>
               </div>
             </section>
+
+          </>
+        )}
+
+        {subTab === 'inbound' && (
+          <>
+            <section className="panel" style={{ marginTop: 18 }}>
+              <div className="panel-header">
+                <div>
+                  <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <EyeOff size={17} aria-hidden="true" />
+                    <span>Tự động ẩn khỏi báo cáo thu chi</span>
+                  </h2>
+                  <p className="panel-sub">
+                    Giao dịch khớp quy tắc bên dưới vẫn được lưu vào sổ, tìm kiếm và xuất Excel bình thường, nhưng sẽ tự động đánh dấu <strong>Ẩn khỏi báo cáo</strong> (không cộng vào báo cáo Telegram &amp; tổng quan Dashboard).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={applyingExcludeRules || reportExcludeRules.filter((r) => r.enabled).length === 0}
+                  onClick={() => void handleApplyExcludeRulesNow()}
+                  title="Lưu quy tắc hiện tại và quét ẩn các giao dịch đã lưu trước đó"
+                >
+                  <RefreshCw size={13} className={applyingExcludeRules ? 'spin-icon' : ''} aria-hidden="true" />
+                  <span>{applyingExcludeRules ? 'Đang quét...' : 'Áp dụng cho GD hiện có'}</span>
+                </button>
+              </div>
+
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {reportExcludeRules.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {reportExcludeRules.map((rule) => (
+                      <div
+                        key={rule.id}
+                        className="flat-well"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          opacity: rule.enabled ? 1 : 0.6,
+                          minWidth: 0,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            minWidth: 0,
+                          }}
+                        >
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 9,
+                              flex: 1,
+                              minWidth: 0,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={rule.enabled}
+                              onChange={() => handleToggleExcludeRule(rule.id)}
+                              aria-label={`Bật/tắt quy tắc ${rule.name}`}
+                              style={{ flexShrink: 0 }}
+                            />
+                            <strong
+                              style={{
+                                fontSize: '13.5px',
+                                wordBreak: 'break-word',
+                                minWidth: 0,
+                              }}
+                            >
+                              {rule.name}
+                            </strong>
+                          </label>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            onClick={() => handleDeleteExcludeRule(rule.id)}
+                            aria-label={`Xoá quy tắc ${rule.name}`}
+                            style={{ color: 'var(--danger, #b91c1c)', flexShrink: 0 }}
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                            <span>Xoá</span>
+                          </button>
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: '12px', paddingLeft: 24, minWidth: 0 }}>
+                          {rule.keyword && (
+                            <span
+                              className="badge badge-neutral"
+                              style={{ whiteSpace: 'normal', wordBreak: 'break-word', textAlign: 'left', maxWidth: '100%' }}
+                            >
+                              Từ khoá: <code className="mono" style={{ wordBreak: 'break-word' }}>{rule.keyword}</code>
+                            </span>
+                          )}
+                          {rule.bank_code && (
+                            <span className="badge badge-neutral">NH: {rule.bank_code}</span>
+                          )}
+                          {rule.account_number && (
+                            <span
+                              className="badge badge-neutral"
+                              style={{ whiteSpace: 'normal', wordBreak: 'break-word', textAlign: 'left', maxWidth: '100%' }}
+                            >
+                              STK: {rule.account_number}
+                            </span>
+                          )}
+                          {rule.transaction_type && rule.transaction_type !== 'all' && (
+                            <span className="badge badge-neutral">
+                              {rule.transaction_type === 'credit' ? 'Chỉ tiền vào (+)' : 'Chỉ tiền ra (-)'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flat-well" style={{ fontSize: '13px', color: 'var(--ink-secondary)' }}>
+                    Chưa có quy tắc tự động ẩn nào. Bạn có thể thêm quy tắc bên dưới (VD: khớp từ khoá <code className="mono">chuyen noi bo, tiet kiem</code> hoặc theo số tài khoản riêng).
+                  </div>
+                )}
+
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <strong style={{ fontSize: '13px' }}>Thêm quy tắc tự động ẩn mới</strong>
+                  <div className="form-grid">
+                    <label className="field">
+                      <span className="field-label">Tên gợi nhớ</span>
+                      <input
+                        className="input"
+                        placeholder="VD: Chuyển nội bộ / Quỹ tiết kiệm"
+                        value={newExcludeName}
+                        onChange={(e) => setNewExcludeName(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Từ khoá khớp (ngăn cách bằng dấu phẩy)</span>
+                      <input
+                        className="input"
+                        placeholder="VD: chuyen noi bo, tiet kiem, rut tien"
+                        value={newExcludeKeyword}
+                        onChange={(e) => setNewExcludeKeyword(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Ngân hàng (tuỳ chọn)</span>
+                      <select
+                        className="select"
+                        value={newExcludeBank}
+                        onChange={(e) => setNewExcludeBank(e.target.value)}
+                      >
+                        <option value="">Tất cả ngân hàng</option>
+                        {VIETQR_BANKS.map((b) => (
+                          <option key={b.code} value={b.code}>
+                            {b.shortName} ({b.code})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Số tài khoản / Tên TK (tuỳ chọn)</span>
+                      <input
+                        className="input mono"
+                        placeholder="VD: Tên tài khoản hoặc số STK"
+                        value={newExcludeAccount}
+                        onChange={(e) => setNewExcludeAccount(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Loại giao dịch</span>
+                      <select
+                        className="select"
+                        value={newExcludeType}
+                        onChange={(e) => setNewExcludeType(e.target.value as 'all' | 'credit' | 'debit')}
+                      >
+                        <option value="all">Cả tiền vào &amp; tiền ra</option>
+                        <option value="credit">Chỉ tiền vào (+)</option>
+                        <option value="debit">Chỉ tiền ra (-)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-sm" onClick={handleAddExcludeRule}>
+                      <Plus size={13} aria-hidden="true" />
+                      <span>Thêm quy tắc</span>
+                    </button>
+                    <span style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>
+                      Không phân biệt dấu tiếng Việt &amp; hoa/thường. Nếu điền nhiều ô (VD: Từ khoá + Ngân hàng), giao dịch phải khớp cả hai.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </section>
           </>
         )}
 
@@ -3532,13 +5451,13 @@ export function SettingsView({
             <section className="panel">
               <div className="panel-header">
                 <div>
-                  <h2>Tài khoản Quản trị &amp; Đăng nhập Google</h2>
+                  <h2>Đăng nhập quản trị</h2>
                   <p className="panel-sub">
-                    Đổi mật khẩu quản trị (lưu dạng băm PBKDF2 trong D1) và bật đăng nhập nhanh bằng tài khoản Google được cấp phép.
+                    Quản lý passkey, đổi mật khẩu quản trị (PBKDF2) và bật đăng nhập nhanh bằng tài khoản Google được cấp phép.
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span className={authMethod === 'google' || authMethod === 'cf_access' ? 'badge badge-success' : 'badge badge-brand'}>
+                  <span className={authMethod && authMethod !== 'password' ? 'badge badge-success' : 'badge badge-brand'}>
                     Đang đăng nhập: {authMethodLabel(authMethod)}
                   </span>
                   {(userEmail || accessEmail) && (
@@ -3548,6 +5467,10 @@ export function SettingsView({
               </div>
 
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <PasskeySettings defaultName={summarizeUserAgent(navigator.userAgent)} />
+                <hr className="section-divider" />
+                <TotpMfaSettings />
+                <hr className="section-divider" />
                 <div
                   className="flat-well"
                   style={{
@@ -3587,11 +5510,11 @@ export function SettingsView({
                         <input
                           readOnly
                           className="input mono"
-                          value="pnpm exec wrangler secret put ADMIN_PASSWORD --name pay-personal"
+                          value="pnpm exec wrangler secret put ADMIN_PASSWORD --name finmark"
                           aria-label="Lệnh đổi ADMIN_PASSWORD"
                         />
                         <CopyButton
-                          value="pnpm exec wrangler secret put ADMIN_PASSWORD --name pay-personal"
+                          value="pnpm exec wrangler secret put ADMIN_PASSWORD --name finmark"
                           label="lệnh đặt lại ADMIN_PASSWORD"
                           text="Chép"
                           size="sm"
@@ -3601,11 +5524,11 @@ export function SettingsView({
                         <input
                           readOnly
                           className="input mono"
-                          value="pnpm exec wrangler secret delete ADMIN_PASSWORD --name pay-personal"
+                          value="pnpm exec wrangler secret delete ADMIN_PASSWORD --name finmark"
                           aria-label="Lệnh xoá ADMIN_PASSWORD để mở khoá đổi trên web"
                         />
                         <CopyButton
-                          value="pnpm exec wrangler secret delete ADMIN_PASSWORD --name pay-personal"
+                          value="pnpm exec wrangler secret delete ADMIN_PASSWORD --name finmark"
                           label="lệnh xoá ADMIN_PASSWORD"
                           text="Chép"
                           size="sm"
@@ -3741,11 +5664,11 @@ export function SettingsView({
                             <input
                               readOnly
                               className="input mono"
-                              value="pnpm exec wrangler secret put ADMIN_PASSWORD --name pay-personal"
+                              value="pnpm exec wrangler secret put ADMIN_PASSWORD --name finmark"
                               aria-label="Lệnh đặt lại ADMIN_PASSWORD"
                             />
                             <CopyButton
-                              value="pnpm exec wrangler secret put ADMIN_PASSWORD --name pay-personal"
+                              value="pnpm exec wrangler secret put ADMIN_PASSWORD --name finmark"
                               label="lệnh đặt lại ADMIN_PASSWORD"
                               text="Chép"
                               size="sm"
@@ -3757,7 +5680,7 @@ export function SettingsView({
                             Cách 2 — Đặt mật khẩu tạm trong D1 Console (giữ chế độ đổi mật khẩu trên Web PBKDF2):
                           </div>
                           <div style={{ color: 'var(--ink-muted)', marginBottom: 6 }}>
-                            Vào <strong>Cloudflare Dashboard → Storage &amp; Databases → D1 → pay-personal-db → Console</strong>, chạy lệnh SQL bên dưới để đặt mật khẩu tạm{' '}
+                            Vào <strong>Cloudflare Dashboard → Storage &amp; Databases → D1 → finmark-db → Console</strong>, chạy lệnh SQL bên dưới để đặt mật khẩu tạm{' '}
                             <code className="mono">MatKhauTam_2026!</code> rồi nhập vào ô <strong>Mật khẩu hiện tại</strong> ở trên:
                           </div>
                           <div className="copy-row" style={{ width: '100%' }}>
@@ -3837,7 +5760,7 @@ export function SettingsView({
                         <code className="mono">{typeof window !== 'undefined' ? window.location.origin : 'https://your-domain'}</code>.
                       </li>
                       <li>
-                        Không cần điền Authorized redirect URIs vì Pay Personal xác thực trực tiếp bằng <strong>Google ID Token (RS256 JWKS)</strong> ngay trên trang đăng nhập.
+                        Không cần điền Authorized redirect URIs vì Finmark xác thực trực tiếp bằng <strong>Google ID Token (RS256 JWKS)</strong> ngay trên trang đăng nhập.
                       </li>
                       <li>Dán Client ID và thêm ít nhất 1 email vào danh sách cho phép, rồi bấm <strong>Lưu cài đặt</strong> bên dưới.</li>
                     </ol>
@@ -3922,7 +5845,7 @@ export function SettingsView({
                                 )}
                               </td>
                               <td>
-                                <span className={session.auth_method === 'google' ? 'badge badge-success' : 'badge badge-brand'}>
+                                <span className={session.auth_method !== 'password' ? 'badge badge-success' : 'badge badge-brand'}>
                                   {authMethodLabel(session.auth_method)}
                                 </span>
                               </td>
@@ -3953,6 +5876,11 @@ export function SettingsView({
               </div>
             </section>
 
+          </>
+        )}
+
+        {subTab === 'staff' && (
+          <>
             <section className="panel">
               <div className="panel-header">
                 <div>
@@ -4051,6 +5979,188 @@ export function SettingsView({
                       );
                     })}
                   </div>
+                </div>
+              </div>
+            </section>
+
+          </>
+        )}
+
+        {subTab === 'security' && (
+          <>
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2>Khoá tên miền truy cập</h2>
+                  <p className="panel-sub">
+                    Chỉ cho phép truy cập từ các tên miền đã cấu hình và chặn toàn bộ tên miền khác (kể cả <code className="mono">*.workers.dev</code>).
+                  </p>
+                </div>
+                <span className={domainLockEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
+                  {domainLockEnabled ? `Đang khoá (${parsedAllowedDomains.length})` : 'Đang mở mọi domain'}
+                </span>
+              </div>
+
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <label className="switch-row" style={{ cursor: 'pointer' }}>
+                  <div className="switch-copy">
+                    <strong>Bật khoá tên miền (trả về 403 cho domain ngoài danh sách)</strong>
+                    <span>
+                      Khi bật, chỉ các tên miền liệt kê bên dưới mới truy cập được Web Admin, API và Webhook. Máy chủ local (<code className="mono">localhost</code> / <code className="mono">127.0.0.1</code>) luôn được bỏ qua.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={domainLockEnabled}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setDomainLockEnabled(next);
+                      if (next && !allowedDomainsText.trim() && currentBrowserHost) {
+                        setAllowedDomainsText(currentBrowserHost);
+                      }
+                    }}
+                  />
+                </label>
+
+                <div className="field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="field-label">
+                      Danh sách tên miền được phép ({parsedAllowedDomains.length}/50 — hỗ trợ nhiều tên miền)
+                    </span>
+                    {currentBrowserHost && !parsedAllowedDomains.includes(currentBrowserHost) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => {
+                          const next = [...parsedAllowedDomains, currentBrowserHost];
+                          setAllowedDomainsText(next.join('\n'));
+                        }}
+                      >
+                        + Điền tên miền đang mở ({currentBrowserHost})
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      className="input mono"
+                      style={{ flex: '1 1 220px' }}
+                      placeholder="Nhập 1 hoặc nhiều tên miền (cách nhau bằng dấu phẩy)"
+                      value={newDomainInput}
+                      onChange={(e) => setNewDomainInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const raw = newDomainInput.trim();
+                          if (!raw) return;
+                          const bad = findInvalidDomainTokens(raw);
+                          if (bad.length > 0) {
+                            notify(`Tên miền chưa hợp lệ: ${bad.slice(0, 3).join(', ')}`, 'error');
+                            return;
+                          }
+                          const added = parseAllowedDomains(raw);
+                          if (added.length === 0) return;
+                          const merged = Array.from(new Set([...parsedAllowedDomains, ...added]));
+                          setAllowedDomainsText(merged.join('\n'));
+                          setNewDomainInput('');
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        const raw = newDomainInput.trim();
+                        if (!raw) return;
+                        const bad = findInvalidDomainTokens(raw);
+                        if (bad.length > 0) {
+                          notify(`Tên miền chưa hợp lệ: ${bad.slice(0, 3).join(', ')}`, 'error');
+                          return;
+                        }
+                        const added = parseAllowedDomains(raw);
+                        if (added.length === 0) return;
+                        const merged = Array.from(new Set([...parsedAllowedDomains, ...added]));
+                        setAllowedDomainsText(merged.join('\n'));
+                        setNewDomainInput('');
+                      }}
+                    >
+                      + Thêm tên miền
+                    </button>
+                  </div>
+                  {parsedAllowedDomains.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                      {parsedAllowedDomains.map((dom) => {
+                        const isExactCurrent = Boolean(currentBrowserHost && dom === currentBrowserHost);
+                        const isWildcardMatch = Boolean(
+                          currentBrowserHost &&
+                          !isExactCurrent &&
+                          dom.startsWith('*.') &&
+                          !isLocalDevHost(currentBrowserHost) &&
+                          isRequestHostAllowed(currentBrowserHost, [dom], true),
+                        );
+                        return (
+                        <span
+                          key={dom}
+                          className="tag-chip mono"
+                          style={{
+                            fontSize: 11.5,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            borderColor: isExactCurrent || isWildcardMatch ? 'var(--accent)' : undefined,
+                          }}
+                        >
+                          <span>{dom}</span>
+                          {isExactCurrent && (
+                            <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'inherit' }}>(đang mở)</span>
+                          )}
+                          {isWildcardMatch && (
+                            <span style={{ fontSize: 10, color: 'var(--accent)', fontFamily: 'inherit' }}>(khớp tên miền đang mở)</span>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Xóa tên miền ${dom}`}
+                            onClick={() => {
+                              const next = parsedAllowedDomains.filter((d) => d !== dom);
+                              setAllowedDomainsText(next.join('\n'));
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--ink-muted)',
+                              cursor: 'pointer',
+                              padding: '0 2px',
+                              lineHeight: 1,
+                              fontSize: 13,
+                            }}
+                          >
+                            ×
+                          </button>
+                        </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <textarea
+                    className="input mono"
+                    rows={3}
+                    placeholder={"pay.tenmien1.com\n*.tenmien2.com"}
+                    value={allowedDomainsText}
+                    onChange={(e) => setAllowedDomainsText(e.target.value)}
+                  />
+                  {invalidDomainTokens.length > 0 && (
+                    <span className="field-hint" style={{ color: 'var(--danger-ink)' }}>
+                      Tên miền chưa hợp lệ: {invalidDomainTokens.slice(0, 3).join(', ')}
+                    </span>
+                  )}
+                  {!domainLockValidation.ok && (
+                    <span className="field-hint" style={{ color: 'var(--danger-ink)' }}>
+                      {domainLockValidation.error}
+                    </span>
+                  )}
+                  <span className="field-hint">
+                    Hỗ trợ wildcard subdomain dạng <code className="mono">*.tenmien.com</code> (khớp mọi tên miền con cấp 1 trở xuống). Lưu ý: Nếu Telegram Webhook hoặc MacroDroid / iPhone Shortcut đang trỏ về link <code className="mono">*.workers.dev</code>, hãy cập nhật sang tên miền mới trước khi bật khoá. Nếu tên miền gặp sự cố DNS sau này, chạy <code className="mono">DELETE FROM settings WHERE key = &apos;domain_lock_enabled&apos;;</code> trong Cloudflare D1 Console để mở khoá khẩn cấp.
+                  </span>
                 </div>
               </div>
             </section>
@@ -4208,48 +6318,811 @@ export function SettingsView({
 
                 <div className="ledger-table">
                   <div className="ledger-cell">
-                    <span className="ledger-label">Tối ưu tốc độ phản hồi</span>
-                    <div className="ledger-val">
-                      <span className="badge badge-success">Đã bật</span>
-                    </div>
-                  </div>
-                  <div className="ledger-cell">
-                    <span className="ledger-label">Nhận thông báo tiền về tức thì</span>
-                    <div className="ledger-val">
-                      <span className={edgeCapabilities?.realtime_bound ? 'badge badge-success' : 'badge badge-neutral'}>
-                        {edgeCapabilities?.realtime_bound ? 'Đang hoạt động' : 'Chưa bật'}
+                    <span className="ledger-label">Cloudflare Cache API — Tối ưu tốc độ phản hồi</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <span className="badge badge-success">Đã bật mặc định</span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Lưu đệm phản hồi tại Edge của Cloudflare. Tự động hoạt động trên mọi tên miền Cloudflare.
                       </span>
                     </div>
                   </div>
                   <div className="ledger-cell">
-                    <span className="ledger-label">Chống dò mật khẩu tự động</span>
-                    <div className="ledger-val">
+                    <span className="ledger-label">Cloudflare Durable Objects (RealtimeHub) — Thông báo tức thì</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <span className={edgeCapabilities?.realtime_bound ? 'badge badge-success' : 'badge badge-neutral'}>
+                        {edgeCapabilities?.realtime_bound ? 'Đang hoạt động' : 'Chưa gắn binding'}
+                      </span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Đẩy giao dịch mới qua WebSocket theo thời gian thực. Cấu hình binding <code className="mono">REALTIME_HUB</code> trong <code className="mono">wrangler.toml</code>.
+                      </span>
+                    </div>
+                  </div>
+                  <div className="ledger-cell">
+                    <span className="ledger-label">Cloudflare Turnstile — Chống dò mật khẩu tự động</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                       <span className={edgeCapabilities?.turnstile_configured ? 'badge badge-success' : 'badge badge-neutral'}>
                         {edgeCapabilities?.turnstile_configured
                           ? 'Đang bật ô xác minh'
                           : 'Chưa bật xác minh bổ sung'}
                       </span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Chống bot thử mật khẩu tại màn hình đăng nhập. Bật bằng <code className="mono">TURNSTILE_SITE_KEY</code> &amp; <code className="mono">TURNSTILE_SECRET_KEY</code> trên Worker.
+                      </span>
                     </div>
                   </div>
                   <div className="ledger-cell">
-                    <span className="ledger-label">Bảo vệ đăng nhập hai lớp</span>
-                    <div className="ledger-val">
-                      <span className={edgeCapabilities?.access_configured ? 'badge badge-success' : 'badge badge-neutral'}>
+                    <span className="ledger-label">Cloudflare Zero Trust Access &amp; TOTP MFA — Bảo vệ 2 lớp</span>
+                    <div className="ledger-val" style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <span className={edgeCapabilities?.access_configured || settings?.mfa_totp_enabled ? 'badge badge-success' : 'badge badge-neutral'}>
                         {edgeCapabilities?.access_configured
                           ? accessEmail
-                            ? `Đang bật (${accessEmail})`
-                            : 'Đang bật'
-                          : 'Dùng mật khẩu quản lý'}
+                            ? `Zero Trust (${accessEmail})`
+                            : 'Đang bật Zero Trust'
+                          : settings?.mfa_totp_enabled
+                            ? 'Đang bật TOTP 6 số'
+                            : 'Chưa bật 2FA (chỉ dùng mật khẩu)'}
+                      </span>
+                      <span style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        Bật trực tiếp <strong>TOTP 6 số (QR)</strong> trong tab <strong>Bảo mật → Đăng nhập quản trị</strong>, hoặc gắn <code className="mono">ACCESS_AUD</code> &amp; <code className="mono">ACCESS_TEAM_DOMAIN</code> để dùng Cloudflare Zero Trust.
                       </span>
                     </div>
                   </div>
                 </div>
               </div>
             </section>
+
           </>
         )}
 
-        {/* Save Bar (Sticky when dirty, works across all D1 settings tabs!) */}
+        {subTab === 'backup' && (
+          <>
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <Database size={17} aria-hidden="true" />
+                    <span>Sao lưu &amp; Khôi phục toàn bộ dữ liệu</span>
+                  </h2>
+                  <p className="panel-sub">
+                    Xuất toàn bộ giao dịch, tài khoản ngân hàng, thẻ tín dụng, trả góp, vay nợ, nhãn, webhook và cấu hình hệ thống ra file JSON để dự phòng hoặc chuyển sang máy chủ mới.
+                  </p>
+                </div>
+              </div>
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <label className="checkbox-row" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={backupIncludeSecrets}
+                    onChange={(e) => setBackupIncludeSecrets(e.target.checked)}
+                  />
+                  <span>Bao gồm khoá bảo mật (Bot Token, API Key, HMAC, Webhook Secret) trong file sao lưu</span>
+                </label>
+
+                <label className="field" style={{ maxWidth: 460 }}>
+                  <span className="field-label">Mật khẩu mã hoá / giải mã file sao lưu (tùy chọn — AES-256-GCM)</span>
+                  <div className="input-with-action">
+                    <input
+                      type={showBackupPassword ? 'text' : 'password'}
+                      className="input"
+                      style={{ paddingRight: 34 }}
+                      placeholder="Để trống nếu xuất JSON thường; nhập pass để mã hoá (.enc.json)"
+                      value={backupPassword}
+                      onChange={(e) => setBackupPassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="input-trailing-btn"
+                      onClick={() => setShowBackupPassword((v) => !v)}
+                      aria-label={showBackupPassword ? 'Ẩn mật khẩu sao lưu' : 'Hiện mật khẩu sao lưu'}
+                    >
+                      {showBackupPassword ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                    </button>
+                  </div>
+                </label>
+
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={backupBusy || restoring}
+                    onClick={() => void handleDownloadBackup()}
+                  >
+                    <Download size={15} aria-hidden="true" />
+                    <span>{backupBusy ? 'Đang đóng gói...' : 'Tải file sao lưu (.json)'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={backupBusy || restoring}
+                    onClick={() => void handleDownloadSqlBackup(false)}
+                    title="Xuất file .sql chuẩn SQLite / Cloudflare D1 (có thể khôi phục qua web hoặc chạy trực tiếp bằng wrangler d1 execute)"
+                  >
+                    <Download size={15} aria-hidden="true" />
+                    <span>Tải sao lưu (.sql)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={backupBusy || restoring}
+                    onClick={() => void handleDownloadSqlBackup(true)}
+                    title="Xuất file .sql nén Gzip (.sql.gz) giảm ~80% dung lượng, khôi phục trực tiếp qua web"
+                  >
+                    <Download size={15} aria-hidden="true" />
+                    <span>Tải SQL nén (.sql.gz)</span>
+                  </button>
+
+                  <input
+                    ref={restoreFileInputRef}
+                    type="file"
+                    accept=".json,.sql,.gz,application/json,application/sql,application/gzip,text/plain"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleSelectRestoreFile(e)}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={backupBusy || restoring}
+                    onClick={() => restoreFileInputRef.current?.click()}
+                  >
+                    <Upload size={15} aria-hidden="true" />
+                    <span>Chọn file .json / .sql / .gz để khôi phục...</span>
+                  </button>
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <Cloud size={16} aria-hidden="true" />
+                    <strong style={{ fontSize: '13.5px' }}>Sao lưu &amp; Khôi phục qua S3 / Cloudflare R2</strong>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                    Hỗ trợ Cloudflare R2 (<code className="mono">https://&lt;account_id&gt;.r2.cloudflarestorage.com</code>, region <code className="mono">auto</code>), AWS S3, MinIO hoặc dịch vụ chuẩn S3.
+                  </p>
+
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-well)',
+                      border: '1px solid var(--border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '12.5px' }}>⚡ Tự động cấu hình Cloudflare R2 (chỉ cần 1 API Token)</strong>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        Tự lấy Account ID, Endpoint, tạo Bucket &amp; S3 Key
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="password"
+                        className="input mono"
+                        style={{ flex: '2 1 220px' }}
+                        placeholder="Dán Cloudflare User API Token (quyền Workers R2 Storage:Edit)..."
+                        value={r2ApiToken}
+                        onChange={(e) => setR2ApiToken(e.target.value)}
+                      />
+                      <input
+                        className="input mono"
+                        style={{ flex: '1 1 150px' }}
+                        placeholder="Tên bucket (VD: finmark-backups)"
+                        value={r2AutoBucket}
+                        onChange={(e) => setR2AutoBucket(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={r2AutoBusy || !r2ApiToken.trim()}
+                        onClick={() => void handleAutoSetupR2()}
+                      >
+                        <Cloud size={14} aria-hidden="true" />
+                        <span>{r2AutoBusy ? 'Đang cấu hình...' : 'Tự động cấu hình R2'}</span>
+                      </button>
+                    </div>
+                    <details style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--brand-ink)' }}>
+                        Hướng dẫn chi tiết cách lấy Cloudflare API Token &amp; S3 Key
+                      </summary>
+                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, lineHeight: 1.55 }}>
+                        <div>
+                          <strong>Cách 1 — Tự động (1 API Token):</strong>
+                          <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                            <li>Mở <strong>Cloudflare Dashboard</strong> → biểu tượng hồ sơ (góc trên phải) → <strong>My Profile</strong> → <strong>API Tokens</strong> → <strong>Create Token</strong> → <strong>Create Custom Token</strong>.</li>
+                            <li>Ở mục <strong>Permissions</strong>, thêm 2 quyền: <code className="mono">Account · Workers R2 Storage · Edit</code> và <code className="mono">Account · Account Settings · Read</code>.</li>
+                            <li>Ở mục <strong>Account Resources</strong>, chọn <strong>Include</strong> → chọn đúng tài khoản đã bật R2 (nếu có nhiều tài khoản).</li>
+                            <li>Bấm <strong>Continue to summary</strong> → <strong>Create Token</strong>, copy token dán vào ô trên và bấm <strong>Tự động cấu hình R2</strong>.</li>
+                          </ol>
+                        </div>
+                        <div>
+                          <strong>Cách 2 — Nhập thủ công S3 / R2 Access Key:</strong>
+                          <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                            <li>Vào <strong>R2 Object Storage</strong> → <strong>Manage R2 API Tokens</strong> → <strong>Create API Token</strong> (quyền <strong>Object Read &amp; Write</strong>).</li>
+                            <li>Copy <strong>Access Key ID</strong>, <strong>Secret Access Key</strong> và Endpoint <code className="mono">https://&lt;account_id&gt;.r2.cloudflarestorage.com</code> dán xuống phần cấu hình thủ công bên dưới, Region nhập <code className="mono">auto</code>.</li>
+                          </ol>
+                        </div>
+                      </div>
+                    </details>
+                  </div>
+
+                  <div className="form-grid">
+                    <label className="field">
+                      <span className="field-label">S3 / R2 Endpoint URL</span>
+                      <input
+                        className="input mono"
+                        placeholder="https://<account_id>.r2.cloudflarestorage.com"
+                        value={s3Endpoint}
+                        onChange={(e) => setS3Endpoint(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Region (R2 dùng &quot;auto&quot;)</span>
+                      <input
+                        className="input mono"
+                        placeholder="auto"
+                        value={s3Region}
+                        onChange={(e) => setS3Region(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Tên Bucket</span>
+                      <input
+                        className="input mono"
+                        placeholder="finmark-backups"
+                        value={s3Bucket}
+                        onChange={(e) => setS3Bucket(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Thư mục / Prefix (tùy chọn)</span>
+                      <input
+                        className="input mono"
+                        placeholder="finmark/"
+                        value={s3Prefix}
+                        onChange={(e) => setS3Prefix(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Access Key ID</span>
+                      <input
+                        className="input mono"
+                        placeholder="Access Key ID"
+                        value={s3AccessKey}
+                        onChange={(e) => setS3AccessKey(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">
+                        Secret Access Key {s3HasSecret ? '(đã lưu)' : ''}
+                      </span>
+                      <div className="input-with-action">
+                        <input
+                          type={showS3Secret ? 'text' : 'password'}
+                          className="input mono"
+                          style={{ paddingRight: 34 }}
+                          placeholder={s3HasSecret ? 'Để nguyên nếu không đổi' : 'Nhập Secret Access Key'}
+                          value={s3SecretKey}
+                          onChange={(e) => setS3SecretKey(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="input-trailing-btn"
+                          onClick={() => setShowS3Secret((v) => !v)}
+                          aria-label={showS3Secret ? 'Ẩn Secret Key' : 'Hiện Secret Key'}
+                        >
+                          {showS3Secret ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                        </button>
+                      </div>
+                    </label>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={s3Saving}
+                      onClick={() => void handleSaveS3Config()}
+                    >
+                      <Save size={14} aria-hidden="true" />
+                      <span>{s3Saving ? 'Đang lưu...' : 'Lưu cấu hình S3 / R2'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={s3Uploading || s3Saving}
+                      onClick={() => void handleUploadS3Backup()}
+                    >
+                      <Cloud size={14} aria-hidden="true" />
+                      <span>{s3Uploading ? 'Đang đẩy lên S3/R2...' : 'Sao lưu lên S3 / R2 ngay'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={s3LoadingList || s3Saving}
+                      onClick={() => void handleLoadS3List()}
+                    >
+                      <RefreshCw size={14} className={s3LoadingList ? 'spin-icon' : ''} aria-hidden="true" />
+                      <span>{s3LoadingList ? 'Đang tải...' : 'Tải danh sách trên S3 / R2'}</span>
+                    </button>
+                  </div>
+
+                  {s3Items.length > 0 && (
+                    <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <strong style={{ fontSize: '12.5px' }}>Bản sao lưu trên S3 / R2 ({s3Items.length} file gần nhất)</strong>
+                      {s3Items.map((item) => (
+                        <div
+                          key={item.key}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                            paddingTop: 6,
+                            borderTop: '1px solid var(--border)',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div className="mono" style={{ fontSize: '12px', wordBreak: 'break-all' }}>{item.key}</div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+                              {item.lastModified ? new Date(item.lastModified).toLocaleString('vi-VN') : '—'} · {Math.max(1, Math.round(item.size / 1024))} KB
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={s3RestoringKey !== null}
+                            onClick={() => void handleRestoreFromS3(item.key)}
+                          >
+                            <RotateCw size={13} aria-hidden="true" />
+                            <span>{s3RestoringKey === item.key ? 'Đang khôi phục...' : 'Khôi phục'}</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="field-hint" style={{ marginTop: 2 }}>
+                  Lưu ý: Các bản ghi gắn với thiết bị/tên miền (Passkey, đăng ký thông báo Push, phiên MCP OAuth) không nằm trong file sao lưu — bạn cần đăng ký lại sau khi khôi phục sang tên miền mới.
+                </div>
+                {edgeCapabilities?.r2_backup && (
+                  <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '13.5px' }}>Cloudflare R2 Binding (BACKUP_BUCKET)</strong>
+                      <span className="badge badge-success">Đã gắn trực tiếp trên Worker</span>
+                    </div>
+                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                      Sao lưu và khôi phục trực tiếp vào R2 Bucket được khai báo trong <code className="mono">wrangler.toml</code> mà không cần nhập Access Key / Secret Key.
+                    </p>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={r2Uploading}
+                        onClick={() => void handleUploadR2Backup()}
+                      >
+                        <Cloud size={14} aria-hidden="true" />
+                        <span>{r2Uploading ? 'Đang đẩy lên R2...' : 'Sao lưu lên R2 ngay'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={r2LoadingList}
+                        onClick={() => void handleLoadR2List()}
+                      >
+                        <RefreshCw size={14} className={r2LoadingList ? 'spin-icon' : ''} aria-hidden="true" />
+                        <span>{r2LoadingList ? 'Đang tải...' : 'Tải danh sách R2'}</span>
+                      </button>
+                    </div>
+                    {r2Items.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {r2Items.map((item) => (
+                          <div
+                            key={item.key}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                              flexWrap: 'wrap',
+                              paddingTop: 6,
+                              borderTop: '1px solid var(--border)',
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div className="mono" style={{ fontSize: '12px', wordBreak: 'break-all' }}>{item.key}</div>
+                              <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+                                {item.lastModified ? new Date(item.lastModified).toLocaleString('vi-VN') : '—'} · {Math.max(1, Math.round(item.size / 1024))} KB
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              disabled={r2RestoringKey !== null}
+                              onClick={() => void handleRestoreFromR2(item.key)}
+                            >
+                              <RotateCw size={13} aria-hidden="true" />
+                              <span>{r2RestoringKey === item.key ? 'Đang khôi phục...' : 'Khôi phục'}</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <div>
+                      <strong style={{ fontSize: '13.5px' }}>Lịch sao lưu tự động lên S3 / Cloudflare R2</strong>
+                      <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
+                        {describeBackupSchedule({
+                          enabled: autoBackupEnabled,
+                          target: autoBackupTarget,
+                          mode: autoBackupMode,
+                          interval: Math.max(1, Number(autoBackupInterval) || 1),
+                          timeHm: autoBackupTime,
+                          dayOfWeek: autoBackupDow,
+                          dayOfMonth: autoBackupDom,
+                          cronExpr: autoBackupCron,
+                        })}
+                      </div>
+                    </div>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
+                      <input
+                        type="checkbox"
+                        checked={autoBackupEnabled}
+                        onChange={(e) => setAutoBackupEnabled(e.target.checked)}
+                      />
+                      <span>{autoBackupEnabled ? 'Đang BẬT' : 'Đang TẮT'}</span>
+                    </label>
+                  </div>
+
+                  <div className="form-grid">
+                    <label className="field">
+                      <span className="field-label">Đích sao lưu</span>
+                      <select
+                        className="select"
+                        value={autoBackupTarget}
+                        onChange={(e) => setAutoBackupTarget(e.target.value as BackupAutoTarget)}
+                      >
+                        <option value="s3">S3 / R2 (qua Access Key)</option>
+                        <option value="r2">Cloudflare R2 Binding (BACKUP_BUCKET)</option>
+                        <option value="both">Cả hai (S3 + R2 Binding)</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Chu kỳ tự động</span>
+                      <select
+                        className="select"
+                        value={autoBackupMode}
+                        onChange={(e) => setAutoBackupMode(e.target.value as BackupScheduleMode)}
+                      >
+                        <option value="every_minute">Mỗi X phút</option>
+                        <option value="hourly">Mỗi X giờ</option>
+                        <option value="daily">Hàng ngày</option>
+                        <option value="weekly">Hàng tuần</option>
+                        <option value="monthly">Hàng tháng</option>
+                        <option value="cron">Cron tùy chỉnh (5 trường)</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {(autoBackupMode === 'every_minute' || autoBackupMode === 'hourly') && (
+                    <div className="form-grid">
+                      <label className="field">
+                        <span className="field-label">
+                          {autoBackupMode === 'every_minute' ? 'Khoảng cách (phút)' : 'Khoảng cách (giờ)'}
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={autoBackupMode === 'every_minute' ? 1440 : 24}
+                          className="input mono"
+                          value={autoBackupInterval}
+                          onChange={(e) => setAutoBackupInterval(e.target.value)}
+                        />
+                      </label>
+                      {autoBackupMode === 'hourly' && (
+                        <label className="field">
+                          <span className="field-label">Phút chạy trong giờ (lấy phần :mm)</span>
+                          <input
+                            type="time"
+                            className="input mono"
+                            value={autoBackupTime}
+                            onChange={(e) => setAutoBackupTime(e.target.value)}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {(autoBackupMode === 'daily' || autoBackupMode === 'weekly' || autoBackupMode === 'monthly') && (
+                    <div className="form-grid">
+                      {autoBackupMode === 'weekly' && (
+                        <label className="field">
+                          <span className="field-label">Thứ trong tuần</span>
+                          <select
+                            className="select"
+                            value={autoBackupDow}
+                            onChange={(e) => setAutoBackupDow(Number(e.target.value))}
+                          >
+                            <option value={1}>Thứ 2</option>
+                            <option value={2}>Thứ 3</option>
+                            <option value={3}>Thứ 4</option>
+                            <option value={4}>Thứ 5</option>
+                            <option value={5}>Thứ 6</option>
+                            <option value={6}>Thứ 7</option>
+                            <option value={0}>Chủ nhật</option>
+                          </select>
+                        </label>
+                      )}
+                      {autoBackupMode === 'monthly' && (
+                        <label className="field">
+                          <span className="field-label">Ngày trong tháng (1–31)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={31}
+                            className="input mono"
+                            value={autoBackupDom}
+                            onChange={(e) => setAutoBackupDom(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
+                          />
+                        </label>
+                      )}
+                      <label className="field">
+                        <span className="field-label">Giờ chạy (Giờ Việt Nam UTC+7)</span>
+                        <input
+                          type="time"
+                          className="input mono"
+                          value={autoBackupTime}
+                          onChange={(e) => setAutoBackupTime(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {autoBackupMode === 'cron' && (
+                    <label className="field">
+                      <span className="field-label">Biểu thức Cron (5 trường theo giờ VN: phút giờ ngày tháng thứ)</span>
+                      <input
+                        className="input mono"
+                        placeholder="0 2 * * *"
+                        value={autoBackupCron}
+                        onChange={(e) => setAutoBackupCron(e.target.value)}
+                      />
+                      <span className="field-hint">
+                        Ví dụ: <code className="mono">*/5 * * * *</code> (mỗi 5 phút) · <code className="mono">0 */6 * * *</code> (mỗi 6 giờ) · <code className="mono">30 23 * * 0</code> (23:30 Chủ nhật)
+                      </span>
+                    </label>
+                  )}
+
+                  <div className="form-grid" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
+                    <label className="field">
+                      <span className="field-label">Giữ tối đa (số bản, 0 = không giới hạn)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={500}
+                        className="input mono"
+                        value={retentionCount}
+                        onChange={(e) => setRetentionCount(e.target.value)}
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">Tự xóa bản cũ hơn (ngày, 0 = không giới hạn)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        className="input mono"
+                        value={retentionDays}
+                        onChange={(e) => setRetentionDays(e.target.value)}
+                      />
+                    </label>
+                    <span className="field-hint" style={{ gridColumn: '1 / -1' }}>
+                      {Number(retentionCount) > 0 || Number(retentionDays) > 0
+                        ? `Tự động dọn bản cũ sau mỗi lần sao lưu${Number(retentionCount) > 0 ? ` · Giữ tối đa ${Number(retentionCount)} bản mới nhất` : ''}${Number(retentionDays) > 0 ? ` · Xóa bản cũ hơn ${Number(retentionDays)} ngày` : ''} (luôn giữ lại ít nhất 1 bản mới nhất).`
+                        : 'Đang đặt 0 — giữ toàn bộ bản sao lưu, không tự động xóa.'}
+                    </span>
+                  </div>
+
+                  <label className="field">
+                    <span className="field-label">
+                      Mật khẩu mã hoá bản sao lưu tự động (AES-256-GCM, tùy chọn) {autoBackupHasPassword ? '· đã đặt' : ''}
+                    </span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <div className="input-with-action" style={{ flex: 1 }}>
+                        <input
+                          type={showAutoBackupPassword ? 'text' : 'password'}
+                          className="input mono"
+                          style={{ paddingRight: 34 }}
+                          placeholder={autoBackupHasPassword ? 'Để trống nếu giữ nguyên mật khẩu hiện tại' : 'Nhập mật khẩu để mã hoá .enc.json (tối thiểu 4 ký tự)'}
+                          value={autoBackupPassword}
+                          onChange={(e) => setAutoBackupPassword(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="input-trailing-btn"
+                          onClick={() => setShowAutoBackupPassword((v) => !v)}
+                          aria-label={showAutoBackupPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        >
+                          {showAutoBackupPassword ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                        </button>
+                      </div>
+                      {autoBackupHasPassword && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={autoBackupSaving}
+                          onClick={async () => {
+                            setAutoBackupSaving(true);
+                            try {
+                              const res = await api.updateSettings({ backup_auto_password: '' });
+                              applyLoaded(res.data);
+                              notify('Đã gỡ mật khẩu mã hoá sao lưu tự động');
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Gỡ mật khẩu thất bại', 'error');
+                            } finally {
+                              setAutoBackupSaving(false);
+                            }
+                          }}
+                        >
+                          Gỡ mật khẩu
+                        </button>
+                      )}
+                    </div>
+                  </label>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                    <label className="field" style={{ gap: 4 }}>
+                      <span className="field-label">Định dạng lưu trữ (khi không đặt mật khẩu)</span>
+                      <select
+                        className="input"
+                        value={autoBackupFormat}
+                        onChange={(e) => setAutoBackupFormat(e.target.value === 'sql' ? 'sql' : 'json')}
+                      >
+                        <option value="json">JSON chuẩn (.json / .json.gz)</option>
+                        <option value="sql">SQL chuẩn D1 (.sql / .sql.gz)</option>
+                      </select>
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', paddingTop: 18 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={autoBackupCompress}
+                          onChange={(e) => setAutoBackupCompress(e.target.checked)}
+                        />
+                        <span>Nén Gzip (.gz) giảm dung lượng</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={autoBackupIncludeSecrets}
+                        onChange={(e) => setAutoBackupIncludeSecrets(e.target.checked)}
+                      />
+                      <span>Bao gồm secret (token, API key)</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={autoBackupSaving}
+                      onClick={() => void handleSaveAutoBackup()}
+                    >
+                      <Save size={14} aria-hidden="true" />
+                      <span>{autoBackupSaving ? 'Đang lưu...' : 'Lưu lịch sao lưu tự động'}</span>
+                    </button>
+                  </div>
+
+                  {autoBackupLastRunAt && (
+                    <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+                      Lần chạy tự động gần nhất: <strong>{new Date(autoBackupLastRunAt).toLocaleString('vi-VN')}</strong>
+                      {autoBackupLastStatus ? ` — ${autoBackupLastStatus}` : ''}
+                    </div>
+                  )}
+                </div>
+
+                {restorePreview && (
+                  <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '13.5px' }}>
+                        Xem trước bản sao lưu: <code className="mono">{restorePreview.fileName}</code>
+                      </strong>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {restorePreview.encrypted && (
+                          <span className="badge badge-warning">🔒 Đã mã hoá AES-256-GCM</span>
+                        )}
+                        <span className="badge badge-info">
+                          Xuất lúc: {new Date(restorePreview.exported_at).toLocaleString('vi-VN')}
+                        </span>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                      <span>Giao dịch: <strong>{restorePreview.counts?.transactions ?? 0}</strong></span>
+                      <span>Tài khoản / Thẻ: <strong>{restorePreview.counts?.bank_accounts ?? 0}</strong></span>
+                      <span>Vay / Nợ: <strong>{restorePreview.counts?.debts ?? 0}</strong></span>
+                      <span>Trả góp: <strong>{restorePreview.counts?.credit_card_installments ?? 0}</strong></span>
+                      <span>Webhook: <strong>{restorePreview.counts?.webhooks ?? 0}</strong></span>
+                      <span>Cài đặt: <strong>{restorePreview.counts?.settings ?? 0}</strong></span>
+                    </div>
+                    {!restorePreview.encrypted && (
+                      <div style={{ fontSize: '12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {validatingRestore && (
+                          <span className="badge badge-info">Đang kiểm tra toàn vẹn SHA-256...</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.checksum_status === 'verified' && (
+                          <span className="badge badge-success">✓ Khớp chữ ký toàn vẹn SHA-256</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.checksum_status === 'mismatch' && (
+                          <span className="badge badge-danger">✕ Sai chữ ký toàn vẹn SHA-256</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.checksum_status === 'missing' && (
+                          <span className="badge badge-warning">⚠ File cũ không có chữ ký SHA-256</span>
+                        )}
+                        {!validatingRestore && restoreValidation?.warnings?.length ? (
+                          <span style={{ color: 'var(--ink-secondary)' }}>
+                            {restoreValidation.warnings.join(' · ')}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                    {restorePreview.encrypted && (
+                      <label className="field" style={{ maxWidth: 380 }}>
+                        <span className="field-label">Mật khẩu giải mã file sao lưu</span>
+                        <input
+                          type="password"
+                          className="input"
+                          placeholder="Nhập mật khẩu đã dùng khi mã hoá..."
+                          value={restorePassword}
+                          onChange={(e) => setRestorePassword(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={restoring || validatingRestore || Boolean(restoreValidation && !restoreValidation.valid)}
+                        onClick={() => void handleConfirmRestore()}
+                      >
+                        <RotateCw size={14} aria-hidden="true" />
+                        <span>{restoring ? 'Đang khôi phục...' : 'Xác nhận khôi phục toàn bộ dữ liệu'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={restoring}
+                        onClick={() => { setRestorePreview(null); setRestoreValidation(null); }}
+                      >
+                        Huỷ
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          </>
+        )}
+
+        {subTab === 'reset' && (
+          <ResetDataPanel
+            onResetSuccess={async () => {
+              await load();
+              onSettingsSaved?.();
+            }}
+          />
+        )}
+
+        {/* Save Bar (Sticky when dirty, works across all D1 settings tabs except Reset!) */}
+        {subTab !== 'reset' && (
         <div
           className={isDirty ? 'sticky-save-bar' : 'panel'}
           style={
@@ -4293,7 +7166,9 @@ export function SettingsView({
             </button>
           </div>
         </div>
+        )}
       </form>
+
     </div>
   );
 }

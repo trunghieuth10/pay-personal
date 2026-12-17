@@ -37,7 +37,7 @@ async function callMcp(env: Env, bearer: string, payload: unknown) {
   );
 }
 
-describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
+describe('Finmark MCP Apps UI Widgets & OAuth Token Enforcement', () => {
   let env: Env;
   let sessionCookie: string;
   let mcpKey: string;
@@ -49,9 +49,17 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Shop',
+      APP_TITLE: 'Finmark Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
+    await worker.fetch(
+      new Request('http://localhost/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+        body: JSON.stringify({ mcp_allow_write: true, mcp_allow_money_routing: true }),
+      }),
+      env,
+    );
     const settingsRes = await worker.fetch(
       new Request('http://localhost/api/settings', {
         headers: { Cookie: sessionCookie },
@@ -123,8 +131,8 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
     expect(dashMeta?.['openai/outputTemplate']).toBe(MCP_WIDGET_URIS.dashboard);
     expect(dashMeta?.['com.google.antigravity/ui']).toEqual({
       entrypoints: [
-        { type: 'aux_pane', title: 'Pay Personal — Dòng tiền' },
-        { type: 'global', title: 'Pay Personal — Dòng tiền' },
+        { type: 'aux_pane', title: 'Finmark — Dòng tiền' },
+        { type: 'global', title: 'Finmark — Dòng tiền' },
       ],
     });
 
@@ -136,7 +144,7 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
     expect(studioMeta?.ui).toEqual({ resourceUri: MCP_WIDGET_URIS.shopStudio, visibility: ['model', 'app'] });
     expect(studioMeta?.['openai/outputTemplate']).toBe(MCP_WIDGET_URIS.shopStudio);
     expect(studioMeta?.['com.google.antigravity/ui']).toEqual({
-      entrypoints: [{ type: 'aux_pane', title: 'Pay Personal — Mẫu hoá đơn' }],
+      entrypoints: [{ type: 'aux_pane', title: 'Finmark — Mẫu hoá đơn' }],
     });
 
     for (const toolName of ['configure_receipt_style', 'update_shop_settings']) {
@@ -300,6 +308,13 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
       ).bind(await sha256Hex(expiredToken), 'dcr_4', 'Expired', 'mcp:read', pastIso, new Date().toISOString()),
     ]);
 
+    await env.DB.prepare(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('mcp_allow_write', 'true', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    )
+      .bind(new Date().toISOString())
+      .run();
+
     // 1. Read-only OAuth token -> get_shop_settings succeeds with can_write: false
     const roSettingsRes = await callMcp(env, readToken, {
       jsonrpc: '2.0',
@@ -377,7 +392,7 @@ describe('Pay Personal MCP Apps UI Widgets & OAuth Token Enforcement', () => {
     expect(html).toContain('ui/initialize');
 
     const badRes = await worker.fetch(
-      new Request('http://localhost/api/mcp/widget-preview?uri=ui://pay-personal/unknown.html'),
+      new Request('http://localhost/api/mcp/widget-preview?uri=ui://finmark/unknown.html'),
       env,
     );
     expect(badRes.status).toBe(404);

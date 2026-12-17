@@ -69,7 +69,7 @@ export async function fetchRemoteCatalogPayload(
   const initialOrigin = new URL(cleanUrl).origin;
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'User-Agent': 'PayPersonal-Catalog/1.1',
+    'User-Agent': 'Finmark-Catalog/1.1',
   };
   const key = apiKey.trim();
   if (key) {

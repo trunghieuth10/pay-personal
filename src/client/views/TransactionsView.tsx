@@ -10,46 +10,142 @@ import {
   Search,
   ListFilter,
   SlidersHorizontal,
+  Tag,
+  Plus,
+  Upload,
+  Check,
+  ChevronDown,
+  Wallet,
+  Camera,
 } from 'lucide-react';
-import type { TransactionRecord } from '../../shared/types';
+import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
+import { getParseMethodBadge } from '../parse-method';
+import { doesTransactionMatchCard } from '../../shared/credit-cards';
 import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
+import { parseXlsxSheets, sheetToGenericCsv } from '../xlsx-reader';
+import { fileToBoundedDataUrl } from '../push';
 import { CopyChip, useToast } from '../components/Toast';
+import {
+  MobileTableSortBar,
+  SortableFilterHeader,
+  toggleSortState,
+  type SortState,
+} from '../components/TableHeaderControl';
 import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
+
+export interface TransactionsPendingAction {
+  kind: 'manual' | 'scan_bill';
+  seq: number;
+}
 
 interface TransactionsViewProps {
   onInspectTransaction: (id: number) => void;
   refreshTrigger: number;
+  pendingAction?: TransactionsPendingAction | null;
+  onActionConsumed?: () => void;
 }
 
-type QuickPeriod = 'all' | 'today' | '7d' | '30d' | 'custom';
+type QuickPeriod = 'all' | 'today' | '7d' | '30d' | 'year' | 'custom';
 
 function isoDateOffset(daysOffset: number): string {
   const d = new Date(Date.now() + daysOffset * 86400 * 1000 + 7 * 3600 * 1000);
   return d.toISOString().slice(0, 10);
 }
 
-export function TransactionsView({ onInspectTransaction, refreshTrigger }: TransactionsViewProps) {
+export function TransactionsView({ onInspectTransaction, refreshTrigger, pendingAction, onActionConsumed }: TransactionsViewProps) {
   const [items, setItems] = useState<TransactionRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [tableSort, setTableSort] = useState<SortState<'date' | 'bank' | 'account' | 'desc' | 'amount' | 'source' | 'status'> | null>(null);
+  const [colFilters, setColFilters] = useState<{
+    bank: string;
+    account: string;
+    desc: string;
+    source: string;
+    status: string;
+  }>({ bank: '', account: '', desc: '', source: '', status: '' });
   const [exporting, setExporting] = useState(false);
 
   const [period, setPeriod] = useState<QuickPeriod>('all');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchDebounceMs, setSearchDebounceMs] = useState<number>(250);
   const [bankCode, setBankCode] = useState('');
-  const [txType, setTxType] = useState('');
+  const [walletId, setWalletId] = useState('');
+  const [wallets, setWallets] = useState<WalletSummary[]>([]);
+  const [txType, setTxType] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('pp_tx_filter_type');
+      return saved === 'credit' || saved === 'debit' || saved === '' ? saved : '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pp_tx_filter_type', txType);
+    } catch {
+      // ignore storage errors
+    }
+  }, [txType]);
   const [source, setSource] = useState('');
   const [whStatus, setWhStatus] = useState('');
+  const [reportVisibility, setReportVisibility] = useState<'' | 'visible' | 'hidden'>(() => {
+    try {
+      const saved = window.localStorage.getItem('pp_tx_report_visibility');
+      return saved === 'visible' || saved === 'hidden' || saved === '' ? saved : '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pp_tx_report_visibility', reportVisibility);
+    } catch {
+      // ignore storage errors
+    }
+  }, [reportVisibility]);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [tags, setTags] = useState<TransactionTagRecord[]>([]);
+  const [selectedTagIds, setSelectedTagIds] = useState<number[]>([]);
+  const toggleSelectedTag = (id: number) => {
+    setSelectedTagIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setPage(1);
+  };
+  const [showCreateTag, setShowCreateTag] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [newTagColor, setNewTagColor] = useState('#2563eb');
+  const [manageTags, setManageTags] = useState(false);
+  const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
+  const [tagSearch, setTagSearch] = useState('');
+  const [importingCsv, setImportingCsv] = useState(false);
+  const csvInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [bulkTagId, setBulkTagId] = useState<string>('');
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState<KnownAccountOption[]>([]);
+  const [creditCards, setCreditCards] = useState<BankAccountRecord[]>([]);
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
+  const [receiptScanning, setReceiptScanning] = useState(false);
+  const receiptInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [manualType, setManualType] = useState<'debit' | 'credit'>('debit');
+  const [manualAmount, setManualAmount] = useState('');
+  const [manualAccountKey, setManualAccountKey] = useState('CASH');
+  const [manualCustomBank, setManualCustomBank] = useState('CASH');
+  const [manualCustomAcc, setManualCustomAcc] = useState('');
+  const [manualDesc, setManualDesc] = useState('');
+  const [manualNote, setManualNote] = useState('');
+  const [manualDate, setManualDate] = useState('');
+  const [manualExclude, setManualExclude] = useState(false);
+  const [manualImageDataUrl, setManualImageDataUrl] = useState<string | null>(null);
   const { notify } = useToast();
 
   const load = useCallback(async () => {
@@ -58,13 +154,16 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
       const res = await api.listTransactions({
         page,
         limit: 30,
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         bank_code: bankCode || undefined,
+        wallet_id: walletId ? Number(walletId) : undefined,
         type: txType || undefined,
         source: source || undefined,
         webhook_status: whStatus || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
+        tag_ids: selectedTagIds.length > 0 ? selectedTagIds : undefined,
+        report_visibility: reportVisibility || undefined,
       });
       setItems(res.data);
       setTotal(res.total);
@@ -73,11 +172,232 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } finally {
       setLoading(false);
     }
-  }, [page, search, bankCode, txType, source, whStatus, dateFrom, dateTo, notify]);
+  }, [page, debouncedSearch, bankCode, walletId, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
+
+  const isCreditCardTx = useCallback(
+    (tx: TransactionRecord): boolean => {
+      if (creditCards.some((card) => doesTransactionMatchCard(tx, card))) {
+        return true;
+      }
+      if (tx.description && /th[eẻ]\s+t[ií]n\s+d[uụ]ng|credit\s*card/i.test(tx.description)) {
+        return true;
+      }
+      return false;
+    },
+    [creditCards],
+  );
+
+  const loadTags = useCallback(async () => {
+    try {
+      const res = await api.listTransactionTags();
+      setTags(res.data);
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    if (search === debouncedSearch) return;
+    if (searchDebounceMs <= 0) {
+      setDebouncedSearch(search);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, searchDebounceMs);
+    return () => window.clearTimeout(timer);
+  }, [search, debouncedSearch, searchDebounceMs]);
 
   useEffect(() => {
     void load();
   }, [load, refreshTrigger]);
+
+  useEffect(() => {
+    void loadTags();
+    void api
+      .listKnownAccounts()
+      .then((res) => setSavedAccounts(res.data))
+      .catch(() => {});
+    void api
+      .listBankAccounts()
+      .then((res) => setCreditCards(res.data.filter((a) => a.account_type === 'credit_card')))
+      .catch(() => {});
+    void api
+      .listWallets()
+      .then((res) => setWallets(res.data?.wallets || []))
+      .catch(() => {});
+    void api
+      .getSettings()
+      .then((res) => {
+        const val = res.data?.search_debounce_ms;
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          setSearchDebounceMs(Math.min(5000, Math.max(0, Math.round(val))));
+        }
+      })
+      .catch(() => {});
+  }, [loadTags, refreshTrigger]);
+
+  const lastActionSeqRef = React.useRef<number>(0);
+
+  const openManualModal = () => {
+    const nowVn = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 16);
+    const defAcc = savedAccounts.find((a) => a.is_default) || savedAccounts[0];
+    setManualType('debit');
+    setManualAmount('');
+    setManualAccountKey(defAcc ? defAcc.id : 'CASH');
+    setManualCustomBank('VCB');
+    setManualCustomAcc('');
+    setManualDesc('');
+    setManualNote('');
+    setManualDate(nowVn);
+    setManualExclude(false);
+    setManualImageDataUrl(null);
+    setShowManualModal(true);
+  };
+
+  useEffect(() => {
+    if (!pendingAction || pendingAction.seq === lastActionSeqRef.current) return;
+    lastActionSeqRef.current = pendingAction.seq;
+    openManualModal();
+    if (pendingAction.kind === 'scan_bill') {
+      window.setTimeout(() => receiptInputRef.current?.click(), 80);
+    }
+    onActionConsumed?.();
+  }, [pendingAction, onActionConsumed]);
+
+  const scanReceiptBlobIntoManual = async (blob: Blob) => {
+    setReceiptScanning(true);
+    try {
+      const dataUrl = await fileToBoundedDataUrl(blob);
+      const res = await api.extractReceiptTransaction({ image_data_url: dataUrl });
+      const ext = res.data;
+      if (!ext.is_receipt || !ext.amount || ext.amount <= 0) {
+        notify('Ảnh này không phải hoá đơn/biên lai có số tiền rõ ràng', 'info');
+        return;
+      }
+      setManualImageDataUrl(dataUrl);
+      setManualType(ext.transaction_type);
+      setManualAmount(String(ext.amount));
+      if (ext.description || ext.merchant_or_counterparty) {
+        setManualDesc(ext.description || ext.merchant_or_counterparty || '');
+      }
+      if (ext.reference_code) {
+        setManualNote((prev) => prev.trim() || `Mã GD: ${ext.reference_code}`);
+      }
+      if (ext.transaction_date) {
+        const ms = Date.parse(ext.transaction_date);
+        if (!Number.isNaN(ms)) {
+          setManualDate(new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 16));
+        }
+      }
+      if (ext.bank_code) {
+        const matched = savedAccounts.find((a) => a.bank_code.toUpperCase() === ext.bank_code!.toUpperCase());
+        if (matched) {
+          setManualAccountKey(matched.id);
+        } else {
+          setManualAccountKey('CUSTOM');
+          setManualCustomBank(ext.bank_code.toUpperCase());
+        }
+      }
+      notify(`Đã điền thông tin từ hoá đơn (${formatVND(ext.amount)}) — kiểm tra rồi bấm Lưu`, 'ok');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không quét được ảnh hoá đơn', 'error');
+    } finally {
+      setReceiptScanning(false);
+    }
+  };
+
+  const handleSaveManual = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanAmt = Number(manualAmount.replace(/[^0-9]/g, ''));
+    if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
+      notify('Vui lòng nhập số tiền hợp lệ lớn hơn 0', 'error');
+      return;
+    }
+    let bankCode = 'CASH';
+    let bankName: string | undefined = 'Tiền mặt / Ghi tay';
+    let accountNumber: string | null = null;
+    if (manualAccountKey !== 'CASH' && manualAccountKey !== 'CUSTOM') {
+      const acc = savedAccounts.find((a) => a.id === manualAccountKey);
+      if (acc) {
+        bankCode = acc.bank_code;
+        bankName = acc.bank_name;
+        accountNumber = acc.account_number;
+      }
+    } else if (manualAccountKey === 'CUSTOM') {
+      bankCode = manualCustomBank.trim().toUpperCase() || 'CASH';
+      bankName = undefined;
+      accountNumber = manualCustomAcc.trim() || null;
+    }
+    const txDateIso = manualDate ? `${manualDate}:00+07:00` : undefined;
+    setManualSaving(true);
+    try {
+      await api.createTransaction({
+        transaction_type: manualType,
+        amount: cleanAmt,
+        bank_code: bankCode,
+        bank_name: bankName,
+        account_number: accountNumber,
+        description: manualDesc.trim() || undefined,
+        note: manualNote.trim() || null,
+        transaction_date: txDateIso,
+        exclude_from_report: manualExclude,
+        image_data_url: manualImageDataUrl,
+      });
+      setShowManualModal(false);
+      notify('Đã ghi nhận giao dịch thủ công');
+      void load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thể lưu giao dịch', 'error');
+    } finally {
+      setManualSaving(false);
+    }
+  };
+
+  const handleCreateTag = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTagName.trim()) return;
+    try {
+      const res = await api.createTransactionTag({ name: newTagName.trim(), color: newTagColor });
+      setNewTagName('');
+      setShowCreateTag(false);
+      await loadTags();
+      notify(`Đã tạo thẻ "${res.data.name}"`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không tạo được thẻ', 'error');
+    }
+  };
+
+  const handleDeleteTag = async (tagId: number, name: string) => {
+    if (!window.confirm(`Xóa thẻ "${name}"? (Các giao dịch vẫn giữ nguyên, chỉ gỡ thẻ này)`)) return;
+    try {
+      await api.deleteTransactionTag(tagId);
+      if (selectedTagIds.includes(tagId)) {
+        setSelectedTagIds((prev) => prev.filter((id) => id !== tagId));
+        setPage(1);
+      }
+      await Promise.all([loadTags(), load()]);
+      notify(`Đã xóa thẻ "${name}"`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Xóa thẻ thất bại', 'error');
+    }
+  };
+
+  const handleBulkAttachTag = async () => {
+    const tagId = Number(bulkTagId);
+    if (!tagId || selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await api.bulkTagTransactions(selectedIds, tagId, 'add');
+      setBulkTagId('');
+      await Promise.all([loadTags(), load()]);
+      notify(`Đã gắn thẻ cho ${selectedIds.length} giao dịch`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gắn thẻ hàng loạt thất bại', 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const applyPeriod = (next: Exclude<QuickPeriod, 'custom'>) => {
     setPeriod(next);
@@ -95,19 +415,44 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } else if (next === '30d') {
       setDateFrom(isoDateOffset(-29));
       setDateTo(isoDateOffset(0));
+    } else if (next === 'year') {
+      const t = isoDateOffset(0);
+      setDateFrom(`${t.slice(0, 4)}-01-01`);
+      setDateTo(t);
     }
   };
 
   const resetFilters = () => {
     setSearch('');
+    setDebouncedSearch('');
     setBankCode('');
+    setWalletId('');
     setTxType('');
     setSource('');
     setWhStatus('');
     setDateFrom('');
     setDateTo('');
+    setSelectedTagIds([]);
+    setReportVisibility('');
     setPeriod('all');
     setPage(1);
+  };
+
+  const handleImportCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportingCsv(true);
+    try {
+      const text = file.name.toLowerCase().endsWith('.xlsx') ? sheetToGenericCsv((await parseXlsxSheets(await file.arrayBuffer()))[0] || { name: 'Sheet1', rows: [] }) : await file.text();
+      const res = await api.importTransactionsCsv(text);
+      notify(`Đã nhập ${res.data.imported} giao dịch từ CSV${res.data.skipped ? ` (bỏ qua ${res.data.skipped} dòng)` : ''}`);
+      await load();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lỗi nhập CSV giao dịch', 'error');
+    } finally {
+      setImportingCsv(false);
+    }
   };
 
   const handleExport = async () => {
@@ -116,13 +461,16 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
       await api.exportTransactionsCsv({
         search: search || undefined,
         bank_code: bankCode || undefined,
+        wallet_id: walletId || undefined,
         type: txType || undefined,
         source: source || undefined,
         webhook_status: whStatus || undefined,
         date_from: dateFrom || undefined,
         date_to: dateTo || undefined,
+        tag_ids: selectedTagIds.length > 0 ? selectedTagIds : undefined,
+        report_visibility: reportVisibility || undefined,
       });
-      notify('Đã tải xuống bảng kê Excel');
+      notify('Đã tải xuống file CSV');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không tải được bảng kê, vui lòng thử lại', 'error');
     } finally {
@@ -134,8 +482,16 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     if (!selectedIds.length) return;
     setBulkBusy(true);
     try {
-      await Promise.allSettled(selectedIds.map((id) => api.retryTransactionWebhook(id)));
-      notify(`Đã gửi báo đơn lại cho ${selectedIds.length} giao dịch`);
+      const results = await Promise.allSettled(selectedIds.map((id) => api.retryTransactionWebhook(id)));
+      const teleErr = results
+        .filter((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof api.retryTransactionWebhook>>> => r.status === 'fulfilled')
+        .map((r) => r.value.telegram)
+        .find((t) => t && !t.ok && !t.skipped);
+      if (teleErr) {
+        notify(`Đã gửi lại webhook, nhưng Telegram lỗi: ${teleErr.description || 'Lỗi không xác định'}`, 'error');
+      } else {
+        notify(`Đã gửi báo đơn lại cho ${selectedIds.length} giao dịch`);
+      }
       setSelectedIds([]);
       setConfirmBulkDelete(false);
       void load();
@@ -170,10 +526,18 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     return { credit, debit };
   }, [items]);
 
-  const advancedFilterCount = [bankCode, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
+  const walletMap = useMemo(() => {
+    const map = new Map<number, WalletSummary['wallet']>();
+    for (const item of wallets) {
+      map.set(item.wallet.id, item.wallet);
+    }
+    return map;
+  }, [wallets]);
+
+  const advancedFilterCount = [bankCode, walletId, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
     Boolean,
   ).length;
-  const hasFilters = Boolean(search || bankCode || txType || source || whStatus || dateFrom || dateTo);
+  const hasFilters = Boolean(search || bankCode || walletId || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
   const totalPages = Math.max(1, Math.ceil(total / 30));
   const allChecked = items.length > 0 && items.every((t) => selectedIds.includes(t.id));
 
@@ -182,7 +546,74 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     { key: 'today', label: 'Hôm nay' },
     { key: '7d', label: '7 ngày' },
     { key: '30d', label: '30 ngày' },
+    { key: 'year', label: 'Năm nay' },
   ];
+
+  const headerFilterCount = Object.values(colFilters).filter((v) => v.trim()).length;
+
+  const bankFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const tx of items) {
+      if (tx.bank_code) map.set(tx.bank_code, tx.bank_name || tx.bank_code);
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [items]);
+
+  const sourceFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const tx of items) {
+      const pm = getParseMethodBadge(tx.parse_method);
+      if (tx.parse_method) map.set(tx.parse_method, pm?.label || tx.parse_method);
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [items]);
+
+  const displayItems = useMemo(() => {
+    const bFilter = colFilters.bank.trim();
+    const aFilter = colFilters.account.trim().toLowerCase();
+    const dFilter = colFilters.desc.trim().toLowerCase();
+    const sFilter = colFilters.source.trim();
+    const stFilter = colFilters.status.trim();
+
+    let list = items;
+    if (bFilter || aFilter || dFilter || sFilter || stFilter) {
+      list = items.filter((tx) => {
+        if (bFilter && tx.bank_code !== bFilter) return false;
+        if (aFilter && !(tx.account_number || '').toLowerCase().includes(aFilter)) return false;
+        if (dFilter) {
+          const hay = `${tx.order_id || ''} ${tx.description || ''} ${tx.note || ''} ${tx.sender_name || ''}`.toLowerCase();
+          if (!hay.includes(dFilter)) return false;
+        }
+        if (sFilter && (tx.parse_method || '') !== sFilter) return false;
+        if (stFilter && (tx.webhook_status || '') !== stFilter) return false;
+        return true;
+      });
+    }
+
+    if (!tableSort) return list;
+    const dirMul = tableSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      switch (tableSort.key) {
+        case 'date':
+          return (Date.parse(a.transaction_date || '') - Date.parse(b.transaction_date || '')) * dirMul;
+        case 'bank':
+          return (a.bank_name || a.bank_code || '').localeCompare(b.bank_name || b.bank_code || '', 'vi') * dirMul;
+        case 'account':
+          return (a.account_number || '').localeCompare(b.account_number || '') * dirMul;
+        case 'desc':
+          return (a.order_id || a.description || '').localeCompare(b.order_id || b.description || '', 'vi') * dirMul;
+        case 'amount': {
+          const av = a.transaction_type === 'debit' ? -a.amount : a.amount;
+          const bv = b.transaction_type === 'debit' ? -b.amount : b.amount;
+          return (av - bv) * dirMul;
+        }
+        case 'source':
+          return (a.parse_method || '').localeCompare(b.parse_method || '') * dirMul;
+        case 'status':
+          return (a.webhook_status || '').localeCompare(b.webhook_status || '') * dirMul;
+      }
+    });
+  }, [items, colFilters, tableSort]);
 
   return (
     <div>
@@ -190,13 +621,44 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         <div>
           <h1>Lịch sử giao dịch</h1>
           <p>
-            Tìm kiếm nhanh theo mã đơn, nội dung chuyển khoản hoặc ngân hàng và tải bảng kê đối soát ra Excel.
+            Tìm kiếm nhanh theo mã đơn, nội dung chuyển khoản hoặc ngân hàng và xuất file CSV chi tiết.
           </p>
         </div>
-        <div className="header-actions">
+        <div className="header-actions" style={{ flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-primary" onClick={openManualModal}>
+            <Plus size={15} aria-hidden="true" />
+            <span>Ghi tay</span>
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              openManualModal();
+              setTimeout(() => receiptInputRef.current?.click(), 50);
+            }}
+          >
+            <Camera size={15} aria-hidden="true" />
+            <span>Quét hoá đơn</span>
+          </button>
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleImportCsvFile(e)}
+          />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => csvInputRef.current?.click()}
+            disabled={importingCsv}
+          >
+            <Upload size={15} aria-hidden="true" />
+            <span>{importingCsv ? 'Đang nhập...' : 'Nhập CSV'}</span>
+          </button>
           <button type="button" className="btn" onClick={() => void handleExport()} disabled={exporting}>
             <Download size={15} aria-hidden="true" />
-            <span>{exporting ? 'Đang xuất...' : 'Tải bảng kê Excel'}</span>
+            <span>{exporting ? 'Đang xuất...' : 'Xuất CSV'}</span>
           </button>
           <button type="button" className="btn btn-primary" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={15} className={loading ? 'spin-icon' : ''} aria-hidden="true" />
@@ -204,6 +666,48 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </button>
         </div>
       </header>
+
+      <section className="metric-strip" aria-label="Tổng hợp giao dịch đang hiển thị" style={{ marginBottom: 16 }}>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Tiền vào trang này</span>
+          </div>
+          <div className="metric-value" style={{ color: 'var(--success)' }}>
+            +{formatVND(pageSubtotals.credit)}
+          </div>
+          <div className="metric-foot">Tổng ghi có (+)</div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Tiền ra trang này</span>
+          </div>
+          <div className="metric-value" style={{ color: 'var(--danger)' }}>
+            -{formatVND(pageSubtotals.debit)}
+          </div>
+          <div className="metric-foot">Tổng ghi nợ (-)</div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Tổng giao dịch khớp lọc</span>
+            <ListFilter size={15} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+          </div>
+          <div className="metric-value">{total.toLocaleString('vi-VN')}</div>
+          <div className="metric-foot">Đang xem {items.length} GD ở trang {page}</div>
+        </div>
+        <div className="metric-cell">
+          <div className="metric-label">
+            <span>Chênh lệch ròng</span>
+          </div>
+          <div
+            className="metric-value"
+            style={{ color: pageSubtotals.credit - pageSubtotals.debit >= 0 ? 'var(--success)' : 'var(--danger)' }}
+          >
+            {pageSubtotals.credit - pageSubtotals.debit >= 0 ? '+' : ''}
+            {formatVND(pageSubtotals.credit - pageSubtotals.debit)}
+          </div>
+          <div className="metric-foot">Thu − Chi trên trang hiện tại</div>
+        </div>
+      </section>
 
       <section className="panel">
         {/* Primary Search & Quick Chips — 1 compact line on desktop, wraps cleanly on mobile */}
@@ -221,6 +725,13 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 onChange={(e) => {
                   setSearch(e.target.value);
                   setPage(1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setDebouncedSearch(search);
+                    setPage(1);
+                  }
                 }}
               />
             </div>
@@ -258,6 +769,42 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 }}
               >
                 Tiền ra (-)
+              </button>
+            </div>
+
+            <div className="segmented" role="group" aria-label="Lọc trạng thái báo cáo">
+              <button
+                type="button"
+                aria-pressed={reportVisibility === ''}
+                className={reportVisibility === '' ? 'is-active' : ''}
+                onClick={() => {
+                  setReportVisibility('');
+                  setPage(1);
+                }}
+              >
+                Tất cả BC
+              </button>
+              <button
+                type="button"
+                aria-pressed={reportVisibility === 'visible'}
+                className={reportVisibility === 'visible' ? 'is-active' : ''}
+                onClick={() => {
+                  setReportVisibility('visible');
+                  setPage(1);
+                }}
+              >
+                Tính BC
+              </button>
+              <button
+                type="button"
+                aria-pressed={reportVisibility === 'hidden'}
+                className={reportVisibility === 'hidden' ? 'is-active' : ''}
+                onClick={() => {
+                  setReportVisibility('hidden');
+                  setPage(1);
+                }}
+              >
+                Ẩn BC
               </button>
             </div>
 
@@ -317,6 +864,27 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 ))}
               </select>
             </label>
+
+            {wallets.length > 0 && (
+              <label className="filter-item" style={{ minWidth: 146 }}>
+                <span>Ví tiền</span>
+                <select
+                  className="select"
+                  value={walletId}
+                  onChange={(e) => {
+                    setWalletId(e.target.value);
+                    setPage(1);
+                  }}
+                >
+                  <option value="">Tất cả ví</option>
+                  {wallets.map((w) => (
+                    <option key={w.wallet.id} value={String(w.wallet.id)}>
+                      {w.wallet.name} ({w.wallet.provider_code})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <label className="filter-item" style={{ minWidth: 136 }}>
               <span>Nguồn nhận</span>
@@ -382,37 +950,292 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </div>
         )}
 
-        {/* Subtotals Summary Strip */}
-        {items.length > 0 && (
-          <div
+        {/* Tag Filter & Quick Tag Manager */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '10px 16px',
+            borderBottom: '1px solid var(--border-subtle)',
+            background: 'var(--bg-subtle)',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '12.5px', color: 'var(--ink-secondary)', fontWeight: 600 }}>
+            <Tag size={13} aria-hidden="true" />
+            <span>Thẻ:</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedTagIds([]);
+              setPage(1);
+            }}
             style={{
-              padding: '9px 18px',
-              background: 'var(--bg-subtle)',
-              borderBottom: '1px solid var(--border-subtle)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-              fontSize: '12.5px',
-              color: 'var(--ink-secondary)',
+              padding: '4px 10px',
+              borderRadius: 999,
+              fontSize: '12px',
+              cursor: 'pointer',
+              border: selectedTagIds.length === 0 ? '1.5px solid var(--brand, #2563eb)' : '1px solid var(--border-subtle)',
+              background: selectedTagIds.length === 0 ? 'var(--brand-soft, rgba(37,99,235,0.1))' : 'var(--bg-surface, #fff)',
+              color: selectedTagIds.length === 0 ? 'var(--brand, #2563eb)' : 'var(--ink-secondary)',
+              fontWeight: selectedTagIds.length === 0 ? 600 : 500,
             }}
           >
-            <span>
-              Tìm thấy <strong className="mono">{total.toLocaleString('vi-VN')}</strong> giao dịch
-            </span>
-            <span>
-              Tổng trang hiện tại:{' '}
-              <strong className="amount-credit">+{formatVND(pageSubtotals.credit)}</strong>
-              {pageSubtotals.debit > 0 && (
-                <>
-                  {' · '}
-                  <strong className="amount-debit">-{formatVND(pageSubtotals.debit)}</strong>
-                </>
+            Tất cả
+          </button>
+          {tags.length <= 5 ? (
+            tags.map((tg) => {
+              const active = selectedTagIds.includes(tg.id);
+              return (
+                <span key={tg.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                  <button
+                    type="button"
+                    onClick={() => toggleSelectedTag(tg.id)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                      border: active ? `1.5px solid ${tg.color}` : '1px solid var(--border-subtle)',
+                      background: active ? `${tg.color}18` : 'var(--bg-surface, #fff)',
+                      color: active ? tg.color : 'var(--ink-secondary)',
+                      fontWeight: active ? 600 : 500,
+                    }}
+                  >
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: tg.color }} />
+                    <span>{tg.name}</span>
+                    {typeof tg.count === 'number' ? (
+                      <span className="mono" style={{ opacity: 0.72, fontSize: '11px' }}>({tg.count})</span>
+                    ) : null}
+                  </button>
+                  {manageTags ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Xóa thẻ ${tg.name}`}
+                      onClick={() => void handleDeleteTag(tg.id, tg.name)}
+                      style={{ padding: '2px 5px', height: 24, color: 'var(--danger, #dc2626)' }}
+                    >
+                      <X size={12} />
+                    </button>
+                  ) : null}
+                </span>
+              );
+            })
+          ) : (
+            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {tags
+                .filter((t) => selectedTagIds.includes(t.id))
+                .map((activeTag) => (
+                  <button
+                    key={activeTag.id}
+                    type="button"
+                    onClick={() => toggleSelectedTag(activeTag.id)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                      border: `1.5px solid ${activeTag.color}`,
+                      background: `${activeTag.color}18`,
+                      color: activeTag.color,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: activeTag.color }} />
+                    <span>{activeTag.name}</span>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ))}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setTagDropdownOpen((v) => !v)}
+                style={{ height: 28, padding: '2px 10px', gap: 5 }}
+              >
+                <span>Chọn thẻ ({tags.length})</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+              {tagDropdownOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    marginTop: 6,
+                    width: 270,
+                    maxWidth: '85vw',
+                    zIndex: 40,
+                    background: 'var(--bg-surface, #fff)',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 12,
+                    boxShadow: '0 10px 28px rgba(15, 23, 42, 0.14)',
+                    padding: 10,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <input
+                    type="search"
+                    className="input"
+                    style={{ height: 32, fontSize: '12.5px' }}
+                    placeholder="Tìm nhanh thẻ..."
+                    value={tagSearch}
+                    onChange={(e) => setTagSearch(e.target.value)}
+                    autoFocus
+                  />
+                  <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {tags
+                      .filter((tg) => !tagSearch.trim() || tg.name.toLowerCase().includes(tagSearch.trim().toLowerCase()))
+                      .map((tg) => {
+                        const active = selectedTagIds.includes(tg.id);
+                        return (
+                          <div key={tg.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectedTag(tg.id)}
+                              style={{
+                                flex: 1,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                padding: '6px 8px',
+                                borderRadius: 8,
+                                border: 'none',
+                                cursor: 'pointer',
+                                fontSize: '12.5px',
+                                background: active ? `${tg.color}18` : 'transparent',
+                                color: active ? tg.color : 'var(--ink-primary)',
+                                fontWeight: active ? 600 : 500,
+                                textAlign: 'left',
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, overflow: 'hidden' }}>
+                                <span style={{ width: 8, height: 8, borderRadius: '50%', background: tg.color, flexShrink: 0 }} />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tg.name}</span>
+                              </span>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                {typeof tg.count === 'number' && (
+                                  <span className="mono" style={{ fontSize: '11px', opacity: 0.7 }}>({tg.count})</span>
+                                )}
+                                {active && <Check size={13} aria-hidden="true" />}
+                              </span>
+                            </button>
+                            {manageTags && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                aria-label={`Xóa thẻ ${tg.name}`}
+                                onClick={() => void handleDeleteTag(tg.id, tg.name)}
+                                style={{ padding: '2px 5px', height: 26, color: 'var(--danger, #dc2626)' }}
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--border-subtle)', paddingTop: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setSelectedTagIds([]);
+                        setPage(1);
+                        setTagDropdownOpen(false);
+                      }}
+                    >
+                      Bỏ lọc thẻ
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTagDropdownOpen(false)}>
+                      Đóng
+                    </button>
+                  </div>
+                </div>
               )}
-            </span>
-          </div>
-        )}
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setShowCreateTag((v) => !v)}
+            style={{ height: 28, padding: '2px 10px' }}
+          >
+            <Plus size={12} aria-hidden="true" />
+            <span>Tạo thẻ</span>
+          </button>
+          {tags.length > 0 ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setManageTags((v) => !v)}
+              style={{ height: 28, padding: '2px 8px', fontSize: '12px' }}
+            >
+              {manageTags ? 'Xong' : 'Xóa thẻ'}
+            </button>
+          ) : null}
+        </div>
+
+        {showCreateTag ? (
+          <form
+            onSubmit={(e) => void handleCreateTag(e)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+              padding: '10px 16px',
+              borderBottom: '1px solid var(--border-subtle)',
+              background: 'var(--bg-surface, #fff)',
+            }}
+          >
+            <input
+              type="text"
+              className="input"
+              value={newTagName}
+              onChange={(e) => setNewTagName(e.target.value)}
+              placeholder="Tên thẻ (VD: Ăn uống, Hóa đơn, Hoàn tiền)..."
+              maxLength={40}
+              style={{ height: 32, fontSize: '13px', maxWidth: 260 }}
+              autoFocus
+            />
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              {['#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed', '#db2777', '#0891b2', '#475569'].map((col) => (
+                <button
+                  key={col}
+                  type="button"
+                  aria-label={`Chọn màu ${col}`}
+                  onClick={() => setNewTagColor(col)}
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: '50%',
+                    background: col,
+                    border: newTagColor === col ? '2.5px solid #0f172a' : '2px solid transparent',
+                    cursor: 'pointer',
+                  }}
+                />
+              ))}
+            </div>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={!newTagName.trim()}>
+              Lưu thẻ
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setShowCreateTag(false)}>
+              Hủy
+            </button>
+          </form>
+        ) : null}
 
         {/* Bulk Action Strip */}
         {selectedIds.length > 0 && (
@@ -431,6 +1254,34 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
               Đã chọn <span className="mono">{selectedIds.length}</span> giao dịch
             </strong>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {tags.length > 0 ? (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <select
+                    className="select"
+                    aria-label="Chọn thẻ để gắn hàng loạt"
+                    value={bulkTagId}
+                    onChange={(e) => setBulkTagId(e.target.value)}
+                    style={{ height: 30, fontSize: '12px', padding: '2px 8px', width: 135 }}
+                  >
+                    <option value="">Chọn thẻ...</option>
+                    {tags.map((tg) => (
+                      <option key={tg.id} value={String(tg.id)}>
+                        {tg.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={bulkBusy || !bulkTagId}
+                    onClick={() => void handleBulkAttachTag()}
+                  >
+                    <Tag size={13} aria-hidden="true" />
+                    <span>Gắn thẻ</span>
+                  </button>
+                </div>
+              ) : null}
+
               <button
                 type="button"
                 className="btn btn-sm"
@@ -473,6 +1324,19 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 </>
               )}
 
+              {!allChecked && items.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setConfirmBulkDelete(false);
+                    setSelectedIds(items.map((t) => t.id));
+                  }}
+                >
+                  Chọn tất cả ({items.length})
+                </button>
+              ) : null}
+
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
@@ -514,9 +1378,58 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </div>
         ) : (
           <>
+            <MobileTableSortBar
+              options={[
+                { key: 'date', label: 'Thời gian' },
+                { key: 'amount', label: 'Số tiền' },
+                { key: 'bank', label: 'Ngân hàng' },
+                { key: 'status', label: 'Trạng thái' },
+              ]}
+              sort={tableSort}
+              onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+              activeFilterCount={headerFilterCount}
+              onClearFilters={() => setColFilters({ bank: '', account: '', desc: '', source: '', status: '' })}
+            />
+
             {/* Mobile Activity Rows */}
             <div className="mobile-tx-list">
-              {items.map((tx) => {
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '10px 14px',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-subtle, #f8fafc)',
+                  fontSize: '13px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Chọn tất cả giao dịch trong trang"
+                    checked={allChecked}
+                    onChange={(e) => {
+                      setConfirmBulkDelete(false);
+                      if (e.target.checked) {
+                        setSelectedIds(items.map((t) => t.id));
+                      } else {
+                        setSelectedIds([]);
+                      }
+                    }}
+                  />
+                  <span>Chọn tất cả trang này ({items.length})</span>
+                </span>
+                {selectedIds.length > 0 ? (
+                  <span className="mono" style={{ fontSize: '12px', color: 'var(--brand-ink)' }}>
+                    Đã chọn {selectedIds.length}/{items.length}
+                  </span>
+                ) : null}
+              </label>
+              {displayItems.map((tx) => {
                 const dt = formatShortDateTime(tx.transaction_date);
                 const checked = selectedIds.includes(tx.id);
                 return (
@@ -553,9 +1466,75 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                     <div className="mobile-tx-left">
                       <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                         <BankBadge code={tx.bank_code} name={tx.bank_name} />
+                        {tx.wallet_id && walletMap.get(tx.wallet_id) && (
+                          <span
+                            className="badge badge-neutral"
+                            style={{
+                              fontSize: '10.5px',
+                              padding: '1px 6px',
+                              borderColor: `${walletMap.get(tx.wallet_id)!.color}55`,
+                              color: walletMap.get(tx.wallet_id)!.color,
+                              background: `${walletMap.get(tx.wallet_id)!.color}14`,
+                            }}
+                            title={`Ví: ${walletMap.get(tx.wallet_id)!.name}`}
+                          >
+                            <Wallet size={10} aria-hidden="true" />
+                            <span>{walletMap.get(tx.wallet_id)!.name}</span>
+                          </span>
+                        )}
+                        {(() => {
+                          const pm = getParseMethodBadge(tx.parse_method);
+                          return pm ? (
+                            <span className="tag-chip" style={{ fontSize: 10.5, ...pm.style }} title={pm.title}>
+                              {pm.label}
+                            </span>
+                          ) : null;
+                        })()}
+                        {tx.note && (
+                          <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(217,119,6,0.35)', color: '#b45309', background: 'rgba(245,158,11,0.08)' }} title={tx.note}>
+                            🗒️ {tx.note.length > 36 ? `${tx.note.slice(0, 36)}…` : tx.note}
+                          </span>
+                        )}
+                        {isCreditCardTx(tx) && (
+                          <span
+                            className="badge badge-info"
+                            style={{ fontSize: '10.5px', padding: '1px 6px' }}
+                            title="Giao dịch thẻ tín dụng"
+                          >
+                            Credit
+                          </span>
+                        )}
                         {tx.order_id && <CopyChip value={tx.order_id} label="mã đơn" stopPropagation />}
+                        {tx.exclude_from_report && (
+                          <span className="badge badge-warning" style={{ fontSize: '10.5px', padding: '1px 6px' }}>
+                            Ẩn BC
+                          </span>
+                        )}
                       </div>
                       <div className="mobile-tx-desc">{tx.description || 'Không có nội dung'}</div>
+                      {tx.tags && tx.tags.length > 0 ? (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                          {tx.tags.map((tg) => (
+                            <span
+                              key={tg.id}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '1px 7px',
+                                borderRadius: 999,
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                background: `${tg.color}18`,
+                                color: tg.color,
+                                border: `1px solid ${tg.color}40`,
+                              }}
+                            >
+                              {tg.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
                       <div className="mobile-tx-meta mono">
                         <span>{dt.time.slice(0, 5)} · {dt.date}</span>
                         {tx.account_number && <span>· {tx.account_number}</span>}
@@ -597,17 +1576,74 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                         }}
                       />
                     </th>
-                    <th>Thời gian</th>
-                    <th>Ngân hàng</th>
-                    <th>Số tài khoản</th>
-                    <th>Mã đơn &amp; Nội dung chuyển khoản</th>
-                    <th className="align-right">Số tiền</th>
-                    <th>Nguồn</th>
-                    <th>Trạng thái</th>
+                    <SortableFilterHeader
+                      label="Thời gian"
+                      sortKey="date"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+                    />
+                    <SortableFilterHeader
+                      label="Ngân hàng"
+                      sortKey="bank"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.bank}
+                      filterOptions={bankFilterOptions}
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, bank: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Số tài khoản"
+                      sortKey="account"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.account}
+                      filterPlaceholder="Tìm số tài khoản..."
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, account: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Mã đơn &amp; Nội dung"
+                      sortKey="desc"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.desc}
+                      filterPlaceholder="Tìm mã đơn, nội dung..."
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, desc: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Số tiền"
+                      align="right"
+                      sortKey="amount"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k))}
+                    />
+                    <SortableFilterHeader
+                      label="Nguồn"
+                      sortKey="source"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.source}
+                      filterOptions={sourceFilterOptions}
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, source: v }))}
+                    />
+                    <SortableFilterHeader
+                      label="Trạng thái"
+                      sortKey="status"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSortState(prev, k, 'asc'))}
+                      filterValue={colFilters.status}
+                      filterOptions={[
+                        { value: 'success', label: 'Thành công' },
+                        { value: 'pending', label: 'Đang chờ' },
+                        { value: 'failed', label: 'Thất bại' },
+                        { value: 'dead', label: 'Lỗi hẳn' },
+                        { value: 'none', label: 'Không webhook' },
+                      ]}
+                      onFilterChange={(v) => setColFilters((prev) => ({ ...prev, status: v }))}
+                    />
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((tx) => {
+                  {displayItems.map((tx) => {
                     const dt = formatShortDateTime(tx.transaction_date);
                     const checked = selectedIds.includes(tx.id);
                     return (
@@ -660,7 +1696,54 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                         </td>
                         <td style={{ maxWidth: 360 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                            {tx.wallet_id && walletMap.get(tx.wallet_id) && (
+                              <span
+                                className="badge badge-neutral"
+                                style={{
+                                  fontSize: '10.5px',
+                                  padding: '1px 6px',
+                                  borderColor: `${walletMap.get(tx.wallet_id)!.color}55`,
+                                  color: walletMap.get(tx.wallet_id)!.color,
+                                  background: `${walletMap.get(tx.wallet_id)!.color}14`,
+                                }}
+                                title={`Ví: ${walletMap.get(tx.wallet_id)!.name}`}
+                              >
+                                <Wallet size={10} aria-hidden="true" />
+                                <span>{walletMap.get(tx.wallet_id)!.name}</span>
+                              </span>
+                            )}
+                            {(() => {
+                              const pm = getParseMethodBadge(tx.parse_method);
+                              return pm ? (
+                                <span className="tag-chip" style={{ fontSize: 10.5, ...pm.style }} title={pm.title}>
+                                  {pm.label}
+                                </span>
+                              ) : null;
+                            })()}
+                            {tx.note && (
+                              <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(217,119,6,0.35)', color: '#b45309', background: 'rgba(245,158,11,0.08)' }} title={tx.note}>
+                                🗒️ {tx.note.length > 32 ? `${tx.note.slice(0, 32)}…` : tx.note}
+                              </span>
+                            )}
+                            {isCreditCardTx(tx) && (
+                              <span
+                                className="badge badge-info"
+                                style={{ fontSize: '10.5px', padding: '1px 6px' }}
+                                title="Giao dịch thẻ tín dụng"
+                              >
+                                Credit
+                              </span>
+                            )}
                             {tx.order_id && <CopyChip value={tx.order_id} label="mã đơn" stopPropagation />}
+                            {tx.exclude_from_report && (
+                              <span
+                                className="badge badge-warning"
+                                style={{ fontSize: '10.5px', padding: '1px 6px' }}
+                                title="Đã ẩn khỏi báo cáo thu chi"
+                              >
+                                Ẩn BC
+                              </span>
+                            )}
                             <span
                               style={{
                                 color: 'var(--ink-secondary)',
@@ -673,6 +1756,29 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                               {tx.description || '—'}
                             </span>
                           </div>
+                          {tx.tags && tx.tags.length > 0 ? (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                          {tx.tags.map((tg) => (
+                            <span
+                              key={tg.id}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '1px 7px',
+                                borderRadius: 999,
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                background: `${tg.color}18`,
+                                color: tg.color,
+                                border: `1px solid ${tg.color}40`,
+                              }}
+                            >
+                              {tg.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
                         </td>
                         <td className="align-right">
                           <span className={tx.transaction_type === 'debit' ? 'amount-debit' : 'amount-credit'}>
@@ -735,6 +1841,255 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </div>
         )}
       </section>
+
+      {showManualModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="manual-tx-title"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 250,
+          }}
+          onClick={() => !manualSaving && setShowManualModal(false)}
+        >
+          <form
+            className="panel"
+            style={{ width: '100%', maxWidth: 460, maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto', margin: 0 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveManual}
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items || []);
+              const imgItem = items.find((item) => item.type.startsWith('image/'));
+              const blob = imgItem?.getAsFile();
+              if (blob) {
+                e.preventDefault();
+                void scanReceiptBlobIntoManual(blob);
+              }
+            }}
+          >
+            <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 id="manual-tx-title" style={{ margin: 0, fontSize: '16px' }}>Ghi giao dịch thủ công</h2>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-label="Đóng"
+                onClick={() => !manualSaving && setShowManualModal(false)}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: '1px dashed var(--line-strong)',
+                  background: 'var(--bg-subtle)',
+                }}
+              >
+                <input
+                  ref={receiptInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void scanReceiptBlobIntoManual(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={receiptScanning}
+                  onClick={() => receiptInputRef.current?.click()}
+                >
+                  <Camera size={14} aria-hidden="true" />
+                  <span>{receiptScanning ? 'Đang đọc hoá đơn AI...' : 'Quét ảnh hoá đơn (AI)'}</span>
+                </button>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  Chọn ảnh hoặc Ctrl+V dán bill
+                </span>
+              </div>
+              <div className="segmented" role="group" aria-label="Loại giao dịch">
+                <button
+                  type="button"
+                  className={manualType === 'debit' ? 'is-active' : ''}
+                  onClick={() => setManualType('debit')}
+                >
+                  Chi tiền (-)
+                </button>
+                <button
+                  type="button"
+                  className={manualType === 'credit' ? 'is-active' : ''}
+                  onClick={() => setManualType('credit')}
+                >
+                  Thu tiền (+)
+                </button>
+              </div>
+
+              <label className="field">
+                <span className="field-label">Số tiền (VNĐ)</span>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  className="input mono"
+                  placeholder="VD: 150000"
+                  value={manualAmount}
+                  onChange={(e) => setManualAmount(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Tài khoản {manualType === 'debit' ? 'chi' : 'nhận'}</span>
+                <select
+                  className="select"
+                  value={manualAccountKey}
+                  onChange={(e) => setManualAccountKey(e.target.value)}
+                >
+                  {savedAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.bank_name} • {acc.account_number}
+                      {acc.aliases && acc.aliases.length > 0 ? ` [${acc.aliases.slice(0, 2).join(', ')}]` : ''}
+                      {acc.account_holder ? ` (${acc.account_holder})` : acc.is_saved ? '' : ' · Đã có GD'}
+                    </option>
+                  ))}
+                  <option value="CASH">Tiền mặt / Ghi tay (CASH)</option>
+                  <option value="CUSTOM">Ngân hàng / STK khác...</option>
+                </select>
+              </label>
+
+              {manualAccountKey === 'CUSTOM' && (
+                <div className="form-grid">
+                  <label className="field">
+                    <span className="field-label">Ngân hàng</span>
+                    <select
+                      className="select"
+                      value={manualCustomBank}
+                      onChange={(e) => setManualCustomBank(e.target.value)}
+                    >
+                      {VIETQR_BANKS.map((b) => (
+                        <option key={b.code} value={b.code}>
+                          {b.shortName} ({b.code})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Số tài khoản (tuỳ chọn)</span>
+                    <input
+                      className="input mono"
+                      placeholder="VD: 0123456789"
+                      value={manualCustomAcc}
+                      onChange={(e) => setManualCustomAcc(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              <label className="field">
+                <span className="field-label">Nội dung thanh toán</span>
+                <input
+                  className="input"
+                  placeholder="VD: Ăn trưa, thanh toán tiền điện..."
+                  value={manualDesc}
+                  onChange={(e) => setManualDesc(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Ghi chú thêm (tùy chọn)</span>
+                <input
+                  className="input"
+                  placeholder="VD: Mô tả thêm chi tiết để đối soát..."
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Thời gian giao dịch</span>
+                <input
+                  type="datetime-local"
+                  className="input mono"
+                  value={manualDate}
+                  onChange={(e) => setManualDate(e.target.value)}
+                />
+              </label>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '13px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={manualExclude}
+                  onChange={(e) => setManualExclude(e.target.checked)}
+                />
+                <span>Ẩn giao dịch này khỏi báo cáo thu chi</span>
+              </label>
+
+              {manualImageDataUrl && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-subtle, #dde5e0)',
+                    background: 'var(--surface-muted, #f8faf9)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <img
+                      src={manualImageDataUrl}
+                      alt="Ảnh hoá đơn đính kèm"
+                      style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 6 }}
+                    />
+                    <span style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                      Ảnh hoá đơn sẽ tự đính kèm khi lưu
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setManualImageDataUrl(null)}
+                  >
+                    Gỡ ảnh
+                  </button>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={manualSaving}
+                  onClick={() => setShowManualModal(false)}
+                >
+                  Huỷ
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={manualSaving}>
+                  {manualSaving ? 'Đang lưu...' : 'Lưu giao dịch'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

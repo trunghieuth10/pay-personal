@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 
 const PBKDF2_MIN_ITERATIONS = 10_000;
-const PBKDF2_MAX_ITERATIONS = 500_000;
+const PBKDF2_MAX_ITERATIONS = 100_000;
 const PBKDF2_DEFAULT_ITERATIONS = 100_000;
 
 function toHex(buffer: ArrayBuffer | Uint8Array): string {
@@ -183,14 +183,14 @@ export async function verifyWebhookSignature(
 export interface AdminSessionMeta {
   jti?: string;
   email?: string;
-  method?: 'password' | 'google';
+  method?: 'password' | 'google' | 'passkey';
 }
 
 export interface DecodedAdminSession {
   valid: boolean;
   jti?: string;
   email?: string;
-  method?: 'password' | 'google';
+  method?: 'password' | 'google' | 'passkey';
   exp?: number;
 }
 
@@ -250,7 +250,7 @@ export async function verifyAdminSessionDecoded(
       exp: parsed.exp,
       ...(typeof parsed.jti === 'string' && parsed.jti ? { jti: parsed.jti } : {}),
       ...(typeof parsed.email === 'string' && parsed.email ? { email: parsed.email } : {}),
-      ...(parsed.method === 'password' || parsed.method === 'google' ? { method: parsed.method } : {}),
+      ...(parsed.method === 'password' || parsed.method === 'google' || parsed.method === 'passkey' ? { method: parsed.method } : {}),
     };
   } catch {
     return { valid: false };

@@ -1,18 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Lock,
+  Fingerprint,
   ShieldCheck,
   ArrowRight,
-  Smartphone,
-  QrCode,
-  Bell,
   Eye,
   EyeOff,
   AlertTriangle,
-  Sun,
-  Moon,
 } from 'lucide-react';
+import { ThemePicker, useTheme } from '../theme';
 import { api } from '../api';
+import { passkeyError, supportsPasskeys } from '../passkeys';
 import { CopyButton, useToast } from '../components/Toast';
 
 declare global {
@@ -65,10 +63,8 @@ interface LoginViewProps {
   generatedPassword?: string | null;
   googleAuthEnabled?: boolean;
   googleClientId?: string | null;
-  theme?: 'light' | 'dark';
-  onToggleTheme?: () => void;
   onDismissGeneratedPassword?: () => void;
-  onSuccess: () => void;
+  onSuccess: () => Promise<void> | void;
 }
 
 export function LoginView({
@@ -78,19 +74,22 @@ export function LoginView({
   generatedPassword = null,
   googleAuthEnabled = false,
   googleClientId = null,
-  theme = 'light',
-  onToggleTheme,
   onDismissGeneratedPassword,
   onSuccess,
 }: LoginViewProps) {
+  const { theme } = useTheme();
+  const dark = theme === 'dark';
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showBootstrapPassword, setShowBootstrapPassword] = useState(false);
   const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState('');
   const [loading, setLoading] = useState(false);
+  const [usingPasskey, setUsingPasskey] = useState(false);
   const [googleReady, setGoogleReady] = useState(false);
   const [error, setError] = useState('');
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const widgetContainerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef = useRef<string | undefined>(undefined);
   const googleBtnRef = useRef<HTMLDivElement>(null);
@@ -109,9 +108,9 @@ export function LoginView({
   const canUseGoogle = Boolean(googleAuthEnabled && googleClientId && googleClientId.trim());
 
   const claimBootstrapOnce = () => {
-    if (claimedBootstrapRef.current) return;
+    if (claimedBootstrapRef.current || !generatedPassword) return;
     claimedBootstrapRef.current = true;
-    void api.claimBootstrapPassword().catch(() => {
+    void api.claimBootstrapPassword(generatedPassword).catch(() => {
       claimedBootstrapRef.current = false;
     });
   };
@@ -142,7 +141,7 @@ export function LoginView({
       widgetIdRef.current = window.turnstile.render(widgetContainerRef.current, {
         sitekey: turnstileSiteKey,
         action: 'login',
-        theme: theme === 'dark' ? 'dark' : 'light',
+        theme: dark ? 'dark' : 'light',
         callback: (token) => setTurnstileToken(token),
         'expired-callback': () => setTurnstileToken(''),
         'error-callback': () => setTurnstileToken(''),
@@ -173,7 +172,7 @@ export function LoginView({
         widgetIdRef.current = undefined;
       }
     };
-  }, [turnstileSiteKey, theme]);
+  }, [turnstileSiteKey, dark]);
 
   useEffect(() => {
     const clientId = googleClientId?.trim() || '';
@@ -197,9 +196,15 @@ export function LoginView({
       setLoading(true);
       setError('');
       try {
-        await api.loginWithGoogle(credential, turnstileTokenRef.current || undefined);
+        const res = await api.loginWithGoogle(credential, turnstileTokenRef.current || undefined);
+        if (res.requires_mfa && res.mfa_token) {
+          setMfaToken(res.mfa_token);
+          setMfaCode('');
+          setError('');
+          return;
+        }
+        await onSuccessRef.current();
         notifyRef.current('Đăng nhập bằng Google thành công');
-        onSuccessRef.current();
       } catch (err) {
         if (widgetIdRef.current && window.turnstile) {
           window.turnstile.reset(widgetIdRef.current);
@@ -229,7 +234,7 @@ export function LoginView({
       });
       const targetWidth = Math.min(360, Math.max(240, container.clientWidth || 320));
       gsi.renderButton(container, {
-        theme: theme === 'dark' ? 'filled_black' : 'outline',
+        theme: dark ? 'filled_black' : 'outline',
         size: 'large',
         text: 'signin_with',
         shape: 'rectangular',
@@ -269,35 +274,69 @@ export function LoginView({
       cancelled = true;
       window.google?.accounts?.id?.cancel?.();
     };
-  }, [googleAuthEnabled, googleClientId, theme]);
+  }, [googleAuthEnabled, googleClientId, dark]);
 
   const secretCmd = 'pnpm exec wrangler secret put ADMIN_PASSWORD';
-  const resetSecretCmd = 'pnpm exec wrangler secret put ADMIN_PASSWORD --name pay-personal';
+  const resetSecretCmd = 'pnpm exec wrangler secret put ADMIN_PASSWORD --name finmark';
   const resetD1Sql =
     "DELETE FROM settings WHERE key = 'admin_password_hash'; INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('generated_admin_password', 'MatKhauTam_2026!', datetime('now')), ('generated_admin_password_claimed', 'true', datetime('now'));";
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!password.trim()) return;
+  const signIn = async (withPasskey: boolean) => {
+    if (loading || (!withPasskey && !password.trim())) return;
     if (turnstileSiteKey && !turnstileToken) {
       setError('Vui lòng bấm ô xác minh bảo mật trước khi đăng nhập.');
       return;
     }
     setLoading(true);
+    setUsingPasskey(withPasskey);
     setError('');
     try {
-      await api.login(password, turnstileToken || undefined);
+      if (withPasskey) {
+        await api.loginWithPasskey(turnstileToken || undefined);
+      } else {
+        const res = await api.login(password, turnstileToken || undefined);
+        if (res.requires_mfa && res.mfa_token) {
+          setMfaToken(res.mfa_token);
+          setMfaCode('');
+          return;
+        }
+      }
+      await onSuccess();
       notify('Đăng nhập thành công');
-      onSuccess();
     } catch (err) {
       if (widgetIdRef.current && window.turnstile) {
         window.turnstile.reset(widgetIdRef.current);
         setTurnstileToken('');
       }
       setError(
-        err instanceof Error
+        withPasskey ? passkeyError(err) : err instanceof Error
           ? err.message
           : 'Mật khẩu chưa đúng hoặc kết nối mạng bị gián đoạn.',
+      );
+    } finally {
+      setLoading(false);
+      setUsingPasskey(false);
+    }
+  };
+
+  const submitMfa = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (loading || !mfaToken || !mfaCode.trim()) return;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.verifyMfaLogin(mfaToken, mfaCode.trim());
+      if (res.used_recovery_code) {
+        notify(`Đăng nhập thành công (còn ${res.recovery_remaining ?? 0} mã khôi phục)`);
+      } else {
+        notify('Đăng nhập thành công');
+      }
+      await onSuccess();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Mã xác thực 2 lớp không chính xác hoặc đã hết hạn.',
       );
     } finally {
       setLoading(false);
@@ -306,79 +345,18 @@ export function LoginView({
 
   return (
     <main className="login-screen">
+      <div style={{ position: 'fixed', top: 16, right: 16, zIndex: 10 }}>
+        <ThemePicker />
+      </div>
       <div className="login-shell">
-        <section className="login-brand-pane" aria-label="Giới thiệu tính năng">
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 11, marginBottom: 18 }}>
-              <span className="brand-mark" aria-hidden="true">
-                <ShieldCheck size={19} strokeWidth={2.1} />
-              </span>
-              <div>
-                <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#ffffff' }}>
-                  {appTitle}
-                </h1>
-                <div className="brand-sub">Quản lý biến động số dư &amp; báo đơn cá nhân</div>
-              </div>
-            </div>
-
-            <p style={{ margin: '0 0 18px', fontSize: '13.5px', color: '#cbd5e1', lineHeight: 1.6 }}>
-              Tự động ghi sổ mọi khoản tiền vào, tiền ra từ điện thoại hoặc Email ngân hàng — riêng tư, miễn phí và không qua trung gian.
-            </p>
-
-            <div className="login-feature-list">
-              <div className="login-feature-item">
-                <span className="login-feature-icon" aria-hidden="true">
-                  <Smartphone size={15} />
-                </span>
-                <div>
-                  <strong>Nhận thông báo từ iPhone, Android &amp; Gmail</strong>
-                  <span>Tự bóc tách số tiền, số dư cuối, mã giao dịch và nội dung chuyển khoản.</span>
-                </div>
-              </div>
-              <div className="login-feature-item">
-                <span className="login-feature-icon" aria-hidden="true">
-                  <QrCode size={15} />
-                </span>
-                <div>
-                  <strong>Tạo mã VietQR kèm mã đơn hàng</strong>
-                  <span>Sao chép hoặc chia sẻ ảnh QR ngay cho khách qua Zalo, Messenger, Telegram.</span>
-                </div>
-              </div>
-              <div className="login-feature-item">
-                <span className="login-feature-icon" aria-hidden="true">
-                  <Bell size={15} />
-                </span>
-                <div>
-                  <strong>Báo tin Telegram &amp; tự xác nhận đơn hàng</strong>
-                  <span>Gửi thông báo ngay sang Web bán hàng WordPress, Google Sheets hoặc nhóm chat.</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="login-badge-strip" aria-label="Ưu điểm nổi bật">
-            <span className="rail-pill">Tự lưu trữ trên Cloudflare</span>
-            <span className="rail-pill">40+ Ngân hàng VN</span>
-            <span className="rail-pill">Lưu trữ an toàn</span>
-          </div>
-        </section>
-
         <section className="login-form-pane">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <h2>Đăng nhập quản lý</h2>
-            {onToggleTheme && (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                onClick={onToggleTheme}
-                aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
-                title={theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối'}
-              >
-                {theme === 'dark' ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
-              </button>
-            )}
+          <div className="login-brand-center">
+            <span className="brand-mark login-brand-mark" aria-hidden="true">
+              <ShieldCheck size={22} strokeWidth={2.1} />
+            </span>
+            <h1>{appTitle}</h1>
+            <p className="login-brand-sub">Đăng nhập quản lý</p>
           </div>
-          <p>Nhập mật khẩu quản trị của bạn để mở sổ giao dịch và cấu hình.</p>
 
           {generatedPassword && (
             <div className="notice notice-warning" style={{ flexDirection: 'column', gap: 8 }}>
@@ -473,8 +451,72 @@ export function LoginView({
             </div>
           )}
 
+          {mfaToken ? (
+            <form
+              onSubmit={(event) => void submitMfa(event)}
+              style={{ display: 'flex', flexDirection: 'column', gap: 15 }}
+            >
+              <div className="notice notice-info" style={{ marginBottom: 0 }}>
+                <span style={{ fontSize: '13px', lineHeight: 1.45 }}>
+                  Nhập mã 6 số từ ứng dụng Authenticator (hoặc 1 mã khôi phục dạng <code className="mono">XXXX-XXXX</code>).
+                </span>
+              </div>
+
+              <div className="field">
+                <label htmlFor="admin-mfa-input" className="field-label">
+                  Mã xác thực 2 lớp (OTP / Khôi phục)
+                </label>
+                <div className="input-with-action">
+                  <ShieldCheck size={15} className="input-leading-icon" aria-hidden="true" />
+                  <input
+                    id="admin-mfa-input"
+                    name="mfa_code"
+                    type="text"
+                    autoComplete="one-time-code"
+                    className="input mono"
+                    style={{ paddingLeft: 34 }}
+                    placeholder="123456 hoặc XXXX-XXXX"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    autoFocus
+                    required
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <div role="alert" className="notice notice-danger" style={{ marginBottom: 0, padding: '10px 12px' }}>
+                  <span style={{ fontSize: '13px', fontWeight: 500 }}>{error}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                style={{ width: '100%', height: 42 }}
+                disabled={loading || !mfaCode.trim()}
+              >
+                <span>{loading ? 'Đang xác minh...' : 'Xác nhận & Đăng nhập'}</span>
+                <ArrowRight size={15} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ width: '100%', height: 38 }}
+                disabled={loading}
+                onClick={() => {
+                  setMfaToken('');
+                  setMfaCode('');
+                  setError('');
+                }}
+              >
+                Quay lại nhập mật khẩu
+              </button>
+            </form>
+          ) : (
           <form
-            onSubmit={handleSubmit}
+            onSubmit={(event) => { event.preventDefault(); void signIn(false); }}
             autoComplete="on"
             style={{ display: 'flex', flexDirection: 'column', gap: 15 }}
           >
@@ -550,10 +592,23 @@ export function LoginView({
               style={{ width: '100%', height: 42 }}
               disabled={loading || !passwordConfigured}
             >
-              <span>{loading ? 'Đang đăng nhập...' : 'Vào trang quản lý'}</span>
+              <span>{loading && !usingPasskey ? 'Đang đăng nhập...' : 'Vào trang quản lý'}</span>
               <ArrowRight size={15} aria-hidden="true" />
             </button>
+            {supportsPasskeys() && (
+              <button
+                type="button"
+                className="btn"
+                style={{ width: '100%', height: 42 }}
+                disabled={loading}
+                onClick={() => void signIn(true)}
+              >
+                <Fingerprint size={17} aria-hidden="true" />
+                {usingPasskey ? 'Đang xác minh passkey…' : 'Đăng nhập bằng passkey'}
+              </button>
+            )}
           </form>
+          )}
 
           {showForgotHelp && (
             <div
@@ -590,7 +645,7 @@ export function LoginView({
 
               <div>
                 <strong>2. Trên web Cloudflare Dashboard (không cần máy tính):</strong> Vào{' '}
-                <strong>Workers &amp; Pages → pay-personal → Settings → Variables and Secrets → Add Secret</strong>{' '}
+                <strong>Workers &amp; Pages → finmark → Settings → Variables and Secrets → Add Secret</strong>{' '}
                 tên <code className="mono">ADMIN_PASSWORD</code>, nhập mật khẩu mới rồi bấm <strong>Deploy</strong>.
               </div>
 
@@ -599,7 +654,7 @@ export function LoginView({
                   3. Qua D1 Console (nếu muốn tiếp tục đổi mật khẩu ngay trên giao diện Web):
                 </div>
                 <div style={{ marginBottom: 6, color: 'var(--ink-muted)' }}>
-                  Vào <strong>Storage &amp; Databases → D1 → pay-personal-db → Console</strong>, chạy lệnh SQL dưới đây để đặt mật khẩu tạm{' '}
+                  Vào <strong>Storage &amp; Databases → D1 → finmark-db → Console</strong>, chạy lệnh SQL dưới đây để đặt mật khẩu tạm{' '}
                   <code className="mono">MatKhauTam_2026!</code>, sau đó đăng nhập và đổi lại trong Cài đặt:
                 </div>
                 <div className="copy-row" style={{ width: '100%' }}>
@@ -639,8 +694,6 @@ export function LoginView({
             <a href="/chinh-sach-bao-mat" style={{ color: 'var(--accent)', fontWeight: 500 }}>
               Chính sách bảo vệ dữ liệu cá nhân
             </a>
-            <span aria-hidden="true">·</span>
-            <span>Mã nguồn mở tự chạy độc lập</span>
           </div>
         </section>
       </div>

@@ -29,7 +29,7 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Shop',
+      APP_TITLE: 'Finmark Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -173,7 +173,9 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
 
     // Disabled by default -> 401
     const disabledRes = await worker.fetch(
-      new Request(`http://localhost/api/staff/feed?staff_token=${staffToken}`),
+      new Request('http://localhost/api/staff/feed', {
+        headers: { 'X-Staff-Token': staffToken },
+      }),
       env,
     );
     expect(disabledRes.status).toBe(401);
@@ -229,8 +231,17 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
       env,
     );
 
-    const feedRes = await worker.fetch(
+    // Query string staff_token is rejected even when staff viewer is enabled
+    const queryRejectedRes = await worker.fetch(
       new Request(`http://localhost/api/staff/feed?staff_token=${staffToken}`),
+      env,
+    );
+    expect(queryRejectedRes.status).toBe(401);
+
+    const feedRes = await worker.fetch(
+      new Request('http://localhost/api/staff/feed', {
+        headers: { 'X-Staff-Token': staffToken },
+      }),
       env,
     );
     expect(feedRes.status).toBe(200);
@@ -346,9 +357,29 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
       env,
     );
 
-    const pullRes = await worker.fetch(
+    // Ingest key must NOT be allowed to read transactions via SePay Pull API (SEC-05)
+    const ingestDeniedRes = await worker.fetch(
       new Request('http://localhost/userapi/transactions/list?account_number=10203040&amount_in=250000', {
         headers: { Authorization: 'Bearer pp_live_test_ingest_key' },
+      }),
+      env,
+    );
+    expect(ingestDeniedRes.status).toBe(401);
+
+    const createKeyRes = await worker.fetch(
+      new Request('http://localhost/api/open-api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+        body: JSON.stringify({ name: 'SePay Pull Key', scopes: ['transactions:read'] }),
+      }),
+      env,
+    );
+    expect(createKeyRes.status).toBe(201);
+    const { raw_key: sepayPullKey } = (await createKeyRes.json()) as { raw_key: string };
+
+    const pullRes = await worker.fetch(
+      new Request('http://localhost/userapi/transactions/list?account_number=10203040&amount_in=250000', {
+        headers: { Authorization: `Bearer ${sepayPullKey}` },
       }),
       env,
     );
@@ -367,7 +398,7 @@ describe('SePay Feature Parity (Payment Links, Staff Portal, Pull API, Dynamic Q
 
     const detailRes = await worker.fetch(
       new Request(`http://localhost/api/sepay/transactions/details/${pullJson.transactions[0].id}`, {
-        headers: { 'X-Api-Key': 'pp_live_test_ingest_key' },
+        headers: { 'X-Api-Key': sepayPullKey },
       }),
       env,
     );

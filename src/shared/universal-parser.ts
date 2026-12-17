@@ -1500,7 +1500,7 @@ export const UNIVERSAL_PARSER_PRESETS: Array<Omit<UniversalParserRule, 'id' | 'o
     name: 'ACB SMS / App TK(VND) Regex chuẩn',
     mode: 'regex',
     regex_pattern:
-      'ACB:\\s*TK\\s+(?<account>[0-9xX*]{6,19})(?:\\((?<currency>[A-Z]{3})\\))?\\s*(?<amount>[+-]\\s*[0-9.,]+)\\s*(?:luc|lúc)\\s+(?<occurredAt>[0-9:]+\\s+[0-9/]+)\\.?\\s*So\\s+du\\s+(?<balance>[0-9.,]+)\\.?\\s*GD:\\s*(?<description>[^\\r\\n]+)',
+      'ACB:\\s*TK\\s+(?<account>[0-9xX*]{6,19})(?:\\s*\\(\\s*(?<currency>[A-Z]{3})\\s*\\))?\\s*(?<amount>[+-]\\s*[0-9.,]+)\\s*(?:luc|lúc)\\s+(?<occurredAt>[0-9:]+\\s+[0-9/]+)\\.?\\s*So\\s+du\\s+(?<balance>[0-9.,]+)\\.?\\s*GD:\\s*(?<description>[^\\r\\n]+)',
     template_pattern: 'ACB: TK {account}({currency}) {amount} luc {occurredAt}. So du {balance}. GD: {description}',
     builder_fields: [],
     field_mappings: {},
@@ -1617,7 +1617,7 @@ export function buildAiRuleGeneratorPrompt(params?: {
     sample || '[DÁN 1–3 THÔNG BÁO GIAO DỊCH MẪU CỦA BẠN VÀO ĐÂY]';
 
   return [
-    'Bạn là chuyên gia phân tích thông báo ngân hàng & Regex tuyến tính cho hệ thống Pay Personal (Universal Notification Parser).',
+    'Bạn là chuyên gia phân tích thông báo ngân hàng & Regex tuyến tính cho hệ thống Finmark (Universal Notification Parser).',
     'Hãy phân tích thông báo mẫu bên dưới và trả về ĐÚNG 1 khối JSON theo schema quy tắc để tôi dán trực tiếp vào trang Universal Parser và bấm Áp dụng ngay.',
     '',
     '1) Thông tin đầu vào:',

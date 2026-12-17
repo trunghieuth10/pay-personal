@@ -146,7 +146,7 @@ describe('Security & Optimization Audit Remediations v1.3.1 (F-001 .. F-005)', (
       SESSION_SECRET: 'audit-131-session-secret',
       INGEST_SECRET: 'pp_live_audit_131_ingest',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Audit 1.3.1',
+      APP_TITLE: 'Finmark Audit 1.3.1',
     };
     sessionCookie = await loginAndGetCookie(env);
 

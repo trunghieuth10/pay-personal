@@ -67,7 +67,7 @@ async function fetchJsonSafely<T>(url: string): Promise<{ status: number; ok: bo
     method: 'GET',
     headers: {
       Accept: 'application/vnd.github+json',
-      'User-Agent': `PayPersonal-Updater/${APP_VERSION}`,
+      'User-Agent': `Finmark-Updater/${APP_VERSION}`,
     },
     redirect: 'manual',
     signal: AbortSignal.timeout(6000),
@@ -101,7 +101,7 @@ export async function checkSystemVersion(params: {
   const defaultReleaseUrl = `https://github.com/${repo}/releases`;
   const edgeCache = getEdgeCache();
   const cacheKey = edgeCache
-    ? new Request(`https://version-cache.pay-personal.local/v1/${encodeURIComponent(repo)}`)
+    ? new Request(`https://version-cache.finmark.local/v1/${encodeURIComponent(repo)}`)
     : undefined;
 
   if (!params.force && edgeCache && cacheKey) {
@@ -151,7 +151,7 @@ export async function checkSystemVersion(params: {
       }
     } else if (releaseRes.status === 404) {
       const pkgRes = await fetchJsonSafely<{ version?: unknown }>(
-        `https://raw.githubusercontent.com/${repo}/main/package.json`,
+        `https://raw.githubusercontent.com/${repo}/prod/package.json`,
       );
       if (pkgRes.ok && pkgRes.data) {
         const pkgVer = normalizeVersionLabel(pkgRes.data.version);
@@ -162,7 +162,7 @@ export async function checkSystemVersion(params: {
             update_available: isNewerSemver(APP_VERSION, pkgVer),
             upstream_repo: repo,
             release_url: defaultReleaseUrl,
-            release_name: `Pay Personal v${pkgVer}`,
+            release_name: `Finmark v${pkgVer}`,
             release_notes: null,
             published_at: null,
             checked_at: nowIso,

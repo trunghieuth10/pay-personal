@@ -1,14 +1,14 @@
 {
-  "name": "pay-personal-marketplace",
+  "name": "finmark-marketplace",
   "interface": {
-    "displayName": "Pay Personal — VietQR & Sổ Thu Chi"
+    "displayName": "Finmark — VietQR & Sổ Thu Chi"
   },
   "plugins": [
     {
-      "name": "pay-personal",
+      "name": "finmark",
       "source": {
         "source": "local",
-        "path": "./plugins/pay-personal"
+        "path": "./plugins/finmark"
       },
       "policy": {
         "installation": "AVAILABLE",
@@ -16,9 +16,9 @@
       },
       "category": "Finance & Payments",
       "interface": {
-        "displayName": "Pay Personal — VietQR & Sổ Thu Chi",
+        "displayName": "Finmark — VietQR & Sổ Thu Chi",
         "shortDescription": "Trợ lý AI quản lý VietQR, link thu tiền, đối soát doanh thu, bảng giá & 10 mẫu hoá đơn qua MCP.",
-        "icon": "./plugins/pay-personal/assets/logo.svg"
+        "icon": "./plugins/finmark/assets/logo.svg"
       }
     }
   ]

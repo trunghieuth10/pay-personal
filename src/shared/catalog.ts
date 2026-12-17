@@ -10,16 +10,7 @@ import type {
   ReceiptTemplateId,
 } from './types';
 
-function readVietnamDateDdMm(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit',
-    month: '2-digit',
-  }).formatToParts(now);
-  const dd = parts.find((p) => p.type === 'day')?.value || '01';
-  const mm = parts.find((p) => p.type === 'month')?.value || '01';
-  return `${dd}${mm}`;
-}
+import { formatVietnamDdMmYy } from './display-code';
 
 export function sanitizeBillPrefix(raw: string | null | undefined, fallback = 'HD'): string {
   const cleaned = String(raw || '')
@@ -44,8 +35,8 @@ export function formatBillCode(
   if (mode === 'random') {
     return `${pfx}${Math.floor(10000 + Math.random() * 90000)}`;
   }
-  const ddmm = readVietnamDateDdMm(now);
-  return `${pfx}${ddmm}${Math.floor(100 + Math.random() * 900)}`;
+  const ddmmyy = formatVietnamDdMmYy(now);
+  return `${pfx}${ddmmyy}${Math.floor(100 + Math.random() * 900)}`;
 }
 
 export const DEFAULT_CATALOG_MAPPING: CatalogFieldMapping = {
@@ -348,7 +339,12 @@ export function discoverArrayPaths(payload: unknown): string[] {
 }
 
 /** Discovers flat & 1-level nested / array-index keys (e.g. variants.0.price) from sample item objects. */
-export function discoverSampleKeys(rows: unknown[]): string[] {
+export function discoverSampleKeys(rows: unknown[], order: 'input' | 'sorted' = 'input'): string[] {
+  function fieldNames(row: Record<string, unknown>) {
+    const fields = Object.keys(row);
+    return order === 'sorted' ? fields.sort() : fields;
+  }
+
   const keys: string[] = [];
   const seen = new Set<string>();
   const addKey = (k: string) => {
@@ -360,14 +356,15 @@ export function discoverSampleKeys(rows: unknown[]): string[] {
 
   for (const row of rows.slice(0, 3)) {
     if (!isPlainRecord(row)) continue;
-    for (const [k, v] of Object.entries(row)) {
+    for (const k of fieldNames(row)) {
+      const v = row[k];
       if (BLOCKED_PATH_SEGMENTS.has(k)) continue;
       if (isPlainRecord(v)) {
-        for (const subK of Object.keys(v)) {
+        for (const subK of fieldNames(v)) {
           if (!BLOCKED_PATH_SEGMENTS.has(subK)) addKey(`${k}.${subK}`);
         }
       } else if (Array.isArray(v) && v.length > 0 && isPlainRecord(v[0])) {
-        for (const subK of Object.keys(v[0])) {
+        for (const subK of fieldNames(v[0])) {
           if (!BLOCKED_PATH_SEGMENTS.has(subK)) addKey(`${k}.0.${subK}`);
         }
       } else {
@@ -410,6 +407,7 @@ export interface CatalogInspectionResult {
 export function inspectCatalogPayload(
   payload: unknown,
   mapping?: Partial<CatalogFieldMapping>,
+  sampleKeyOrder: 'input' | 'sorted' = 'input',
 ): CatalogInspectionResult {
   const cfg = mapping ? sanitizeCatalogMapping(mapping) : DEFAULT_CATALOG_MAPPING;
   const detected_array_paths = discoverArrayPaths(payload);
@@ -417,7 +415,7 @@ export function inspectCatalogPayload(
   if (rawList.length === 0 && !cfg.items_path && detected_array_paths.length > 0) {
     rawList = extractRawCatalogArray(payload, detected_array_paths[0]);
   }
-  const sample_keys = discoverSampleKeys(rawList);
+  const sample_keys = discoverSampleKeys(rawList, sampleKeyOrder);
   const raw_sample = compactSampleRows(rawList);
   const items = normalizeCatalogPayload(payload, cfg);
   return {
@@ -469,7 +467,7 @@ export function buildCatalogAiPrompts(origin = ''): CatalogAiPromptTemplate[] {
       id: 'api_endpoint',
       title: 'Tạo link API từ Web có sẵn',
       subtitle: 'Dán cho AI đang code website / phần mềm bán hàng của bạn để mở sẵn đường dẫn lấy bảng giá chuẩn.',
-      prompt: `Hãy tạo cho tôi một đường dẫn API GET (ví dụ /api/public/catalog) trả về JSON đúng cấu trúc dưới đây để tôi gắn vào catalog_api_url của Pay Personal:
+      prompt: `Hãy tạo cho tôi một đường dẫn API GET (ví dụ /api/public/catalog) trả về JSON đúng cấu trúc dưới đây để tôi gắn vào catalog_api_url của Finmark:
 
 - Method: GET
 - Content-Type: application/json; charset=utf-8
@@ -489,20 +487,20 @@ export function buildCatalogAiPrompts(origin = ''): CatalogAiPromptTemplate[] {
     {
       id: 'google_sheets',
       title: 'Biến Google Trang tính thành API',
-      subtitle: 'Dùng Google Sheets quản lý bảng giá miễn phí rồi xuất ra link https://script.google.com/... để dán vào Pay Personal.',
+      subtitle: 'Dùng Google Sheets quản lý bảng giá miễn phí rồi xuất ra link https://script.google.com/... để dán vào Finmark.',
       script: GOOGLE_SHEETS_CATALOG_APPS_SCRIPT,
       prompt: `Tôi muốn quản lý danh sách món / bảng giá trên Google Sheets và xuất thành link JSON để dán vào catalog_api_url.
 Bảng của tôi có dòng 1 là tiêu đề cột (ví dụ: name, price, sku, category, unit — hoặc TenMon, GiaBan, DVT).
 Hãy hướng dẫn tôi từng bước đơn giản (bằng tiếng Việt, dễ hiểu cho người không rành lập trình):
 1. Mở Tiện ích mở rộng (Extensions) -> Apps Script.
 2. Dán hàm doGet() trả về JSON từ sheet đầu tiên.
-3. Bấm Triển khai (Deploy) -> Tệp triển khai mới -> Ứng dụng web -> Người có quyền truy cập: Bất kỳ ai (Anyone), rồi copy đường dẫn kết thúc bằng /exec dán vào Pay Personal.`,
+3. Bấm Triển khai (Deploy) -> Tệp triển khai mới -> Ứng dụng web -> Người có quyền truy cập: Bất kỳ ai (Anyone), rồi copy đường dẫn kết thúc bằng /exec dán vào Finmark.`,
     },
     {
       id: 'extract_or_mcp',
       title: 'Đọc ảnh Menu thành JSON / Chỉnh qua MCP',
       subtitle: 'Gửi ảnh chụp menu hoặc file Excel cho ChatGPT/Claude/Gemini xuất JSON chuẩn, hoặc bảo AI kết nối MCP tự sửa.',
-      prompt: `Dưới đây là thực đơn / bảng giá của cửa hàng tôi (ảnh đính kèm hoặc danh sách bên dưới). Hãy chuyển toàn bộ sang MỘT MẢNG JSON hợp lệ (chỉ trả về JSON trong block code, không giải thích dài dòng) để tôi dán vào Pay Personal:
+      prompt: `Dưới đây là thực đơn / bảng giá của cửa hàng tôi (ảnh đính kèm hoặc danh sách bên dưới). Hãy chuyển toàn bộ sang MỘT MẢNG JSON hợp lệ (chỉ trả về JSON trong block code, không giải thích dài dòng) để tôi dán vào Finmark:
 
 [
   { "id": "SP01", "name": "Tên món đầy đủ", "price": 35000, "sku": "M01", "category": "Đồ uống", "unit": "Ly" }
@@ -513,7 +511,7 @@ Yêu cầu:
 - Nếu sản phẩm có nhiều size (M/L), tách thành từng dòng riêng như "Trà sữa size M" và "Trà sữa size L".
 
 --- (Nếu AI của bạn đã kết nối MCP tại ${mcpUrl}, chỉ cần nhắn lệnh này): ---
-Hãy dùng công cụ configure_catalog_api trên Pay Personal MCP để kiểm tra catalog_api_url hiện tại của quán, xem raw_sample + sample_keys rồi tự đặt lại catalog_mapping (items_path, name_path, price_path, price_multiplier) và lưu giúp tôi cho đúng chuẩn tên món + giá VND.`,
+Hãy dùng công cụ configure_catalog_api trên Finmark MCP để kiểm tra catalog_api_url hiện tại của quán, xem raw_sample + sample_keys rồi tự đặt lại catalog_mapping (items_path, name_path, price_path, price_multiplier) và lưu giúp tôi cho đúng chuẩn tên món + giá VND.`,
     },
   ];
 }

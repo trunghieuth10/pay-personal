@@ -44,7 +44,7 @@ import {
   scheduleRealtimeWakeup,
 } from './realtime';
 
-const AUTH_CACHE_TTL_MS = 60_000;
+const AUTH_CACHE_TTL_MS = 5_000;
 const LAST_USED_THROTTLE_MS = 15 * 60 * 1000;
 const REST_RATE_LIMIT_MAX = 120;
 const WS_RATE_LIMIT_MAX = 20;
@@ -745,7 +745,7 @@ export function buildOpenApiV1Spec(origin: string, appTitle: string): Record<str
       title: `${appTitle} — Open API & Realtime Stream v1`,
       version: APP_VERSION,
       description:
-        'Scoped REST & WebSocket Hibernation API for Pay Personal. Zero idle compute on Cloudflare Free.',
+        'Scoped REST & WebSocket Hibernation API for Finmark. Zero idle compute on Cloudflare Free.',
     },
     servers: [
       { url: cleanOrigin, description: 'HTTPS REST API' },

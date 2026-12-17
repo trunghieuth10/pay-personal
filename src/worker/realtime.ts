@@ -189,11 +189,21 @@ export class RealtimeHub extends DurableObject<Env> {
       }
     }
 
+    const upgradeHeaders = new Headers();
+    if (role === 'staff') {
+      const requestedProtocols = (request.headers.get('sec-websocket-protocol') || '')
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (requestedProtocols.includes('staff-v1')) {
+        upgradeHeaders.set('Sec-WebSocket-Protocol', 'staff-v1');
+      }
+    }
     try {
-      return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+      return new Response(null, { status: 101, webSocket: client, headers: upgradeHeaders } as ResponseInit);
     } catch {
       // Node.js undici Response rejects status 101 in unit tests while Cloudflare workerd accepts it natively
-      return { status: 101, webSocket: client, headers: new Headers() } as unknown as Response;
+      return { status: 101, webSocket: client, headers: upgradeHeaders } as unknown as Response;
     }
   }
 
@@ -910,7 +920,7 @@ export async function revokeStaffRealtimeSockets(env: Env): Promise<void> {
       await stub.disconnectStaffSockets();
     }
   } catch (err) {
-    console.warn('[pay-personal] Failed to revoke staff sockets:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Failed to revoke staff sockets:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -927,7 +937,7 @@ export async function revokeAdminRealtimeSockets(
       await stub.disconnectAdminSockets(opts?.onlySessionIds, opts?.exceptSessionId);
     }
   } catch (err) {
-    console.warn('[pay-personal] Failed to revoke admin sockets:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Failed to revoke admin sockets:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -942,7 +952,7 @@ export async function broadcastRealtimeTransaction(
     const stub = env.REALTIME_HUB.getByName('default');
     await stub.broadcastTransaction(tx, staffAllowedBanks, staffViewerEnabled);
   } catch (err) {
-    console.warn('[pay-personal] Realtime broadcast error:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Realtime broadcast error:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -959,7 +969,7 @@ export async function broadcastRealtimeTransactionUpdate(
       await stub.broadcastTransactionUpdate(tx);
     }
   } catch (err) {
-    console.warn('[pay-personal] Realtime update broadcast error:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Realtime update broadcast error:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -976,7 +986,7 @@ export async function broadcastRealtimePaymentLink(
       await stub.broadcastPaymentLinkUpdate(link);
     }
   } catch (err) {
-    console.warn('[pay-personal] Payment link broadcast error:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Payment link broadcast error:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -993,7 +1003,7 @@ export async function scheduleRealtimeWakeup(
       await stub.scheduleNextAlarm(targetEpochMs);
     }
   } catch (err) {
-    console.warn('[pay-personal] Schedule alarm error:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Schedule alarm error:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -1005,7 +1015,7 @@ export async function syncRealtimeAlarmFromDb(env: Env): Promise<void> {
       await scheduleRealtimeWakeup(env, nextMs);
     }
   } catch (err) {
-    console.warn('[pay-personal] Sync alarm error:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Sync alarm error:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -1019,7 +1029,7 @@ export async function disconnectApiKeySockets(env: Env, keyId: number, reason?: 
       return await stub.disconnectApiKeySockets(keyId, reason);
     }
   } catch (err) {
-    console.warn('[pay-personal] Failed to disconnect API key sockets:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Failed to disconnect API key sockets:', err instanceof Error ? err.message : err);
   }
   return 0;
 }
@@ -1038,7 +1048,7 @@ export async function pushOpenApiTestEventToHub(
       return await stub.pushOpenApiTestEvent(keyId, envelope);
     }
   } catch (err) {
-    console.warn('[pay-personal] Failed to push Open API test event:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Failed to push Open API test event:', err instanceof Error ? err.message : err);
   }
   return 0;
 }
@@ -1070,7 +1080,7 @@ export async function getOpenApiHubEvents(
       return await stub.getOpenApiEvents(sinceId, limit);
     }
   } catch (err) {
-    console.warn('[pay-personal] Failed to read Open API hub events:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Failed to read Open API hub events:', err instanceof Error ? err.message : err);
   }
   return { rows: [], latest_event_id: 0, min_event_id: 0 };
 }
@@ -1095,7 +1105,7 @@ export async function getOpenApiHubStats(env: Env): Promise<{
       return await stub.getOpenApiStats();
     }
   } catch (err) {
-    console.warn('[pay-personal] Failed to read Open API hub stats:', err instanceof Error ? err.message : err);
+    console.warn('[finmark] Failed to read Open API hub stats:', err instanceof Error ? err.message : err);
   }
   return { total_online_sockets: 0, sockets_by_key: {}, latest_event_id: 0 };
 }

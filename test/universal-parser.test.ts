@@ -310,7 +310,7 @@ describe('Universal Notification Parser HTTP API & Pipeline Integration', () => 
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'true',
-      APP_TITLE: 'Pay Personal Test',
+      APP_TITLE: 'Finmark Test',
     };
 
     const loginRes = await worker.fetch(
@@ -1056,7 +1056,7 @@ describe('Universal Notification Parser HTTP API & Pipeline Integration', () => 
       ADMIN_PASSWORD: 'audit-f004-password',
       SESSION_SECRET: 'audit-f004-session-secret',
       INGEST_SECRET: 'audit-f004-ingest-secret',
-      APP_TITLE: 'Pay Personal Audit',
+      APP_TITLE: 'Finmark Audit',
       ALLOW_LOCAL_WEBHOOKS: 'true',
     };
 

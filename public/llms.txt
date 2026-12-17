@@ -1,4 +1,4 @@
-# Pay Personal
+# Finmark
 
 > Sổ thu chi chuyển khoản ngân hàng tự động, màn hình VietQR tại quầy, loa đọc tiền về tiếng Việt, in hoá đơn và trợ lý AI riêng tư cho cửa hàng và cá nhân.
 

@@ -1,36 +1,80 @@
+import { fetchWithRetry } from './fetch-with-retry';
+import {
+  startAuthentication,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser';
 import type { StoredMail } from '../shared/mail';
+import type { ToggleableModuleId } from '../shared/modules';
+import type { SidebarGroupConfig } from '../shared/sidebar-layout';
 import type {
   AdminAuthMethod,
+  AdminPasskey,
   AdminPasswordSource,
   AdminSessionRecord,
   AiGeneratedRuleOutcome,
   AiProviderMode,
   AiTestMode,
+  NotificationPipelineStages,
+  ParserAiStatus,
+  PreciousAssetType,
+  PreciousHoldingRecord,
+  PreciousOverviewResponse,
+  PreciousPriceSourceConfig,
+  PreciousPriceSourceRecord,
+  PreciousQuoteRecord,
+  PreciousTradeAction,
+  UniversalParsedTransaction,
   AppSettings,
   BankAccountRecord,
+  BankAccountType,
+  CreditCardInstallmentRecord,
+  CreateSavingsBookInput,
+  CreditCardSummary,
+  SavingsBookSummary,
+  SavingsBookVisionExtraction,
+  SavingsInterestPaymentMode,
+  SavingsOverviewResponse,
+  UpdateSavingsBookInput,
+  CreateWalletInput,
+  CreateWalletTransferInput,
+  UpdateWalletInput,
+  WalletSummary,
+  WalletTransferRecord,
+  WalletsOverviewResponse,
+  KnownAccountOption,
   CatalogFieldMapping,
   CatalogItem,
+  CreateDebtInput,
+  CreateDebtPaymentInput,
   DashboardSummary,
+  DebtRecord,
+  DebtSummary,
+  BackupValidationResult,
+  FullBackupPayload,
+  RestoreBackupResult,
+  S3BackupItem,
+  UpdateDebtInput,
   EdgeCapabilities,
   HalftonePreset,
   InboundEventRecord,
   McpOauthClientRecord,
   McpOauthSessionRecord,
   McpToolGroupId,
-  NotificationPipelineStages,
   OrderLineItem,
   ParsedTransactionResult,
-  ParserAiStatus,
   PaymentLinkRecord,
   PublicLegalInfo,
   PublicPaymentCheckout,
   ReceiptVerificationResult,
+  ReportExcludeRule,
   ScannedMenuResult,
   SystemDiagnosticsSnapshot,
   SystemVersionStatus,
   TransactionRecord,
+  TransactionTagRecord,
   UpdateTransactionInput,
-  UniversalParsedTransaction,
   UniversalParserConfig,
   UniversalParserEngineResult,
   UniversalParserRule,
@@ -40,7 +84,6 @@ import type {
 } from '../shared/types';
 
 import type { OpenApiKeyRecord, OpenApiKeysMeta, OpenApiScope } from '../shared/open-api';
-import { recordClientError } from './error-tracker';
 
 export type {
   AdminAuthMethod,
@@ -61,17 +104,29 @@ export class UnauthorizedError extends Error {
   }
 }
 
-let onUnauthorizedCallback: (() => void) | null = null;
+let onUnauthorizedCallback: ((path: string) => void) | null = null;
 
-export function setOnUnauthorized(cb: (() => void) | null) {
+export function setOnUnauthorized(cb: ((path: string) => void) | null) {
   onUnauthorizedCallback = cb;
 }
 
+function isTransientNetworkError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === 'AbortError') return false;
+  if (!(err instanceof Error)) return true;
+  const msg = err.message.toLowerCase();
+  return (
+    err.name === 'TypeError' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('network request failed')
+  );
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const isDiagnostics = path.startsWith('/api/system/diagnostics');
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetchWithRetry(path, {
       credentials: 'same-origin',
       ...init,
       headers: {
@@ -82,32 +137,21 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       },
     });
   } catch (err) {
-    if (!(err instanceof DOMException && err.name === 'AbortError') && !isDiagnostics) {
-      recordClientError({
-        kind: 'network',
-        source: path,
-        message: err instanceof Error ? err.message : 'Network request failed',
-      });
+    const isCallerAbort = err instanceof DOMException && err.name === 'AbortError';
+    if (!isCallerAbort && isTransientNetworkError(err)) {
+      throw new Error('Mất kết nối mạng tạm thời, vui lòng thử lại');
     }
     throw err;
   }
 
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
-    onUnauthorizedCallback?.();
+    onUnauthorizedCallback?.(path);
     throw new UnauthorizedError();
   }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const errMsg = (data as { error?: string }).error || `Lỗi HTTP ${res.status}`;
-    if (res.status >= 500 && !isDiagnostics) {
-      recordClientError({
-        kind: 'api_5xx',
-        status: res.status,
-        source: path,
-        message: errMsg,
-      });
-    }
     throw new Error(errMsg);
   }
   return data as T;
@@ -122,31 +166,107 @@ export const api = {
       user_email?: string | null;
       password_source?: AdminPasswordSource;
       google_auth_enabled?: boolean;
+      mfa_totp_enabled?: boolean;
       google_client_id?: string | null;
       app_title: string;
       password_configured: boolean;
       generated_admin_password: string | null;
       turnstile_site_key?: string | null;
       edge_capabilities?: EdgeCapabilities;
+      enabled_modules?: ToggleableModuleId[];
+      sidebar_layout?: SidebarGroupConfig[];
     }>('/api/auth/me', { cache: 'no-store' }),
 
-  claimBootstrapPassword: () =>
+  claimBootstrapPassword: (password?: string) =>
     requestJson<{ ok: boolean; claimed: boolean }>('/api/auth/claim-bootstrap', {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify(password ? { password } : {}),
     }),
 
   login: (password: string, turnstileToken?: string) =>
-    requestJson<{ ok: boolean }>('/api/auth/login', {
+    requestJson<{ ok: boolean; requires_mfa?: boolean; mfa_token?: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ password, turnstile_token: turnstileToken || undefined }),
     }),
 
+  verifyMfaLogin: (mfaToken: string, code: string) =>
+    requestJson<{ ok: boolean; used_recovery_code?: boolean; recovery_remaining?: number }>('/api/auth/mfa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ mfa_token: mfaToken, code }),
+    }),
+
+  getMfaStatus: () =>
+    requestJson<{ enabled: boolean; recovery_remaining: number }>('/api/auth/mfa/status', {
+      cache: 'no-store',
+    }),
+
+  setupMfaTotp: () =>
+    requestJson<{ secret: string; otpauth_uri: string; qr_data_url: string; setup_token: string }>(
+      '/api/auth/mfa/setup',
+      { method: 'POST', body: '{}' },
+    ),
+
+  enableMfaTotp: (setupToken: string, code: string) =>
+    requestJson<{ ok: boolean; enabled: boolean; recovery_codes: string[]; recovery_remaining: number }>(
+      '/api/auth/mfa/enable',
+      { method: 'POST', body: JSON.stringify({ setup_token: setupToken, code }) },
+    ),
+
+  regenerateMfaRecoveryCodes: (payload: { code?: string; password?: string }) =>
+    requestJson<{ ok: boolean; recovery_codes: string[]; recovery_remaining: number }>(
+      '/api/auth/mfa/recovery-codes',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  disableMfaTotp: (payload: { code?: string; password?: string }) =>
+    requestJson<{ ok: boolean; enabled: boolean }>('/api/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   loginWithGoogle: (credential: string, turnstileToken?: string) =>
-    requestJson<{ ok: boolean; email?: string }>('/api/auth/google', {
+    requestJson<{ ok: boolean; requires_mfa?: boolean; mfa_token?: string; email?: string }>('/api/auth/google', {
       method: 'POST',
       body: JSON.stringify({ credential, turnstile_token: turnstileToken || undefined }),
     }),
+
+  authenticatePasskeyChallenge: async () => {
+    const optionsJSON = await requestJson<PublicKeyCredentialRequestOptionsJSON>(
+      '/api/auth/passkeys/login/options',
+      { method: 'POST', body: '{}' },
+    );
+    const credential = await startAuthentication({ optionsJSON });
+    return { challenge: optionsJSON.challenge, credential };
+  },
+
+  loginWithPasskey: async (turnstileToken?: string) => {
+    const optionsJSON = await requestJson<PublicKeyCredentialRequestOptionsJSON>(
+      '/api/auth/passkeys/login/options',
+      { method: 'POST', body: '{}' },
+    );
+    const credential = await startAuthentication({ optionsJSON });
+    return requestJson<{ ok: boolean }>('/api/auth/passkeys/login/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challenge: optionsJSON.challenge, credential, turnstile_token: turnstileToken }),
+    });
+  },
+
+  listPasskeys: () => requestJson<{ data: AdminPasskey[] }>('/api/auth/passkeys', { cache: 'no-store' }),
+
+  addPasskey: async (name: string, currentPassword?: string) => {
+    const optionsJSON = await requestJson<PublicKeyCredentialCreationOptionsJSON>(
+      '/api/auth/passkeys/register/options',
+      { method: 'POST', body: JSON.stringify(currentPassword ? { current_password: currentPassword } : {}) },
+    );
+    const credential = await startRegistration({ optionsJSON });
+    return requestJson<{ data: AdminPasskey[] }>('/api/auth/passkeys/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challenge: optionsJSON.challenge, credential, name }),
+    });
+  },
+
+  deletePasskey: (id: number) =>
+    requestJson<{ data: AdminPasskey[] }>(`/api/auth/passkeys/${id}`, { method: 'DELETE' }),
 
   changePassword: (currentPassword: string, newPassword: string) =>
     requestJson<{ ok: boolean }>('/api/auth/password', {
@@ -174,15 +294,38 @@ export const api = {
 
   dashboard: () => requestJson<{ data: DashboardSummary }>('/api/dashboard'),
 
-  listTransactions: (params: Record<string, string | number | undefined>) => {
+  listTransactions: (params: Record<string, string | number | number[] | undefined>) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== '') qs.set(k, String(v));
+      if (Array.isArray(v)) {
+        if (v.length > 0) qs.set(k, v.join(','));
+      } else if (v !== undefined && v !== '') {
+        qs.set(k, String(v));
+      }
     }
     return requestJson<{ data: TransactionRecord[]; total: number; page: number; limit: number }>(
       `/api/transactions?${qs.toString()}`,
     );
   },
+
+  createTransaction: (payload: {
+    transaction_type: 'credit' | 'debit';
+    amount: number;
+    bank_code?: string;
+    bank_name?: string;
+    account_number?: string | null;
+    description?: string;
+    note?: string | null;
+    transaction_date?: string;
+    sender_name?: string | null;
+    wallet_id?: number | null;
+    exclude_from_report?: boolean;
+    image_data_url?: string | null;
+  }) =>
+    requestJson<{ ok: boolean; data: TransactionRecord }>('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getTransaction: (id: number) =>
     requestJson<{ data: TransactionRecord }>(`/api/transactions/${id}`),
@@ -191,6 +334,30 @@ export const api = {
     requestJson<{ ok: boolean; data: TransactionRecord }>(`/api/transactions/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+
+  listTransactionTags: () =>
+    requestJson<{ data: TransactionTagRecord[] }>('/api/transaction-tags'),
+
+  createTransactionTag: (payload: { name: string; color?: string }) =>
+    requestJson<{ data: TransactionTagRecord }>('/api/transaction-tags', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteTransactionTag: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/transaction-tags/${id}`, { method: 'DELETE' }),
+
+  setTransactionTags: (txId: number, tagIds: number[]) =>
+    requestJson<{ ok: boolean; data: TransactionTagRecord[] }>(`/api/transactions/${txId}/tags`, {
+      method: 'PUT',
+      body: JSON.stringify({ tag_ids: tagIds }),
+    }),
+
+  bulkTagTransactions: (ids: number[], tagId: number, action: 'add' | 'remove' = 'add') =>
+    requestJson<{ ok: boolean; updated: number }>('/api/transactions/bulk-tag', {
+      method: 'POST',
+      body: JSON.stringify({ ids, tag_id: tagId, action }),
     }),
 
   deleteTransaction: (id: number) =>
@@ -203,16 +370,24 @@ export const api = {
     }),
 
   retryTransactionWebhook: (id: number) =>
-    requestJson<{ ok: boolean; data: TransactionRecord }>(`/api/transactions/${id}/retry`, {
+    requestJson<{
+      ok: boolean;
+      data: TransactionRecord;
+      telegram?: { ok: boolean; skipped?: boolean; description?: string };
+    }>(`/api/transactions/${id}/retry`, {
       method: 'POST',
     }),
 
-  exportTransactionsCsv: async (params: Record<string, string | undefined>) => {
+  exportTransactionsCsv: async (params: Record<string, string | number[] | undefined>) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== '') qs.set(k, v);
+      if (Array.isArray(v)) {
+        if (v.length > 0) qs.set(k, v.join(','));
+      } else if (v !== undefined && v !== '') {
+        qs.set(k, v);
+      }
     }
-    const res = await fetch(`/api/transactions/export.csv?${qs.toString()}`, {
+    const res = await fetchWithRetry(`/api/transactions/export.csv?${qs.toString()}`, {
       credentials: 'same-origin',
     });
     if (!res.ok) throw new Error('Không thể xuất CSV');
@@ -228,18 +403,78 @@ export const api = {
   },
 
   listInboundEvents: (
-    params: { channel?: string; status?: string; limit?: number; view?: 'summary' | 'full' } = {},
+    params: {
+      channel?: string;
+      status?: string;
+      box?: 'inbox' | 'spam';
+      q?: string;
+      limit?: number;
+      offset?: number;
+      view?: 'summary' | 'full';
+    } = {},
   ) => {
     const qs = new URLSearchParams();
     if (params.channel) qs.set('channel', params.channel);
     if (params.status) qs.set('status', params.status);
+    if (params.box) qs.set('box', params.box);
+    if (params.q) qs.set('q', params.q);
     if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
     if (params.view) qs.set('view', params.view);
     return requestJson<{ data: InboundEventRecord[] }>(`/api/inbound-events?${qs.toString()}`);
   },
 
   getInboundEvent: (id: number) =>
-    requestJson<{ data: InboundEventRecord; mail: StoredMail | null }>(`/api/inbound-events/${id}`),
+    requestJson<{ data: InboundEventRecord; mail: StoredMail | null; webhook_payload?: string | null }>(
+      `/api/inbound-events/${id}`,
+    ),
+
+  deleteInboundEvent: (id: number, deleteTransaction = false) =>
+    requestJson<{ ok: boolean; deleted_transactions?: number }>(
+      `/api/inbound-events/${id}${deleteTransaction ? '?delete_transaction=1' : ''}`,
+      { method: 'DELETE' },
+    ),
+
+  bulkDeleteInboundEvents: (payload: {
+    ids?: number[];
+    channel?: string;
+    status?: string;
+    all?: boolean;
+    delete_transaction?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; deleted: number; deleted_transactions?: number }>('/api/inbound-events/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  bulkReparseInboundEvents: (ids: number[]) =>
+    requestJson<{
+      ok: boolean;
+      total: number;
+      processed: number;
+      skipped: number;
+      duplicate: number;
+      already_linked: number;
+      failed: number;
+    }>('/api/inbound-events/bulk-reparse', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+
+  markInboundEventSpam: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/inbound-events/${id}/mark-spam`, { method: 'POST' }),
+
+  reparseInboundEvent: (id: number, options?: { force?: boolean }) =>
+    requestJson<{
+      ok: boolean;
+      status: string;
+      message: string;
+      used_ai: boolean;
+      transaction?: TransactionRecord | null;
+    }>(`/api/inbound-events/${id}/reparse`, {
+      method: 'POST',
+      ...(options?.force ? { body: JSON.stringify({ force: true }) } : {}),
+    }),
 
   dismissInboundEvent: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/inbound-events/${id}/dismiss`, { method: 'POST' }),
@@ -332,13 +567,386 @@ export const api = {
       },
     ),
 
+  listWallets: () =>
+    requestJson<{ data: WalletsOverviewResponse }>('/api/wallets'),
+
+  createWallet: (payload: CreateWalletInput) =>
+    requestJson<{ data: WalletSummary }>('/api/wallets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateWallet: (id: number, payload: UpdateWalletInput) =>
+    requestJson<{ data: WalletSummary }>(`/api/wallets/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWallet: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/wallets/${id}`, {
+      method: 'DELETE',
+    }),
+
+  listWalletTransactions: (walletId: number, limit = 40) =>
+    requestJson<{ data: TransactionRecord[] }>(`/api/wallets/${walletId}/transactions?limit=${limit}`),
+
+  createWalletTransaction: (
+    walletId: number,
+    payload: {
+      transaction_type: 'credit' | 'debit';
+      amount: number;
+      description?: string;
+      transaction_date?: string;
+      exclude_from_report?: boolean;
+    },
+  ) =>
+    requestJson<{ data: { transaction: TransactionRecord; wallet: WalletSummary } }>(
+      `/api/wallets/${walletId}/transactions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  linkTransactionsToWallet: (walletId: number, txIds: number[], action: 'link' | 'unlink' = 'link') =>
+    requestJson<{ data: { updated: number; wallet: WalletSummary } }>(
+      `/api/wallets/${walletId}/link-transactions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ tx_ids: txIds, action }),
+      },
+    ),
+
+  createWalletTransfer: (payload: CreateWalletTransferInput) =>
+    requestJson<{ data: WalletTransferRecord }>('/api/wallets/transfers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWalletTransfer: (id: number, deleteTransactions = true) =>
+    requestJson<{ ok: boolean; deleted_tx_count: number }>(
+      `/api/wallets/transfers/${id}?delete_transactions=${deleteTransactions ? '1' : '0'}`,
+      { method: 'DELETE' },
+    ),
+
+  listSavingsBooks: () =>
+    requestJson<{ data: SavingsOverviewResponse }>('/api/savings'),
+  getSavingsBook: (id: number) =>
+    requestJson<{ data: SavingsBookSummary }>(`/api/savings/${id}`),
+
+  createSavingsBook: (payload: CreateSavingsBookInput) =>
+    requestJson<{ data: SavingsBookSummary }>('/api/savings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateSavingsBook: (id: number, payload: UpdateSavingsBookInput) =>
+    requestJson<{ data: SavingsBookSummary }>(`/api/savings/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  settleSavingsBook: (
+    id: number,
+    payload: {
+      settled_amount?: number;
+      settled_date?: string;
+      is_early?: boolean;
+      create_transaction?: boolean;
+      linked_settle_tx_id?: number | null;
+      note?: string;
+    },
+  ) =>
+    requestJson<{ data: SavingsBookSummary }>(`/api/savings/${id}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  rolloverSavingsBook: (
+    id: number,
+    payload: {
+      mode?: 'principal_and_interest' | 'principal_only';
+      new_interest_rate_pct?: number;
+      new_term_months?: number;
+      new_open_date?: string;
+      new_interest_payment_mode?: SavingsInterestPaymentMode;
+      create_interest_transaction?: boolean;
+      linked_settle_tx_id?: number | null;
+    },
+  ) =>
+    requestJson<{ data: { settled: SavingsBookSummary; created: SavingsBookSummary } }>(
+      `/api/savings/${id}/rollover`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteSavingsBook: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/savings/${id}`, {
+      method: 'DELETE',
+    }),
+
+  listCreditCards: () =>
+    requestJson<{ data: { cards: CreditCardSummary[]; payment_accounts: BankAccountRecord[] } }>('/api/credit-cards'),
+
+  scanCreditCards: () =>
+    requestJson<{
+      ok: boolean;
+      data: { scanned: number; matched_candidates: number; created: BankAccountRecord[] };
+    }>('/api/credit-cards/scan', { method: 'POST' }),
+
+  repayCreditCard: (
+    cardId: number,
+    payload: { amount: number; from_account_id?: number | null; note?: string; paid_at?: string },
+  ) =>
+    requestJson<{ data: { ok: boolean; card_id: number; amount: number } }>(
+      `/api/credit-cards/${cardId}/repay`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  convertTransactionToCreditCardRepayment: (
+    transactionId: number,
+    payload: { card_id: number; note?: string },
+  ) =>
+    requestJson<{ data: { ok: boolean; card_id: number; source_transaction_id: number; amount: number } }>(
+      `/api/transactions/${transactionId}/credit-card-repay`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  createCreditCardInstallment: (
+    cardId: number,
+    payload: {
+      title: string;
+      total_amount: number;
+      total_months: number;
+      paid_months?: number;
+      start_date?: string;
+      note?: string;
+    },
+  ) =>
+    requestJson<{ data: CreditCardInstallmentRecord }>(`/api/credit-cards/${cardId}/installments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  advanceCreditCardInstallment: (planId: number, recordTransaction = false) =>
+    requestJson<{ data: { ok: boolean; paid_months: number; status: 'active' | 'completed' } }>(
+      `/api/credit-cards/installments/${planId}/advance`,
+      { method: 'POST', body: JSON.stringify({ record_transaction: recordTransaction }) },
+    ),
+
+  deleteCreditCardInstallment: (planId: number) =>
+    requestJson<{ ok: boolean }>(`/api/credit-cards/installments/${planId}`, {
+      method: 'DELETE',
+    }),
+
+  getPreciousOverview: () => requestJson<{ data: PreciousOverviewResponse }>('/api/precious/overview'),
+
+  testPreciousTelegramAlert: () =>
+    requestJson<{ data: { sent: boolean; chats?: number; reason?: string } }>(
+      '/api/precious/telegram-test',
+      { method: 'POST' },
+    ),
+
+  syncPreciousPrices: () =>
+    requestJson<{ data: PreciousOverviewResponse & { sync_result: { synced_quotes: number; errors: Array<{ source: string; error: string }> } } }>(
+      '/api/precious/sync',
+      { method: 'POST' },
+    ),
+
+  upsertPreciousQuote: (payload: {
+    code?: string;
+    asset_type: PreciousAssetType;
+    name: string;
+    unit: string;
+    buy_price: number;
+    sell_price: number;
+  }) =>
+    requestJson<{ data: PreciousQuoteRecord }>('/api/precious/quotes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePreciousQuote: (code: string) =>
+    requestJson<{ data: { ok: boolean } }>(`/api/precious/quotes/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+    }),
+
+  createPreciousHolding: (payload: {
+    asset_type: 'gold' | 'silver' | 'fx';
+    action?: PreciousTradeAction;
+    quote_code: string;
+    brand_name: string;
+    quantity: number;
+    unit: string;
+    unit_price: number;
+    trade_date: string;
+    note?: string | null;
+    image_data_url?: string | null;
+    is_hidden?: boolean;
+  }) =>
+    requestJson<{ data: PreciousHoldingRecord }>('/api/precious/holdings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePreciousHolding: (
+    id: number,
+    patch: Partial<{
+      action: PreciousTradeAction;
+      quote_code: string;
+      brand_name: string;
+      quantity: number;
+      unit: string;
+      unit_price: number;
+      trade_date: string;
+      note: string | null;
+      image_data_url: string | null;
+      is_hidden: boolean;
+    }>,
+  ) =>
+    requestJson<{ data: PreciousHoldingRecord }>(`/api/precious/holdings/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  bulkAssignPreciousBrand: (payload: {
+    ids: number[];
+    quote_code?: string;
+    brand_name?: string;
+    update_brand_name?: boolean;
+  }) =>
+    requestJson<{ data: { updated: number } }>('/api/precious/holdings/bulk-brand', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getTransactionPreciousHolding: (txId: number) =>
+    requestJson<{ data: PreciousHoldingRecord | null }>(`/api/transactions/${txId}/precious`),
+
+  convertTransactionToPrecious: (
+    txId: number,
+    payload: {
+      asset_type: 'gold' | 'silver' | 'fx';
+      quote_code: string;
+      brand_name: string;
+      unit: string;
+      quantity?: number;
+      unit_price?: number;
+      note?: string | null;
+      exclude_from_report?: boolean;
+    },
+  ) =>
+    requestJson<{ data: { holding: PreciousHoldingRecord; transaction_excluded: boolean } }>(
+      `/api/transactions/${txId}/to-precious`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  importTransactionsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/transactions/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  importDebtsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/debts/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  exportBankAccountsCsvUrl: () => '/api/bank-accounts/export.csv',
+  importBankAccountsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/bank-accounts/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  exportCreditCardsCsvUrl: () => '/api/credit-cards/export.csv',
+  importCreditCardsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/credit-cards/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  exportWalletsCsvUrl: () => '/api/wallets/export.csv',
+  importWalletsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/wallets/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  exportSavingsBooksCsvUrl: () => '/api/savings-books/export.csv',
+  importSavingsBooksCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/savings-books/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  importPreciousHoldingsCsv: (csv: string) =>
+    requestJson<{ data: { imported: number; skipped: number; errors: string[] } }>('/api/precious/holdings/import.csv', {
+      method: 'POST',
+      body: JSON.stringify({ csv }),
+    }),
+
+  deletePreciousHolding: (id: number) =>
+    requestJson<{ data: { ok: boolean } }>(`/api/precious/holdings/${id}`, {
+      method: 'DELETE',
+    }),
+
+  createPreciousSource: (payload: {
+    name: string;
+    asset_type: PreciousAssetType;
+    url: string;
+    config?: PreciousPriceSourceConfig;
+  }) =>
+    requestJson<{ data: PreciousPriceSourceRecord }>('/api/precious/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePreciousSource: (
+    id: number,
+    patch: { enabled?: boolean; name?: string; url?: string; config?: PreciousPriceSourceConfig },
+  ) =>
+    requestJson<{ data: PreciousPriceSourceRecord }>(`/api/precious/sources/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deletePreciousSource: (id: number) =>
+    requestJson<{ data: { ok: boolean } }>(`/api/precious/sources/${id}`, {
+      method: 'DELETE',
+    }),
+
+  testPreciousSource: (id: number) =>
+    requestJson<{ data: { quotes: PreciousQuoteRecord[] } }>(`/api/precious/sources/${id}/test`, {
+      method: 'POST',
+    }),
+
+  listKnownAccounts: () => requestJson<{ data: KnownAccountOption[] }>('/api/known-accounts'),
+
   listBankAccounts: () => requestJson<{ data: BankAccountRecord[] }>('/api/bank-accounts'),
 
   createBankAccount: (payload: {
     bank_code: string;
+    bank_name?: string;
+    bank_bin?: string;
     account_number: string;
     account_holder: string;
     default_prefix?: string;
+    aliases?: string[] | string;
+    account_type?: BankAccountType;
+    credit_limit?: number;
+    statement_day?: number | null;
+    payment_due_day?: number | null;
+    cashback_rate_pct?: number;
+    cashback_cap_monthly?: number;
+    due_reminder_enabled?: boolean;
+    due_reminder_days_before?: number;
     is_default?: boolean;
   }) =>
     requestJson<{ data: BankAccountRecord[] }>('/api/bank-accounts', {
@@ -346,18 +954,68 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateBankAccount: (
+    id: number,
+    payload: {
+      aliases?: string[] | string;
+      account_holder?: string;
+      default_prefix?: string;
+      account_type?: BankAccountType;
+      credit_limit?: number;
+      statement_day?: number | null;
+      payment_due_day?: number | null;
+      cashback_rate_pct?: number;
+      cashback_cap_monthly?: number;
+      due_reminder_enabled?: boolean;
+      due_reminder_days_before?: number;
+    },
+  ) =>
+    requestJson<{ data: BankAccountRecord[] }>(`/api/bank-accounts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
   setDefaultBankAccount: (id: number) =>
     requestJson<{ data: BankAccountRecord[] }>(`/api/bank-accounts/${id}/default`, { method: 'POST' }),
-  deleteBankAccount: (id: number) =>
-    requestJson<{ ok: boolean }>(`/api/bank-accounts/${id}`, { method: 'DELETE' }),
+  deleteBankAccount: (id: number, deleteTransactions = false) =>
+    requestJson<{ ok: boolean; data?: { ok: boolean; deleted_transactions: number } }>(
+      `/api/bank-accounts/${id}${deleteTransactions ? '?delete_transactions=true' : ''}`,
+      { method: 'DELETE' },
+    ),
 
   getSettings: () => requestJson<{ data: AppSettingsWithOtter }>('/api/settings'),
+  revealAiKey: () =>
+    requestJson<{ ok: boolean; data: { ai_custom_api_key: string; catalog_api_key?: string } }>('/api/settings/reveal-ai-key'),
+  revealTelegramWebhookSecret: () =>
+    requestJson<{ ok: boolean; data: { telegram_webhook_secret: string } }>('/api/settings/reveal-telegram-webhook-secret'),
+  resetSelectedData: (payload: {
+    scopes: string[];
+    reset_sequence: boolean;
+    password?: string;
+    passkey?: { challenge: string; credential: unknown };
+  }) =>
+    requestJson<{
+      ok: boolean;
+      data: { cleared_scopes: string[]; cleared_tables: string[]; reset_sequence: boolean };
+    }>('/api/settings/reset-data', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
-  updateSettings: (patch: Partial<AppSettingsWithOtter>) =>
+  updateSettings: (patch: Partial<AppSettingsWithOtter> & { expected_revision?: string }) =>
     requestJson<{ data: AppSettingsWithOtter }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+
+  applyReportExcludeRules: (rules?: ReportExcludeRule[]) =>
+    requestJson<{ ok: boolean; data: { matched: number; updated: number } }>(
+      '/api/settings/report-exclude-apply',
+      {
+        method: 'POST',
+        body: JSON.stringify(rules ? { rules } : {}),
+      },
+    ),
 
   rotateKeys: (target: 'api_key' | 'hmac' | 'both' | 'staff_token' | 'mcp_key') =>
     requestJson<{ data: AppSettingsWithOtter }>('/api/settings/rotate-keys', {
@@ -475,7 +1133,9 @@ export const api = {
         bank_accounts: BankAccountRecord[];
         transactions: TransactionRecord[];
       };
-    }>(`/api/staff/feed?staff_token=${encodeURIComponent(staffToken)}`),
+    }>('/api/staff/feed', {
+      headers: { 'X-Staff-Token': staffToken },
+    }),
 
   getCatalogItems: () =>
     requestJson<{
@@ -523,6 +1183,31 @@ export const api = {
       method: 'POST',
     }),
 
+  getTelegramWebhookInfo: () =>
+    requestJson<{
+      data: {
+        url: string;
+        pending_update_count: number;
+        last_error_date?: number;
+        last_error_message?: string;
+      } | null;
+    }>('/api/telegram/webhook-info'),
+
+  setupTelegramBot: () =>
+    requestJson<{
+      data: {
+        ok: boolean;
+        webhook_url: string;
+        description?: string;
+        info?: {
+          url: string;
+          pending_update_count: number;
+          last_error_date?: number;
+          last_error_message?: string;
+        } | null;
+      };
+    }>('/api/telegram/setup-webhook', { method: 'POST' }),
+
   testAi: (payload?: {
     text?: string;
     sender?: string;
@@ -535,6 +1220,8 @@ export const api = {
       ai_custom_text_model?: string;
       ai_custom_vision_model?: string;
       ai_workers_fallback?: boolean;
+      ai_fallback_telegram_notify?: boolean;
+      ai_classifier_prompt?: string;
     };
   }) =>
     requestJson<{
@@ -621,6 +1308,125 @@ export const api = {
       method: 'POST',
     }),
 
+  // ── Quản lý Vay / Nợ (Debts & Loans) ───────────────────────────────────────
+  listDebts: (params?: { direction?: string; status?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.direction) qs.set('direction', params.direction);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ items: DebtRecord[]; summary: DebtSummary }>(`/api/debts${suffix}`);
+  },
+
+  exportDebtsCsvUrl: (params?: { direction?: string; status?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.direction) qs.set('direction', params.direction);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return `/api/debts/export.csv${suffix}`;
+  },
+
+  getDebt: (id: number) => requestJson<DebtRecord>(`/api/debts/${id}`),
+
+  createDebt: (payload: CreateDebtInput) =>
+    requestJson<DebtRecord>('/api/debts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDebt: (id: number, payload: UpdateDebtInput) =>
+    requestJson<DebtRecord>(`/api/debts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDebt: (id: number) =>
+    requestJson<{ ok: boolean; id: number }>(`/api/debts/${id}`, {
+      method: 'DELETE',
+    }),
+
+  addDebtPayment: (debtId: number, payload: CreateDebtPaymentInput) =>
+    requestJson<DebtRecord>(`/api/debts/${debtId}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDebtPayment: (debtId: number, paymentId: number) =>
+    requestJson<DebtRecord>(`/api/debts/${debtId}/payments/${paymentId}`, {
+      method: 'DELETE',
+    }),
+
+  exportBackup: (includeSecrets = true) =>
+    requestJson<{ data: FullBackupPayload }>(`/api/backup?include_secrets=${includeSecrets ? '1' : '0'}`),
+
+  listS3Backups: () => requestJson<{ data: S3BackupItem[] }>('/api/backup/s3/list'),
+
+  uploadS3Backup: (includeSecrets = true, password?: string) =>
+    requestJson<{
+      ok: boolean;
+      data: { key: string; size: number; encrypted?: boolean; exported_at: string; counts: Record<string, number> };
+    }>('/api/backup/s3/upload', {
+      method: 'POST',
+      body: JSON.stringify({ include_secrets: includeSecrets, password: password || undefined }),
+    }),
+
+  restoreS3Backup: (key: string, password?: string) =>
+    requestJson<{ ok: boolean; data: RestoreBackupResult }>('/api/backup/s3/restore', {
+      method: 'POST',
+      body: JSON.stringify({ key, password: password || undefined }),
+    }),
+
+  restoreBackup: (backup: FullBackupPayload | Record<string, unknown>, password?: string) =>
+    requestJson<{ ok: boolean; data: RestoreBackupResult }>('/api/restore', {
+      method: 'POST',
+      body: JSON.stringify({ backup, password: password || undefined }),
+    }),
+
+  validateBackup: (backup: FullBackupPayload | Record<string, unknown>) =>
+    requestJson<{ ok: boolean; data: BackupValidationResult }>('/api/backup/validate', {
+      method: 'POST',
+      body: JSON.stringify({ backup }),
+    }),
+
+  listR2Backups: () => requestJson<{ data: S3BackupItem[] }>('/api/backup/r2/list'),
+
+  uploadR2Backup: (includeSecrets = true, password?: string) =>
+    requestJson<{
+      ok: boolean;
+      data: { key: string; size: number; encrypted?: boolean; exported_at: string; counts: Record<string, number> };
+    }>('/api/backup/r2/upload', {
+      method: 'POST',
+      body: JSON.stringify({ include_secrets: includeSecrets, password: password || undefined }),
+    }),
+
+  restoreR2Backup: (key: string, password?: string) =>
+    requestJson<{ ok: boolean; data: RestoreBackupResult }>('/api/backup/r2/restore', {
+      method: 'POST',
+      body: JSON.stringify({ key, password: password || undefined }),
+    }),
+
+  autoSetupR2Backup: (payload: { api_token: string; bucket?: string; prefix?: string }) =>
+    requestJson<{
+      ok: boolean;
+      data: {
+        account_id: string;
+        account_name: string;
+        endpoint: string;
+        region: 'auto';
+        bucket: string;
+        prefix: string;
+        access_key_id: string;
+        has_secret: boolean;
+        bucket_created: boolean;
+        verified: boolean;
+        warning?: string;
+      };
+    }>('/api/backup/r2/auto-setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   verifyTransferReceipt: (payload: {
     image_data_url: string;
     expected_order_code?: string;
@@ -635,6 +1441,32 @@ export const api = {
     requestJson<{ data: ScannedMenuResult }>('/api/vision/scan-menu', {
       method: 'POST',
       body: JSON.stringify({ image_data_url }),
+    }),
+
+  extractSavingsBook: (payload: { image_data_url: string; hint?: string }) =>
+    requestJson<{ data: SavingsBookVisionExtraction }>('/api/vision/extract-savings-book', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  extractReceiptTransaction: (payload: { image_data_url: string; hint?: string }) =>
+    requestJson<{
+      data: {
+        is_receipt: boolean;
+        amount: number | null;
+        transaction_type: 'debit' | 'credit';
+        description: string | null;
+        bank_code: string | null;
+        bank_name: string | null;
+        reference_code: string | null;
+        transaction_date: string | null;
+        merchant_or_counterparty: string | null;
+        model_used: string;
+        confidence: number;
+      };
+    }>('/api/vision/extract-receipt', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   getSystemVersion: (force = false) =>
@@ -772,7 +1604,7 @@ export const api = {
 };
 
 async function staffRequestJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetchWithRetry(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',

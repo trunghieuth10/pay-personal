@@ -243,11 +243,11 @@ async function fetchGoogleTtsBuffer(
     return cached;
   }
 
-  let url = `/api/tts?voice=${encodeURIComponent(voicePreset)}&text=${encodeURIComponent(text)}`;
-  if (staffToken) {
-    url += `&staff_token=${encodeURIComponent(staffToken)}`;
-  }
-  const resp = await fetch(url, { credentials: 'same-origin' });
+  const url = `/api/tts?voice=${encodeURIComponent(voicePreset)}&text=${encodeURIComponent(text)}`;
+  const resp = await fetch(url, {
+    credentials: 'same-origin',
+    headers: staffToken ? { 'X-Staff-Token': staffToken } : undefined,
+  });
   if (!resp.ok) {
     throw new Error(`TTS HTTP ${resp.status}`);
   }

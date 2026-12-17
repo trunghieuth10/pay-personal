@@ -44,7 +44,7 @@ describe('Vietnamese Bank Deeplinks, Halftone Core & /img Studio Routes', () => 
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Cafe',
+      APP_TITLE: 'Finmark Cafe',
     };
     adminCookie = await loginCookie(env);
   });

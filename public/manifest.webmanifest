@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Pay Personal — Sổ thu chi & Báo đơn tự động",
-  "short_name": "Pay Personal",
+  "name": "Finmark — Sổ thu chi & Báo đơn tự động",
+  "short_name": "Finmark",
   "description": "Sổ thu chi chuyển khoản tự động, màn hình VietQR tại quầy, loa đọc tiền về tiếng Việt, link thu tiền và in hoá đơn K58/K80/A5.",
   "start_url": "/#dashboard",
   "scope": "/",

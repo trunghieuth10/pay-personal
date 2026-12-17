@@ -70,7 +70,7 @@ interface ShopProfile {
 }
 
 export function ReceiptPrinterView({
-  appTitle = 'Pay Personal',
+  appTitle = 'Finmark',
   refreshTrigger = 0,
   initialTransaction,
   lastRealtimeTx = null,
@@ -664,7 +664,7 @@ export function ReceiptPrinterView({
                     {recentTxs.length === 0 && <option value="">Chưa có giao dịch</option>}
                     {recentTxs.map((t) => (
                       <option key={t.id} value={t.id}>
-                        #{t.id} · {t.bank_name} · {t.transaction_type === 'debit' ? '-' : '+'}
+                        {t.bank_name} · {t.transaction_type === 'debit' ? '-' : '+'}
                         {formatVND(t.amount)} {t.order_id ? `(${t.order_id})` : ''}
                       </option>
                     ))}

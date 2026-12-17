@@ -32,7 +32,7 @@ describe('Security & Optimization Audit Remediations (v1.2.1 — F-001 .. F-005)
       ADMIN_PASSWORD: 'audit-v121-admin-password',
       SESSION_SECRET: 'audit-v121-session-secret',
       INGEST_SECRET: 'pp_live_audit_v121_ingest_key',
-      APP_TITLE: 'Pay Personal Audit v1.2.1',
+      APP_TITLE: 'Finmark Audit v1.2.1',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -187,7 +187,7 @@ describe('Security & Optimization Audit Remediations (v1.2.1 — F-001 .. F-005)
     expect(yaml).toContain('pnpm run build');
 
     const testIdx = yaml.indexOf('pnpm test');
-    const pushIdx = yaml.lastIndexOf('git push origin HEAD:main');
+    const pushIdx = yaml.lastIndexOf('git push origin HEAD:prod');
     expect(testIdx).toBeGreaterThan(-1);
     expect(pushIdx).toBeGreaterThan(testIdx);
   });
@@ -393,12 +393,12 @@ describe('Security & Optimization Audit Remediations (v1.2.1 — F-001 .. F-005)
     const origFetch = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (u === 'https://api.github.com/repos/ptn1411/pay-personal/releases/latest') {
+      if (u === 'https://api.github.com/repos/trunghieuth10/finmark/releases/latest') {
         return new Response(
           JSON.stringify({
             tag_name: 'v9.9.9',
             name: 'Traversal Test',
-            html_url: 'https://github.com/ptn1411/pay-personal/../../evil-org/evil-repo/releases/tag/v9.9.9',
+            html_url: 'https://github.com/trunghieuth10/finmark/../../evil-org/evil-repo/releases/tag/v9.9.9',
             draft: false,
             prerelease: false,
           }),
@@ -416,7 +416,7 @@ describe('Security & Optimization Audit Remediations (v1.2.1 — F-001 .. F-005)
     );
     expect(verRes.status).toBe(200);
     const verJson = (await verRes.json()) as { data: { release_url: string } };
-    expect(verJson.data.release_url).toBe('https://github.com/ptn1411/pay-personal/releases');
+    expect(verJson.data.release_url).toBe('https://github.com/trunghieuth10/finmark/releases');
 
     // Workers AI Qwen3 reasoning <think> containing distractor JSON braces must not poison parsing
     const aiMock = vi.fn().mockResolvedValueOnce({

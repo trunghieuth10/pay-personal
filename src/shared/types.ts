@@ -1,4 +1,10 @@
+import type { TelegramMenuButtonId } from './telegram-menu';
+import type { FloatingQuickNavLayout, MobileQuickNavItem } from './mobile-quick-nav';
+import type { DashboardLayoutConfig } from './dashboard-layout';
+import type { ToggleableModuleId } from './modules';
+import type { SidebarGroupConfig } from './sidebar-layout';
 export type TransactionDirection = 'credit' | 'debit';
+export type ParseMethod = 'regex' | 'rule' | 'ai' | 'json' | 'filter' | 'manual';
 export type WebhookPayloadFormat = 'sepay' | 'standard' | 'custom';
 export type WebhookAuthType = 'hmac' | 'api_key' | 'bearer' | 'none';
 export type InboundChannel = 'email' | 'webhook';
@@ -18,6 +24,7 @@ export interface ParsedTransactionResult {
   transaction_date: string | null;
   balance_after: number | null;
   description: string | null;
+  parse_method?: ParseMethod;
   raw_fields: Record<string, string>;
 }
 
@@ -28,8 +35,17 @@ export interface ForwardConfirmationResult {
   confirmationLink: string | null;
 }
 
+export interface TransactionTagRecord {
+  id: number;
+  name: string;
+  color: string;
+  count?: number;
+  created_at: string;
+}
+
 export interface TransactionRecord {
   id: number;
+  tx_code?: string | null;
   order_id: string | null;
   reference_code: string | null;
   amount: number;
@@ -40,12 +56,27 @@ export interface TransactionRecord {
   transaction_type: TransactionDirection;
   transaction_date: string;
   description: string | null;
+  note?: string | null;
   balance_after: number | null;
+  parse_method?: ParseMethod | null;
   source: string;
   webhook_status: string;
+  exclude_from_report?: boolean;
+  wallet_id?: number | null;
+  image_data_url?: string | null;
   raw_data: string | null;
   created_at: string;
   deliveries?: WebhookDeliveryRecord[];
+  tags?: TransactionTagRecord[];
+  linked_debt?: {
+    id: number;
+    direction: DebtDirection;
+    counterparty_name: string;
+    title: string;
+    status: DebtStatus;
+    remaining_amount: number;
+    link_role: 'origin' | 'payment';
+  } | null;
 }
 
 export interface UpdateTransactionInput {
@@ -58,9 +89,13 @@ export interface UpdateTransactionInput {
   reference_code?: string | null;
   sender_name?: string | null;
   description?: string | null;
+  note?: string | null;
+  image_data_url?: string | null;
   balance_after?: number | null;
   transaction_date?: string;
+  exclude_from_report?: boolean;
   resend_webhooks?: boolean;
+  tag_ids?: number[];
 }
 
 export interface InboundEventRecord {
@@ -76,6 +111,8 @@ export interface InboundEventRecord {
   has_body?: boolean;
   error_message: string | null;
   transaction_id: number | null;
+  transaction_code?: string | null;
+  parse_method?: ParseMethod | null;
   received_at: string;
   processed_at: string | null;
 }
@@ -123,6 +160,8 @@ export interface WebhookDeliveryRecord {
   created_at: string;
 }
 
+export type BankAccountType = 'bank' | 'credit_card' | 'ewallet';
+
 export interface BankAccountRecord {
   id: number;
   bank_code: string;
@@ -131,8 +170,57 @@ export interface BankAccountRecord {
   account_number: string;
   account_holder: string;
   default_prefix: string;
+  aliases?: string[];
+  account_type?: BankAccountType;
+  credit_limit?: number;
+  statement_day?: number | null;
+  payment_due_day?: number | null;
+  cashback_rate_pct?: number;
+  cashback_cap_monthly?: number;
+  due_reminder_enabled?: boolean;
+  due_reminder_days_before?: number;
   is_default: boolean;
   created_at: string;
+}
+
+export interface CreditCardInstallmentRecord {
+  id: number;
+  card_id: number;
+  title: string;
+  total_amount: number;
+  total_months: number;
+  monthly_amount: number;
+  paid_months: number;
+  start_date: string;
+  note: string;
+  status: 'active' | 'completed';
+  created_at: string;
+}
+
+export interface CreditCardSummary {
+  card: BankAccountRecord;
+  credit_limit: number;
+  statement_day: number;
+  payment_due_day: number | null;
+  cashback_rate_pct: number;
+  cashback_cap_monthly: number;
+  estimated_cashback: number;
+  billed_amount: number;
+  unbilled_amount: number;
+  total_debt: number;
+  available_credit: number;
+  utilization_pct: number;
+  installment_monthly_due: number;
+  installment_remaining_total: number;
+  installments: CreditCardInstallmentRecord[];
+  statement_date: string;
+  next_statement_date: string;
+  due_date: string;
+  days_until_due: number;
+  due_reminder_enabled: boolean;
+  due_reminder_days_before: number;
+  cycle_key: string;
+  recent_transactions: TransactionRecord[];
 }
 
 export type PaymentLinkStatus = 'pending' | 'underpaid' | 'paid' | 'overpaid' | 'expired' | 'cancelled';
@@ -312,10 +400,19 @@ export interface ReceiptStyleConfig {
   stamp_label: string;
 }
 
-export type AdminAuthMethod = 'password' | 'google' | 'cf_access';
+export type AdminAuthMethod = 'password' | 'google' | 'passkey' | 'cf_access';
+
+export interface AdminPasskey {
+  id: number;
+  name: string;
+  rp_id: string;
+  created_at: string;
+  last_used_at: string | null;
+}
 export type AdminPasswordSource = 'env' | 'custom' | 'generated';
 export type McpToolGroupId = 'ledger' | 'pos_qr' | 'studio' | 'ops';
 export type AiProviderMode = 'workers_ai' | 'openai_compatible';
+export type TelegramHiddenRoutingMode = 'same' | 'parallel' | 'only_hidden';
 
 export interface AdminSessionRecord {
   id: number;
@@ -346,9 +443,20 @@ export interface AppSettings {
   order_prefixes: string[];
   strict_email_whitelist: boolean;
   allowed_email_senders: string[];
+  require_trusted_notification_source: boolean;
+  trusted_notification_sources: string[];
   telegram_bot_token: string;
   telegram_chat_id: string;
   telegram_enabled: boolean;
+  telegram_allowed_users: string[];
+  telegram_menu_buttons?: TelegramMenuButtonId[];
+  telegram_menu_columns?: 2 | 3;
+  telegram_webhook_secret?: string;
+  telegram_webhook_has_secret?: boolean;
+  telegram_qr_ttl_minutes: number;
+  telegram_hidden_chat_id?: string;
+  telegram_hidden_mode?: TelegramHiddenRoutingMode;
+  report_exclude_rules?: ReportExcludeRule[];
   ai_fallback_enabled: boolean;
   ai_model: string;
   ai_provider: AiProviderMode;
@@ -358,9 +466,71 @@ export interface AppSettings {
   ai_custom_text_model: string;
   ai_custom_vision_model: string;
   ai_workers_fallback: boolean;
+  ai_fallback_telegram_notify?: boolean;
+  ai_receipt_prompt?: string;
+  ai_classifier_prompt?: string;
+  ai_rule_generator_prompt?: string;
+  ai_verify_receipt_prompt?: string;
+  ai_scan_menu_prompt?: string;
+  ai_savings_book_prompt?: string;
+  credit_card_reminder_time?: string;
+  auto_create_credit_cards?: boolean;
+  search_debounce_ms?: number;
+  dedupe_window_seconds?: number;
+  precious_cron_minutes?: number;
+  precious_last_sync_at?: string;
+  precious_telegram_enabled?: boolean;
+  precious_telegram_start_hour?: number;
+  precious_telegram_end_hour?: number;
+  precious_telegram_interval_minutes?: number;
+  precious_telegram_min_change_pct?: number;
+  precious_telegram_schedule_mode?: 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly';
+  precious_telegram_minute?: number;
+  precious_telegram_hour?: number;
+  precious_telegram_weekday?: number;
+  precious_telegram_monthday?: number;
+  precious_telegram_last_sent_at?: string;
+  precious_telegram_last_snapshot?: string;
+  precious_telegram_quote_codes?: string[];
+  precious_pinned_quote_codes?: string[];
+  dashboard_layout?: DashboardLayoutConfig;
+  mobile_quick_nav?: MobileQuickNavItem[];
+  mobile_quick_nav_hidden?: boolean;
+  floating_quick_nav?: MobileQuickNavItem[];
+  floating_quick_nav_hidden?: boolean;
+  floating_quick_nav_layout?: FloatingQuickNavLayout;
+  floating_quick_nav_show_customize?: boolean;
+  chart_image_scale?: number;
+  backup_s3_endpoint?: string;
+  backup_s3_region?: string;
+  backup_s3_bucket?: string;
+  backup_s3_prefix?: string;
+  backup_s3_access_key?: string;
+  backup_s3_secret_key?: string;
+  backup_s3_has_secret?: boolean;
+  backup_auto_enabled?: boolean;
+  backup_auto_target?: 's3' | 'r2' | 'both';
+  backup_auto_mode?: 'every_minute' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
+  backup_auto_interval?: number;
+  backup_auto_time?: string;
+  backup_auto_dow?: number;
+  backup_auto_dom?: number;
+  backup_auto_cron?: string;
+  backup_auto_include_secrets?: boolean;
+  backup_auto_last_run_at?: string;
+  backup_auto_last_status?: string;
+  backup_retention_count?: number;
+  backup_retention_days?: number;
+  backup_auto_password?: string;
+  backup_auto_has_password?: boolean;
+  backup_auto_format?: 'json' | 'sql';
+  backup_auto_compress?: boolean;
+  mfa_totp_enabled?: boolean;
+  mfa_recovery_remaining?: number;
   staff_viewer_enabled: boolean;
   staff_viewer_token: string;
   staff_allowed_banks: string[];
+  app_title: string;
   shop_name: string;
   shop_phone: string;
   shop_address: string;
@@ -384,6 +554,7 @@ export interface AppSettings {
   halftone_presets: HalftonePreset[];
   mcp_enabled: boolean;
   mcp_allow_write: boolean;
+  mcp_allow_money_routing: boolean;
   mcp_api_key: string;
   mcp_disabled_groups: McpToolGroupId[];
   google_auth_enabled: boolean;
@@ -391,6 +562,11 @@ export interface AppSettings {
   admin_allowed_emails: string[];
   inbound_email_address: string;
   email_backup_forward_to: string;
+  domain_lock_enabled: boolean;
+  allowed_domains: string[];
+  enabled_modules?: ToggleableModuleId[];
+  sidebar_layout?: SidebarGroupConfig[];
+  settings_revision?: string;
 }
 
 export interface EdgeCapabilities {
@@ -400,6 +576,7 @@ export interface EdgeCapabilities {
   access_configured: boolean;
   google_tts_configured: boolean;
   smart_placement: boolean;
+  r2_backup?: boolean;
 }
 
 export interface PublicPaymentLinkRealtimeSnapshot {
@@ -645,8 +822,6 @@ export interface UniversalParserEngineResult {
   rule_traces: UniversalRuleTrace[];
 }
 
-export type BugReportCategory = 'parser_mismatch' | 'ui_crash' | 'api_webhook' | 'feedback';
-
 export interface SystemDiagnosticsSnapshot {
   app_version: string;
   upstream_repo: string;
@@ -665,29 +840,116 @@ export interface SystemDiagnosticsSnapshot {
   skipped_inbound_24h: number;
   mcp_enabled: boolean;
   staff_viewer_enabled: boolean;
+  ingest_secret_mismatch?: boolean;
   edge_capabilities: EdgeCapabilities;
 }
 
-export interface ClientErrorLogEntry {
-  id: number;
-  timestamp: string;
-  kind: 'runtime' | 'unhandled_rejection' | 'api_5xx' | 'network' | 'ui_crash';
-  message: string;
-  source?: string;
-  status?: number;
-  stack?: string;
+export interface ReportExcludeRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  keyword?: string;
+  bank_code?: string;
+  account_number?: string;
+  transaction_type?: 'all' | 'credit' | 'debit';
 }
 
-export interface BugReportInitialContext {
-  category?: BugReportCategory;
+export type DebtDirection = 'lend' | 'borrow';
+
+export type DebtStatus = 'open' | 'partial' | 'settled' | 'cancelled';
+
+export interface DebtPaymentRecord {
+  id: number;
+  debt_id: number;
+  amount: number;
+  paid_at: string;
+  note: string;
+  linked_transaction_id: number | null;
+  created_at: string;
+}
+
+export interface DebtRecord {
+  id: number;
+  direction: DebtDirection;
+  counterparty_name: string;
+  counterparty_phone: string;
+  title: string;
+  principal_amount: number;
+  paid_amount: number;
+  remaining_amount: number;
+  interest_rate: number;
+  status: DebtStatus;
+  started_at: string;
+  due_date: string | null;
+  settled_at: string | null;
+  linked_transaction_id: number | null;
+  note: string;
+  created_at: string;
+  updated_at: string;
+  is_overdue: boolean;
+  is_due_soon: boolean;
+  payments_count?: number;
+  payments?: DebtPaymentRecord[];
+}
+
+export interface DebtSummary {
+  total_lend_principal: number;
+  total_lend_remaining: number;
+  total_borrow_principal: number;
+  total_borrow_remaining: number;
+  net_balance: number;
+  open_lend_count: number;
+  open_borrow_count: number;
+  overdue_count: number;
+  due_soon_count: number;
+  settled_count: number;
+}
+
+export interface CreateDebtInput {
+  direction: DebtDirection;
+  counterparty_name: string;
+  counterparty_phone?: string;
+  title: string;
+  principal_amount: number;
+  interest_rate?: number;
+  started_at?: string;
+  due_date?: string | null;
+  note?: string;
+  linked_transaction_id?: number | null;
+  create_transaction?: boolean;
+}
+
+export interface UpdateDebtInput {
+  direction?: DebtDirection;
+  counterparty_name?: string;
+  counterparty_phone?: string;
   title?: string;
-  description?: string;
-  sourceChannel?: string;
-  sender?: string;
-  sampleText?: string;
-  parsedSummary?: string;
-  errorStack?: string;
-  activeTab?: string;
+  principal_amount?: number;
+  interest_rate?: number;
+  started_at?: string;
+  due_date?: string | null;
+  note?: string;
+  status?: DebtStatus;
+}
+
+export interface CreateDebtPaymentInput {
+  amount: number;
+  paid_at?: string;
+  note?: string;
+  linked_transaction_id?: number | null;
+  create_transaction?: boolean;
+}
+
+export interface KnownAccountOption {
+  id: string;
+  bank_code: string;
+  bank_name: string;
+  account_number: string;
+  account_holder: string | null;
+  aliases?: string[];
+  account_type?: BankAccountType;
+  is_saved: boolean;
+  is_default: boolean;
 }
 
 export type AiTestMode = 'auto' | 'force' | 'off';
@@ -704,7 +966,7 @@ export interface ParserAiStatus {
 
 export interface DuplicateCheckPreview {
   would_be_duplicate: boolean;
-  reason: 'idempotency_key' | 'reference_code' | 'order_window_10m' | null;
+  reason: 'idempotency_key' | 'reference_code' | 'order_window_10m' | 'balance_window' | 'cross_channel_window' | null;
   matched_transaction_id: number | null;
   derived_event_key: string;
 }
@@ -770,4 +1032,331 @@ export interface AiGeneratedRuleOutcome {
   prompt_used: string;
   raw_reply: string;
   error?: string;
+}
+
+export interface FullBackupPayload {
+  format: 'finmark-backup';
+  version: 1;
+  exported_at: string;
+  include_secrets: boolean;
+  checksum?: string;
+  counts: Record<string, number>;
+  tables: Record<string, Array<Record<string, unknown>>>;
+}
+
+export interface BackupValidationResult {
+  valid: boolean;
+  checksum_status: 'verified' | 'mismatch' | 'missing';
+  exported_at: string | null;
+  total_rows: number;
+  tx_credit_total: number;
+  tx_debit_total: number;
+  counts: Record<string, number>;
+  warnings: string[];
+}
+
+export interface S3BackupItem {
+  key: string;
+  lastModified: string;
+  size: number;
+}
+
+export interface RestoreBackupResult {
+  restored_at: string;
+  counts: Record<string, number>;
+}
+
+
+export type PreciousAssetType = 'gold' | 'silver' | 'fx' | 'world';
+export type PreciousTradeAction = 'buy' | 'sell';
+
+export interface PreciousQuoteRecord {
+  code: string;
+  asset_type: PreciousAssetType;
+  name: string;
+  unit: string;
+  buy_price: number;
+  sell_price: number;
+  change_buy: number;
+  change_sell: number;
+  source_name: string;
+  source_code?: string | null;
+  sync_status?: 'ok' | 'error';
+  sync_error?: string | null;
+  is_manual: boolean;
+  updated_at: string;
+}
+
+export interface PreciousPriceSourceConfig {
+  item_code?: string;
+  item_name?: string;
+  unit?: string;
+  buy_path?: string;
+  sell_path?: string;
+  scale_multiplier?: number;
+}
+
+export interface PreciousPriceSourceRecord {
+  id: number;
+  code: string;
+  name: string;
+  asset_type: PreciousAssetType;
+  source_kind: 'builtin' | 'custom_json';
+  url: string;
+  enabled: boolean;
+  config: PreciousPriceSourceConfig;
+  last_status: string | null;
+  last_error: string | null;
+  last_fetched_at: string | null;
+  created_at: string;
+}
+
+export interface PreciousHoldingRecord {
+  id: number;
+  asset_type: 'gold' | 'silver' | 'fx';
+  action: PreciousTradeAction;
+  quote_code: string;
+  brand_name: string;
+  quantity: number;
+  unit: string;
+  unit_price: number;
+  total_amount: number;
+  trade_date: string;
+  note: string | null;
+  image_data_url?: string | null;
+  is_hidden?: boolean;
+  linked_transaction_id?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PreciousAssetSummary {
+  asset_type: 'gold' | 'silver' | 'fx';
+  total_cost: number;
+  current_value: number;
+  total_quantity: number;
+  buy_count: number;
+  sell_count: number;
+  avg_cost_price: number;
+  avg_market_price: number;
+  pnl_amount: number;
+  pnl_pct: number;
+}
+
+export interface PreciousOverviewResponse {
+  quotes: PreciousQuoteRecord[];
+  holdings: PreciousHoldingRecord[];
+  sources: PreciousPriceSourceRecord[];
+  summaries: Record<'gold' | 'silver' | 'fx', PreciousAssetSummary>;
+  cron_minutes: number;
+  last_sync_at: string | null;
+}
+
+
+export type SavingsRolloverMode = 'none' | 'principal_only' | 'principal_and_interest';
+export type SavingsInterestPaymentMode = 'end_of_term' | 'upfront' | 'monthly';
+export type SavingsBookStatus = 'active' | 'settled';
+
+export interface SavingsLinkedTxPreview {
+  id: number;
+  amount: number;
+  transaction_type: 'credit' | 'debit';
+  bank_code: string;
+  description: string;
+  transaction_date: string;
+  exclude_from_report: boolean;
+}
+
+export interface SavingsBookRecord {
+  id: number;
+  bank_code: string;
+  bank_name: string;
+  book_name: string;
+  account_number: string;
+  principal: number;
+  interest_rate_pct: number;
+  term_months: number;
+  open_date: string;
+  maturity_date: string | null;
+  rollover_mode: SavingsRolloverMode;
+  interest_payment_mode: SavingsInterestPaymentMode;
+  status: SavingsBookStatus;
+  settled_at: string | null;
+  settled_amount: number | null;
+  early_withdrawal_rate_pct: number;
+  reminder_enabled: boolean;
+  reminder_days_before: number;
+  last_maturity_notified_date: string | null;
+  linked_open_tx_id: number | null;
+  linked_interest_tx_id: number | null;
+  linked_settle_tx_id: number | null;
+  linked_open_tx?: SavingsLinkedTxPreview | null;
+  linked_interest_tx?: SavingsLinkedTxPreview | null;
+  linked_settle_tx?: SavingsLinkedTxPreview | null;
+  note: string;
+  image_data_url?: string | null;
+  has_image?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavingsBookSummary {
+  book: SavingsBookRecord;
+  days_elapsed: number;
+  total_term_days: number;
+  days_until_maturity: number | null;
+  progress_pct: number;
+  expected_interest: number;
+  expected_maturity_total: number;
+  accrued_interest: number;
+  early_withdrawal_interest: number;
+  is_due_soon: boolean;
+  is_matured: boolean;
+}
+
+export interface SavingsOverviewResponse {
+  items: SavingsBookSummary[];
+  summary: {
+    total_principal: number;
+    total_expected_interest: number;
+    total_accrued_interest: number;
+    active_count: number;
+    settled_count: number;
+    due_soon_count: number;
+  };
+}
+
+export interface CreateSavingsBookInput {
+  bank_code: string;
+  bank_name?: string;
+  book_name: string;
+  account_number?: string;
+  principal: number;
+  interest_rate_pct: number;
+  term_months: number;
+  open_date?: string;
+  maturity_date?: string | null;
+  rollover_mode?: SavingsRolloverMode;
+  interest_payment_mode?: SavingsInterestPaymentMode;
+  early_withdrawal_rate_pct?: number;
+  reminder_enabled?: boolean;
+  reminder_days_before?: number;
+  note?: string;
+  image_data_url?: string | null;
+  create_transaction?: boolean;
+  linked_open_tx_id?: number | null;
+  exclude_linked_open_from_report?: boolean;
+  create_interest_transaction?: boolean;
+  linked_interest_tx_id?: number | null;
+  exclude_linked_interest_from_report?: boolean;
+}
+
+export interface SavingsBookVisionExtraction {
+  is_savings_book: boolean;
+  bank_code: string | null;
+  bank_name: string | null;
+  book_name: string | null;
+  account_number: string | null;
+  principal: number | null;
+  interest_rate_pct: number | null;
+  term_months: number | null;
+  open_date: string | null;
+  maturity_date: string | null;
+  interest_payment_mode: SavingsInterestPaymentMode;
+  rollover_mode: SavingsRolloverMode;
+  note: string | null;
+  model_used: string;
+  confidence: number;
+}
+
+export type UpdateSavingsBookInput = Partial<
+  Omit<CreateSavingsBookInput, 'create_transaction' | 'create_interest_transaction'>
+> & {
+  linked_settle_tx_id?: number | null;
+};
+
+export type WalletType = 'cash' | 'ewallet' | 'fund';
+export type WalletTransferEndpointKind = 'wallet' | 'bank_account';
+
+export interface WalletRecord {
+  id: number;
+  name: string;
+  wallet_type: WalletType;
+  provider_code: string;
+  account_ref: string;
+  currency: string;
+  initial_balance: number;
+  color: string;
+  is_default: boolean;
+  is_archived: boolean;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WalletSummary {
+  wallet: WalletRecord;
+  total_in: number;
+  total_out: number;
+  current_balance: number;
+  tx_count: number;
+  last_tx_at: string | null;
+}
+
+export interface WalletTransferRecord {
+  id: number;
+  from_kind: WalletTransferEndpointKind;
+  from_id: number;
+  from_label: string;
+  to_kind: WalletTransferEndpointKind;
+  to_id: number;
+  to_label: string;
+  amount: number;
+  fee: number;
+  transfer_date: string;
+  debit_tx_id: number | null;
+  credit_tx_id: number | null;
+  fee_tx_id: number | null;
+  note: string;
+  created_at: string;
+}
+
+export interface WalletsOverviewResponse {
+  wallets: WalletSummary[];
+  transfers: WalletTransferRecord[];
+  summary: {
+    total_balance: number;
+    cash_balance: number;
+    ewallet_balance: number;
+    fund_balance: number;
+    active_count: number;
+    archived_count: number;
+    transfer_count: number;
+  };
+}
+
+export interface CreateWalletInput {
+  name: string;
+  wallet_type?: WalletType;
+  provider_code?: string;
+  account_ref?: string;
+  initial_balance?: number;
+  color?: string;
+  is_default?: boolean;
+  note?: string;
+}
+
+export type UpdateWalletInput = Partial<CreateWalletInput> & {
+  is_archived?: boolean;
+};
+
+export interface CreateWalletTransferInput {
+  from_kind: WalletTransferEndpointKind;
+  from_id: number;
+  to_kind: WalletTransferEndpointKind;
+  to_id: number;
+  amount: number;
+  fee?: number;
+  transfer_date?: string;
+  note?: string;
 }

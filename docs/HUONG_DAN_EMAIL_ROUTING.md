@@ -1,12 +1,14 @@
-# Hướng dẫn chi tiết kết nối Cloudflare Email Routing → Worker `pay-personal`
+# Hướng dẫn chi tiết kết nối Cloudflare Email Routing → Worker `finmark`
 
 > Tài liệu đối chiếu trực tiếp với mẫu [Cloudflare Email Routing (`email-storage`)](https://developers.cloudflare.com/email-service/examples/email-routing/email-storage/) và cách **tự động gắn cố định vào Mail Domain của bạn** chỉ với 1 chạm hoặc 1 câu lệnh.
+>
+> Xem thêm: [README chính](../README.md) · [Hướng dẫn Telegram Bot](HUONG_DAN_TELEGRAM.md)
 
 ---
 
-## 1. Email nhận được đi vào `pay-personal` như thế nào?
+## 1. Email nhận được đi vào `finmark` như thế nào?
 
-Câu trả lời là **CÓ — đi thẳng vào `pay-personal` theo thời gian thực (24/7, hoàn toàn miễn phí trên Cloudflare Edge, không cần điện thoại hay máy tính mở sẵn)**:
+Câu trả lời là **CÓ — đi thẳng vào `finmark` theo thời gian thực (24/7, hoàn toàn miễn phí trên Cloudflare Edge, không cần điện thoại hay máy tính mở sẵn)**:
 
 ```text
 Ngân hàng / Gmail Filter gửi mail
@@ -15,7 +17,7 @@ Ngân hàng / Gmail Filter gửi mail
   địa chỉ cố định (VD: pay@notify.tenmien.com)
         │  (Bản ghi MX + SPF do Cloudflare Email Routing quản lý)
         ▼
-  Cloudflare Email Routing Rule (Action: Send to a Worker → pay-personal)
+  Cloudflare Email Routing Rule (Action: Send to a Worker → finmark)
         │
         ▼
   Hàm `async email(message, env, ctx)` trong src/worker/index.ts
@@ -30,7 +32,7 @@ Ngân hàng / Gmail Filter gửi mail
 
 ### So sánh với ví dụ `email-storage` của Cloudflare
 
-| Tiêu chí | Ví dụ `email-storage` của Cloudflare | Trong `pay-personal` hiện tại |
+| Tiêu chí | Ví dụ `email-storage` của Cloudflare | Trong `finmark` hiện tại |
 |---|---|---|
 | Đọc nội dung mail | Đọc `message.raw` lưu chuỗi thô vào KV | Đọc 1 lần `message.raw` và parse cấu trúc HTML/Text bằng `postal-mime` |
 | Chống trùng lặp SMTP retry | Tạo ID ngẫu nhiên `email-${Date.now()}` (cảnh báo dễ ghi trùng khi retry) | Dùng khoá duy nhất `Message-ID` (hoặc SHA-256) trên D1 để chặn trùng 100% |
@@ -50,17 +52,17 @@ Ngân hàng / Gmail Filter gửi mail
 
 ## 3. Tự động gắn vào Mail Domain cố định (3 cách)
 
-> Điều kiện trước khi chạy: Worker đã được deploy (`pnpm run deploy`) và tên miền đã trỏ DNS về Cloudflare (trạng thái *Active*).
+> Điều kiện trước khi chạy: Worker đã được deploy (`pnpm run deploy`), đã gắn custom domain (cấu hình mặc định đặt `workers_dev: false` và `preview_urls: false`) và tên miền đã trỏ DNS về Cloudflare (trạng thái *Active*).
 
 ### Cách 1: 1 lệnh tự động qua Wrangler CLI (Nhanh nhất, không cần tạo API Token)
 
-Hệ thống tích hợp sẵn script [scripts/setup-email-routing.mjs](file:///c:/Users/NAM/Code/pay/pay-personal/scripts/setup-email-routing.mjs) sử dụng trực tiếp phiên `wrangler login` của bạn:
+Hệ thống tích hợp sẵn script [scripts/setup-email-routing.mjs](../scripts/setup-email-routing.mjs) sử dụng trực tiếp phiên `wrangler login` của bạn:
 
 ```bash
-# Gắn địa chỉ cố định pay@notify.tenmien.com -> Worker pay-personal
+# Gắn địa chỉ cố định pay@notify.tenmien.com -> Worker finmark
 pnpm run email:setup -- --domain notify.tenmien.com --address pay@notify.tenmien.com
 
-# Hoặc bật Catch-All (mọi email *@notify.tenmien.com đều đi vào pay-personal)
+# Hoặc bật Catch-All (mọi email *@notify.tenmien.com đều đi vào finmark)
 pnpm run email:setup -- --domain notify.tenmien.com --catch-all
 
 # Kiểm tra trước các lệnh sẽ chạy mà chưa tác động thật (--dry-run)
@@ -70,7 +72,7 @@ pnpm run email:setup -- --domain notify.tenmien.com --dry-run
 Script sẽ tự động:
 1. Bật Cloudflare Email Routing và mở/tạo bản ghi MX/SPF cho domain.
 2. Kiểm tra trạng thái DNS Email Routing.
-3. Tạo Routing Rule `Send to a Worker: pay-personal` (hoặc cập nhật rule `catch-all`).
+3. Tạo Routing Rule `Send to a Worker: finmark` (hoặc cập nhật rule `catch-all`).
 
 ---
 
@@ -91,8 +93,8 @@ Script sẽ tự động:
 1. Vào **Cloudflare Dashboard** → chọn tên miền của bạn → **Email** → **Email Routing**.
 2. Nếu là lần đầu, bấm **Get started / Enable Email Routing** để Cloudflare tự thêm các bản ghi MX và SPF.
 3. Nếu muốn nhận trên subdomain (VD: `pay@notify.tenmien.com`), vào tab **Routing Rules** → **Create address** → nhập `pay` và chọn subdomain ở dropdown (Cloudflare tự thêm MX cho subdomain).
-4. Ở mục **Action**, chọn **Send to a Worker** → chọn **`pay-personal`** → bấm **Save**.
-5. *(Tuỳ chọn nhận bản sao)*: Vào tab **Destination addresses** xác nhận email Gmail cá nhân của bạn, sau đó điền Gmail đó vào ô **Chuyển thêm bản sao dự phòng** trên giao diện `pay-personal`.
+4. Ở mục **Action**, chọn **Send to a Worker** → chọn **`finmark`** → bấm **Save**.
+5. *(Tuỳ chọn nhận bản sao)*: Vào tab **Destination addresses** xác nhận email Gmail cá nhân của bạn, sau đó điền Gmail đó vào ô **Chuyển thêm bản sao dự phòng** trên giao diện `finmark`.
 
 ---
 
@@ -106,7 +108,7 @@ Script sẽ tự động:
 ### Kịch bản B — Chuyển tiếp tự động từ Gmail cá nhân
 Nếu không muốn đổi email đăng ký ở ngân hàng:
 1. Mở **Gmail** → *Cài đặt → Xem tất cả chế độ cài đặt → Chuyển tiếp và POP/IMAP* → bấm **Thêm địa chỉ chuyển tiếp**, nhập `pay@notify.tenmien.com`.
-2. Quay lại trang **Nguồn nhận thông báo** trên `pay-personal`: khung vàng chứa **Mã xác nhận Gmail / Liên kết xác nhận** sẽ tự động hiện trên đầu trang để bạn bấm xác nhận.
+2. Quay lại trang **Nguồn nhận thông báo** trên `finmark`: khung vàng chứa **Mã xác nhận Gmail / Liên kết xác nhận** sẽ tự động hiện trên đầu trang để bạn bấm xác nhận.
 3. Giữ nguyên tuỳ chọn **"Tắt chuyển tiếp"** ở mục chung (để không đẩy toàn bộ thư riêng tư của bạn ra ngoài).
 4. Tạo **Bộ lọc (Filter)** trong Gmail với ô **Từ (From)** dùng đúng chuỗi `from:(...)` hiển thị sẵn trong tab **Email Domain & Gmail** → chọn hành động **Chuyển tiếp đến (`pay@notify.tenmien.com`)**.
 

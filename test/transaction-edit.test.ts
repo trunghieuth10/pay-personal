@@ -22,7 +22,7 @@ describe('Transaction Edit (PATCH / PUT /api/transactions/:id)', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'true',
-      APP_TITLE: 'Pay Personal Test',
+      APP_TITLE: 'Finmark Test',
     };
 
     const loginRes = await worker.fetch(

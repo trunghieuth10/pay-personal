@@ -30,7 +30,7 @@ describe('VN Self-Host Legal Compliance & Public Privacy Helpers', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Shop',
+      APP_TITLE: 'Finmark Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
   });

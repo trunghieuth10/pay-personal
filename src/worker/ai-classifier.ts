@@ -1,3 +1,4 @@
+import { resolveAiPrompt } from '../shared/ai-prompts';
 import { findBank } from '../shared/banks';
 import type { AiGeneratedRuleOutcome, AppSettings, ParsedTransactionResult, ParserAiStatus } from '../shared/types';
 import {
@@ -5,8 +6,9 @@ import {
   parseAiGeneratedParserPayload,
   runUniversalParserEngine,
 } from '../shared/universal-parser';
+import { parseTelegramChatIds, sendTelegramMessage } from './dispatcher';
 import { callOpenAiCompatibleChat, extractOpenAiTextAndJson } from './openai-compat';
-import { extractOrderId, isExplicitNonTransactionNotice } from './parser';
+import { extractOrderId, isExplicitNonTransactionNotice, parseNumericVnd } from './parser';
 
 export type AiClassifierProviderUsed =
   | 'openai_compatible'
@@ -35,6 +37,59 @@ export function buildParserAiStatus(env: { AI?: unknown }, settings: AppSettings
   };
 }
 
+const AI_FALLBACK_ALERT_COOLDOWN_MS = 60_000;
+let lastAiFallbackAlertAt = 0;
+
+function escapeTelegramHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function notifyAiFallbackTelegram(params: {
+  settings?: AppSettings;
+  model: string;
+  errorMsg: string;
+  fellBackToWorkersAi: boolean;
+  fallbackModel?: string;
+  contextLabel: string;
+  waitUntil?: (promise: Promise<unknown>) => void;
+}): void {
+  const s = params.settings;
+  if (!s || !s.telegram_enabled || s.ai_fallback_telegram_notify !== true) return;
+  const token = (s.telegram_bot_token || '').trim();
+  const chatIds = parseTelegramChatIds(s.telegram_chat_id || '');
+  if (!token || chatIds.length === 0) return;
+
+  const now = Date.now();
+  if (now - lastAiFallbackAlertAt < AI_FALLBACK_ALERT_COOLDOWN_MS) return;
+  lastAiFallbackAlertAt = now;
+
+  const safeErr = escapeTelegramHtml(
+    (s.ai_custom_api_key ? params.errorMsg.split(s.ai_custom_api_key).join('[REDACTED]') : params.errorMsg).slice(0, 300),
+  );
+  const safeModel = escapeTelegramHtml(params.model || 'custom');
+  const statusLine = params.fellBackToWorkersAi
+    ? `✅ Đã tự động fallback sang <b>Workers AI</b> (<code>${escapeTelegramHtml(params.fallbackModel || s.ai_model || '@cf/meta/llama-3.2-3b-instruct')}</code>)`
+    : '❌ Không thể fallback sang Workers AI (đang tắt hoặc chưa cấu hình binding AI)';
+
+  const html = [
+    `⚠️ <b>Cảnh báo AI cần fallback (${escapeTelegramHtml(params.contextLabel)})</b>`,
+    `• <b>AI chính</b>: <code>${safeModel}</code>`,
+    `• <b>Lỗi</b>: <code>${safeErr}</code>`,
+    `• <b>Xử lý</b>: ${statusLine}`,
+  ].join('\n');
+
+  const task = sendTelegramMessage(token, chatIds[0], html).catch((err) => {
+    console.warn('[finmark] Failed to send AI fallback Telegram alert:', err);
+  });
+
+  if (params.waitUntil) {
+    params.waitUntil(task);
+  }
+}
+
 const AI_TIMEOUT_MS = 4500;
 
 const COMPLETED_TX_VERB_AMOUNT_RE =
@@ -54,6 +109,17 @@ interface AiClassifierPayload {
   reason?: unknown;
 }
 
+/** A payer's completed Agribank merchant receipt is not a credit alert. */
+function isConfirmedAgribankPayment(parsed: ParsedTransactionResult, text: string): boolean {
+  if (!parsed.is_transaction || parsed.amount <= 0 || parsed.transaction_type !== 'debit'
+    || !['VBA', 'AGRIBANK'].includes(parsed.bank_code)) {
+    return false;
+  }
+  const folded = text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ₫]/g, 'd')
+    .toLowerCase().replace(/\s+/g, ' ');
+  return /\bquy khach (?:da|vua) thanh toan thanh cong(?: so tien)? [0-9][0-9.,]{0,19}\s*(?:vnd|d) cho\b/.test(folded);
+}
+
 export function shouldInvokeAiFallback(
   regexResult: ParsedTransactionResult,
   subject: string,
@@ -62,6 +128,7 @@ export function shouldInvokeAiFallback(
   const cleanText = (text || '').trim();
   if (!cleanText) return false;
   if (isExplicitNonTransactionNotice(subject, cleanText)) return false;
+  if (isConfirmedAgribankPayment(regexResult, cleanText)) return false;
 
   // High-confidence regex match requires structural anchors (balance snapshot, +/- sign, or known bank with account/ref/completed verb+amount)
   const hasStructuralAnchor =
@@ -81,10 +148,12 @@ export function shouldInvokeAiFallback(
     return true;
   }
 
-  // Regex rejected, but text contains currency/payment cues -> let AI rescue novel app/wallet formats
+  // Regex rejected, but text contains currency/payment/bank cues -> let AI extract transaction details
   const hasMoneyOrPaymentCue =
-    /\d[\d.,]*\s*(?:k|đ|₫|d|vnd|vnđ)(?![A-Za-z0-9_])/i.test(cleanText) ||
-    /(?:nhận|nhan|chuyển|chuyen|thanh toán|thanh toan|nạp|nap|tiền|tien|số dư|so du|thu hộ|thu ho|giao dịch|giao dich|balance|credit|debit)/i.test(
+    /\d[\d.,]*\s*(?:k|tr|triệu|trieu|đ|₫|d|vnd|vnđ)(?![A-Za-z0-9_])/i.test(cleanText) ||
+    /\b(?:vnd|vnđ)\s*\d/i.test(cleanText) ||
+    /[+-]\s*\d{1,3}(?:[.,]\d{3})+/.test(cleanText) ||
+    /(?:nhận|nhan|chuyển|chuyen|thanh toán|thanh toan|nạp|nap|rút|rut|tiền|tien|số dư|so du|biến động|bien dong|sao kê|sao ke|thu hộ|thu ho|giao dịch|giao dich|tài khoản|tai khoan|\btk\s*\d|\bck\b|momo|zalopay|vnpay|vietcombank|vcb|techcombank|tcb|mbbank|\bmb\b|acb|bidv|vietinbank|tpbank|vpbank|sacombank|\bvib\b|hdbank|\bmsb\b|\bocb\b|seabank|cake|timo|balance|credit|debit|transfer|payment|received|credited|debited)/i.test(
       cleanText,
     );
   return hasMoneyOrPaymentCue;
@@ -99,6 +168,24 @@ export function isAiRuntimeAvailable(
     Boolean(settings.ai_custom_base_url?.trim()) &&
     Boolean(settings.ai_custom_text_model?.trim());
   return hasCustom || Boolean(env.AI);
+}
+
+function parseAiAmount(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+  }
+  if (typeof raw !== 'string') return 0;
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const shorthand = trimmed.match(/^([+-]?\d+(?:[.,]\d+)?)\s*(k|nghin|ngàn|tr|trieu|triệu)$/i);
+  if (shorthand) {
+    const num = Number(shorthand[1].replace(',', '.'));
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    const unit = shorthand[2].toLowerCase();
+    const mult = unit.startsWith('tr') ? 1_000_000 : 1_000;
+    return Math.round(num * mult);
+  }
+  return parseNumericVnd(trimmed).amount;
 }
 
 function applyClassifiedPayload(params: {
@@ -123,7 +210,7 @@ function applyClassifiedPayload(params: {
     };
   }
 
-  const numericAmt = Math.round(Number(data.amount || 0));
+  const numericAmt = parseAiAmount(data.amount);
   if (!Number.isFinite(numericAmt) || numericAmt <= 0) {
     return {
       usedAi: true,
@@ -132,7 +219,12 @@ function applyClassifiedPayload(params: {
     };
   }
 
-  const direction = data.transaction_type === 'debit' ? 'debit' : 'credit';
+  // Missing or invalid direction is not evidence of money in. Keep the
+  // deterministic result (including a rejected parse) instead of guessing.
+  if (data.transaction_type !== 'debit' && data.transaction_type !== 'credit') {
+    return { usedAi: false, aiReason: 'AI chưa xác định được chiều giao dịch.', result: params.fallback };
+  }
+  const direction = data.transaction_type;
   const bankHint =
     (typeof data.bank_code === 'string' && data.bank_code.trim()) ||
     (typeof data.bank_name === 'string' && data.bank_name.trim()) ||
@@ -179,18 +271,9 @@ export function buildAiClassifierPrompts(params: {
   sender: string;
   subject?: string;
   text: string;
+  customSystemPrompt?: string;
 }): { system: string; user: string } {
-  const system = [
-    'You are a strict Vietnamese banking & e-wallet notification classifier (including iOS/iPhone Lock Screen & Shortcuts push notifications, SMS, and Email).',
-    'Decide whether a notification represents an ACTUAL COMPLETED balance change (money received or money spent/transferred).',
-    'Return ONLY a JSON object with keys:',
-    '{"is_transaction":boolean,"transaction_type":"credit"|"debit","amount":number,"bank_code":string|null,"bank_name":string|null,"account_number":string|null,"order_id":string|null,"reference_code":string|null,"sender_name":string|null,"description":string|null,"reason":string}',
-    'Rules:',
-    '- Mark is_transaction=false for bill-due reminders (hóa đơn đến kỳ, chưa thanh toán, chạm để thanh toán), payment requests (yêu cầu chuyển tiền), promos/cashback/card ads (tặng quà, hoàn X% tối đa ...đ/tháng, hoàn tiền lên đến, ưu đãi, xài/mở thẻ Visa Debit nhận ưu đãi, khám phá ngay), OTP, or failed/cancelled transactions.',
-    '- Only mark is_transaction=true when money actually entered ("credit") or left ("debit") an account/wallet.',
-    '- Extract VietQR/Napas reference codes (e.g. FT..., SO GD, Ma tham chieu, Ref) into "reference_code" and merchant order codes (e.g. DH1024, ORD..., PAY...) into "order_id".',
-    '- "amount" must be a positive integer in VND (no dots/commas).',
-  ].join('\n');
+  const system = resolveAiPrompt('classifier', params.customSystemPrompt);
 
   const user = [
     `Sender: ${params.sender || 'Unknown'}`,
@@ -222,6 +305,7 @@ function formatRawAiOutput(raw: unknown, apiKey?: string, maxLen = 2000): string
 }
 
 export async function classifyWithWorkersAi(params: {
+  waitUntil?: (promise: Promise<unknown>) => void;
   ai?: Ai;
   model?: string;
   settings?: AppSettings;
@@ -249,7 +333,21 @@ export async function classifyWithWorkersAi(params: {
     sender: params.sender,
     subject: params.subject,
     text: params.text,
+    customSystemPrompt: params.settings?.ai_classifier_prompt,
   });
+
+  // Also protect the direct/diagnostic classifier, not just the automatic gate.
+  if (isConfirmedAgribankPayment(params.fallback, params.text)) {
+    return {
+      result: params.fallback,
+      usedAi: false,
+      aiReason: 'Mẫu Agribank báo đã thanh toán: tiền ra.',
+      providerUsed: 'none',
+      modelUsed: selectedModel,
+      promptUsed,
+      latencyMs: Math.max(1, Date.now() - t0),
+    };
+  }
 
   let customErrorMsg: string | undefined;
   const customSettings = params.settings;
@@ -299,10 +397,22 @@ export async function classifyWithWorkersAi(params: {
       customErrorMsg = `Model ${customModel} trả về phản hồi không đúng cấu trúc JSON phân loại`;
     } catch (err) {
       customErrorMsg = err instanceof Error ? err.message : String(err);
-      console.warn('[pay-personal] OpenAI-compatible AI classifier failed:', customErrorMsg);
+      console.warn('[finmark] OpenAI-compatible AI classifier failed:', customErrorMsg);
     }
 
-    if (customSettings.ai_workers_fallback === false || !params.ai) {
+    const canFallbackWorkers = customSettings.ai_workers_fallback !== false && Boolean(params.ai);
+    if (customErrorMsg) {
+      notifyAiFallbackTelegram({
+        settings: customSettings,
+        model: customModel,
+        errorMsg: customErrorMsg,
+        fellBackToWorkersAi: canFallbackWorkers,
+        fallbackModel: selectedModel,
+        contextLabel: 'Phân loại giao dịch',
+        waitUntil: params.waitUntil,
+      });
+    }
+    if (!canFallbackWorkers) {
       return {
         result: params.fallback,
         usedAi: false,
@@ -380,7 +490,7 @@ export async function classifyWithWorkersAi(params: {
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn('[pay-personal] Workers AI fallback error:', msg);
+    console.warn('[finmark] Workers AI fallback error:', msg);
     return {
       result: params.fallback,
       usedAi: false,
@@ -396,6 +506,7 @@ export async function classifyWithWorkersAi(params: {
 }
 
 export async function generateRegexRuleWithWorkersAi(params: {
+  waitUntil?: (promise: Promise<unknown>) => void;
   ai?: Ai;
   settings: AppSettings;
   allowLocal?: boolean;
@@ -428,8 +539,7 @@ export async function generateRegexRuleWithWorkersAi(params: {
     };
   }
 
-  const ruleGenSystem =
-    'Return ONLY one valid JSON block matching {"rules":[...]} with ReDoS-safe linear regex (no lookarounds, no backreferences, named group (?<amount>...)).';
+  const ruleGenSystem = resolveAiPrompt('rule_generator', params.settings?.ai_rule_generator_prompt);
 
   let rawReply = '';
   let providerUsed: AiClassifierProviderUsed = 'none';
@@ -468,7 +578,17 @@ export async function generateRegexRuleWithWorkersAi(params: {
       modelUsed = chatRes.modelUsed;
     } catch (err) {
       customErrorMsg = err instanceof Error ? err.message : String(err);
-      if (params.settings.ai_workers_fallback === false || !params.ai) {
+      const canFallbackWorkers = params.settings.ai_workers_fallback !== false && Boolean(params.ai);
+      notifyAiFallbackTelegram({
+        settings: params.settings,
+        model: customModel,
+        errorMsg: customErrorMsg,
+        fellBackToWorkersAi: canFallbackWorkers,
+        fallbackModel: selectedModel,
+        contextLabel: 'Sinh Regex AI',
+        waitUntil: params.waitUntil,
+      });
+      if (!canFallbackWorkers) {
         return {
           ok: false,
           rules: [],

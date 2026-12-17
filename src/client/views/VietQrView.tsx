@@ -68,7 +68,7 @@ const STUDIO_TEMPLATES: ReadonlyArray<{
 ];
 
 export function VietQrView({
-  appTitle = 'Pay Personal',
+  appTitle = 'Finmark',
   refreshTrigger = 0,
   onNavigate,
   onOpenSettings,

@@ -15,7 +15,7 @@ function readPngDimensions(filePath: string): { width: number; height: number } 
   return { width, height };
 }
 
-describe('Pay Personal PWA Optimization', () => {
+describe('Finmark PWA Optimization', () => {
   it('ships valid manifest.webmanifest, icons (including maskable & apple-touch-icon), and _headers', () => {
     const manifestPath = path.join(ROOT_DIR, 'public/manifest.webmanifest');
     const raw = fs.readFileSync(manifestPath, 'utf8');
@@ -28,7 +28,7 @@ describe('Pay Personal PWA Optimization', () => {
       shortcuts: Array<{ name: string; url: string }>;
     };
 
-    expect(manifest.short_name).toBe('Pay Personal');
+    expect(manifest.short_name).toBe('Finmark');
     expect(manifest.start_url).toBe('/#dashboard');
     expect(manifest.display).toBe('standalone');
     expect(manifest.shortcuts.length).toBeGreaterThanOrEqual(4);

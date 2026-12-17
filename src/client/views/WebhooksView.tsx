@@ -11,12 +11,21 @@ import {
   Check,
   ChevronDown,
   KeyRound,
+  Send,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
-import type { WebhookDeliveryRecord, WebhookRule } from '../../shared/types';
+import type { TelegramHiddenRoutingMode, WebhookDeliveryRecord, WebhookRule } from '../../shared/types';
 import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
+import {
+  MobileTableSortBar,
+  SortableFilterHeader,
+  toggleSortState,
+  type SortState,
+} from '../components/TableHeaderControl';
 import { formatShortDateTime, StatusBadge } from './DashboardView';
 import { OpenApiPanel } from './OpenApiPanel';
 
@@ -102,7 +111,7 @@ function AuthPill({ auth }: { auth: WebhookRule['auth_type'] }) {
   }
 }
 
-export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }) {
+export function WebhooksView({ refreshTrigger = 0, onOpenTelegramSettings }: { refreshTrigger?: number; onOpenTelegramSettings?: () => void }) {
   const [subTab, setSubTab] = useState<'endpoints' | 'openapi' | 'deliveries'>('endpoints');
   const [rules, setRules] = useState<WebhookRule[]>([]);
   const [deliveries, setDeliveries] = useState<WebhookDeliveryRecord[]>([]);
@@ -110,6 +119,26 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
   const [loading, setLoading] = useState(true);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [retryingDeliveryId, setRetryingDeliveryId] = useState<number | null>(null);
+  const [delSort, setDelSort] = useState<SortState<'date' | 'target' | 'tx' | 'latency' | 'attempt' | 'status'> | null>(null);
+  const [delFilters, setDelFilters] = useState<{ target: string; status: string }>({ target: '', status: '' });
+
+  // Telegram settings state (synced with Settings)
+  const [teleEnabled, setTeleEnabled] = useState(false);
+  const [teleToken, setTeleToken] = useState('');
+  const [teleChatId, setTeleChatId] = useState('');
+  const [teleHiddenChatId, setTeleHiddenChatId] = useState('');
+  const [teleHiddenMode, setTeleHiddenMode] = useState<TelegramHiddenRoutingMode>('same');
+  const [showTeleToken, setShowTeleToken] = useState(false);
+  const [teleAllowedUsers, setTeleAllowedUsers] = useState('');
+  const [teleQrTtl, setTeleQrTtl] = useState('10');
+  const [savingTele, setSavingTele] = useState(false);
+  const [testingTele, setTestingTele] = useState(false);
+  const [settingUpBot, setSettingUpBot] = useState(false);
+  const [teleWebhookInfo, setTeleWebhookInfo] = useState<{
+    url: string;
+    pending_update_count: number;
+    last_error_message?: string;
+  } | null>(null);
 
   // Form Drawer State
   const formDialogRef = useRef<HTMLDialogElement>(null);
@@ -170,10 +199,126 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
     }
   }, [deliveryStatusFilter, notify]);
 
+  const loadTelegramSettings = useCallback(async () => {
+    try {
+      const res = await api.getSettings();
+      setTeleEnabled(res.data.telegram_enabled);
+      setTeleToken(res.data.telegram_bot_token);
+      setTeleChatId(res.data.telegram_chat_id);
+      setTeleHiddenChatId(res.data.telegram_hidden_chat_id || '');
+      setTeleHiddenMode(res.data.telegram_hidden_mode || 'same');
+      setTeleAllowedUsers((res.data.telegram_allowed_users || []).join(', '));
+      setTeleQrTtl(String(res.data.telegram_qr_ttl_minutes || 10));
+      if (res.data.telegram_bot_token) {
+        void api.getTelegramWebhookInfo().then((w) => setTeleWebhookInfo(w.data)).catch(() => {});
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
   useEffect(() => {
-    if (subTab === 'endpoints') void loadRules();
-    else if (subTab === 'deliveries') void loadDeliveries();
-  }, [subTab, loadRules, loadDeliveries, refreshTrigger]);
+    if (subTab === 'endpoints') {
+      void loadRules();
+      void loadTelegramSettings();
+    } else if (subTab === 'deliveries') {
+      void loadDeliveries();
+    }
+  }, [subTab, loadRules, loadTelegramSettings, loadDeliveries, refreshTrigger]);
+
+  const handleSaveTelegram = async () => {
+    setSavingTele(true);
+    try {
+      const parsedAllowed = teleAllowedUsers
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => /^-?\d{4,20}$/.test(s));
+      const res = await api.updateSettings({
+        telegram_enabled: teleEnabled,
+        telegram_bot_token: teleToken.trim(),
+        telegram_chat_id: teleChatId.trim(),
+        telegram_hidden_chat_id: teleHiddenChatId.trim(),
+        telegram_hidden_mode: teleHiddenMode,
+        telegram_allowed_users: parsedAllowed,
+        telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+      });
+      setTeleEnabled(res.data.telegram_enabled);
+      setTeleToken(res.data.telegram_bot_token);
+      setTeleChatId(res.data.telegram_chat_id);
+      setTeleHiddenChatId(res.data.telegram_hidden_chat_id || '');
+      setTeleHiddenMode(res.data.telegram_hidden_mode || 'same');
+      setTeleAllowedUsers((res.data.telegram_allowed_users || []).join(', '));
+      setTeleQrTtl(String(res.data.telegram_qr_ttl_minutes || 10));
+      notify('Đã lưu cấu hình Telegram!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu cấu hình Telegram thất bại', 'error');
+    } finally {
+      setSavingTele(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setTestingTele(true);
+    try {
+      const parsedAllowed = teleAllowedUsers
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => /^-?\d{4,20}$/.test(s));
+      const saved = await api.updateSettings({
+        telegram_enabled: true,
+        telegram_bot_token: teleToken.trim(),
+        telegram_chat_id: teleChatId.trim(),
+        telegram_hidden_chat_id: teleHiddenChatId.trim(),
+        telegram_hidden_mode: teleHiddenMode,
+        telegram_allowed_users: parsedAllowed,
+        telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+      });
+      setTeleEnabled(saved.data.telegram_enabled);
+      setTeleToken(saved.data.telegram_bot_token);
+      setTeleChatId(saved.data.telegram_chat_id);
+      setTeleHiddenChatId(saved.data.telegram_hidden_chat_id || '');
+      setTeleHiddenMode(saved.data.telegram_hidden_mode || 'same');
+      setTeleAllowedUsers((saved.data.telegram_allowed_users || []).join(', '));
+      setTeleQrTtl(String(saved.data.telegram_qr_ttl_minutes || 10));
+      const res = await api.testTelegram();
+      if (res.data.ok) notify('Đã gửi tin nhắn mẫu tới tất cả Chat ID Telegram!');
+      else notify(res.data.description || 'Gửi Telegram thất bại — hãy kiểm tra lại mã bot và Chat ID', 'error');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lỗi kết nối Telegram', 'error');
+    } finally {
+      setTestingTele(false);
+    }
+  };
+
+  const handleSetupTelegramBot = async () => {
+    setSettingUpBot(true);
+    try {
+      const parsedAllowed = teleAllowedUsers
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => /^-?\d{4,20}$/.test(s));
+      await api.updateSettings({
+        telegram_enabled: teleEnabled,
+        telegram_bot_token: teleToken.trim(),
+        telegram_chat_id: teleChatId.trim(),
+        telegram_hidden_chat_id: teleHiddenChatId.trim(),
+        telegram_hidden_mode: teleHiddenMode,
+        telegram_allowed_users: parsedAllowed,
+        telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+      });
+      const res = await api.setupTelegramBot();
+      if (res.data.info) setTeleWebhookInfo(res.data.info);
+      if (res.data.ok) {
+        notify('Đã kích hoạt Bot Telegram, Webhook & Menu lệnh (/menu, /homnay, /the)!');
+      } else {
+        notify(res.data.description || 'Không thể kích hoạt Bot Telegram', 'error');
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lỗi cài đặt Webhook Bot Telegram', 'error');
+    } finally {
+      setSettingUpBot(false);
+    }
+  };
 
   const parsedPrefixesPreview = useMemo(
     () =>
@@ -390,7 +535,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
         <div>
           <h1>Báo đơn tự động sang Web &amp; Nhóm chat</h1>
           <p>
-            Tự động báo giao dịch mới sang Website bán hàng (WordPress / WooCommerce), Google Sheets hoặc kênh chat Discord / Lark.
+            Đẩy giao dịch sang Website bán hàng (WordPress / WooCommerce), Google Sheets, Web Push & API Mở Realtime. Cấu hình Telegram Bot nằm tập trung tại Cài đặt → Telegram Bot.
           </p>
         </div>
         <div className="header-actions">
@@ -437,7 +582,30 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
       {subTab === 'openapi' ? (
         <OpenApiPanel refreshTrigger={refreshTrigger} />
       ) : subTab === 'endpoints' ? (
-        <section className="panel">
+        <>
+          <section className="panel" style={{ marginBottom: 16 }}>
+            <div className="panel-header">
+              <div>
+                <h2>Telegram Bot</h2>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className={teleEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
+                  {teleEnabled ? 'Đang bật' : 'Đang tắt'}
+                </span>
+                {onOpenTelegramSettings && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={onOpenTelegramSettings}
+                  >
+                    Cấu hình Telegram Bot →
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="panel">
           {loading && !rules.length ? (
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div className="skeleton" style={{ height: 44 }} />
@@ -681,6 +849,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
             </>
           )}
         </section>
+        </>
       ) : (
         <section className="panel">
           <div className="panel-header">
@@ -716,30 +885,161 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
             </div>
           </div>
 
-          <div className="table-wrap">
-            {!deliveries.length ? (
-              <div className="empty-state">
-                <div className="empty-state-icon" aria-hidden="true">
-                  <Webhook size={20} />
-                </div>
-                <h3>Chưa có lượt gửi nào</h3>
-                <p>Lịch sử các lần bắn dữ liệu sang Website / Bot của bạn sẽ hiển thị tại đây.</p>
+          {!deliveries.length ? (
+            <div className="empty-state">
+              <div className="empty-state-icon" aria-hidden="true">
+                <Webhook size={20} />
               </div>
-            ) : (
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Thời gian</th>
-                    <th>Địa chỉ đích</th>
-                    <th>Giao dịch</th>
-                    <th>Phản hồi &amp; Tốc độ</th>
-                    <th>Lần thử</th>
-                    <th>Trạng thái</th>
-                    <th className="align-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deliveries.map((d) => {
+              <h3>Chưa có lượt gửi nào</h3>
+              <p>Lịch sử các lần bắn dữ liệu sang Website / Bot của bạn sẽ hiển thị tại đây.</p>
+            </div>
+          ) : (() => {
+            const tf = delFilters.target.trim().toLowerCase();
+            const sf = delFilters.status.trim();
+            let dList = deliveries;
+            if (tf || sf) {
+              dList = deliveries.filter((d) => {
+                if (tf && !`${d.webhook_name} ${d.url}`.toLowerCase().includes(tf)) return false;
+                if (sf && d.status !== sf) return false;
+                return true;
+              });
+            }
+            if (delSort) {
+              const mul = delSort.dir === 'asc' ? 1 : -1;
+              dList = [...dList].sort((a, b) => {
+                switch (delSort.key) {
+                  case 'date':
+                    return (Date.parse(a.created_at) - Date.parse(b.created_at)) * mul;
+                  case 'target':
+                    return a.webhook_name.localeCompare(b.webhook_name, 'vi') * mul;
+                  case 'tx':
+                    return ((a.transaction_id || 0) - (b.transaction_id || 0)) * mul;
+                  case 'latency':
+                    return ((a.response_time_ms || 0) - (b.response_time_ms || 0)) * mul;
+                  case 'attempt':
+                    return (a.attempt_number - b.attempt_number) * mul;
+                  case 'status':
+                    return a.status.localeCompare(b.status) * mul;
+                }
+              });
+            }
+            const delFilterCount = (tf ? 1 : 0) + (sf ? 1 : 0);
+            return (
+              <>
+                <MobileTableSortBar
+                  options={[
+                    { key: 'date', label: 'Thời gian' },
+                    { key: 'target', label: 'Đích' },
+                    { key: 'latency', label: 'Tốc độ' },
+                    { key: 'status', label: 'Trạng thái' },
+                  ]}
+                  sort={delSort}
+                  onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                  activeFilterCount={delFilterCount}
+                  onClearFilters={() => setDelFilters({ target: '', status: '' })}
+                />
+
+                <div className="mobile-tx-list">
+                  {dList.map((d) => {
+                    const dt = formatShortDateTime(d.created_at);
+                    const is2xx = d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
+                    const isErr = d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
+                    const isInFlight = d.status === 'pending' && d.attempt_number === 0 && Date.now() - Date.parse(d.created_at) < 30_000;
+                    const isRetrying = retryingDeliveryId === d.id;
+                    return (
+                      <div key={d.id} className="mobile-tx-item" style={{ flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, width: '100%' }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <strong style={{ fontSize: '13.5px' }}>{d.webhook_name}</strong>
+                            <div className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {d.url}
+                            </div>
+                            <div className="mono" style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', marginTop: 3 }}>
+                              {dt.date} {dt.time} {d.transaction_id ? `· GD #${d.transaction_id}` : ''} · Lần #{d.attempt_number}
+                            </div>
+                          </div>
+                          <StatusBadge status={d.status} attemptNumber={d.attempt_number} />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                          <div style={{ display: 'inline-flex', gap: 5 }}>
+                            <span className={`http-pill${is2xx ? ' is-2xx' : isErr ? ' is-err' : ''}`}>
+                              {d.response_code !== null ? `HTTP ${d.response_code}` : d.error_code || 'LỖI'}
+                            </span>
+                            <span className="http-pill">{d.response_time_ms ?? 0} ms</span>
+                          </div>
+                          {d.status !== 'success' && !isInFlight && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={isRetrying}
+                              onClick={() => void handleRetrySingleDelivery(d.id)}
+                            >
+                              <RotateCw size={13} className={isRetrying ? 'spin-icon' : ''} aria-hidden="true" />
+                              <span>{isRetrying ? 'Đang gửi...' : 'Gửi lại'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="table-wrap desktop-table-only">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <SortableFilterHeader
+                          label="Thời gian"
+                          sortKey="date"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Địa chỉ đích"
+                          sortKey="target"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k, 'asc'))}
+                          filterValue={delFilters.target}
+                          filterPlaceholder="Lọc tên, URL..."
+                          onFilterChange={(v) => setDelFilters((prev) => ({ ...prev, target: v }))}
+                        />
+                        <SortableFilterHeader
+                          label="Giao dịch"
+                          sortKey="tx"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Phản hồi &amp; Tốc độ"
+                          sortKey="latency"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Lần thử"
+                          sortKey="attempt"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k))}
+                        />
+                        <SortableFilterHeader
+                          label="Trạng thái"
+                          sortKey="status"
+                          sort={delSort}
+                          onSort={(k) => setDelSort((prev) => toggleSortState(prev, k, 'asc'))}
+                          filterValue={delFilters.status}
+                          filterOptions={[
+                            { value: 'success', label: 'Thành công' },
+                            { value: 'pending', label: 'Đang chờ' },
+                            { value: 'failed', label: 'Thất bại' },
+                            { value: 'dead', label: 'Lỗi hẳn' },
+                          ]}
+                          onFilterChange={(v) => setDelFilters((prev) => ({ ...prev, status: v }))}
+                        />
+                        <th className="align-right">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {dList.map((d) => {
                     const dt = formatShortDateTime(d.created_at);
                     const is2xx = d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
                     const isErr = d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
@@ -803,8 +1103,10 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                   })}
                 </tbody>
               </table>
-            )}
-          </div>
+            </div>
+              </>
+            );
+          })()}
         </section>
       )}
 

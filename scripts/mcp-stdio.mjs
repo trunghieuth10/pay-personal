@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency MCP stdio-to-Streamable-HTTP bridge for Pay Personal.
+ * Zero-dependency MCP stdio-to-Streamable-HTTP bridge for Finmark.
  * Usage:
- *   PAY_PERSONAL_URL=http://127.0.0.1:8787/mcp PAY_PERSONAL_MCP_KEY=mcp_live_... node scripts/mcp-stdio.mjs
+ *   FINMARK_URL=http://127.0.0.1:8787/mcp FINMARK_MCP_KEY=mcp_live_... node scripts/mcp-stdio.mjs
  * Or:
  *   node scripts/mcp-stdio.mjs --url https://pay.example.com/mcp --key mcp_live_...
  */
@@ -16,13 +16,13 @@ function readArg(flag) {
 
 const endpoint = (
   readArg('--url') ||
-  process.env.PAY_PERSONAL_URL ||
+  process.env.FINMARK_URL ||
   'http://127.0.0.1:8787/mcp'
 ).trim();
 
 const apiKey = (
   readArg('--key') ||
-  process.env.PAY_PERSONAL_MCP_KEY ||
+  process.env.FINMARK_MCP_KEY ||
   process.env.MCP_API_KEY ||
   ''
 ).trim();
@@ -93,7 +93,7 @@ async function forwardLine(rawLine) {
           }) + '\n',
         );
       } else {
-        process.stderr.write(`[pay-personal-mcp] Non-JSON response (${res.status}): ${text.slice(0, 200)}\n`);
+        process.stderr.write(`[finmark-mcp] Non-JSON response (${res.status}): ${text.slice(0, 200)}\n`);
       }
     }
   } catch (err) {
@@ -107,7 +107,7 @@ async function forwardLine(rawLine) {
         }) + '\n',
       );
     } else {
-      process.stderr.write(`[pay-personal-mcp] Connection error: ${msg}\n`);
+      process.stderr.write(`[finmark-mcp] Connection error: ${msg}\n`);
     }
   }
 }

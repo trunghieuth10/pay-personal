@@ -49,7 +49,7 @@ describe('Cloudflare Email Routing Auto-Bind & Worker Email Handler', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Shop',
+      APP_TITLE: 'Finmark Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -136,7 +136,7 @@ describe('Cloudflare Email Routing Auto-Bind & Worker Email Handler', () => {
         body: JSON.stringify({
           domain: 'notify.myshop.vn',
           local_part: 'pay',
-          worker_name: 'pay-personal',
+          worker_name: 'finmark',
           backup_forward_to: 'owner@gmail.com',
           api_token: 'cf_secret_token_never_persist_123456',
         }),

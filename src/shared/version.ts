@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.3.7';
-export const DEFAULT_UPSTREAM_REPO = 'ptn1411/pay-personal';
+export const APP_VERSION = '1.0.0';
+export const DEFAULT_UPSTREAM_REPO = 'trunghieuth10/finmark';
 
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 

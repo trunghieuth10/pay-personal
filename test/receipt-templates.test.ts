@@ -36,7 +36,7 @@ describe('Receipt 10-Template Studio, Custom Style & Logo API', () => {
       ADMIN_PASSWORD: 'StrongAdminPass!2026',
       INGEST_SECRET: 'pp_live_test_ingest_key_2026',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Receipt Studio Suite',
+      APP_TITLE: 'Finmark Receipt Studio Suite',
     };
     sessionCookie = await loginAndGetCookie(env);
   });

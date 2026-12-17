@@ -46,7 +46,7 @@ describe('MCP OAuth 2.1 + PKCE Server', () => {
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'false',
-      APP_TITLE: 'Pay Personal Shop',
+      APP_TITLE: 'Finmark Shop',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -426,7 +426,7 @@ describe('MCP OAuth 2.1 + PKCE Server', () => {
     expect(tokJson.access_token.startsWith('mcp_oa_')).toBe(true);
     expect(tokJson.refresh_token.startsWith('mcp_rt_')).toBe(true);
     expect(tokJson.token_type).toBe('Bearer');
-    expect(tokJson.expires_in).toBe(2592000);
+    expect(tokJson.expires_in).toBe(3600);
     expect(tokJson.scope).toBe('mcp:read mcp:write');
 
     // 4. Single-use code replay MUST fail

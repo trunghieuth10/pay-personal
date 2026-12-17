@@ -1,7 +1,7 @@
 export const MCP_WIDGET_URIS = {
-  qrCheckout: 'ui://pay-personal/qr-checkout.html',
-  dashboard: 'ui://pay-personal/dashboard.html',
-  shopStudio: 'ui://pay-personal/shop-studio.html',
+  qrCheckout: 'ui://finmark/qr-checkout.html',
+  dashboard: 'ui://finmark/dashboard.html',
+  shopStudio: 'ui://finmark/shop-studio.html',
 } as const;
 
 export const MCP_APP_MIME = 'text/html;profile=mcp-app';
@@ -1207,7 +1207,7 @@ const DASHBOARD_SCRIPT = `
 
     var header = el('div', { className: 'row', style: { marginBottom: '10px' } }, [
       el('div', {}, [
-        el('div', { style: { fontSize: '15px', fontWeight: '800' }, text: 'Pay Personal — Tổng quan Dòng tiền' }),
+        el('div', { style: { fontSize: '15px', fontWeight: '800' }, text: 'Finmark — Tổng quan Dòng tiền' }),
         el('div', { className: 'subtle', style: { fontSize: '11.5px' }, text: 'Theo dõi thu chi hôm nay & biến động số dư' })
       ]),
       el('button', {
@@ -1688,7 +1688,7 @@ const SHOP_STUDIO_SCRIPT = `
     var headerNode = state.template === 'corporate_invoice'
       ? el('div', { className: 'rcp-header rcp-corp-head' }, [
           el('div', { style: { textAlign: 'left' } }, [
-            el('div', { className: 'rcp-shop', text: state.shop_name || 'Pay Personal Shop' }),
+            el('div', { className: 'rcp-shop', text: state.shop_name || 'Finmark Shop' }),
             state.custom_tagline ? el('div', { className: 'rcp-tagline', text: state.custom_tagline }) : null,
             state.shop_phone ? el('div', { className: 'rcp-sub', text: 'ĐT: ' + state.shop_phone }) : null
           ]),
@@ -1698,7 +1698,7 @@ const SHOP_STUDIO_SCRIPT = `
           ])
         ])
       : el('div', { className: 'rcp-header' }, [
-          el('div', { className: 'rcp-shop', text: state.shop_name || 'Pay Personal Shop' }),
+          el('div', { className: 'rcp-shop', text: state.shop_name || 'Finmark Shop' }),
           state.custom_tagline ? el('div', { className: 'rcp-tagline', text: state.custom_tagline }) : null,
           state.shop_phone ? el('div', { className: 'rcp-sub', text: 'ĐT: ' + state.shop_phone }) : null
         ]);
@@ -1886,22 +1886,22 @@ export function getMcpWidgetHtml(uri: string): string | null {
   switch (uri) {
     case MCP_WIDGET_URIS.qrCheckout:
       return wrapHtmlDocument(
-        'Pay Personal — Thẻ VietQR & Đối soát',
-        'pay-personal-qr-checkout',
+        'Finmark — Thẻ VietQR & Đối soát',
+        'finmark-qr-checkout',
         QR_CHECKOUT_CSS,
         QR_CHECKOUT_SCRIPT,
       );
     case MCP_WIDGET_URIS.dashboard:
       return wrapHtmlDocument(
-        'Pay Personal — Bảng Doanh thu 7 ngày',
-        'pay-personal-dashboard',
+        'Finmark — Bảng Doanh thu 7 ngày',
+        'finmark-dashboard',
         DASHBOARD_CSS,
         DASHBOARD_SCRIPT,
       );
     case MCP_WIDGET_URIS.shopStudio:
       return wrapHtmlDocument(
-        'Pay Personal — Xưởng Mẫu hoá đơn',
-        'pay-personal-shop-studio',
+        'Finmark — Xưởng Mẫu hoá đơn',
+        'finmark-shop-studio',
         SHOP_STUDIO_CSS,
         SHOP_STUDIO_SCRIPT,
       );

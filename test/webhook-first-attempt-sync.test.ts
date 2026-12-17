@@ -179,7 +179,7 @@ describe('Webhook First-Attempt Realtime Sync & Status Display Regression Suite'
       SESSION_SECRET: 'test-session-secret-2026',
       INGEST_SECRET: 'pp_live_test_ingest_key',
       ALLOW_LOCAL_WEBHOOKS: 'true',
-      APP_TITLE: 'Pay Personal Sync Test',
+      APP_TITLE: 'Finmark Sync Test',
     };
     sessionCookie = await loginAndGetCookie(env);
   });
@@ -257,7 +257,7 @@ describe('Webhook First-Attempt Realtime Sync & Status Display Regression Suite'
       expect(adminWsRes.status).toBe(101);
       const adminSocket = getLastServer()!;
 
-      const staffWsRes = await worker.fetch(
+      const staffWsQueryRejected = await worker.fetch(
         new Request(`https://pay.example.com/api/realtime/ws?staff_token=${staffToken}`, {
           headers: {
             Upgrade: 'websocket',
@@ -266,7 +266,20 @@ describe('Webhook First-Attempt Realtime Sync & Status Display Regression Suite'
         }),
         rtEnv,
       );
+      expect(staffWsQueryRejected.status).toBe(401);
+
+      const staffWsRes = await worker.fetch(
+        new Request('https://pay.example.com/api/realtime/ws', {
+          headers: {
+            Upgrade: 'websocket',
+            Origin: 'https://pay.example.com',
+            'Sec-WebSocket-Protocol': `staff-v1, staff-token.${staffToken}`,
+          },
+        }),
+        rtEnv,
+      );
       expect(staffWsRes.status).toBe(101);
+      expect(staffWsRes.headers.get('sec-websocket-protocol')).toBe('staff-v1');
       const staffSocket = getLastServer()!;
 
       const openApiWsRes = await worker.fetch(
@@ -1102,6 +1115,14 @@ describe('Webhook First-Attempt Realtime Sync & Status Display Regression Suite'
     let releaseGate: (() => void) | undefined;
 
     try {
+      await worker.fetch(
+        new Request('https://pay.example.com/api/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+          body: JSON.stringify({ mcp_allow_write: true }),
+        }),
+        rtEnv,
+      );
       const settingsGet = await worker.fetch(
         new Request('https://pay.example.com/api/settings', {
           headers: { Cookie: sessionCookie },

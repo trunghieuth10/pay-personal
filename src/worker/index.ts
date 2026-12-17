@@ -1,5 +1,41 @@
+import { parseShortcutForm } from './shortcut-form';
+import { renderThemedErrorHtml } from './error-page';
+import { passkeyRequest } from './passkeys';
+import {
+  buildOtpAuthUri,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCodes,
+  signMfaToken,
+  verifyAndConsumeRecoveryCode,
+  verifyMfaToken,
+  verifyTotpCode,
+  verifyTotpCodeWithStep,
+} from './totp';
+import { autoSetupCloudflareR2 } from './r2-auto';
+import { expireDueTelegramQrSessions, getTelegramWebhookInfo, handleTelegramWebhookUpdate, setupTelegramBotWebhook } from './telegram-bot';
 import QRCode from 'qrcode';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
+import { isRequestHostAllowed, parseAllowedDomains, validateDomainLockConfig } from '../shared/allowed-domains';
+import { shouldRunPreciousCron } from '../shared/precious-assets';
+import {
+  createCustomPreciousSource,
+  createPreciousHolding,
+  deletePreciousHolding,
+  deletePreciousQuote,
+  deletePreciousSource,
+  listPreciousOverview,
+  sendPreciousTelegramAlertIfDue,
+  syncPreciousMarketPrices,
+  testPreciousSource,
+  bulkAssignPreciousHoldingBrand,
+  updatePreciousHolding,
+  updatePreciousSource,
+  upsertManualPreciousQuote,
+  getPreciousHoldingByTransactionId,
+  convertTransactionToPreciousHolding,
+  importPreciousHoldingsCsv,
+} from './precious';
 import { BANK_APP_DEEPLINKS } from '../shared/deeplinks';
 import { bytesToBase64, sanitizeHalftonePreset } from '../shared/halftone';
 import type {
@@ -34,7 +70,24 @@ import {
 import { inspectCatalogPayload } from '../shared/catalog';
 import { fetchRemoteCatalogPayload, loadMergedCatalog, readResponseBytesBounded } from './catalog-fetcher';
 import { renderVietQrPng } from './qr-png';
-import { generateVietQRPayload, normalizeAccountNumber } from '../shared/vietqr';
+import { selectBackupsToPrune, shouldRunAutoBackup } from '../shared/backup-schedule';
+import { s3DeleteBackupObject, s3GetBackupObjectBytes, s3ListBackupObjects, s3PutBackupObject, type S3BackupConfig } from './s3-backup';
+import {
+  exportBankAccountsCsv,
+  exportCreditCardsCsv,
+  exportSavingsBooksCsv,
+  exportWalletsCsv,
+  importBankAccountsCsv,
+  importCreditCardsCsv,
+  importSavingsBooksCsv,
+  importWalletsCsv,
+} from './finance-csv';
+import { decryptBackupPayload, encryptBackupPayload, isEncryptedBackupEnvelope } from '../shared/backup-crypto';
+import { parseSqlBackupToPayload, serializeBackupToSql } from '../shared/sql-backup';
+import { gzipCompress, gzipDecompressText, isGzipBytes } from '../shared/backup-compression';
+import { formatVND, generateVietQRPayload, normalizeAccountNumber, parseAccountAliases } from '../shared/vietqr';
+import { formatCreditCardReminderMessage, isWithinReminderWindow, selectDueReminderCards } from '../shared/credit-cards';
+import { formatSavingsReminderMessage, selectDueSavingsReminders } from '../shared/savings';
 import {
   buildParserAiStatus,
   classifyWithWorkersAi,
@@ -58,22 +111,47 @@ import {
   verifyWebhookSignature,
 } from './crypto';
 import {
+  applyReportExcludeRulesToExistingTransactions,
+  bulkDeleteInboundEvents,
+  bulkTagTransactions,
   cancelPaymentLink,
   checkLoginRateLimit,
   clearLoginFailures,
+  consumeLoginAttempt,
+  consumeSingleUseGuard,
   consumeActionRateLimit,
   createAdminSessionRecord,
   createManualMcpOauthClient,
   createPaymentLink,
+  addDebtPayment,
+  createDebt,
+  createTransactionTag,
+  deleteDebt,
+  deleteDebtPayment,
+  exportDebtsCsv,
+  getDebtById,
+  listDebts,
+  updateDebt,
   createWebhook,
+  deleteInboundEvent,
+  deleteTransactionTag,
   deleteMcpOauthClient,
   ensureSchema,
+  formatErrorForLog,
   expireDuePaymentLinks,
   exportTransactionsCsv,
+  importTransactionsCsv,
+  importDebtsCsv,
   getDashboardSummary,
   getInboundEvent,
   getPublicPaymentLinkBySlug,
+  getMfaConfig,
+  getDomainLockSettings,
+  getPublicBranding,
   getSettings,
+  saveMfaConfig,
+  updateMfaRecoveryHashes,
+  disableMfaConfig,
   getTransactionDetail,
   getUniversalParserConfig,
   getWebhookById,
@@ -81,6 +159,32 @@ import {
   isFtsAvailable,
   listActiveAdminSessions,
   listBankAccounts,
+  createSavingsBook,
+  deleteSavingsBook,
+  getSavingsBookSummary,
+  listCreditCardSummaries,
+  listSavingsOverview,
+  listDueSavingsReminderCandidates,
+  rolloverSavingsBook,
+  settleSavingsBook,
+  updateSavingsBook,
+  listWalletsOverview,
+  createWallet,
+  updateWallet,
+  deleteWallet,
+  listWalletTransactions,
+  createWalletTransaction,
+  linkTransactionsToWallet,
+  createWalletTransfer,
+  deleteWalletTransfer,
+  advanceCreditCardInstallment,
+  createCreditCardInstallment,
+  deleteCreditCardInstallment,
+  repayCreditCard,
+  convertTransactionToCreditCardRepayment,
+  scanAndAutoCreateCreditCards,
+  deleteBankAccountWithOptions,
+  listKnownAccounts,
   listDeliveries,
   listInboundEvents,
   listMcpOauthClients,
@@ -88,6 +192,7 @@ import {
   listPaymentLinks,
   listSepayApiTransactions,
   listStaffCreditTransactions,
+  listTransactionTags,
   listTransactions,
   listWebhooks,
   mapDeliveryRow,
@@ -107,9 +212,15 @@ import {
   saveUniversalParserConfig,
   touchAdminSession,
   TransactionValidationError,
+  setTransactionTags,
   TX_SUMMARY_COLUMNS,
   updateCustomAdminPassword,
+  exportFullBackup,
+  restoreFullBackup,
+  validateBackupPayload,
+  resetSelectedData,
   updateSettings,
+  createManualTransaction,
   updateTransaction,
   updateWebhook,
   validateTrackedAdminSessionWithTouch,
@@ -125,6 +236,8 @@ import {
   recomputeTransactionWebhookStatus,
   retryDueDeliveries,
   retryTransactionDeliveries,
+  parseTelegramChatIds,
+  sendTelegramMessage,
   sendTelegramTransactionAlert,
   sendTestWebhook,
 } from './dispatcher';
@@ -145,6 +258,7 @@ import {
   ingestWebhookJson,
   parseMacroDroidTextEnvelope,
   parseWebhookPayload,
+  reparseInboundEventWithAi,
   resolveMergedOrderPrefixes,
   tryUniversalRulesOverride,
   unwrapNestedNotificationJson,
@@ -173,7 +287,7 @@ import {
   upsertPushSubscription,
   validatePushSubscriptionInput,
 } from './web-push';
-import { matchesImageMagicBytes, scanMenuImageWithVision, verifyTransferReceiptImage, VisionInputError } from './vision';
+import { extractReceiptTransactionWithVision, extractSavingsBookWithVision, matchesImageMagicBytes, scanMenuImageWithVision, verifyTransferReceiptImage, VisionInputError } from './vision';
 import { APP_VERSION, normalizeUpstreamRepo } from '../shared/version';
 import { checkSystemVersion } from './updater';
 import { isTxVisibleToKey, matchesIfNoneMatch } from '../shared/open-api';
@@ -183,6 +297,7 @@ import {
   deleteOpenApiKeyAdmin,
   extractOpenApiToken,
   handleOpenApiV1Request,
+  invalidateApiKeysCache,
   listOpenApiKeysAdmin,
   sendOpenApiTestEventAdmin,
   updateOpenApiKeyAdmin,
@@ -193,15 +308,73 @@ export { RealtimeHub } from './realtime';
 
 const SESSION_COOKIE = 'pp_session';
 const MAX_JSON_BYTES = 256 * 1024;
+
+async function checkRestoreCredentialReauth(
+  request: Request,
+  env: Env,
+  plainBackup: unknown,
+): Promise<Response | null> {
+  const backupTables =
+    plainBackup && typeof plainBackup === 'object' && 'tables' in plainBackup
+      ? ((plainBackup as { tables?: Record<string, unknown> }).tables ?? {})
+      : {};
+  const backupSettingsRows = Array.isArray(backupTables.settings) ? backupTables.settings : [];
+  const overwritesAdminCredentials =
+    backupSettingsRows.some((row) => {
+      if (!row || typeof row !== 'object') return false;
+      const k = String((row as { key?: unknown }).key || '');
+      return k === 'admin_password_hash' || k === 'generated_admin_password';
+    }) ||
+    (Array.isArray(backupTables.admin_sessions) && backupTables.admin_sessions.length > 0);
+  if (!overwritesAdminCredentials) return null;
+  const suppliedCurrentPwd =
+    (request.headers.get('x-current-password') || '').trim() ||
+    (plainBackup &&
+    typeof plainBackup === 'object' &&
+    typeof (plainBackup as { current_password?: unknown }).current_password === 'string'
+      ? String((plainBackup as { current_password?: unknown }).current_password).trim()
+      : '');
+  const secrets = await resolveRuntimeSecrets(env.DB, env);
+  if (!suppliedCurrentPwd || !(await verifyAdminPasswordInput(suppliedCurrentPwd, secrets))) {
+    return json(
+      {
+        error:
+          'File sao lưu có chứa thông tin đăng nhập quản trị (admin_password_hash). Vui lòng xác nhận bằng mật khẩu quản trị hiện tại (header X-Current-Password) trước khi khôi phục.',
+        requires_reauth: true,
+      },
+      403,
+    );
+  }
+  return null;
+}
+
+
 const MAX_EMAIL_BYTES = 2 * 1024 * 1024;
+
+function buildAppCsp(requestUrl?: URL): string {
+  const wsSource = requestUrl
+    ? `${requestUrl.protocol === 'https:' ? 'wss:' : 'ws:'}//${requestUrl.host}`
+    : '';
+  const connectSources = [
+    "'self'",
+    wsSource,
+    'https://challenges.cloudflare.com',
+    'https://fonts.googleapis.com',
+    'https://fonts.gstatic.com',
+    'https://accounts.google.com',
+    'https://cloudflareinsights.com',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return `default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://cdn.vietqr.io https://img.vietqr.io https://vietqr.net https://lh3.googleusercontent.com; media-src 'self' blob: data:; connect-src ${connectSources}; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'`;
+}
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://cdn.vietqr.io https://img.vietqr.io https://vietqr.net https://lh3.googleusercontent.com; media-src 'self' blob: data:; connect-src 'self' ws: wss: https://challenges.cloudflare.com https://fonts.googleapis.com https://fonts.gstatic.com https://accounts.google.com; frame-src 'self' https://challenges.cloudflare.com https://accounts.google.com; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'",
+  'Content-Security-Policy': buildAppCsp(),
 };
 
 class HttpError extends Error {
@@ -214,15 +387,73 @@ class HttpError extends Error {
   }
 }
 
-function withSecurityHeaders(res: Response): Response {
+function withSecurityHeaders(res: Response, requestUrl?: URL): Response {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
-    if (!headers.has(k)) headers.set(k, v);
+    if (k === 'Content-Security-Policy') {
+      headers.set(k, buildAppCsp(requestUrl));
+    } else if (!headers.has(k)) {
+      headers.set(k, v);
+    }
   }
   return new Response(res.body, {
     status: res.status,
     statusText: res.statusText,
     headers,
+  });
+}
+
+const ERROR_PAGE_CSP =
+  "default-src 'self'; script-src 'self' 'sha256-99yldeRGNBebaA/+/jntPKTybehh3gRcrFAXWfBi0CM='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com data:; frame-ancestors 'none'; base-uri 'self'";
+
+const STANDARD_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+
+function isHtmlBrowserRequest(request: Request): boolean {
+  const secFetchMode = (request.headers.get('sec-fetch-mode') || '').toLowerCase();
+  const secFetchDest = (request.headers.get('sec-fetch-dest') || '').toLowerCase();
+  if (secFetchMode === 'navigate' || secFetchDest === 'document') return true;
+  const accept = (request.headers.get('accept') || '').toLowerCase();
+  return accept.includes('text/html') && !accept.includes('application/json');
+}
+
+async function themedErrorResponse(
+  request: Request,
+  status: number,
+  message?: string,
+  extraHeaders?: Record<string, string>,
+  overridePath?: string,
+  env?: Env,
+): Promise<Response> {
+  const url = new URL(request.url);
+  let appTitle = (env?.APP_TITLE || '').trim() || 'Finmark';
+  let logoUrl = '';
+  if (env?.DB) {
+    try {
+      const branding = await getPublicBranding(env.DB, env);
+      appTitle = branding.appTitle;
+      logoUrl = branding.logoUrl;
+    } catch {
+      // Fallback to env.APP_TITLE / default when D1 is temporarily unavailable
+    }
+  }
+  const html = renderThemedErrorHtml({
+    status,
+    message,
+    path: overridePath ?? `${url.pathname}${url.search}`,
+    method: request.method,
+    appTitle,
+    logoUrl,
+  });
+  return new Response(html, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      ...SECURITY_HEADERS,
+      'Content-Security-Policy': ERROR_PAGE_CSP,
+      ...extraHeaders,
+    },
   });
 }
 
@@ -273,22 +504,31 @@ async function readJsonBody<T = Record<string, unknown>>(
   }
 }
 
-function isSameOriginMutation(request: Request, expectedOrigin: string): boolean {
+function isSameOriginMutation(
+  request: Request,
+  expectedOrigin: string,
+  requireExplicitSignal = false,
+): boolean {
   const method = request.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
   const origin = request.headers.get('origin');
   if (origin && origin !== expectedOrigin) return false;
   const fetchSite = request.headers.get('sec-fetch-site')?.toLowerCase();
   if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') return false;
+  let refererSameOrigin = false;
   if (!origin) {
     const referer = request.headers.get('referer');
     if (referer) {
       try {
         if (new URL(referer).origin !== expectedOrigin) return false;
+        refererSameOrigin = true;
       } catch {
         return false;
       }
     }
+  }
+  if (requireExplicitSignal && Boolean(request.headers.get('cf-ray'))) {
+    return origin === expectedOrigin || fetchSite === 'same-origin' || refererSameOrigin;
   }
   return true;
 }
@@ -302,7 +542,19 @@ function safeDecodePathSegment(raw: string): string | null {
 }
 
 function getClientIp(request: Request): string {
-  return request.headers.get('cf-connecting-ip')?.trim() || 'local';
+  const raw = request.headers.get('cf-connecting-ip')?.trim() || 'local';
+  if (raw.includes(':')) {
+    const parts = raw.toLowerCase().split(':');
+    if (parts.length >= 4 && !raw.includes('::')) {
+      return `${parts.slice(0, 4).join(':')}::/64`;
+    }
+    const [head] = raw.toLowerCase().split('::');
+    const headParts = head ? head.split(':').filter(Boolean) : [];
+    if (headParts.length > 0) {
+      return `${headParts.slice(0, 4).join(':')}::/64`;
+    }
+  }
+  return raw;
 }
 
 function getEdgeCache(): Cache | undefined {
@@ -486,7 +738,7 @@ async function issueTrackedAdminSession(params: {
   env: Env;
   url: URL;
   sessionSecret: string;
-  method: 'password' | 'google';
+  method: 'password' | 'google' | 'passkey';
   email?: string | null;
 }): Promise<{ jti: string; token: string; cookie: string }> {
   const jti = generateRandomSecret('adm_', 12);
@@ -567,6 +819,9 @@ async function resolveAdminAuth(
         passwordSource: resolved.passwordSource,
       };
     }
+    if (env.REQUIRE_CF_ACCESS === 'true') {
+      return unauth;
+    }
   }
 
   const secret = resolved.sessionSecret;
@@ -577,16 +832,15 @@ async function resolveAdminAuth(
   const validateToken = async (token: string): Promise<ResolvedAdminAuth | null> => {
     const decoded = await verifyAdminSessionDecoded(token, secret);
     if (!decoded.valid) return null;
-    if (decoded.jti) {
-      const { active, needsTouch } = await validateTrackedAdminSessionWithTouch(env.DB, decoded.jti, token);
-      if (!active) return null;
-      if (needsTouch) {
-        const touchPromise = touchAdminSession(env.DB, decoded.jti).catch(() => {});
-        if (waitUntil) waitUntil(touchPromise);
-        else await touchPromise;
-      }
+    if (!decoded.jti) return null;
+    const { active, needsTouch } = await validateTrackedAdminSessionWithTouch(env.DB, decoded.jti, token);
+    if (!active) return null;
+    if (needsTouch) {
+      const touchPromise = touchAdminSession(env.DB, decoded.jti).catch(() => {});
+      if (waitUntil) waitUntil(touchPromise);
+      else await touchPromise;
     }
-    const authMethod: AdminAuthMethod = decoded.method === 'google' ? 'google' : 'password';
+    const authMethod: AdminAuthMethod = decoded.method ?? 'password';
     return {
       authenticated: true,
       accessEmail: decoded.email || null,
@@ -605,7 +859,7 @@ async function resolveAdminAuth(
 
   const cookieToken = readCookie(request, SESSION_COOKIE);
   if (cookieToken) {
-    if (!isSameOriginMutation(request, url.origin)) {
+    if (!isSameOriginMutation(request, url.origin, true)) {
       return unauth;
     }
     const res = await validateToken(cookieToken);
@@ -644,6 +898,7 @@ function getEdgeCapabilities(env: Env): EdgeCapabilities {
     access_configured: Boolean(env.CF_ACCESS_TEAM_DOMAIN?.trim() && env.CF_ACCESS_AUD?.trim()),
     google_tts_configured: Boolean(env.GOOGLE_TTS_API_KEY?.trim()),
     smart_placement: true,
+    r2_backup: Boolean(env.BACKUP_BUCKET),
   };
 }
 
@@ -672,33 +927,36 @@ async function verifySepayPullAuth(
   | { ok: true; apiKey?: CachedApiKey; corsOrigin?: string | null }
   | { ok: false; status: number; reason: string; extraHeaders?: Record<string, string>; corsOrigin?: string | null }
 > {
+  await enforceTokenRateLimit(env.DB, request);
   const extracted = extractOpenApiToken(request, false);
   if (extracted.queryForbidden) {
+    await recordTokenFailure(env.DB, request);
     return { ok: false, status: 401, reason: 'Không truyền API Key qua query string' };
   }
-  if (extracted.token.startsWith('ppk_')) {
-    const res = await authenticateOpenApiKey(request, env, {
-      requiredScopes: ['transactions:read'],
-      waitUntil,
-      enforceTokenRateLimit,
-      recordTokenFailure,
-    });
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: res.status,
-        reason: res.body.error,
-        extraHeaders: res.headers,
-        corsOrigin: res.corsOrigin,
-      };
-    }
-    return { ok: true, apiKey: res.key, corsOrigin: res.corsOrigin };
+  if (!extracted.token.startsWith('ppk_')) {
+    await recordTokenFailure(env.DB, request);
+    return {
+      ok: false,
+      status: 401,
+      reason: 'Yêu cầu Open API Key (ppk_...) với quyền transactions:read',
+    };
   }
-  const legacy = await verifyApiKeyAuth(request, env);
-  if (!legacy.ok) {
-    return { ok: false, status: 401, reason: legacy.reason || 'Unauthorized' };
+  const res = await authenticateOpenApiKey(request, env, {
+    requiredScopes: ['transactions:read'],
+    waitUntil,
+    enforceTokenRateLimit,
+    recordTokenFailure,
+  });
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      reason: res.body.error,
+      extraHeaders: res.headers,
+      corsOrigin: res.corsOrigin,
+    };
   }
-  return { ok: true };
+  return { ok: true, apiKey: res.key, corsOrigin: res.corsOrigin };
 }
 
 function buildSepayCorsHeaders(corsOrigin?: string | null, extraHeaders?: Record<string, string>): Record<string, string> {
@@ -711,28 +969,42 @@ function buildSepayCorsHeaders(corsOrigin?: string | null, extraHeaders?: Record
   return out;
 }
 
+function extractStaffTokenFromWsProtocol(headerValue: string | null): string {
+  if (!headerValue) return '';
+  for (const part of headerValue.split(',')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith('staff-token.')) {
+      return trimmed.slice('staff-token.'.length).trim();
+    }
+  }
+  return '';
+}
+
 async function verifyStaffToken(
   request: Request,
   env: Env,
   recordEmpty = false,
 ): Promise<{ ok: boolean; allowedBanks: string[]; appTitle: string }> {
   const url = new URL(request.url);
+  if (url.searchParams.has('staff_token')) {
+    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Finmark' };
+  }
   const supplied =
     request.headers.get('x-staff-token')?.trim() ||
     request.headers
       .get('authorization')
       ?.replace(/^Bearer\s+/i, '')
       .trim() ||
-    url.searchParams.get('staff_token')?.trim() ||
+    extractStaffTokenFromWsProtocol(request.headers.get('sec-websocket-protocol')) ||
     '';
   if (!supplied && !recordEmpty) {
-    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal' };
+    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Finmark' };
   }
   await enforceTokenRateLimit(env.DB, request);
   const settings = await getSettings(env.DB, env);
   if (!supplied || !settings.staff_viewer_enabled || !settings.staff_viewer_token) {
     await recordTokenFailure(env.DB, request);
-    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Pay Personal' };
+    return { ok: false, allowedBanks: [], appTitle: env.APP_TITLE || 'Finmark' };
   }
   const ok = await timingSafeEqualStr(supplied, settings.staff_viewer_token);
   if (!ok) {
@@ -741,8 +1013,12 @@ async function verifyStaffToken(
   return {
     ok,
     allowedBanks: ok ? settings.staff_allowed_banks : [],
-    appTitle: env.APP_TITLE || 'Pay Personal',
+    appTitle: resolveAppTitle(settings, env),
   };
+}
+
+function resolveAppTitle(settings: { app_title?: string | null } | null | undefined, env: Env): string {
+  return (settings?.app_title || '').trim() || (env.APP_TITLE || '').trim() || 'Finmark';
 }
 
 function toSepayTransactionDto(tx: TransactionRecord, allowSensitive = true) {
@@ -857,10 +1133,11 @@ async function handleApiRequest(
   // ─── Public Health & Auth Routes ─────────────────────────────────────────
   if (method === 'GET' && path === '/api/health') {
     const secrets = await resolveRuntimeSecrets(env.DB, env);
+    const healthSettings = await getSettings(env.DB, env);
     return json({
       ok: true,
-      service: 'pay-personal',
-      app_title: env.APP_TITLE || 'Pay Personal',
+      service: 'finmark',
+      app_title: resolveAppTitle(healthSettings, env),
       password_configured: Boolean(secrets.adminPassword),
     });
   }
@@ -874,36 +1151,67 @@ async function handleApiRequest(
     const googleClientId = resolveGoogleClientId(settings, env);
     return json({
       authenticated: auth.authenticated,
-      access_email: auth.accessEmail,
-      auth_method: auth.authMethod,
-      user_email: auth.accessEmail,
-      password_source: auth.passwordSource,
+      access_email: auth.authenticated ? auth.accessEmail : null,
+      auth_method: auth.authenticated ? auth.authMethod : null,
+      user_email: auth.authenticated ? auth.accessEmail : null,
+      password_source: auth.authenticated ? auth.passwordSource : null,
       google_auth_enabled: Boolean(settings.google_auth_enabled && googleClientId),
+      mfa_totp_enabled: auth.authenticated ? Boolean(settings.mfa_totp_enabled) : false,
       google_client_id: googleClientId || null,
-      app_title: env.APP_TITLE || 'Pay Personal',
+      app_title: resolveAppTitle(settings, env),
+      enabled_modules: auth.authenticated ? settings.enabled_modules : [],
+      sidebar_layout: auth.authenticated ? settings.sidebar_layout : [],
       password_configured: Boolean(secrets.adminPassword),
-      generated_admin_password:
-        !auth.authenticated && secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed
-          ? secrets.adminPassword
-          : null,
+      generated_admin_password: null,
       turnstile_site_key: env.TURNSTILE_SITE_KEY?.trim() || null,
-      edge_capabilities: getEdgeCapabilities(env),
+      edge_capabilities: auth.authenticated ? getEdgeCapabilities(env) : undefined,
     });
   }
 
   if (method === 'POST' && path === '/api/auth/claim-bootstrap') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+    const reqOrigin = request.headers.get('origin');
+    const reqReferer = request.headers.get('referer');
+    let hasStrictSameOrigin = false;
+    if (reqOrigin) {
+      hasStrictSameOrigin = reqOrigin === url.origin;
+    } else if (reqReferer) {
+      try {
+        hasStrictSameOrigin = new URL(reqReferer).origin === url.origin;
+      } catch {
+        hasStrictSameOrigin = false;
+      }
+    }
+    if (!hasStrictSameOrigin || !isSameOriginMutation(request, url.origin)) {
+      return json({ error: 'Yêu cầu chéo nguồn hoặc thiếu Origin bị từ chối' }, 403);
+    }
+    const claimRate = await consumeActionRateLimit(env.DB, `claim_bootstrap:${getClientIp(request)}`, 10, 60);
+    if (!claimRate.allowed) {
+      return json(
+        { error: `Quá nhiều yêu cầu. Vui lòng thử lại sau ${claimRate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(claimRate.retryAfterSec) },
+      );
     }
     const secrets = await resolveRuntimeSecrets(env.DB, env);
+    const auth = await resolveAdminAuth(request, env, secrets, waitUntil);
+    const body = await readJsonBody<{ password?: string }>(request, 4096).catch(() => ({ password: '' }));
+    const passwordOk =
+      typeof body.password === 'string' && body.password.length > 0
+        ? await verifyAdminPasswordInput(body.password, secrets)
+        : false;
+    if (!auth.authenticated && !passwordOk) {
+      return json({ error: 'Cần xác thực mật khẩu khởi tạo để xác nhận' }, 401);
+    }
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
       await markGeneratedAdminPasswordClaimed(env.DB);
     }
     return json({ ok: true, claimed: true });
   }
 
-  if (method === 'POST' && path === '/api/auth/login') {
-    if (!isSameOriginMutation(request, url.origin)) {
+  const passkeyOptions = path === '/api/auth/passkeys/login/options';
+  const passkeyLogin = path === '/api/auth/passkeys/login/verify';
+  if (method === 'POST' && (path === '/api/auth/login' || passkeyOptions || passkeyLogin)) {
+    if (!isSameOriginMutation(request, url.origin, true)) {
       return json({ error: 'Yêu cầu đăng nhập chéo nguồn bị từ chối' }, 403);
     }
     const secrets = await resolveRuntimeSecrets(env.DB, env);
@@ -923,36 +1231,168 @@ async function handleApiRequest(
       );
     }
 
-    const body = await readJsonBody<{ password?: string; turnstile_token?: string }>(request, 16 * 1024);
+    const body = await readJsonBody<Record<string, unknown>>(request, 16 * 1024);
+    const passkeySettings = await getSettings(env.DB, env);
+    const passkeyInput = { path, method, origin: url.origin, appTitle: resolveAppTitle(passkeySettings, env), body };
+    if (passkeyOptions) {
+      await ensureSchema(env.DB);
+      const limit = await consumeActionRateLimit(env.DB, `passkey_options:${clientIp}`, 15, 60);
+      if (!limit.allowed) return json({ error: 'Vui lòng thử lại sau một phút.' }, 429);
+      const [status, data] = await passkeyRequest(env.DB, passkeyInput);
+      return json(data, status);
+    }
     const turnstileError = await enforceTurnstileIfConfigured(
       env,
-      body.turnstile_token,
+      typeof body.turnstile_token === 'string' ? body.turnstile_token : undefined,
       clientIp,
       url.hostname,
     );
     if (turnstileError) return turnstileError;
 
-    const supplied = String(body.password || '');
-    if (!(await verifyAdminPasswordInput(supplied, secrets))) {
-      await recordLoginFailure(env.DB, clientIp);
+    const attempt = await consumeLoginAttempt(env.DB, clientIp);
+    if (!attempt.allowed) {
+      return json(
+        { error: `Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ${attempt.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(attempt.retryAfterSec) },
+      );
+    }
+
+    if (passkeyLogin) {
+      await ensureSchema(env.DB);
+      const [status, data] = await passkeyRequest(env.DB, passkeyInput);
+      if (status !== 200 || !('verified' in data) || (data as { verified?: boolean }).verified !== true) {
+        return json({ error: 'Passkey không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.' }, 401);
+      }
+    } else if (!(await verifyAdminPasswordInput(String(body.password || ''), secrets))) {
       return json({ error: 'Mật khẩu quản trị không chính xác' }, 401);
     }
     await clearLoginFailures(env.DB, clientIp);
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
       await markGeneratedAdminPasswordClaimed(env.DB);
     }
+    if (!passkeyLogin) {
+      const mfaConfig = await getMfaConfig(env.DB);
+      if (mfaConfig.enabled && mfaConfig.secret) {
+        const mfaToken = await signMfaToken(
+          { purpose: 'mfa_login', exp: Date.now() + 5 * 60_000, jti: generateRandomSecret('mfa_', 12) },
+          secrets.sessionSecret,
+        );
+        return json({ ok: false, requires_mfa: true, mfa_token: mfaToken }, 200);
+      }
+    }
     const issued = await issueTrackedAdminSession({
       request,
       env,
       url,
       sessionSecret: secrets.sessionSecret,
-      method: 'password',
+      method: passkeyLogin ? 'passkey' : 'password',
     });
     return json({ ok: true }, 200, { 'Set-Cookie': issued.cookie });
   }
 
+  if (method === 'POST' && path === '/api/auth/mfa/verify') {
+    if (!isSameOriginMutation(request, url.origin, true)) {
+      return json({ error: 'Yêu cầu đăng nhập chéo nguồn bị từ chối' }, 403);
+    }
+    const secrets = await resolveRuntimeSecrets(env.DB, env);
+    const clientIp = getClientIp(request);
+    const rate = await consumeLoginAttempt(env.DB, clientIp);
+    if (!rate.allowed) {
+      return json(
+        { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ mfa_token?: string; code?: string }>(request, 4096);
+    const tokenPayload = await verifyMfaToken(
+      String(body.mfa_token || ''),
+      'mfa_login',
+      secrets.sessionSecret,
+    );
+    if (!tokenPayload) {
+      return json({ error: 'Phiên xác thực 2 lớp đã hết hạn. Vui lòng đăng nhập lại bằng mật khẩu.' }, 401);
+    }
+    if (tokenPayload.jti) {
+      await ensureSchema(env.DB);
+      const alreadyUsed = await env.DB
+        .prepare("SELECT 1 FROM passkey_challenges WHERE challenge = ? AND purpose = 'mfa_jti' AND expires_at > ?")
+        .bind(tokenPayload.jti, Date.now())
+        .first();
+      if (alreadyUsed) {
+        return json({ error: 'Phiên xác thực 2 lớp đã được sử dụng hoặc bị huỷ. Vui lòng đăng nhập lại.' }, 401);
+      }
+    }
+    const mfaConfig = await getMfaConfig(env.DB);
+    if (!mfaConfig.enabled || !mfaConfig.secret) {
+      return json({ error: 'Xác thực 2 lớp chưa được bật.' }, 400);
+    }
+    const rawCode = String(body.code || '').trim();
+    const totpCheck = await verifyTotpCodeWithStep(mfaConfig.secret, rawCode);
+    let matched = totpCheck.valid;
+    if (matched && totpCheck.step !== null) {
+      const freshStep = await consumeSingleUseGuard(env.DB, `totp:${totpCheck.step}`, 'totp_used', 120_000);
+      if (!freshStep) {
+        matched = false;
+      }
+    }
+    let usedRecovery = false;
+    let recoveryRemaining = mfaConfig.recoveryHashes.length;
+    if (!matched) {
+      const recovery = await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes);
+      if (recovery.matched && recovery.matchedHash) {
+        const freshRecovery = await consumeSingleUseGuard(
+          env.DB,
+          `mfa_rec:${recovery.matchedHash}`,
+          'mfa_recovery',
+          365 * 24 * 3600_000,
+        );
+        if (freshRecovery) {
+          matched = true;
+          usedRecovery = true;
+          recoveryRemaining = recovery.remainingHashes.length;
+          await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
+        }
+      }
+    }
+    if (!matched) {
+      if (tokenPayload.jti) {
+        const mfaFailRate = await consumeActionRateLimit(env.DB, `mfa_fail:${tokenPayload.jti}`, 4, 5 * 60);
+        if (!mfaFailRate.allowed) {
+          await consumeSingleUseGuard(env.DB, tokenPayload.jti, 'mfa_jti', 5 * 60_000);
+          return json(
+            { error: 'Bạn đã nhập sai mã xác thực 2 lớp quá 5 lần. Phiên xác thực đã bị huỷ, vui lòng đăng nhập lại.' },
+            401,
+          );
+        }
+      }
+      return json({ error: 'Mã OTP 6 số hoặc mã khôi phục không chính xác hoặc đã được sử dụng.' }, 401);
+    }
+    if (tokenPayload.jti) {
+      const freshToken = await consumeSingleUseGuard(env.DB, tokenPayload.jti, 'mfa_jti', 5 * 60_000);
+      if (!freshToken) {
+        return json({ error: 'Phiên xác thực 2 lớp đã được sử dụng. Vui lòng đăng nhập lại.' }, 401);
+      }
+    }
+    await clearLoginFailures(env.DB, clientIp);
+    const issued = await issueTrackedAdminSession({
+      request,
+      env,
+      url,
+      sessionSecret: secrets.sessionSecret,
+      method: tokenPayload.method === 'google' ? 'google' : 'password',
+      email: tokenPayload.email,
+    });
+    return json(
+      { ok: true, used_recovery_code: usedRecovery, recovery_remaining: recoveryRemaining },
+      200,
+      { 'Set-Cookie': issued.cookie },
+    );
+  }
+
   if (method === 'POST' && path === '/api/auth/google') {
-    if (!isSameOriginMutation(request, url.origin)) {
+    if (!isSameOriginMutation(request, url.origin, true)) {
       return json({ error: 'Yêu cầu đăng nhập chéo nguồn bị từ chối' }, 403);
     }
     const clientIp = getClientIp(request);
@@ -1004,6 +1444,20 @@ async function handleApiRequest(
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
       await markGeneratedAdminPasswordClaimed(env.DB);
     }
+    const mfaConfig = await getMfaConfig(env.DB);
+    if (mfaConfig.enabled && mfaConfig.secret) {
+      const mfaToken = await signMfaToken(
+        {
+          purpose: 'mfa_login',
+          exp: Date.now() + 5 * 60_000,
+          method: 'google',
+          email: verifiedEmail,
+          jti: generateRandomSecret('mfa_', 12),
+        },
+        secrets.sessionSecret,
+      );
+      return json({ ok: false, requires_mfa: true, mfa_token: mfaToken, email: verifiedEmail }, 200);
+    }
     const issued = await issueTrackedAdminSession({
       request,
       env,
@@ -1016,7 +1470,7 @@ async function handleApiRequest(
   }
 
   if (method === 'POST' && path === '/api/auth/logout') {
-    if (!isSameOriginMutation(request, url.origin)) {
+    if (!isSameOriginMutation(request, url.origin, true)) {
       return json({ error: 'Yêu cầu đăng xuất chéo nguồn bị từ chối' }, 403);
     }
     const cookieToken = readCookie(request, SESSION_COOKIE);
@@ -1034,13 +1488,43 @@ async function handleApiRequest(
     });
   }
 
+  // ─── Telegram Bot Interactive Webhook ───────────────────────────────────
+  if (method === 'POST' && path === '/api/telegram/webhook') {
+    await ensureSchema(env.DB);
+    const settings = await getSettings(env.DB, env);
+    const expectedSecret = (settings.telegram_webhook_secret || '').trim();
+    const suppliedSecret = (request.headers.get('x-telegram-bot-api-secret-token') || '').trim();
+    if (!expectedSecret || !suppliedSecret || !(await timingSafeEqualStr(suppliedSecret, expectedSecret))) {
+      return json({ error: 'Unauthorized Telegram webhook' }, 401);
+    }
+    const rawBody = await readBoundedText(request, MAX_JSON_BYTES);
+    let update: Record<string, unknown>;
+    try {
+      update = JSON.parse(rawBody) as Record<string, unknown>;
+    } catch {
+      return json({ error: 'Invalid JSON' }, 400);
+    }
+    const runTelegramUpdate = handleTelegramWebhookUpdate(env, update, url.origin).catch((err: unknown) => {
+      console.error('[finmark] Telegram webhook handler error:', err);
+    });
+    if (waitUntil) {
+      waitUntil(runTelegramUpdate);
+    } else {
+      await runTelegramUpdate;
+    }
+    return json({ ok: true });
+  }
+
   // ─── Inbound Gateways (Email HTTP & Webhook HTTP) ────────────────────────
   if (method === 'POST' && path === '/api/ingest/webhook') {
     const rawBody = await readBoundedText(request, MAX_JSON_BYTES);
     const auth = await verifyIngestAuth(request, rawBody, env);
     if (!auth.ok) return json({ error: auth.reason || 'Unauthorized' }, 401);
 
-    const parsedBody = parseInboundWebhookBody(rawBody, request.headers.get('content-type') || '');
+    const contentType = request.headers.get('content-type') || '';
+    const parsedBody = contentType.split(';', 1)[0].trim().toLowerCase() === 'multipart/form-data'
+      ? await parseShortcutForm(rawBody, contentType)
+      : parseInboundWebhookBody(rawBody, contentType);
     if (!parsedBody) {
       return json({ error: 'Payload không phải JSON hoặc văn bản thông báo hợp lệ' }, 400);
     }
@@ -1159,7 +1643,7 @@ async function handleApiRequest(
     const checkout = await getPublicPaymentLinkBySlug(
       env.DB,
       publicPayMatch[1],
-      settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+      settings.shop_name.trim() || resolveAppTitle(settings, env),
       settings,
     );
     if (!checkout) return json({ error: 'Không tìm thấy liên kết thanh toán' }, 404);
@@ -1169,7 +1653,7 @@ async function handleApiRequest(
   if (method === 'GET' && path === '/api/public/legal') {
     const settings = await getSettings(env.DB, env);
     const legalInfo: PublicLegalInfo = {
-      app_title: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+      app_title: settings.shop_name.trim() || resolveAppTitle(settings, env),
       shop_name: settings.shop_name.trim(),
       shop_tax_id: settings.shop_tax_id.trim(),
       shop_address: settings.shop_address.trim(),
@@ -1249,7 +1733,7 @@ async function handleApiRequest(
     const preset = presetIdParam
       ? settings.halftone_presets.find((p) => p.preset_id === presetIdParam) || null
       : null;
-    const shopName = settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal';
+    const shopName = settings.shop_name.trim() || resolveAppTitle(settings, env);
 
     const payload = generateVietQRPayload({
       bin: bank.bin,
@@ -1314,7 +1798,7 @@ async function handleApiRequest(
 
     const edgeCache = isOwnedAccount ? getEdgeCache() : undefined;
     const cacheKey = edgeCache
-      ? new Request(`https://qr-cache.pay-personal.local/png/v1/${encodeURIComponent(etagHash)}`)
+      ? new Request(`https://qr-cache.finmark.local/png/v1/${encodeURIComponent(etagHash)}`)
       : undefined;
     if (edgeCache && cacheKey) {
       const cached = await edgeCache.match(cacheKey);
@@ -1393,7 +1877,7 @@ async function handleApiRequest(
 
     const edgeCache = isOwnedAccount ? getEdgeCache() : undefined;
     const cacheKey = edgeCache
-      ? new Request(`https://qr-cache.pay-personal.local/svg/v1/${encodeURIComponent(etagHash)}`)
+      ? new Request(`https://qr-cache.finmark.local/svg/v1/${encodeURIComponent(etagHash)}`)
       : undefined;
     if (edgeCache && cacheKey) {
       const cached = await edgeCache.match(cacheKey);
@@ -1424,10 +1908,10 @@ async function handleApiRequest(
 
   // ─── Open API v1 & WebSocket Hibernation Stream (/api/v1/*) ─────────────
   if (path.startsWith('/api/v1/')) {
-    let appTitle = env.APP_TITLE || 'Pay Personal';
+    const v1Settings = await getSettings(env.DB, env);
+    let appTitle = resolveAppTitle(v1Settings, env);
     if (method === 'GET' && path === '/api/v1/openapi.json') {
-      const settings = await getSettings(env.DB, env);
-      appTitle = settings.shop_name.trim() || appTitle;
+      appTitle = v1Settings.shop_name.trim() || appTitle;
     }
     return handleOpenApiV1Request(request, env, {
       securityHeaders: SECURITY_HEADERS,
@@ -1648,7 +2132,7 @@ async function handleApiRequest(
 
     const edgeCache = getEdgeCache();
     const cacheKey = edgeCache
-      ? new Request(`https://tts-cache.pay-personal.local/v2/${encodeURIComponent(ttsHash)}`)
+      ? new Request(`https://tts-cache.finmark.local/v2/${encodeURIComponent(ttsHash)}`)
       : undefined;
     if (edgeCache && cacheKey) {
       const cached = await edgeCache.match(cacheKey);
@@ -1841,9 +2325,217 @@ async function handleVisionVerifyReceipt(params: {
   if (!adminAuth.authenticated) {
     return json({ error: 'Phiên đăng nhập hết hạn hoặc chưa xác thực' }, 401);
   }
+  if (
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    method !== 'OPTIONS' &&
+    !isSameOriginMutation(request, url.origin)
+  ) {
+    return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+  }
 
   await ensureSchema(env.DB);
   const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
+
+  if (path === '/api/auth/passkeys' || path.startsWith('/api/auth/passkeys/')) {
+    const pkBody = method === 'POST' ? await readJsonBody<Record<string, unknown>>(request, 65536) : {};
+    if (method === 'POST' && path === '/api/auth/passkeys/register/options' && adminAuth.authMethod !== 'cf_access') {
+      const pkRateKey = `pk_reg:${getClientIp(request)}`;
+      const pkRate = await checkLoginRateLimit(env.DB, pkRateKey);
+      if (!pkRate.allowed) {
+        return json(
+          { error: `Thử sai quá nhiều lần. Vui lòng thử lại sau ${pkRate.retryAfterSec} giây.` },
+          429,
+          { 'Retry-After': String(pkRate.retryAfterSec) },
+        );
+      }
+      const currentPw = typeof pkBody.current_password === 'string' ? pkBody.current_password : '';
+      if (!currentPw || !(await verifyAdminPasswordInput(currentPw, adminSecrets))) {
+        await recordLoginFailure(env.DB, pkRateKey);
+        return json({ error: 'Vui lòng nhập đúng mật khẩu quản trị hiện tại để thêm passkey.' }, 401);
+      }
+      await clearLoginFailures(env.DB, pkRateKey);
+    }
+    const [status, data] = await passkeyRequest(env.DB, {
+      path,
+      method,
+      origin: url.origin,
+      appTitle: resolveAppTitle(await getSettings(env.DB, env), env),
+      sessionId: adminAuth.currentSessionId ?? (adminAuth.accessEmail ? `access:${adminAuth.accessEmail}` : undefined),
+      body: pkBody,
+    });
+    return json(data, status);
+  }
+
+  if (method === 'GET' && path === '/api/auth/mfa/status') {
+    const mfaConfig = await getMfaConfig(env.DB);
+    return json({
+      enabled: mfaConfig.enabled,
+      recovery_remaining: mfaConfig.recoveryHashes.length,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/setup') {
+    const [settings, secrets, existingMfa] = await Promise.all([
+      getSettings(env.DB, env),
+      resolveRuntimeSecrets(env.DB, env),
+      getMfaConfig(env.DB),
+    ]);
+    let reauthVerified = false;
+    if (existingMfa.enabled && existingMfa.secret) {
+      const clientIp = getClientIp(request);
+      const rate = await checkLoginRateLimit(env.DB, clientIp);
+      if (!rate.allowed) {
+        return json(
+          { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+          429,
+          { 'Retry-After': String(rate.retryAfterSec) },
+        );
+      }
+      const body = await readJsonBody<{ current_code?: string }>(request, 4096).catch(() => ({ current_code: '' }));
+      const rawCurrent = String(body.current_code || '').trim();
+      const codeOk = rawCurrent ? await verifyTotpCode(existingMfa.secret, rawCurrent) : false;
+      const recoveryOk =
+        !codeOk && rawCurrent
+          ? (await verifyAndConsumeRecoveryCode(rawCurrent, existingMfa.recoveryHashes)).matched
+          : false;
+      if (!codeOk && !recoveryOk) {
+        await recordLoginFailure(env.DB, clientIp);
+        return json({ error: '2FA đang bật. Vui lòng nhập mã OTP hiện tại hoặc mã khôi phục để thiết lập lại.' }, 401);
+      }
+      await clearLoginFailures(env.DB, clientIp);
+      reauthVerified = true;
+    }
+    const secret = generateTotpSecret(20);
+    const issuer = resolveAppTitle(settings, env) || 'Finmark';
+    const accountName = adminAuth.accessEmail || url.hostname || 'admin';
+    const otpauthUri = buildOtpAuthUri({ secret, issuer, accountName });
+    const svg = await QRCode.toString(otpauthUri, {
+      type: 'svg',
+      margin: 2,
+      width: 220,
+      errorCorrectionLevel: 'M',
+    });
+    const qrDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    const setupToken = await signMfaToken(
+      { purpose: 'mfa_setup', exp: Date.now() + 10 * 60_000, secret, reauth_verified: reauthVerified },
+      secrets.sessionSecret,
+    );
+    return json({
+      secret,
+      otpauth_uri: otpauthUri,
+      qr_data_url: qrDataUrl,
+      setup_token: setupToken,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/enable') {
+    const body = await readJsonBody<{ setup_token?: string; code?: string; current_code?: string }>(request, 4096);
+    const [secrets, existingMfa] = await Promise.all([
+      resolveRuntimeSecrets(env.DB, env),
+      getMfaConfig(env.DB),
+    ]);
+    const setupPayload = await verifyMfaToken(
+      String(body.setup_token || ''),
+      'mfa_setup',
+      secrets.sessionSecret,
+    );
+    if (!setupPayload || !setupPayload.secret) {
+      return json({ error: 'Phiên thiết lập QR đã hết hạn. Vui lòng tạo mã QR mới.' }, 400);
+    }
+    if (existingMfa.enabled && existingMfa.secret && !setupPayload.reauth_verified) {
+      const rawCurrent = String(body.current_code || '').trim();
+      const currentOk = rawCurrent ? await verifyTotpCode(existingMfa.secret, rawCurrent) : false;
+      const recoveryOk =
+        !currentOk && rawCurrent
+          ? (await verifyAndConsumeRecoveryCode(rawCurrent, existingMfa.recoveryHashes)).matched
+          : false;
+      if (!currentOk && !recoveryOk) {
+        return json({ error: '2FA đang bật. Cần xác minh mã OTP hiện tại trước khi thay đổi.' }, 401);
+      }
+    }
+    const validOtp = await verifyTotpCode(setupPayload.secret, String(body.code || ''));
+    if (!validOtp) {
+      return json({ error: 'Mã OTP 6 số chưa khớp. Hãy kiểm tra đồng hồ thiết bị và thử lại.' }, 400);
+    }
+    const recoveryCodes = generateRecoveryCodes(8);
+    const recoveryHashes = await hashRecoveryCodes(recoveryCodes);
+    await saveMfaConfig(env.DB, {
+      secret: setupPayload.secret,
+      recoveryHashes,
+    });
+    return json({
+      ok: true,
+      enabled: true,
+      recovery_codes: recoveryCodes,
+      recovery_remaining: recoveryCodes.length,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/recovery-codes') {
+    const clientIp = getClientIp(request);
+    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    if (!rate.allowed) {
+      return json(
+        { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ code?: string }>(request, 4096);
+    const mfaConfig = await getMfaConfig(env.DB);
+    if (!mfaConfig.enabled || !mfaConfig.secret) {
+      return json({ error: 'Xác thực 2 lớp chưa được bật.' }, 400);
+    }
+    const rawCode = String(body.code || '').trim();
+    const codeOk = rawCode ? await verifyTotpCode(mfaConfig.secret, rawCode) : false;
+    const recoveryOk =
+      !codeOk && rawCode
+        ? (await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes)).matched
+        : false;
+    if (!codeOk && !recoveryOk) {
+      await recordLoginFailure(env.DB, clientIp);
+      return json({ error: 'Vui lòng nhập đúng mã OTP 6 số hoặc mã khôi phục để tạo lại bộ mã mới.' }, 401);
+    }
+    await clearLoginFailures(env.DB, clientIp);
+    const recoveryCodes = generateRecoveryCodes(8);
+    const recoveryHashes = await hashRecoveryCodes(recoveryCodes);
+    await updateMfaRecoveryHashes(env.DB, recoveryHashes);
+    return json({
+      ok: true,
+      recovery_codes: recoveryCodes,
+      recovery_remaining: recoveryCodes.length,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/auth/mfa/disable') {
+    const clientIp = getClientIp(request);
+    const rate = await checkLoginRateLimit(env.DB, clientIp);
+    if (!rate.allowed) {
+      return json(
+        { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ code?: string }>(request, 4096);
+    const mfaConfig = await getMfaConfig(env.DB);
+    if (mfaConfig.enabled && mfaConfig.secret) {
+      const rawCode = String(body.code || '').trim();
+      const codeOk = rawCode ? await verifyTotpCode(mfaConfig.secret, rawCode) : false;
+      const recoveryOk =
+        !codeOk && rawCode
+          ? (await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes)).matched
+          : false;
+      if (!codeOk && !recoveryOk) {
+        await recordLoginFailure(env.DB, clientIp);
+        return json({ error: 'Vui lòng nhập đúng mã OTP 6 số hoặc mã khôi phục để tắt 2FA.' }, 401);
+      }
+      await clearLoginFailures(env.DB, clientIp);
+    }
+    await disableMfaConfig(env.DB);
+    return json({ ok: true, enabled: false });
+  }
 
   if (method === 'GET' && path === '/api/system/version') {
     const force = url.searchParams.get('force') === '1';
@@ -1897,15 +2589,71 @@ async function handleVisionVerifyReceipt(params: {
       skipped_inbound_24h: countOf(skipInbRes),
       mcp_enabled: settings.mcp_enabled,
       staff_viewer_enabled: settings.staff_viewer_enabled,
+      ingest_secret_mismatch: Boolean(
+        env.INGEST_SECRET?.trim() && env.INGEST_SECRET.trim() !== settings.ingest_api_key,
+      ),
       edge_capabilities: getEdgeCapabilities(env),
     };
     return json({ data: snapshot });
   }
 
-  if (method === 'POST' && path === '/api/vision/verify-receipt') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
+  if (method === 'POST' && path === '/api/vision/extract-receipt') {
+    const receiptRate = await consumeActionRateLimit(env.DB, `rcpt_extract:${getClientIp(request)}`, 20, 60);
+    if (!receiptRate.allowed) {
+      return json(
+        { error: `Quét hoá đơn AI quá nhanh. Vui lòng thử lại sau ${receiptRate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(receiptRate.retryAfterSec) },
+      );
     }
+    const body = await readJsonBody<{ image_data_url?: string; hint?: string }>(request, MAX_VISION_JSON_BYTES);
+    try {
+      const settings = await getSettings(env.DB, env);
+      const result = await extractReceiptTransactionWithVision({
+        ai: env.AI,
+        settings,
+        allowLocal,
+        imageDataUrl: body.image_data_url,
+        hint: body.hint,
+      });
+      return json({ data: result });
+    } catch (err) {
+      if (err instanceof VisionInputError) {
+        return json({ error: err.message }, err.status);
+      }
+      return json({ error: err instanceof Error ? err.message : 'Không quét được ảnh hoá đơn' }, 502);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/vision/extract-savings-book') {
+    const sbRate = await consumeActionRateLimit(env.DB, `sb_extract:${getClientIp(request)}`, 25, 60);
+    if (!sbRate.allowed) {
+      return json(
+        { error: `Quét sổ tiết kiệm AI quá nhanh. Vui lòng thử lại sau ${sbRate.retryAfterSec} giây.` },
+        429,
+        { 'Retry-After': String(sbRate.retryAfterSec) },
+      );
+    }
+    const body = await readJsonBody<{ image_data_url?: string; hint?: string }>(request, MAX_VISION_JSON_BYTES);
+    try {
+      const settings = await getSettings(env.DB, env);
+      const result = await extractSavingsBookWithVision({
+        ai: env.AI,
+        settings,
+        allowLocal,
+        imageDataUrl: body.image_data_url,
+        hint: body.hint,
+      });
+      return json({ data: result });
+    } catch (err) {
+      if (err instanceof VisionInputError) {
+        return json({ error: err.message }, err.status);
+      }
+      return json({ error: err instanceof Error ? err.message : 'Không quét được ảnh sổ tiết kiệm' }, 502);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/vision/verify-receipt') {
     const visAdminRate = await consumeActionRateLimit(env.DB, `vis_admin:${getClientIp(request)}`, 20, 60);
     if (!visAdminRate.allowed) {
       return json(
@@ -1919,9 +2667,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/vision/scan-menu') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const scanRate = await consumeActionRateLimit(env.DB, `menu_scan:${getClientIp(request)}`, 15, 60);
     if (!scanRate.allowed) {
       return json(
@@ -1952,9 +2697,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/password') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const pwdRateKey = `pwd:${getClientIp(request)}`;
     const rate = await checkLoginRateLimit(env.DB, pwdRateKey);
     if (!rate.allowed) {
@@ -1981,6 +2723,27 @@ async function handleVisionVerifyReceipt(params: {
       );
     }
     const nextSecrets = await resolveRuntimeSecrets(env.DB, env);
+    const nowRevokeIso = new Date().toISOString();
+    const currentSettingsForRevoke = await getSettings(env.DB, env);
+    await ensureSchema(env.DB);
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM admin_passkeys'),
+      env.DB.prepare('DELETE FROM passkey_challenges'),
+      env.DB.prepare('UPDATE mcp_oauth_tokens SET revoked_at = ? WHERE revoked_at IS NULL').bind(nowRevokeIso),
+      env.DB.prepare('DELETE FROM mcp_oauth_codes'),
+      env.DB.prepare('UPDATE api_keys SET is_active = 0, updated_at = ? WHERE is_active = 1').bind(nowRevokeIso),
+    ]);
+    await updateSettings(
+      env.DB,
+      {
+        mcp_api_key: generateRandomSecret('pp_mcp_', 24),
+        ...(currentSettingsForRevoke.staff_viewer_token
+          ? { staff_viewer_token: generateRandomSecret('stf_', 16) }
+          : {}),
+      },
+      env,
+    );
+    invalidateApiKeysCache(env.DB);
     await revokeOtherAdminSessions(env.DB, null);
     await deleteAllOtherAdminPushSubscriptions(env.DB, null);
     const issued = await issueTrackedAdminSession({
@@ -1988,7 +2751,7 @@ async function handleVisionVerifyReceipt(params: {
       env,
       url,
       sessionSecret: nextSecrets.sessionSecret,
-      method: adminAuth.authMethod === 'google' ? 'google' : 'password',
+      method: adminAuth.authMethod === 'google' || adminAuth.authMethod === 'passkey' ? adminAuth.authMethod : 'password',
       email: adminAuth.accessEmail,
     });
     await revokeAdminRealtimeSockets(env, { exceptSessionId: issued.jti });
@@ -2000,9 +2763,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/sessions/revoke-others') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const revoked = await revokeOtherAdminSessions(env.DB, adminAuth.currentSessionId);
     await deleteAllOtherAdminPushSubscriptions(env.DB, adminAuth.currentSessionId);
     await revokeAdminRealtimeSockets(env, { exceptSessionId: adminAuth.currentSessionId });
@@ -2011,9 +2771,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const adminSessionMatch = path.match(/^\/api\/auth\/sessions\/(\d+)$/);
   if (method === 'DELETE' && adminSessionMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const { revoked, sessionId } = await revokeAdminSessionByIdWithInfo(env.DB, Number(adminSessionMatch[1]));
     if (!revoked) {
       return json({ error: 'Không tìm thấy phiên đăng nhập hoặc đã bị thu hồi' }, 404);
@@ -2031,30 +2788,89 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   // Transactions
+  if (method === 'POST' && path === '/api/transactions') {
+    const body = await readJsonBody<{
+      transaction_type?: 'credit' | 'debit';
+      amount?: number;
+      bank_code?: string;
+      bank_name?: string;
+      account_number?: string | null;
+      description?: string;
+      note?: string | null;
+      transaction_date?: string;
+      sender_name?: string | null;
+      exclude_from_report?: boolean;
+      image_data_url?: string | null;
+    }>(request);
+    try {
+      const created = await createManualTransaction(env.DB, {
+        transaction_type: body?.transaction_type === 'credit' ? 'credit' : 'debit',
+        amount: Number(body?.amount || 0),
+        bank_code: body?.bank_code,
+        bank_name: body?.bank_name,
+        account_number: body?.account_number,
+        description: body?.description,
+        note: body?.note ?? null,
+        transaction_date: body?.transaction_date,
+        sender_name: body?.sender_name,
+        exclude_from_report: Boolean(body?.exclude_from_report),
+        image_data_url: body?.image_data_url ?? null,
+      });
+      return json({ ok: true, data: created }, 201);
+    } catch (err) {
+      return json({ ok: false, error: err instanceof Error ? err.message : 'Không thể tạo giao dịch' }, 400);
+    }
+  }
+
   if (method === 'GET' && path === '/api/transactions') {
+    const rv = url.searchParams.get('report_visibility');
+    const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
+    const walletIdParam = Number(url.searchParams.get('wallet_id'));
     const result = await listTransactions(env.DB, {
       page: Number(url.searchParams.get('page') || 1),
       limit: Number(url.searchParams.get('limit') || 30),
       search: url.searchParams.get('search') || undefined,
       bank_code: url.searchParams.get('bank_code') || undefined,
+      wallet_id: Number.isInteger(walletIdParam) && walletIdParam > 0 ? walletIdParam : undefined,
       type: url.searchParams.get('type') || undefined,
       source: url.searchParams.get('source') || undefined,
       webhook_status: url.searchParams.get('webhook_status') || undefined,
       date_from: url.searchParams.get('date_from') || undefined,
       date_to: url.searchParams.get('date_to') || undefined,
+      tag_id: url.searchParams.get('tag_id') ? Number(url.searchParams.get('tag_id')) : undefined,
+      tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
+      report_visibility: reportVisibility,
     });
     return json(result);
   }
 
+  if (method === 'POST' && path === '/api/transactions/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importTransactionsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV giao dịch' }, 400);
+    }
+  }
+
   if (method === 'GET' && path === '/api/transactions/export.csv') {
+    const rv = url.searchParams.get('report_visibility');
+    const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
+    const tagIdParam = Number(url.searchParams.get('tag_id'));
+    const walletIdParam = Number(url.searchParams.get('wallet_id'));
     const csv = await exportTransactionsCsv(env.DB, {
       search: url.searchParams.get('search') || undefined,
       bank_code: url.searchParams.get('bank_code') || undefined,
+      wallet_id: Number.isInteger(walletIdParam) && walletIdParam > 0 ? walletIdParam : undefined,
       type: url.searchParams.get('type') || undefined,
       source: url.searchParams.get('source') || undefined,
       webhook_status: url.searchParams.get('webhook_status') || undefined,
       date_from: url.searchParams.get('date_from') || undefined,
       date_to: url.searchParams.get('date_to') || undefined,
+      tag_id: Number.isInteger(tagIdParam) && tagIdParam > 0 ? tagIdParam : undefined,
+      tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
+      report_visibility: reportVisibility,
     });
     return new Response(csv, {
       status: 200,
@@ -2065,6 +2881,266 @@ async function handleVisionVerifyReceipt(params: {
         ...SECURITY_HEADERS,
       },
     });
+  }
+
+  if (path === '/api/transaction-tags') {
+    if (method === 'GET') {
+      return json({ data: await listTransactionTags(env.DB) });
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody<{ name?: string; color?: string }>(request);
+      try {
+        const tag = await createTransactionTag(env.DB, {
+          name: body?.name || '',
+          color: body?.color,
+        });
+        return json({ data: tag }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể tạo thẻ' }, 400);
+      }
+    }
+  }
+
+  const tagIdMatch = path.match(/^\/api\/transaction-tags\/(\d+)$/);
+  if (method === 'DELETE' && tagIdMatch) {
+    const deleted = await deleteTransactionTag(env.DB, Number(tagIdMatch[1]));
+    if (!deleted) return json({ error: 'Không tìm thấy thẻ' }, 404);
+    return json({ ok: true });
+  }
+
+  // ── Quản lý Vay / Nợ (Debts & Loans) ───────────────────────────────────────
+  if (method === 'GET' && path === '/api/debts') {
+    const data = await listDebts(env.DB, {
+      direction: url.searchParams.get('direction') || undefined,
+      status: url.searchParams.get('status') || undefined,
+      q: url.searchParams.get('q') || undefined,
+    });
+    return json(data);
+  }
+
+  if (method === 'GET' && path === '/api/bank-accounts/export.csv') {
+    const csv = await exportBankAccountsCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="tai-khoan-ngan-hang-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/bank-accounts/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importBankAccountsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV tài khoản ngân hàng' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/credit-cards/export.csv') {
+    const csv = await exportCreditCardsCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="the-tin-dung-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/credit-cards/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importCreditCardsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV thẻ tín dụng' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/wallets/export.csv') {
+    const csv = await exportWalletsCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="vi-tien-mat-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/wallets/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importWalletsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV ví' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/savings-books/export.csv') {
+    const csv = await exportSavingsBooksCsv(env.DB);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="so-tiet-kiem-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/savings-books/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importSavingsBooksCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV sổ tiết kiệm' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/debts/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importDebtsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV vay nợ' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/debts/export.csv') {
+    const csv = await exportDebtsCsv(env.DB, {
+      direction: url.searchParams.get('direction') || undefined,
+      status: url.searchParams.get('status') || undefined,
+      q: url.searchParams.get('q') || undefined,
+    });
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="so-vay-no-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/debts') {
+    try {
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!body) return json({ ok: false, error: 'Dữ liệu không hợp lệ' }, 400);
+      const created = await createDebt(env.DB, {
+        direction: body.direction === 'borrow' ? 'borrow' : 'lend',
+        counterparty_name: String(body.counterparty_name || ''),
+        counterparty_phone: body.counterparty_phone ? String(body.counterparty_phone) : '',
+        title: String(body.title || ''),
+        principal_amount: Number(body.principal_amount || 0),
+        interest_rate: body.interest_rate != null ? Number(body.interest_rate) : 0,
+        started_at: body.started_at ? String(body.started_at) : undefined,
+        due_date: body.due_date ? String(body.due_date) : null,
+        note: body.note ? String(body.note) : '',
+        linked_transaction_id: body.linked_transaction_id ? Number(body.linked_transaction_id) : null,
+        create_transaction: Boolean(body.create_transaction),
+      });
+      return json(created, 201);
+    } catch (err) {
+      return json({ ok: false, error: err instanceof Error ? err.message : 'Không thể tạo khoản vay/nợ' }, 400);
+    }
+  }
+
+  const debtPaymentDelMatch = path.match(/^\/api\/debts\/(\d+)\/payments\/(\d+)$/);
+  if (debtPaymentDelMatch && method === 'DELETE') {
+    const debtId = Number(debtPaymentDelMatch[1]);
+    const paymentId = Number(debtPaymentDelMatch[2]);
+    const updated = await deleteDebtPayment(env.DB, debtId, paymentId);
+    if (!updated) return json({ ok: false, error: 'Không tìm thấy khoản vay/nợ' }, 404);
+    return json(updated);
+  }
+
+  const debtPaymentMatch = path.match(/^\/api\/debts\/(\d+)\/payments$/);
+  if (debtPaymentMatch && method === 'POST') {
+    try {
+      const debtId = Number(debtPaymentMatch[1]);
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!body) return json({ ok: false, error: 'Dữ liệu không hợp lệ' }, 400);
+      const updated = await addDebtPayment(env.DB, debtId, {
+        amount: Number(body.amount || 0),
+        paid_at: body.paid_at ? String(body.paid_at) : undefined,
+        note: body.note ? String(body.note) : '',
+        linked_transaction_id: body.linked_transaction_id ? Number(body.linked_transaction_id) : null,
+        create_transaction: Boolean(body.create_transaction),
+      });
+      if (!updated) return json({ ok: false, error: 'Không tìm thấy khoản vay/nợ' }, 404);
+      return json(updated);
+    } catch (err) {
+      return json({ ok: false, error: err instanceof Error ? err.message : 'Không thể ghi nhận thanh toán' }, 400);
+    }
+  }
+
+  const debtItemMatch = path.match(/^\/api\/debts\/(\d+)$/);
+  if (debtItemMatch) {
+    const debtId = Number(debtItemMatch[1]);
+    if (method === 'GET') {
+      const item = await getDebtById(env.DB, debtId);
+      if (!item) return json({ ok: false, error: 'Không tìm thấy khoản vay/nợ' }, 404);
+      return json(item);
+    }
+    if (method === 'PATCH') {
+      try {
+        const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!body) return json({ ok: false, error: 'Dữ liệu không hợp lệ' }, 400);
+        const updated = await updateDebt(env.DB, debtId, {
+          direction: body.direction === 'borrow' ? 'borrow' : body.direction === 'lend' ? 'lend' : undefined,
+          counterparty_name: body.counterparty_name !== undefined ? String(body.counterparty_name) : undefined,
+          counterparty_phone: body.counterparty_phone !== undefined ? String(body.counterparty_phone) : undefined,
+          title: body.title !== undefined ? String(body.title) : undefined,
+          principal_amount: body.principal_amount !== undefined ? Number(body.principal_amount) : undefined,
+          interest_rate: body.interest_rate !== undefined ? Number(body.interest_rate) : undefined,
+          started_at: body.started_at !== undefined ? String(body.started_at) : undefined,
+          due_date: body.due_date !== undefined ? (body.due_date ? String(body.due_date) : null) : undefined,
+          note: body.note !== undefined ? String(body.note) : undefined,
+          status: typeof body.status === 'string' ? (body.status as 'open' | 'partial' | 'settled' | 'cancelled') : undefined,
+        });
+        if (!updated) return json({ ok: false, error: 'Không tìm thấy khoản vay/nợ' }, 404);
+        return json(updated);
+      } catch (err) {
+        return json({ ok: false, error: err instanceof Error ? err.message : 'Không thể cập nhật khoản vay/nợ' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      const ok = await deleteDebt(env.DB, debtId);
+      if (!ok) return json({ ok: false, error: 'Không tìm thấy khoản vay/nợ' }, 404);
+      return json({ ok: true, id: debtId });
+    }
+  }
+
+  if (method === 'POST' && path === '/api/transactions/bulk-tag') {
+    const body = await readJsonBody<{ ids?: number[]; tag_id?: number; action?: 'add' | 'remove' }>(request);
+    const updated = await bulkTagTransactions(
+      env.DB,
+      Array.isArray(body?.ids) ? body.ids : [],
+      Number(body?.tag_id || 0),
+      body?.action === 'remove' ? 'remove' : 'add',
+    );
+    return json({ ok: true, updated });
+  }
+
+  const txTagsMatch = path.match(/^\/api\/transactions\/(\d+)\/tags$/);
+  if (method === 'PUT' && txTagsMatch) {
+    const body = await readJsonBody<{ tag_ids?: number[] }>(request);
+    const tags = await setTransactionTags(
+      env.DB,
+      Number(txTagsMatch[1]),
+      Array.isArray(body?.tag_ids) ? body.tag_ids : [],
+    );
+    return json({ ok: true, data: tags });
   }
 
   if (method === 'POST' && path === '/api/transactions/bulk-delete') {
@@ -2082,6 +3158,16 @@ async function handleVisionVerifyReceipt(params: {
         const chunk = ids.slice(i, i + 90);
         const placeholders = chunk.map(() => '?').join(', ');
         statements.push(
+          env.DB.prepare(
+            `UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id IN (${placeholders})`,
+          ).bind(...chunk),
+          env.DB.prepare(`UPDATE savings_books SET linked_open_tx_id = NULL WHERE linked_open_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE savings_books SET linked_interest_tx_id = NULL WHERE linked_interest_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE savings_books SET linked_settle_tx_id = NULL WHERE linked_settle_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE wallet_transfers SET debit_tx_id = NULL WHERE debit_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE wallet_transfers SET credit_tx_id = NULL WHERE credit_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id IN (${placeholders})`).bind(...chunk),
+          env.DB.prepare(`DELETE FROM transaction_tag_links WHERE transaction_id IN (${placeholders})`).bind(...chunk),
           env.DB.prepare(`DELETE FROM webhook_deliveries WHERE transaction_id IN (${placeholders})`).bind(...chunk),
           env.DB.prepare(`DELETE FROM transactions WHERE id IN (${placeholders})`).bind(...chunk),
         );
@@ -2154,6 +3240,16 @@ async function handleVisionVerifyReceipt(params: {
     }
     if (method === 'DELETE' && !action) {
       await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id = ?",
+        ).bind(txId),
+        env.DB.prepare('UPDATE savings_books SET linked_open_tx_id = NULL WHERE linked_open_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE savings_books SET linked_interest_tx_id = NULL WHERE linked_interest_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE savings_books SET linked_settle_tx_id = NULL WHERE linked_settle_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE wallet_transfers SET debit_tx_id = NULL WHERE debit_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE wallet_transfers SET credit_tx_id = NULL WHERE credit_tx_id = ?').bind(txId),
+        env.DB.prepare('UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id = ?').bind(txId),
+        env.DB.prepare('DELETE FROM transaction_tag_links WHERE transaction_id = ?').bind(txId),
         env.DB.prepare('DELETE FROM webhook_deliveries WHERE transaction_id = ?').bind(txId),
         env.DB.prepare('DELETE FROM transactions WHERE id = ?').bind(txId),
       ]);
@@ -2163,7 +3259,7 @@ async function handleVisionVerifyReceipt(params: {
       const detail = await getTransactionDetail(env.DB, txId);
       if (!detail) return json({ error: 'Không tìm thấy giao dịch' }, 404);
       const settings = await getSettings(env.DB, env);
-      await retryTransactionDeliveries(env.DB, detail, settings, allowLocal);
+      const retryResult = await retryTransactionDeliveries(env.DB, detail, settings, allowLocal);
       await syncRealtimeAlarmFromDb(env);
       const updatedDetail = await getTransactionDetail(env.DB, txId);
       if (updatedDetail) {
@@ -2173,28 +3269,145 @@ async function handleVisionVerifyReceipt(params: {
           deliveries: [],
         });
       }
-      return json({ ok: true, data: updatedDetail });
+      return json({ ok: true, data: updatedDetail, telegram: retryResult.telegram });
     }
   }
 
   // Inbound Events
   if (method === 'GET' && path === '/api/inbound-events') {
     const summary = url.searchParams.get('view') === 'summary';
+    const boxParam = url.searchParams.get('box');
+    const box = boxParam === 'inbox' || boxParam === 'spam' ? boxParam : undefined;
     const data = await listInboundEvents(env.DB, {
       channel: url.searchParams.get('channel') || undefined,
       status: url.searchParams.get('status') || undefined,
+      box,
+      q: url.searchParams.get('q') || undefined,
       limit: Number(url.searchParams.get('limit') || 60),
+      offset: Number(url.searchParams.get('offset') || 0),
       includePayload: !summary,
     });
     return json({ data });
   }
 
+  if (method === 'POST' && path === '/api/inbound-events/bulk-reparse') {
+    const body = await readJsonBody<{ ids?: number[] }>(request);
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(body?.ids) ? body.ids : [])
+          .map((n) => Math.floor(Number(n)))
+          .filter((n) => Number.isInteger(n) && n > 0),
+      ),
+    ).slice(0, 30);
+    if (ids.length === 0) {
+      return json({ error: 'Vui lòng chọn ít nhất 1 tin nhắn để phân tích' }, 400);
+    }
+    let processed = 0;
+    let skipped = 0;
+    let duplicate = 0;
+    let alreadyLinked = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        const res = await reparseInboundEventWithAi({
+          db: env.DB,
+          env,
+          eventId: id,
+          waitUntil,
+        });
+        if (res.status === 'processed') processed++;
+        else if (res.status === 'duplicate') duplicate++;
+        else if (res.status === 'already_linked') alreadyLinked++;
+        else skipped++;
+      } catch {
+        failed++;
+      }
+    }
+    return json({
+      ok: true,
+      total: ids.length,
+      processed,
+      skipped,
+      duplicate,
+      already_linked: alreadyLinked,
+      failed,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/inbound-events/bulk-delete') {
+    const body = await readJsonBody<{
+      ids?: number[];
+      channel?: string;
+      status?: string;
+      all?: boolean;
+      delete_transaction?: boolean;
+    }>(request);
+    const result = await bulkDeleteInboundEvents(env.DB, {
+      ids: body?.ids,
+      channel: body?.channel,
+      status: body?.status,
+      all: body?.all,
+      deleteTransaction: Boolean(body?.delete_transaction),
+    });
+    return json({
+      ok: true,
+      deleted: result.deleted,
+      deleted_transactions: result.deletedTransactions,
+    });
+  }
+
   const inboundReadMatch = path.match(/^\/api\/inbound-events\/(\d+)$/);
-  if (method === 'GET' && inboundReadMatch) {
-    const row = await getInboundEvent(env.DB, Number(inboundReadMatch[1]));
-    if (!row) return json({ error: 'Không tìm thấy thư' }, 404);
-    const mail = row.channel === 'email' ? parseStoredMail(row.payload_json) : null;
-    return json({ data: row, mail });
+  if (inboundReadMatch) {
+    const evId = Number(inboundReadMatch[1]);
+    if (method === 'GET') {
+      const row = await getInboundEvent(env.DB, evId);
+      if (!row) return json({ error: 'Không tìm thấy tin đến' }, 404);
+      const mail = row.channel === 'email' ? parseStoredMail(row.payload_json) : null;
+      let webhook_payload: string | null = null;
+      if (row.channel !== 'email' && row.payload_json) {
+        try {
+          webhook_payload = JSON.stringify(JSON.parse(row.payload_json), null, 2);
+        } catch {
+          webhook_payload = row.payload_json;
+        }
+      }
+      return json({ data: row, mail, webhook_payload });
+    }
+    if (method === 'DELETE') {
+      const deleteTransaction = url.searchParams.get('delete_transaction') === '1' || url.searchParams.get('delete_transaction') === 'true';
+      const result = await deleteInboundEvent(env.DB, evId, { deleteTransaction });
+      if (!result.deleted) return json({ error: 'Không tìm thấy tin đến' }, 404);
+      return json({ ok: true, deleted_transactions: result.deletedTransactions });
+    }
+  }
+
+  const markSpamMatch = path.match(/^\/api\/inbound-events\/(\d+)\/mark-spam$/);
+  if (method === 'POST' && markSpamMatch) {
+    const evId = Number(markSpamMatch[1]);
+    await env.DB
+      .prepare(
+        "UPDATE inbound_events SET status = 'skipped', error_message = 'Đã chuyển vào hộp thư Spam' WHERE id = ? AND transaction_id IS NULL",
+      )
+      .bind(evId)
+      .run();
+    return json({ ok: true });
+  }
+
+  const reparseMatch = path.match(/^\/api\/inbound-events\/(\d+)\/reparse$/);
+  if (method === 'POST' && reparseMatch) {
+    try {
+      const body = await readJsonBody<{ force?: boolean }>(request).catch(() => null);
+      const res = await reparseInboundEventWithAi({
+        db: env.DB,
+        env,
+        eventId: Number(reparseMatch[1]),
+        forceOverrideDuplicate: Boolean(body?.force),
+        waitUntil,
+      });
+      return json(res);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không phân tích lại được tin này' }, 400);
+    }
   }
 
   const dismissMatch = path.match(/^\/api\/inbound-events\/(\d+)\/dismiss$/);
@@ -2328,6 +3541,169 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   // Bank Accounts (for VietQR)
+  if (method === 'GET' && path === '/api/precious/overview') {
+    return json({ data: await listPreciousOverview(env.DB, env) });
+  }
+
+  if (method === 'POST' && path === '/api/precious/telegram-test') {
+    const res = await sendPreciousTelegramAlertIfDue(env.DB, env, Date.now(), true);
+    if (!res.sent) {
+      return json({ error: res.reason || 'Không gửi được tin nhắn Telegram' }, 400);
+    }
+    return json({ data: res });
+  }
+
+  if (method === 'POST' && path === '/api/precious/sync') {
+    const syncRes = await syncPreciousMarketPrices(env.DB, env);
+    const overview = await listPreciousOverview(env.DB, env);
+    return json({ data: { ...overview, sync_result: syncRes } });
+  }
+
+  if (method === 'POST' && path === '/api/precious/quotes') {
+    const body = await readJsonBody<{
+      code?: string;
+      asset_type: 'gold' | 'silver' | 'fx' | 'world';
+      name: string;
+      unit: string;
+      buy_price: number;
+      sell_price: number;
+    }>(request);
+    try {
+      const saved = await upsertManualPreciousQuote(env.DB, body);
+      return json({ data: saved }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi lưu giá thủ công' }, 400);
+    }
+  }
+
+  if (method === 'DELETE' && path.startsWith('/api/precious/quotes/')) {
+    const code = decodeURIComponent(path.slice('/api/precious/quotes/'.length));
+    await deletePreciousQuote(env.DB, code);
+    return json({ data: { ok: true } });
+  }
+
+  if (method === 'POST' && path === '/api/precious/holdings/bulk-brand') {
+    const body = await readJsonBody<{
+      ids?: number[];
+      quote_code?: string;
+      brand_name?: string;
+      update_brand_name?: boolean;
+    }>(request);
+    try {
+      const result = await bulkAssignPreciousHoldingBrand(env.DB, {
+        ids: Array.isArray(body.ids) ? body.ids : [],
+        quote_code: body.quote_code,
+        brand_name: body.brand_name,
+        update_brand_name: body.update_brand_name,
+      });
+      return json({ data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi gắn thương hiệu hàng loạt' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/precious/holdings/import.csv') {
+    const body = await readJsonBody<{ csv?: string }>(request);
+    try {
+      const result = await importPreciousHoldingsCsv(env.DB, String(body.csv || ''));
+      return json({ data: result }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi nhập CSV Sổ Vàng & Bạc' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/precious/holdings') {
+    const body = await readJsonBody<{
+      asset_type: 'gold' | 'silver' | 'fx';
+      action?: 'buy' | 'sell';
+      quote_code: string;
+      brand_name: string;
+      quantity: number;
+      unit: string;
+      unit_price: number;
+      trade_date: string;
+      note?: string | null;
+      image_data_url?: string | null;
+      is_hidden?: boolean;
+    }>(request);
+    try {
+      const created = await createPreciousHolding(env.DB, body);
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi lưu giao dịch tích lũy' }, 400);
+    }
+  }
+
+  const holdingMatch = path.match(/^\/api\/precious\/holdings\/(\d+)$/);
+  if (holdingMatch) {
+    const holdingId = Number(holdingMatch[1]);
+    if (method === 'PATCH') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updatePreciousHolding(env.DB, holdingId, body);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật giao dịch' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      await deletePreciousHolding(env.DB, holdingId);
+      return json({ data: { ok: true } });
+    }
+  }
+
+  if (method === 'POST' && path === '/api/precious/sources') {
+    const body = await readJsonBody<{
+      name: string;
+      asset_type: 'gold' | 'silver' | 'fx' | 'world';
+      url: string;
+      config?: Record<string, unknown>;
+    }>(request);
+    try {
+      const created = await createCustomPreciousSource(env.DB, body);
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi thêm nguồn giá' }, 400);
+    }
+  }
+
+  const sourceTestMatch = path.match(/^\/api\/precious\/sources\/(\d+)\/test$/);
+  if (sourceTestMatch && method === 'POST') {
+    const srcId = Number(sourceTestMatch[1]);
+    try {
+      const res = await testPreciousSource(env.DB, srcId);
+      return json({ data: res });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Test nguồn thất bại' }, 400);
+    }
+  }
+
+  const sourceMatch = path.match(/^\/api\/precious\/sources\/(\d+)$/);
+  if (sourceMatch) {
+    const srcId = Number(sourceMatch[1]);
+    if (method === 'PATCH') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updatePreciousSource(env.DB, srcId, body);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật nguồn' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      try {
+        await deletePreciousSource(env.DB, srcId);
+        return json({ data: { ok: true } });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể xóa nguồn' }, 400);
+      }
+    }
+  }
+
+  if (method === 'GET' && path === '/api/known-accounts') {
+    return json({ data: await listKnownAccounts(env.DB) });
+  }
+
   if (path === '/api/bank-accounts') {
     if (method === 'GET') {
       return json({ data: await listBankAccounts(env.DB) });
@@ -2335,30 +3711,78 @@ async function handleVisionVerifyReceipt(params: {
     if (method === 'POST') {
       const body = await readJsonBody<{
         bank_code?: string;
+        bank_name?: string;
+        bank_bin?: string;
         account_number?: string;
         account_holder?: string;
         default_prefix?: string;
+        aliases?: string[] | string;
+        account_type?: string;
+        credit_limit?: number;
+        statement_day?: number | null;
+        payment_due_day?: number | null;
+        cashback_rate_pct?: number;
+        cashback_cap_monthly?: number;
+        due_reminder_enabled?: boolean;
+        due_reminder_days_before?: number;
         is_default?: boolean;
       }>(request);
-      const bank = findBank(body.bank_code);
+      const matchedBank = findBank(body.bank_code);
+      const customCode = String(body.bank_code || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '');
+      const bank = matchedBank || (customCode ? {
+        code: customCode,
+        bin: String(body.bank_bin || '').trim(),
+        shortName: String(body.bank_name || '').trim() || customCode,
+      } : null);
       const accNum = normalizeAccountNumber(body.account_number);
       if (!bank || !accNum || !body.account_holder?.trim()) {
-        return json({ error: 'Vui lòng chọn ngân hàng, số tài khoản và tên chủ tài khoản' }, 400);
+        return json({ error: 'Vui lòng nhập ngân hàng/tổ chức phát hành, số tài khoản và tên chủ tài khoản' }, 400);
       }
+      const accType =
+        body.account_type === 'credit_card' || body.account_type === 'ewallet' ? body.account_type : 'bank';
+      const creditLimit =
+        accType === 'credit_card' ? Math.max(0, Math.round(Number(body.credit_limit || 0))) : 0;
+      const clampDay = (val: unknown): number | null => {
+        if (val === null || val === undefined || val === '') return null;
+        const n = Math.trunc(Number(val));
+        return Number.isFinite(n) && n >= 1 && n <= 31 ? n : null;
+      };
+      const stmtDay = accType === 'credit_card' ? clampDay(body.statement_day) ?? 25 : null;
+      const dueDay = accType === 'credit_card' ? clampDay(body.payment_due_day) ?? 10 : null;
+      const cashbackRate = accType === 'credit_card' ? Math.max(0, Math.min(100, Number(body.cashback_rate_pct || 0))) : 0;
+      const cashbackCap = accType === 'credit_card' ? Math.max(0, Math.round(Number(body.cashback_cap_monthly || 0))) : 0;
+      const dueRemEnabled = accType === 'credit_card' && Boolean(body.due_reminder_enabled) ? 1 : 0;
+      const dueRemDays = accType === 'credit_card' && body.due_reminder_days_before !== undefined
+        ? Math.max(0, Math.min(30, Math.round(Number(body.due_reminder_days_before))))
+        : 3;
+      const aliases = parseAccountAliases(body.aliases);
       const nowIso = new Date().toISOString();
       const insertStmt = env.DB
         .prepare(
           `INSERT INTO bank_accounts (
-            bank_code, bank_bin, bank_name, account_number, account_holder, default_prefix, is_default, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            bank_code, bank_bin, bank_name, account_number, account_holder, default_prefix,
+            aliases_json, account_type, credit_limit, statement_day, payment_due_day, cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before, is_default, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(
           bank.code,
           bank.bin,
-          bank.shortName,
+          body.bank_name?.trim() || bank.shortName,
           accNum,
           body.account_holder.trim().toUpperCase(),
           (body.default_prefix || 'DH').trim().toUpperCase(),
+          JSON.stringify(aliases),
+          accType,
+          creditLimit,
+          stmtDay,
+          dueDay,
+          cashbackRate,
+          cashbackCap,
+          dueRemEnabled,
+          dueRemDays,
           body.is_default ? 1 : 0,
           nowIso,
         );
@@ -2387,9 +3811,395 @@ async function handleVisionVerifyReceipt(params: {
     invalidateBankAccountsCache(env.DB);
     return json({ data: await listBankAccounts(env.DB) });
   }
-  if (method === 'DELETE' && bankAccMatch && !bankAccMatch[2]) {
-    await env.DB.prepare('DELETE FROM bank_accounts WHERE id = ?').bind(Number(bankAccMatch[1])).run();
+  if (method === 'PUT' && bankAccMatch && !bankAccMatch[2]) {
+    const id = Number(bankAccMatch[1]);
+    const existing = await env.DB
+      .prepare(
+        'SELECT id, account_holder, default_prefix, aliases_json, account_type, credit_limit, statement_day, payment_due_day, cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before FROM bank_accounts WHERE id = ?',
+      )
+      .bind(id)
+      .first<{
+        id: number;
+        account_holder: string;
+        default_prefix: string;
+        aliases_json?: string;
+        account_type?: string;
+        credit_limit?: number;
+        statement_day?: number | null;
+        payment_due_day?: number | null;
+        cashback_rate_pct?: number;
+        cashback_cap_monthly?: number;
+        due_reminder_enabled?: number;
+        due_reminder_days_before?: number;
+      }>();
+    if (!existing) return json({ error: 'Không tìm thấy tài khoản ngân hàng' }, 404);
+    const body = await readJsonBody<{
+      aliases?: string[] | string;
+      account_holder?: string;
+      default_prefix?: string;
+      account_type?: string;
+      credit_limit?: number;
+      statement_day?: number | null;
+      payment_due_day?: number | null;
+      cashback_rate_pct?: number;
+      cashback_cap_monthly?: number;
+      due_reminder_enabled?: boolean;
+      due_reminder_days_before?: number;
+    }>(request);
+    const nextHolder =
+      body.account_holder !== undefined && body.account_holder.trim()
+        ? body.account_holder.trim().toUpperCase()
+        : existing.account_holder;
+    const nextPrefix =
+      body.default_prefix !== undefined && body.default_prefix.trim()
+        ? body.default_prefix.trim().toUpperCase()
+        : existing.default_prefix;
+    const nextAliases =
+      body.aliases !== undefined ? JSON.stringify(parseAccountAliases(body.aliases)) : existing.aliases_json || '[]';
+    const nextType =
+      body.account_type !== undefined
+        ? body.account_type === 'credit_card' || body.account_type === 'ewallet'
+          ? body.account_type
+          : 'bank'
+        : existing.account_type || 'bank';
+    const clampDay = (val: unknown): number | null => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = Math.trunc(Number(val));
+      return Number.isFinite(n) && n >= 1 && n <= 31 ? n : null;
+    };
+    const nextLimit =
+      nextType === 'credit_card'
+        ? body.credit_limit !== undefined
+          ? Math.max(0, Math.round(Number(body.credit_limit || 0)))
+          : Math.max(0, Number(existing.credit_limit || 0))
+        : 0;
+    const nextStmtDay =
+      nextType === 'credit_card'
+        ? body.statement_day !== undefined
+          ? clampDay(body.statement_day)
+          : existing.statement_day ?? 25
+        : null;
+    const nextDueDay =
+      nextType === 'credit_card'
+        ? body.payment_due_day !== undefined
+          ? clampDay(body.payment_due_day)
+          : existing.payment_due_day ?? 10
+        : null;
+    const nextCashbackRate =
+      nextType === 'credit_card'
+        ? body.cashback_rate_pct !== undefined
+          ? Math.max(0, Math.min(100, Number(body.cashback_rate_pct || 0)))
+          : Math.max(0, Number(existing.cashback_rate_pct || 0))
+        : 0;
+    const nextCashbackCap =
+      nextType === 'credit_card'
+        ? body.cashback_cap_monthly !== undefined
+          ? Math.max(0, Math.round(Number(body.cashback_cap_monthly || 0)))
+          : Math.max(0, Number(existing.cashback_cap_monthly || 0))
+        : 0;
+    const nextDueRemEnabled =
+      nextType === 'credit_card'
+        ? body.due_reminder_enabled !== undefined
+          ? body.due_reminder_enabled ? 1 : 0
+          : Number(existing.due_reminder_enabled || 0)
+        : 0;
+    const nextDueRemDays =
+      nextType === 'credit_card'
+        ? body.due_reminder_days_before !== undefined
+          ? Math.max(0, Math.min(30, Math.round(Number(body.due_reminder_days_before))))
+          : Number(existing.due_reminder_days_before ?? 3)
+        : 3;
+    await env.DB
+      .prepare(
+        'UPDATE bank_accounts SET account_holder = ?, default_prefix = ?, aliases_json = ?, account_type = ?, credit_limit = ?, statement_day = ?, payment_due_day = ?, cashback_rate_pct = ?, cashback_cap_monthly = ?, due_reminder_enabled = ?, due_reminder_days_before = ? WHERE id = ?',
+      )
+      .bind(nextHolder, nextPrefix, nextAliases, nextType, nextLimit, nextStmtDay, nextDueDay, nextCashbackRate, nextCashbackCap, nextDueRemEnabled, nextDueRemDays, id)
+      .run();
     invalidateBankAccountsCache(env.DB);
+    return json({ data: await listBankAccounts(env.DB) });
+  }
+  if (method === 'DELETE' && bankAccMatch && !bankAccMatch[2]) {
+    const qDelTx = url.searchParams.get('delete_transactions');
+    let deleteTransactions = qDelTx === '1' || qDelTx === 'true';
+    if (!deleteTransactions) {
+      const body = await readJsonBody<{ delete_transactions?: boolean }>(request).catch(() => ({}));
+      if (body && typeof body === 'object' && 'delete_transactions' in body && body.delete_transactions) {
+        deleteTransactions = true;
+      }
+    }
+    const out = await deleteBankAccountWithOptions(env.DB, Number(bankAccMatch[1]), {
+      deleteTransactions,
+    });
+    return json({ ok: true, data: out });
+  }
+
+
+  const txPreciousMatch = path.match(/^\/api\/transactions\/(\d+)\/precious$/);
+  if (txPreciousMatch && method === 'GET') {
+    const holding = await getPreciousHoldingByTransactionId(env.DB, Number(txPreciousMatch[1]));
+    return json({ data: holding });
+  }
+
+  const txToPreciousMatch = path.match(/^\/api\/transactions\/(\d+)\/to-precious$/);
+  if (txToPreciousMatch && method === 'POST') {
+    const transactionId = Number(txToPreciousMatch[1]);
+    const body = await readJsonBody<{
+      asset_type?: 'gold' | 'silver' | 'fx';
+      quote_code?: string;
+      brand_name?: string;
+      unit?: string;
+      quantity?: number;
+      unit_price?: number;
+      note?: string | null;
+      exclude_from_report?: boolean;
+    }>(request);
+    try {
+      const out = await convertTransactionToPreciousHolding(env.DB, {
+        transactionId,
+        asset_type: body.asset_type === 'silver' ? 'silver' : body.asset_type === 'fx' ? 'fx' : 'gold',
+        quote_code: String(body.quote_code || ''),
+        brand_name: String(body.brand_name || ''),
+        unit: String(body.unit || (body.asset_type === 'silver' ? 'lượng' : body.asset_type === 'fx' ? 'VND' : 'chỉ')),
+        quantity: body.quantity !== undefined ? Number(body.quantity) : undefined,
+        unit_price: body.unit_price !== undefined ? Number(body.unit_price) : undefined,
+        note: body.note ?? null,
+        exclude_from_report: Boolean(body.exclude_from_report),
+      });
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi liên kết giao dịch sang Sổ Vàng & Bạc' }, 400);
+    }
+  }
+
+  const txCcRepayMatch = path.match(/^\/api\/transactions\/(\d+)\/credit-card-repay$/);
+  if (txCcRepayMatch && method === 'POST') {
+    const transactionId = Number(txCcRepayMatch[1]);
+    const body = await readJsonBody<{ card_id?: number; note?: string }>(request);
+    try {
+      const out = await convertTransactionToCreditCardRepayment(env.DB, {
+        transactionId,
+        cardId: Number(body.card_id || 0),
+        note: body.note,
+      });
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json(
+        { error: err instanceof Error ? err.message : 'Lỗi chuyển giao dịch thành thanh toán thẻ' },
+        400,
+      );
+    }
+  }
+
+
+  // Wallets & Internal Transfers (Quản lý ví & điều chuyển)
+  if (path === '/api/wallets') {
+    if (method === 'GET') {
+      return json({ data: await listWalletsOverview(env.DB) });
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const created = await createWallet(env.DB, body as never);
+        return json({ data: created }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể tạo ví' }, 400);
+      }
+    }
+  }
+  if (path === '/api/wallets/transfers' && method === 'POST') {
+    const body = await readJsonBody<Record<string, unknown>>(request);
+    try {
+      const transfer = await createWalletTransfer(env.DB, body as never);
+      return json({ data: transfer }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Điều chuyển thất bại' }, 400);
+    }
+  }
+  const walletTransferDelMatch = path.match(/^\/api\/wallets\/transfers\/(\d+)$/);
+  if (walletTransferDelMatch && method === 'DELETE') {
+    const transferId = Number(walletTransferDelMatch[1]);
+    const delTx = url.searchParams.get('delete_transactions') !== '0';
+    try {
+      const out = await deleteWalletTransfer(env.DB, transferId, delTx);
+      return json(out);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Xoá lệnh điều chuyển thất bại' }, 400);
+    }
+  }
+  const walletMatch = path.match(/^\/api\/wallets\/(\d+)(?:\/(transactions|link-transactions))?$/);
+  if (walletMatch) {
+    const walletId = Number(walletMatch[1]);
+    const action = walletMatch[2];
+    if (!action && method === 'PUT') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updateWallet(env.DB, walletId, body as never);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật ví' }, 400);
+      }
+    }
+    if (!action && method === 'DELETE') {
+      await deleteWallet(env.DB, walletId);
+      return json({ ok: true });
+    }
+    if (action === 'transactions' && method === 'GET') {
+      const limit = Number(url.searchParams.get('limit') || 40);
+      return json({ data: await listWalletTransactions(env.DB, walletId, limit) });
+    }
+    if (action === 'transactions' && method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const out = await createWalletTransaction(env.DB, walletId, body as never);
+        return json({ data: out }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể ghi giao dịch ví' }, 400);
+      }
+    }
+    if (action === 'link-transactions' && method === 'POST') {
+      const body = await readJsonBody<{ tx_ids?: number[]; action?: 'link' | 'unlink' }>(request);
+      try {
+        const out = await linkTransactionsToWallet(
+          env.DB,
+          walletId,
+          Array.isArray(body?.tx_ids) ? body.tx_ids : [],
+          body?.action === 'unlink' ? 'unlink' : 'link',
+        );
+        return json({ data: out });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Liên kết giao dịch thất bại' }, 400);
+      }
+    }
+  }
+
+  // Savings Books (Sổ tiết kiệm)
+  if (path === '/api/savings') {
+    if (method === 'GET') {
+      return json({ data: await listSavingsOverview(env.DB) });
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const created = await createSavingsBook(env.DB, body as never);
+        return json({ data: created }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể tạo sổ tiết kiệm' }, 400);
+      }
+    }
+  }
+  const savingsMatch = path.match(/^\/api\/savings\/(\d+)(?:\/(settle|rollover))?$/);
+  if (savingsMatch) {
+    const savingsId = Number(savingsMatch[1]);
+    const action = savingsMatch[2];
+    if (!action && method === 'GET') {
+      try {
+        return json({ data: await getSavingsBookSummary(env.DB, savingsId) });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không tìm thấy sổ tiết kiệm' }, 404);
+      }
+    }
+    if (!action && method === 'PUT') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const updated = await updateSavingsBook(env.DB, savingsId, body as never);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật sổ tiết kiệm' }, 400);
+      }
+    }
+    if (!action && method === 'DELETE') {
+      await deleteSavingsBook(env.DB, savingsId);
+      return json({ ok: true });
+    }
+    if (action === 'settle' && method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const settled = await settleSavingsBook(env.DB, savingsId, body as never);
+        return json({ data: settled });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Tất toán sổ tiết kiệm thất bại' }, 400);
+      }
+    }
+    if (action === 'rollover' && method === 'POST') {
+      const body = await readJsonBody<Record<string, unknown>>(request);
+      try {
+        const out = await rolloverSavingsBook(env.DB, savingsId, body as never);
+        return json({ data: out }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Tái tục sổ tiết kiệm thất bại' }, 400);
+      }
+    }
+  }
+
+  if (method === 'GET' && path === '/api/credit-cards') {
+    return json({ data: await listCreditCardSummaries(env.DB) });
+  }
+  if (method === 'POST' && path === '/api/credit-cards/scan') {
+    const result = await scanAndAutoCreateCreditCards(env.DB);
+    return json({ ok: true, data: result });
+  }
+  const ccRepayMatch = path.match(/^\/api\/credit-cards\/(\d+)\/repay$/);
+  if (ccRepayMatch && method === 'POST') {
+    const cardId = Number(ccRepayMatch[1]);
+    const body = await readJsonBody<{
+      amount?: number;
+      from_account_id?: number | null;
+      note?: string;
+      paid_at?: string;
+    }>(request);
+    try {
+      const out = await repayCreditCard(env.DB, {
+        cardId,
+        amount: Number(body.amount || 0),
+        fromAccountId: body.from_account_id ? Number(body.from_account_id) : null,
+        note: body.note,
+        paidAt: body.paid_at,
+      });
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi thanh toán thẻ tín dụng' }, 400);
+    }
+  }
+
+  const ccInstCreateMatch = path.match(/^\/api\/credit-cards\/(\d+)\/installments$/);
+  if (ccInstCreateMatch && method === 'POST') {
+    const cardId = Number(ccInstCreateMatch[1]);
+    const body = await readJsonBody<{
+      title?: string;
+      total_amount?: number;
+      total_months?: number;
+      paid_months?: number;
+      start_date?: string;
+      note?: string;
+    }>(request);
+    try {
+      const created = await createCreditCardInstallment(env.DB, {
+        cardId,
+        title: String(body.title || ''),
+        totalAmount: Number(body.total_amount || 0),
+        totalMonths: Number(body.total_months || 0),
+        paidMonths: body.paid_months !== undefined ? Number(body.paid_months) : 0,
+        startDate: body.start_date,
+        note: body.note,
+      });
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi tạo kế hoạch trả góp' }, 400);
+    }
+  }
+  const ccInstActionMatch = path.match(/^\/api\/credit-cards\/installments\/(\d+)(?:\/(advance))?$/);
+  if (ccInstActionMatch && ccInstActionMatch[2] === 'advance' && method === 'POST') {
+    const planId = Number(ccInstActionMatch[1]);
+    const body = await readJsonBody<{ record_transaction?: boolean }>(request);
+    try {
+      const out = await advanceCreditCardInstallment(env.DB, planId, Boolean(body.record_transaction));
+      return json({ data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật kỳ trả góp' }, 400);
+    }
+  }
+  if (ccInstActionMatch && !ccInstActionMatch[2] && method === 'DELETE') {
+    await deleteCreditCardInstallment(env.DB, Number(ccInstActionMatch[1]));
     return json({ ok: true });
   }
 
@@ -2482,11 +4292,42 @@ async function handleVisionVerifyReceipt(params: {
   // Settings
   if (path === '/api/settings') {
     if (method === 'GET') {
-      return json({ data: redactSettingsForClient(await getSettings(env.DB, env)) });
+      return json({ data: redactSettingsForClient(await getSettings(env.DB, env, { bypassCache: true })) });
     }
     if (method === 'PUT') {
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {
+        if (typeof body.expected_revision === 'string' && body.expected_revision.trim()) {
+          const currentForRev = await getSettings(env.DB, env);
+          if (currentForRev.settings_revision && currentForRev.settings_revision !== body.expected_revision.trim()) {
+            return json(
+              {
+                error: 'Cài đặt vừa được cập nhật từ tab hoặc thiết bị khác. Vui lòng bấm Làm mới trước khi lưu.',
+                code: 'SETTINGS_CONFLICT',
+              },
+              409,
+            );
+          }
+        }
+        if (body.domain_lock_enabled !== undefined || body.allowed_domains !== undefined) {
+          const current = await getSettings(env.DB, env);
+          const nextEnabled =
+            body.domain_lock_enabled !== undefined
+              ? Boolean(body.domain_lock_enabled)
+              : current.domain_lock_enabled;
+          const nextDomains =
+            body.allowed_domains !== undefined
+              ? parseAllowedDomains(body.allowed_domains)
+              : current.allowed_domains;
+          const check = validateDomainLockConfig({
+            enabled: nextEnabled,
+            allowedDomains: nextDomains,
+            currentHost: url.hostname,
+          });
+          if (!check.ok) {
+            return json({ error: check.error }, 400);
+          }
+        }
         const updated = await updateSettings(env.DB, body, env);
         if (
           body.staff_viewer_enabled === false ||
@@ -2519,6 +4360,410 @@ async function handleVisionVerifyReceipt(params: {
     }
   }
 
+  if (method === 'GET' && path === '/api/backup') {
+    const includeSecrets = url.searchParams.get('include_secrets') === '1' || url.searchParams.get('include_secrets') === 'true';
+    const format = (url.searchParams.get('format') || 'json').toLowerCase() === 'sql' ? 'sql' : 'json';
+    const compress = url.searchParams.get('compress') === '1' || url.searchParams.get('compress') === 'true';
+    const backup = await exportFullBackup(env.DB, { includeSecrets });
+    const dateStr = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+    if (format === 'sql' || url.searchParams.get('download') === '1') {
+      const artifact = await buildBackupArtifact({
+        backup,
+        prefix: 'finmark-backup',
+        timestamp: dateStr,
+        format,
+        compress,
+      });
+      return new Response(artifact.body, {
+        status: 200,
+        headers: {
+          'Content-Type': artifact.contentType,
+          'Content-Disposition': `attachment; filename="${artifact.fileName}"`,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+    return json({ data: backup });
+  }
+
+  if (method === 'GET' && path === '/api/backup/s3/list') {
+    try {
+      const settings = await getSettings(env.DB, env);
+      const items = await s3ListBackupObjects({
+        endpoint: settings.backup_s3_endpoint,
+        region: settings.backup_s3_region,
+        bucket: settings.backup_s3_bucket,
+        prefix: settings.backup_s3_prefix,
+        accessKeyId: settings.backup_s3_access_key,
+        secretAccessKey: settings.backup_s3_secret_key,
+        allowLocal,
+      });
+      return json({ data: items });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không tải được danh sách sao lưu từ S3/R2' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/s3/upload') {
+    try {
+      const body = await readJsonBody<{
+        include_secrets?: boolean;
+        password?: string;
+        format?: 'json' | 'sql';
+        compress?: boolean;
+      }>(request).catch(
+        () => ({} as { include_secrets?: boolean; password?: string; format?: 'json' | 'sql'; compress?: boolean }),
+      );
+      const includeSecrets = body.include_secrets === true;
+      const password = typeof body.password === 'string' ? body.password.trim() : '';
+      const settings = await getSettings(env.DB, env);
+      const format = body.format === 'sql' ? 'sql' : body.format === 'json' ? 'json' : (settings.backup_auto_format || 'json');
+      const compress = body.compress !== undefined ? Boolean(body.compress) : settings.backup_auto_compress !== false;
+      const backup = await exportFullBackup(env.DB, { includeSecrets });
+      const ts = new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const artifact = await buildBackupArtifact({
+        backup,
+        prefix: 'finmark-backup',
+        timestamp: ts,
+        format,
+        compress,
+        password,
+      });
+      const uploaded = await s3PutBackupObject(
+        {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
+        },
+        artifact.fileName,
+        artifact.body,
+        artifact.contentType,
+      );
+      const prunedCount = await pruneS3BackupsIfConfigured(
+        {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
+        },
+        settings,
+      ).catch(() => 0);
+      return json({
+        ok: true,
+        data: {
+          key: uploaded.key,
+          size: uploaded.size,
+          encrypted: Boolean(password),
+          exported_at: backup.exported_at,
+          counts: backup.counts,
+          pruned_count: prunedCount,
+        },
+      });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể tải bản sao lưu lên S3/R2' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/s3/restore') {
+    try {
+      const body = await readJsonBody<{ key?: string; password?: string }>(request);
+      const key = String(body.key || '').trim();
+      const password = typeof body.password === 'string' ? body.password.trim() : '';
+      if (!key) return json({ error: 'Thiếu key file sao lưu trên S3/R2' }, 400);
+      const settings = await getSettings(env.DB, env);
+      const rawBytes = await s3GetBackupObjectBytes(
+        {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
+        },
+        key,
+      );
+      const plainBackup = await decodeBackupBytes(rawBytes, key, password);
+      const reauthErr = await checkRestoreCredentialReauth(request, env, plainBackup);
+      if (reauthErr) return reauthErr;
+      const result = await restoreFullBackup(env.DB, plainBackup);
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Khôi phục dữ liệu từ S3/R2 thất bại' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/backup/r2/list') {
+    if (!env.BACKUP_BUCKET) {
+      return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
+    }
+    const listed = await env.BACKUP_BUCKET.list({ prefix: 'backups/', limit: 50 });
+    const items = (listed.objects || [])
+      .map((obj) => ({
+        key: obj.key,
+        size: obj.size,
+        lastModified: obj.uploaded ? obj.uploaded.toISOString() : '',
+      }))
+      .sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+    return json({ ok: true, data: items });
+  }
+
+  if (method === 'POST' && path === '/api/backup/r2/upload') {
+    if (!env.BACKUP_BUCKET) {
+      return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
+    }
+    try {
+      const body = await readJsonBody<{
+        include_secrets?: boolean;
+        password?: string;
+        format?: 'json' | 'sql';
+        compress?: boolean;
+      }>(request).catch(
+        () => ({} as { include_secrets?: boolean; password?: string; format?: 'json' | 'sql'; compress?: boolean }),
+      );
+      const includeSecrets = Boolean(body?.include_secrets);
+      const password = typeof body?.password === 'string' ? body.password.trim() : '';
+      const r2Settings = await getSettings(env.DB, env);
+      const format = body?.format === 'sql' ? 'sql' : body?.format === 'json' ? 'json' : (r2Settings.backup_auto_format || 'json');
+      const compress = body?.compress !== undefined ? Boolean(body.compress) : r2Settings.backup_auto_compress !== false;
+      const backup = await exportFullBackup(env.DB, { includeSecrets });
+      const ts = new Date(Date.now() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const artifact = await buildBackupArtifact({
+        backup,
+        prefix: 'finmark-backup',
+        timestamp: ts,
+        format,
+        compress,
+        password,
+      });
+      const key = `backups/${artifact.fileName}`;
+      await env.BACKUP_BUCKET.put(key, artifact.body, {
+        httpMetadata: { contentType: artifact.contentType },
+      });
+      const prunedCount = await pruneR2BackupsIfConfigured(env.BACKUP_BUCKET, r2Settings).catch(() => 0);
+      return json({
+        ok: true,
+        data: {
+          key,
+          size: artifact.size,
+          encrypted: Boolean(password),
+          exported_at: backup.exported_at,
+          checksum: backup.checksum,
+          counts: backup.counts,
+          pruned_count: prunedCount,
+        },
+      });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Đẩy sao lưu lên R2 thất bại' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/r2/restore') {
+    if (!env.BACKUP_BUCKET) {
+      return json({ error: 'Chưa gắn Cloudflare R2 binding (BACKUP_BUCKET) trong wrangler.jsonc' }, 400);
+    }
+    try {
+      const body = await readJsonBody<{ key?: string; password?: string }>(request);
+      const key = String(body?.key || '').trim();
+      const password = typeof body?.password === 'string' ? body.password.trim() : '';
+      if (!key || !key.startsWith('backups/')) {
+        return json({ error: 'Key sao lưu R2 không hợp lệ' }, 400);
+      }
+      const obj = await env.BACKUP_BUCKET.get(key);
+      if (!obj) return json({ error: 'Không tìm thấy bản sao lưu trên R2' }, 404);
+      const rawBytes = new Uint8Array(await obj.arrayBuffer());
+      const plainBackup = await decodeBackupBytes(rawBytes, key, password);
+      const reauthErr = await checkRestoreCredentialReauth(request, env, plainBackup);
+      if (reauthErr) return reauthErr;
+      const result = await restoreFullBackup(env.DB, plainBackup);
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Khôi phục từ R2 thất bại' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/backup/r2/auto-setup') {
+    try {
+      const body = await readJsonBody<{ api_token?: string; bucket?: string; prefix?: string }>(request);
+      const apiToken = String(body?.api_token || '').trim();
+      const bucketName = typeof body?.bucket === 'string' ? body.bucket.trim() : '';
+      const prefix = typeof body?.prefix === 'string' ? body.prefix.trim() : 'finmark/';
+      const result = await autoSetupCloudflareR2({
+        apiToken,
+        bucketName: bucketName || undefined,
+        prefix,
+      });
+      await updateSettings(env.DB, {
+        backup_s3_endpoint: result.endpoint,
+        backup_s3_region: result.region,
+        backup_s3_bucket: result.bucket,
+        backup_s3_prefix: result.prefix,
+        ...(result.access_key_id && result.secret_access_key
+          ? {
+              backup_s3_access_key: result.access_key_id,
+              backup_s3_secret_key: result.secret_access_key,
+            }
+          : {}),
+      }, env);
+      return json({
+        ok: true,
+        data: {
+          account_id: result.account_id,
+          account_name: result.account_name,
+          endpoint: result.endpoint,
+          region: result.region,
+          bucket: result.bucket,
+          prefix: result.prefix,
+          access_key_id: result.access_key_id,
+          has_secret: Boolean(result.secret_access_key),
+          bucket_created: result.bucket_created,
+          verified: result.verified,
+          warning: result.warning,
+        },
+      });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Tự động cấu hình R2 thất bại' }, 400);
+    }
+  }
+
+  const MAX_BACKUP_BYTES = 25 * 1024 * 1024;
+
+  if (method === 'POST' && path === '/api/backup/validate') {
+    try {
+      const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request, MAX_BACKUP_BYTES);
+      let plainBackup: unknown;
+      if (body && typeof body === 'object' && typeof body.sql === 'string') {
+        plainBackup = parseSqlBackupToPayload(body.sql);
+      } else {
+        const raw = body && typeof body === 'object' && 'backup' in body ? body.backup : body;
+        const password = typeof body?.password === 'string' ? body.password.trim() : '';
+        plainBackup = isEncryptedBackupEnvelope(raw)
+          ? await decryptBackupPayload(raw, password)
+          : raw;
+      }
+      const validation = await validateBackupPayload(plainBackup);
+      return json({ ok: validation.valid, data: validation });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Kiểm tra file sao lưu thất bại' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/restore') {
+    try {
+      const contentType = (request.headers.get('content-type') || '').toLowerCase();
+      let plainBackup: unknown;
+      if (contentType.includes('application/sql') || contentType.includes('text/plain')) {
+        const sqlText = await readBoundedText(request, MAX_BACKUP_BYTES);
+        plainBackup = parseSqlBackupToPayload(sqlText);
+      } else {
+        const body = await readJsonBody<{ backup?: unknown; sql?: string; password?: string }>(request, MAX_BACKUP_BYTES);
+        if (body && typeof body === 'object' && typeof body.sql === 'string') {
+          plainBackup = parseSqlBackupToPayload(body.sql);
+        } else {
+          const raw = body && typeof body === 'object' && 'backup' in body ? body.backup : body;
+          const password = typeof body?.password === 'string' ? body.password.trim() : '';
+          plainBackup = isEncryptedBackupEnvelope(raw)
+            ? await decryptBackupPayload(raw, password)
+            : raw;
+        }
+      }
+      const reauthErr = await checkRestoreCredentialReauth(request, env, plainBackup);
+      if (reauthErr) return reauthErr;
+      const result = await restoreFullBackup(env.DB, plainBackup);
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Khôi phục dữ liệu thất bại' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/settings/reveal-ai-key') {
+    const settings = await getSettings(env.DB, env);
+    return json({
+      ok: true,
+      data: {
+        ai_custom_api_key: settings.ai_custom_api_key || '',
+        catalog_api_key: settings.catalog_api_key || '',
+      },
+    });
+  }
+
+  if (method === 'POST' && path === '/api/settings/reset-data') {
+    const body = await readJsonBody<{
+      scopes?: string[];
+      reset_sequence?: boolean;
+      password?: string;
+      passkey?: { challenge?: string; credential?: unknown };
+    }>(request, 65536);
+    const suppliedPassword = String(body?.password || '');
+    const suppliedPasskey =
+      body?.passkey && typeof body.passkey === 'object' ? (body.passkey as Record<string, unknown>) : null;
+    if (!suppliedPassword && !suppliedPasskey) {
+      return json({ error: 'Vui lòng xác thực bằng Passkey hoặc nhập mật khẩu quản trị để reset dữ liệu' }, 400);
+    }
+    const clientIp = getClientIp(request);
+    const rateKey = `reset:${clientIp}`;
+    const rateCheck = await checkLoginRateLimit(env.DB, rateKey);
+    if (!rateCheck.allowed) {
+      return json(
+        { error: `Xác thực sai quá nhiều lần. Vui lòng thử lại sau ${rateCheck.retryAfterSec} giây.` },
+        429,
+      );
+    }
+    if (suppliedPasskey) {
+      const [pkStatus, pkData] = await passkeyRequest(env.DB, {
+        path: '/api/auth/passkeys/login/verify',
+        method: 'POST',
+        origin: url.origin,
+        appTitle: resolveAppTitle(await getSettings(env.DB, env), env),
+        body: suppliedPasskey,
+      });
+      if (pkStatus !== 200 || !('verified' in pkData) || (pkData as { verified?: boolean }).verified !== true) {
+        await recordLoginFailure(env.DB, rateKey);
+        return json({ error: 'Xác thực Passkey thất bại hoặc đã hết hạn. Vui lòng thử lại hoặc dùng mật khẩu.' }, 403);
+      }
+    } else {
+      const adminSecrets = await resolveRuntimeSecrets(env.DB, env);
+      if (!(await verifyAdminPasswordInput(suppliedPassword, adminSecrets))) {
+        await recordLoginFailure(env.DB, rateKey);
+        return json({ error: 'Mật khẩu quản trị không chính xác' }, 403);
+      }
+    }
+    await clearLoginFailures(env.DB, rateKey);
+
+    const scopes = Array.isArray(body?.scopes) ? body.scopes : [];
+    try {
+      const result = await resetSelectedData(env.DB, {
+        scopes,
+        resetSequence: body?.reset_sequence !== false,
+      });
+      return json({ ok: true, data: result });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Reset dữ liệu thất bại' }, 400);
+    }
+  }
+
+  if (method === 'GET' && path === '/api/settings/reveal-telegram-webhook-secret') {
+    const settings = await getSettings(env.DB, env);
+    let secret = (settings.telegram_webhook_secret || '').trim();
+    if (!secret) {
+      secret = generateRandomSecret('tgwh_', 20).replace(/[^A-Za-z0-9_-]/g, '');
+      await updateSettings(env.DB, { telegram_webhook_secret: secret }, env);
+    }
+    return json({
+      ok: true,
+      data: {
+        telegram_webhook_secret: secret,
+      },
+    });
+  }
+
   if (method === 'POST' && path === '/api/settings/rotate-keys') {
     const body = await readJsonBody<{ target?: 'api_key' | 'hmac' | 'both' | 'staff_token' | 'mcp_key' }>(request);
     const target = body.target || 'both';
@@ -2536,12 +4781,17 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/push/test') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const settings = await getSettings(env.DB, env);
     const res = await sendTestWebPush(env.DB, settings, allowLocal);
     return json({ data: res });
+  }
+
+  if (method === 'POST' && path === '/api/settings/report-exclude-apply') {
+    const settings = await getSettings(env.DB, env);
+    const body = await readJsonBody<{ rules?: unknown }>(request).catch(() => ({} as { rules?: unknown }));
+    const rules = Array.isArray(body?.rules) ? body.rules : (settings.report_exclude_rules || []);
+    const res = await applyReportExcludeRulesToExistingTransactions(env.DB, rules as never);
+    return json({ ok: true, data: res });
   }
 
   if (method === 'POST' && path === '/api/settings/test-telegram') {
@@ -2554,7 +4804,7 @@ async function handleVisionVerifyReceipt(params: {
       bank_code: 'ACB',
       bank_name: 'ACB',
       account_number: '1234567890',
-      sender_name: 'TEST PAY PERSONAL',
+      sender_name: 'TEST FINMARK',
       transaction_type: 'credit' as const,
       transaction_date: new Date().toISOString(),
       description: `${settings.order_prefixes[0] || 'DH'}8888 kiem tra ket noi Telegram`,
@@ -2566,6 +4816,28 @@ async function handleVisionVerifyReceipt(params: {
     };
     const res = await sendTelegramTransactionAlert(settings, sampleTx);
     return json({ data: res }, res.ok ? 200 : 400);
+  }
+
+  if (method === 'GET' && path === '/api/telegram/webhook-info') {
+    try {
+      const info = await getTelegramWebhookInfo(env.DB, env);
+      return json({ data: info });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không lấy được thông tin Webhook' }, 400);
+    }
+  }
+
+  if (method === 'POST' && path === '/api/telegram/setup-webhook') {
+    try {
+      const res = await setupTelegramBotWebhook({
+        db: env.DB,
+        env,
+        origin: url.origin,
+      });
+      return json({ data: res }, res.ok ? 200 : 400);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không cài đặt được Telegram Webhook' }, 400);
+    }
   }
 
   // Product / Service Catalog API (SSRF-protected remote sync + JSON mapping + saved preset menu)
@@ -2640,7 +4912,7 @@ async function handleVisionVerifyReceipt(params: {
         method: 'GET',
         headers: {
           Accept: 'image/png,image/jpeg,image/webp,image/*',
-          'User-Agent': 'PayPersonal-LogoFetcher/1.0',
+          'User-Agent': 'Finmark-LogoFetcher/1.0',
         },
         redirect: 'manual',
         signal: AbortSignal.timeout(8000),
@@ -2677,9 +4949,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/settings/ai-models') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const rate = await consumeActionRateLimit(env.DB, `ai_models:${getClientIp(request)}`, 12, 60);
     if (!rate.allowed) {
       return json(
@@ -2725,9 +4994,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/settings/test-ai') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const rate = await consumeActionRateLimit(env.DB, `ai_test:${getClientIp(request)}`, 15, 60);
     if (!rate.allowed) {
       return json(
@@ -2749,6 +5015,8 @@ async function handleVisionVerifyReceipt(params: {
         ai_custom_text_model?: string;
         ai_custom_vision_model?: string;
         ai_workers_fallback?: boolean;
+        ai_fallback_telegram_notify?: boolean;
+        ai_classifier_prompt?: string;
       };
     }>(request, 32 * 1024);
 
@@ -2801,6 +5069,14 @@ async function handleVisionVerifyReceipt(params: {
         ai_custom_vision_model: nextVisionModel,
         ai_workers_fallback:
           typeof draft.ai_workers_fallback === 'boolean' ? draft.ai_workers_fallback : settings.ai_workers_fallback,
+        ai_fallback_telegram_notify:
+          typeof draft.ai_fallback_telegram_notify === 'boolean'
+            ? draft.ai_fallback_telegram_notify
+            : settings.ai_fallback_telegram_notify,
+        ai_classifier_prompt:
+          typeof draft.ai_classifier_prompt === 'string'
+            ? draft.ai_classifier_prompt
+            : settings.ai_classifier_prompt,
       };
     }
 
@@ -2832,6 +5108,7 @@ async function handleVisionVerifyReceipt(params: {
 
     const t0 = Date.now();
     const aiRes = await classifyWithWorkersAi({
+      waitUntil,
       ai: env.AI,
       model: effectiveSettings.ai_model,
       settings: effectiveSettings,
@@ -3040,9 +5317,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/config' && method === 'PUT') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<{
       owner_id?: string;
       builtin_fallback_enabled?: boolean;
@@ -3120,9 +5394,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/rules' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<Record<string, unknown>>(request, 512 * 1024);
     const ownerId = resolveParserOwner(adminAuth, url, body.owner_id);
     const cfg = await getUniversalParserConfig(env.DB);
@@ -3152,9 +5423,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const parserRuleActionMatch = path.match(/^\/api\/parser\/rules\/([^/]+)\/(toggle|restore-version)$/);
   if (method === 'POST' && parserRuleActionMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const ruleId = safeDecodePathSegment(parserRuleActionMatch[1]);
     if (ruleId === null) {
       return json({ error: 'ID quy tắc chứa ký tự URL không hợp lệ' }, 400);
@@ -3244,9 +5512,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const parserRuleMatch = path.match(/^\/api\/parser\/rules\/([^/]+)$/);
   if (parserRuleMatch && (method === 'PUT' || method === 'DELETE')) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const ruleId = safeDecodePathSegment(parserRuleMatch[1]);
     if (ruleId === null) {
       return json({ error: 'ID quy tắc chứa ký tự URL không hợp lệ' }, 400);
@@ -3283,9 +5548,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/samples' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<Record<string, unknown>>(request, 512 * 1024);
     const ownerId = resolveParserOwner(adminAuth, url, body.owner_id);
     const rawMsg = String(body.rawMessage ?? body.raw_message ?? '').trim();
@@ -3322,9 +5584,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const parserSampleMatch = path.match(/^\/api\/parser\/samples\/([^/]+)$/);
   if (method === 'DELETE' && parserSampleMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const sampleId = safeDecodePathSegment(parserSampleMatch[1]);
     if (sampleId === null) {
       return json({ error: 'ID mẫu kiểm thử chứa ký tự URL không hợp lệ' }, 400);
@@ -3342,9 +5601,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/test' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const body = await readJsonBody<{
       owner_id?: string;
       payload?: unknown;
@@ -3461,9 +5717,6 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (path === '/api/parser/ai-generate' && method === 'POST') {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     const rate = await consumeActionRateLimit(env.DB, `parser_ai_gen:${getClientIp(request)}`, 12, 60);
     if (!rate.allowed) {
       return json(
@@ -3487,6 +5740,7 @@ async function handleVisionVerifyReceipt(params: {
     const ownerId = resolveParserOwner(adminAuth, url, body.owner_id);
     const settings = await getSettings(env.DB, env);
     const gen = await generateRegexRuleWithWorkersAi({
+      waitUntil,
       ai: env.AI,
       settings,
       allowLocal,
@@ -3559,7 +5813,7 @@ async function handleVisionVerifyReceipt(params: {
         domain: String(body.domain || ''),
         localPart: body.local_part,
         catchAll: Boolean(body.catch_all),
-        workerName: body.worker_name?.trim() || env.WORKER_NAME?.trim() || 'pay-personal',
+        workerName: body.worker_name?.trim() || env.WORKER_NAME?.trim() || 'finmark',
         apiToken,
       });
       const patch: Record<string, unknown> = {
@@ -3599,9 +5853,6 @@ async function handleVisionVerifyReceipt(params: {
       return json({ data: await listMcpOauthClients(env.DB) });
     }
     if (method === 'POST') {
-      if (!isSameOriginMutation(request, url.origin)) {
-        return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-      }
       const body = await readJsonBody<{
         client_name?: string;
         redirect_uris?: unknown;
@@ -3651,9 +5902,6 @@ async function handleVisionVerifyReceipt(params: {
 
   const oauthClientMatch = path.match(/^\/api\/mcp\/oauth\/clients\/([^/]+)$/);
   if (method === 'DELETE' && oauthClientMatch) {
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     let clientId: string;
     try {
       clientId = decodeURIComponent(oauthClientMatch[1]).trim();
@@ -3673,9 +5921,6 @@ async function handleVisionVerifyReceipt(params: {
       return json(await listOpenApiKeysAdmin(env, url.origin));
     }
     if (method === 'POST') {
-      if (!isSameOriginMutation(request, url.origin)) {
-        return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-      }
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {
         return json(await createOpenApiKeyAdmin(env, body), 201);
@@ -3689,9 +5934,6 @@ async function handleVisionVerifyReceipt(params: {
   if (openApiKeyMatch) {
     const keyId = Number(openApiKeyMatch[1]);
     const action = openApiKeyMatch[2];
-    if (!isSameOriginMutation(request, url.origin)) {
-      return json({ error: 'Yêu cầu chéo nguồn bị từ chối' }, 403);
-    }
     if (method === 'PATCH' && !action) {
       const body = await readJsonBody<Record<string, unknown>>(request);
       try {
@@ -3718,130 +5960,314 @@ async function handleVisionVerifyReceipt(params: {
   return json({ error: 'API endpoint không tồn tại' }, 404);
 }
 
-export default {
+
+async function sendSavingsMaturityReminders(
+  env: Env,
+  now: Date,
+  preloadedSettings?: Awaited<ReturnType<typeof getSettings>>,
+): Promise<void> {
+  const settings = preloadedSettings ?? (await getSettings(env.DB, env));
+  if (!settings.telegram_enabled || !settings.telegram_bot_token?.trim()) return;
+  if (!isWithinReminderWindow(now, settings.credit_card_reminder_time, 5)) return;
+  const chatIds = parseTelegramChatIds(settings.telegram_chat_id || '');
+  if (chatIds.length === 0) return;
+
+  const items = await listDueSavingsReminderCandidates(env.DB, now);
+  const candidates = selectDueSavingsReminders(items);
+  if (candidates.length === 0) return;
+
+  const toNotify = candidates.filter((item) => {
+    const tag = `${item.book.maturity_date || ''}:${item.days_until_maturity}`;
+    return item.book.last_maturity_notified_date !== tag;
+  });
+  if (toNotify.length === 0) return;
+
+  const msg = formatSavingsReminderMessage(toNotify);
+  if (!msg) return;
+
+  try {
+    await sendTelegramMessage(settings.telegram_bot_token, chatIds[0], msg);
+    await env.DB.batch(
+      toNotify.map((item) =>
+        env.DB
+          .prepare('UPDATE savings_books SET last_maturity_notified_date = ? WHERE id = ?')
+          .bind(`${item.book.maturity_date || ''}:${item.days_until_maturity}`, item.book.id),
+      ),
+    );
+  } catch (err) {
+    console.warn('[finmark] Savings maturity reminder failed:', err);
+  }
+}
+
+async function sendCreditCardDueReminders(
+  env: Env,
+  now: Date,
+  preloadedSettings?: Awaited<ReturnType<typeof getSettings>>,
+): Promise<void> {
+  const settings = preloadedSettings ?? (await getSettings(env.DB, env));
+  if (!settings.telegram_enabled || !settings.telegram_bot_token?.trim()) return;
+  if (!isWithinReminderWindow(now, settings.credit_card_reminder_time, 5)) return;
+  const chatIds = parseTelegramChatIds(settings.telegram_chat_id || '');
+  if (chatIds.length === 0) return;
+
+  const { cards } = await listCreditCardSummaries(env.DB, now);
+  const candidates = selectDueReminderCards(cards);
+  if (candidates.length === 0) return;
+
+  const dueCards: typeof candidates = [];
+  for (const item of candidates) {
+    const tag = `${item.cycle_key}:${item.days_until_due}`;
+    const row = await env.DB
+      .prepare('SELECT last_due_notified_cycle FROM bank_accounts WHERE id = ?')
+      .bind(item.card.id)
+      .first<{ last_due_notified_cycle?: string | null }>();
+    if (row?.last_due_notified_cycle !== tag) {
+      dueCards.push(item);
+    }
+  }
+  if (dueCards.length === 0) return;
+
+  const msg = formatCreditCardReminderMessage(dueCards);
+  if (!msg) return;
+
+  try {
+    await sendTelegramMessage(settings.telegram_bot_token, chatIds[0], msg);
+    const stmts = dueCards.map((item) =>
+      env.DB
+        .prepare('UPDATE bank_accounts SET last_due_notified_cycle = ? WHERE id = ?')
+        .bind(`${item.cycle_key}:${item.days_until_due}`, item.card.id),
+    );
+    await env.DB.batch(stmts);
+  } catch (err) {
+    console.warn('[finmark] Credit card reminder failed:', err);
+  }
+}
+
+const worker = {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-    const waitUntil = ctx ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined;
-    if (url.pathname === '/openapi.json') {
+    try {
+      const url = new URL(request.url);
       const reqMethod = request.method.toUpperCase();
-      const openApiCorsHeaders = {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept',
-        'Access-Control-Max-Age': '86400',
-      };
-      if (reqMethod === 'OPTIONS') {
-        return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...openApiCorsHeaders } });
-      }
-      if (reqMethod !== 'GET') {
-        return json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, OPTIONS', ...openApiCorsHeaders });
-      }
-      const settings = await getSettings(env.DB, env);
-      const spec = buildOpenApiSpec(
-        url.origin,
-        settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
-        settings,
-      );
-      return json(spec, 200, openApiCorsHeaders);
-    }
-    const gptActionMatch = url.pathname.match(/^\/api\/gpt\/actions\/([^/]+)$/);
-    if (gptActionMatch) {
-      try {
-        const toolName = safeDecodePathSegment(gptActionMatch[1]);
-        if (toolName === null) {
-          return json({ ok: false, error: 'Tên action không hợp lệ (lỗi mã hoá URL)' }, 400);
+      const isNavigateHtml =
+        (request.headers.get('sec-fetch-mode') || '').toLowerCase() === 'navigate' &&
+        isHtmlBrowserRequest(request);
+      const waitUntil = ctx ? (p: Promise<unknown>) => ctx.waitUntil(p) : undefined;
+      if (env?.DB) try {
+        const domainSettings = await getDomainLockSettings(env.DB);
+        if (!isRequestHostAllowed(url.hostname, domainSettings.allowed_domains, domainSettings.domain_lock_enabled)) {
+          if (isHtmlBrowserRequest(request)) {
+            return await themedErrorResponse(request, 403, 'Tên miền hiện tại chưa được phép truy cập hệ thống.', undefined, undefined, env);
+          }
+          return new Response('Forbidden: Host not allowed', {
+            status: 403,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Robots-Tag': 'noindex, nofollow',
+            },
+          });
         }
-        const isSameOriginAdmin =
-          request.method.toUpperCase() === 'POST'
-            ? await isAdminAuthenticated(request, env, undefined, waitUntil)
-            : false;
-        return await handleGptActionRequest(request, env, toolName, ctx, isSameOriginAdmin);
-      } catch (err) {
-        console.error('[pay-personal] Unhandled GPT Action error:', err);
-        return json({ ok: false, error: 'Internal GPT Action error' }, 500);
-      }
-    }
-    if (
-      url.pathname.startsWith('/.well-known/oauth-') ||
-      url.pathname === '/.well-known/openid-configuration' ||
-      url.pathname.startsWith('/oauth/')
-    ) {
-      try {
-        const isAdmin =
-          url.pathname === '/oauth/authorize'
-            ? await isAdminAuthenticated(request, env, undefined, waitUntil)
-            : false;
-        return await handleOauthRequest(request, env, isAdmin);
-      } catch (err) {
-        console.error('[pay-personal] Unhandled OAuth error:', err);
-        return json({ error: 'server_error', error_description: 'Internal OAuth error' }, 500);
-      }
-    }
-    if (url.pathname === '/mcp' || url.pathname === '/api/mcp') {
-      try {
-        const isSameOriginAdmin =
-          request.method.toUpperCase() === 'POST'
-            ? await isAdminAuthenticated(request, env, undefined, waitUntil)
-            : false;
-        return await handleMcpRequest(request, env, ctx, isSameOriginAdmin);
-      } catch (err) {
-        console.error('[pay-personal] Unhandled MCP error:', err);
-        return json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal MCP error' } }, 500);
-      }
-    }
-    if (
-      url.pathname.startsWith('/api/') ||
-      url.pathname.startsWith('/userapi/') ||
-      url.pathname === '/img' ||
-      url.pathname === '/qr.png'
-    ) {
-      try {
-        return await handleApiRequest(request, env, ctx);
-      } catch (err) {
-        if (err instanceof HttpError) {
-          return json({ error: err.message }, err.status, err.extraHeaders);
+      } catch {
+        const p = url.pathname;
+        const isSensitiveAdminOrAuthRoute =
+          p !== '/api/health' &&
+          (p.startsWith('/api/auth/') ||
+            p.startsWith('/api/settings') ||
+            p.startsWith('/oauth/') ||
+            p === '/mcp' ||
+            p.startsWith('/api/backup') ||
+            p.startsWith('/api/restore') ||
+            p.startsWith('/api/system/'));
+        if (isSensitiveAdminOrAuthRoute) {
+          return json(
+            { error: 'Dịch vụ tạm thời không khả dụng (không thể kiểm tra cấu hình khóa tên miền).' },
+            503,
+          );
         }
-        console.error('[pay-personal] Unhandled API error:', err);
-        return json({ error: 'Lỗi máy chủ nội bộ' }, 500);
       }
-    }
 
-    if (env.ASSETS) {
-      const assetRes = await env.ASSETS.fetch(request);
-      const secured = withSecurityHeaders(assetRes);
-      if (url.pathname === '/sw.js') {
-        const headers = new Headers(secured.headers);
-        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-        headers.set('Service-Worker-Allowed', '/');
-        return new Response(secured.body, {
-          status: secured.status,
-          statusText: secured.statusText,
-          headers,
-        });
+      if (url.pathname === '/error' || url.pathname === '/error/') {
+        if (reqMethod !== 'GET' && reqMethod !== 'HEAD') {
+          return isHtmlBrowserRequest(request)
+            ? await themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' }, undefined, env)
+            : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
+        }
+        const rawCode = Number(url.searchParams.get('code'));
+        const status = Number.isInteger(rawCode) && rawCode >= 400 && rawCode <= 599 ? rawCode : 404;
+        const errPath = url.searchParams.get('path') || `${url.pathname}${url.search}`;
+        return await themedErrorResponse(request, status, undefined, undefined, errPath, env);
       }
-      if (url.pathname === '/manifest.webmanifest') {
-        const headers = new Headers(secured.headers);
-        headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
-        return new Response(secured.body, {
-          status: secured.status,
-          statusText: secured.statusText,
-          headers,
-        });
-      }
-      return secured;
-    }
 
-    return json({
-      service: 'pay-personal',
-      message: 'Worker đang chạy. Biên dịch giao diện React bằng pnpm build để phục vụ Admin UI.',
-    });
+      if (url.pathname === '/openapi.json') {
+        const openApiCorsHeaders = {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept',
+          'Access-Control-Max-Age': '86400',
+        };
+        if (reqMethod === 'OPTIONS') {
+          return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...openApiCorsHeaders } });
+        }
+        if (reqMethod !== 'GET') {
+          return isNavigateHtml
+            ? await themedErrorResponse(request, 405, undefined, { Allow: 'GET, OPTIONS' }, undefined, env)
+            : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, OPTIONS', ...openApiCorsHeaders });
+        }
+        const settings = await getSettings(env.DB, env);
+        const spec = buildOpenApiSpec(
+          url.origin,
+          settings.shop_name.trim() || resolveAppTitle(settings, env),
+          settings,
+        );
+        return json(spec, 200, openApiCorsHeaders);
+      }
+      const gptActionMatch = url.pathname.match(/^\/api\/gpt\/actions\/([^/]+)$/);
+      if (gptActionMatch) {
+        try {
+          const toolName = safeDecodePathSegment(gptActionMatch[1]);
+          if (toolName === null) {
+            return json({ ok: false, error: 'Tên action không hợp lệ (lỗi mã hoá URL)' }, 400);
+          }
+          const isSameOriginAdmin =
+            reqMethod === 'POST'
+              ? await isAdminAuthenticated(request, env, undefined, waitUntil)
+              : false;
+          return await handleGptActionRequest(request, env, toolName, ctx, isSameOriginAdmin);
+        } catch (err) {
+          console.error('[finmark] Unhandled GPT Action error:', formatErrorForLog(err));
+          return json({ ok: false, error: 'Internal GPT Action error' }, 500);
+        }
+      }
+      if (
+        url.pathname.startsWith('/.well-known/oauth-') ||
+        url.pathname === '/.well-known/openid-configuration' ||
+        url.pathname.startsWith('/oauth/')
+      ) {
+        try {
+          const isAdmin =
+            url.pathname === '/oauth/authorize'
+              ? await isAdminAuthenticated(request, env, undefined, waitUntil)
+              : false;
+          return await handleOauthRequest(request, env, isAdmin);
+        } catch (err) {
+          console.error('[finmark] Unhandled OAuth error:', formatErrorForLog(err));
+          return isNavigateHtml
+            ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
+            : json({ error: 'server_error', error_description: 'Internal OAuth error' }, 500);
+        }
+      }
+      if (url.pathname === '/mcp' || url.pathname === '/api/mcp') {
+        try {
+          const isSameOriginAdmin =
+            reqMethod === 'POST'
+              ? await isAdminAuthenticated(request, env, undefined, waitUntil)
+              : false;
+          return await handleMcpRequest(request, env, ctx, isSameOriginAdmin);
+        } catch (err) {
+          console.error('[finmark] Unhandled MCP error:', formatErrorForLog(err));
+          return isNavigateHtml
+            ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
+            : json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal MCP error' } }, 500);
+        }
+      }
+      if (
+        url.pathname.startsWith('/api/') ||
+        url.pathname.startsWith('/userapi/') ||
+        url.pathname === '/img' ||
+        url.pathname === '/qr.png'
+      ) {
+        try {
+          const apiRes = await handleApiRequest(request, env, ctx);
+          if (isNavigateHtml && apiRes.status >= 400) {
+            let apiMsg: string | undefined;
+            try {
+              const ct = apiRes.headers.get('content-type') || '';
+              if (ct.includes('application/json')) {
+                const payload = (await apiRes.clone().json()) as { error?: string };
+                if (payload?.error) apiMsg = String(payload.error);
+              }
+            } catch {
+              // ignore non-json body
+            }
+            return await themedErrorResponse(request, apiRes.status, apiMsg, undefined, undefined, env);
+          }
+          return apiRes;
+        } catch (err) {
+          if (err instanceof HttpError) {
+            return isNavigateHtml
+              ? await themedErrorResponse(request, err.status, err.message, err.extraHeaders, undefined, env)
+              : json({ error: err.message }, err.status, err.extraHeaders);
+          }
+          console.error('[finmark] Unhandled API error:', formatErrorForLog(err));
+          return isNavigateHtml
+            ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
+            : json({ error: 'Lỗi máy chủ nội bộ' }, 500);
+        }
+      }
+
+      if (!STANDARD_HTTP_METHODS.has(reqMethod)) {
+        return isHtmlBrowserRequest(request)
+          ? await themedErrorResponse(request, 501, undefined, undefined, undefined, env)
+          : json({ error: 'Not Implemented' }, 501);
+      }
+
+      if (env.ASSETS) {
+        if (reqMethod === 'POST') {
+          return Response.redirect(url.toString(), 303);
+        }
+        if (reqMethod !== 'GET' && reqMethod !== 'HEAD') {
+          return isHtmlBrowserRequest(request)
+            ? await themedErrorResponse(request, 405, undefined, { Allow: 'GET, HEAD' }, undefined, env)
+            : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
+        }
+        const assetRes = await env.ASSETS.fetch(request);
+        if (assetRes.status >= 400 && isHtmlBrowserRequest(request)) {
+          return await themedErrorResponse(request, assetRes.status, undefined, undefined, undefined, env);
+        }
+        const secured = withSecurityHeaders(assetRes, url);
+        if (url.pathname === '/sw.js') {
+          const headers = new Headers(secured.headers);
+          headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+          headers.set('Service-Worker-Allowed', '/');
+          return new Response(secured.body, {
+            status: secured.status,
+            statusText: secured.statusText,
+            headers,
+          });
+        }
+        if (url.pathname === '/manifest.webmanifest') {
+          const headers = new Headers(secured.headers);
+          headers.set('Content-Type', 'application/manifest+json; charset=utf-8');
+          return new Response(secured.body, {
+            status: secured.status,
+            statusText: secured.statusText,
+            headers,
+          });
+        }
+        return secured;
+      }
+
+      if (isHtmlBrowserRequest(request) && url.pathname !== '/') {
+        return await themedErrorResponse(request, 404, undefined, undefined, undefined, env);
+      }
+
+      return json({
+        service: 'finmark',
+        message: 'Worker đang chạy. Biên dịch giao diện React bằng pnpm build để phục vụ Admin UI.',
+      });
+    } catch (err) {
+      console.error('[finmark] Unhandled worker fetch error:', formatErrorForLog(err));
+      return isHtmlBrowserRequest(request)
+        ? await themedErrorResponse(request, 500, undefined, undefined, undefined, env)
+        : json({ error: 'Lỗi máy chủ nội bộ' }, 500);
+    }
   },
 
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
     try {
       const rawBuffer = await new Response(message.raw).arrayBuffer();
       if (rawBuffer.byteLength > MAX_EMAIL_BYTES) {
-        console.warn('[pay-personal] Rejected oversized inbound email:', rawBuffer.byteLength);
+        console.warn('[finmark] Rejected oversized inbound email:', rawBuffer.byteLength);
         return;
       }
       const outcome = await ingestRawMimeEmail({
@@ -3869,36 +6295,315 @@ export default {
         typeof message.forward === 'function'
       ) {
         const fwdPromise = Promise.resolve(message.forward(backupTo)).catch((err) => {
-          console.warn('[pay-personal] Backup email forward failed:', err);
+          console.warn('[finmark] Backup email forward failed:', err);
         });
         if (ctx?.waitUntil) ctx.waitUntil(fwdPromise);
         else await fwdPromise;
       }
     } catch (err) {
-      console.error('[pay-personal] Error processing inbound email:', err);
+      console.error('[finmark] Error processing inbound email:', err);
     }
   },
 
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await ensureSchema(env.DB);
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
-    const work = Promise.all([
-      retryDueDeliveries(env.DB, allowLocal, async (txId) => {
-        const row = await env.DB
-          .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
-          .bind(txId)
-          .first<Record<string, unknown>>();
-        if (row) {
-          await broadcastRealtimeTransactionUpdate(env, { ...mapTransactionRow(row), deliveries: [] });
-        }
-      }),
-      expireDuePaymentLinks(env.DB).then(async (expired) => {
-        if (expired.length > 0) {
-          await Promise.all(expired.map((link) => broadcastRealtimePaymentLink(env, link)));
-        }
-      }),
-      pruneExpiredAuthArtifacts(env.DB),
-    ]).then(() => syncRealtimeAlarmFromDb(env));
-    if (ctx?.waitUntil) ctx.waitUntil(work);
-    await work;
+    const schedDate = new Date(controller?.scheduledTime || Date.now());
+    const scheduledMinute = schedDate.getUTCMinutes();
+    const shouldPruneAuth = !controller?.scheduledTime || scheduledMinute < 5;
+    const sharedSettingsPromise = getSettings(env.DB, env);
+    const tasks: Array<{ name: string; run: () => Promise<unknown> }> = [
+      {
+        name: 'retryDueDeliveries',
+        run: () =>
+          retryDueDeliveries(env.DB, allowLocal, async (txId) => {
+            const row = await env.DB
+              .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
+              .bind(txId)
+              .first<Record<string, unknown>>();
+            if (row) {
+              await broadcastRealtimeTransactionUpdate(env, { ...mapTransactionRow(row), deliveries: [] });
+            }
+          }),
+      },
+      {
+        name: 'expireDuePaymentLinks',
+        run: () =>
+          expireDuePaymentLinks(env.DB).then(async (expired) => {
+            if (expired.length > 0) {
+              await Promise.allSettled(expired.map((link) => broadcastRealtimePaymentLink(env, link)));
+            }
+          }),
+      },
+      {
+        name: 'pruneExpiredAuthArtifacts',
+        run: () => (shouldPruneAuth ? pruneExpiredAuthArtifacts(env.DB) : Promise.resolve()),
+      },
+      {
+        name: 'sendCreditCardDueReminders',
+        run: async () => sendCreditCardDueReminders(env, schedDate, await sharedSettingsPromise),
+      },
+      {
+        name: 'sendSavingsMaturityReminders',
+        run: async () => sendSavingsMaturityReminders(env, schedDate, await sharedSettingsPromise),
+      },
+      {
+        name: 'expireDueTelegramQrSessions',
+        run: () => expireDueTelegramQrSessions(env.DB, env),
+      },
+      {
+        name: 'preciousCronSync',
+        run: async () => {
+          const s = await sharedSettingsPromise;
+          if (shouldRunPreciousCron(s.precious_cron_minutes, s.precious_last_sync_at, schedDate.getTime())) {
+            await syncPreciousMarketPrices(env.DB, env);
+          }
+          if (s.precious_telegram_enabled) {
+            await sendPreciousTelegramAlertIfDue(env.DB, env, schedDate.getTime(), false, s);
+          }
+        },
+      },
+      {
+        name: 'autoBackup',
+        run: async () => runAutoBackupIfDue(env, schedDate, await sharedSettingsPromise, allowLocal),
+      },
+    ];
+    const results = await Promise.allSettled(tasks.map((t) => t.run()));
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
+      if (r.status === 'rejected') {
+        console.error(`[finmark] scheduled task "${tasks[i].name}" failed:`, r.reason);
+      }
+    }
+    try {
+      await syncRealtimeAlarmFromDb(env);
+    } catch (err) {
+      console.error('[finmark] scheduled syncRealtimeAlarmFromDb failed:', err);
+    }
+  },
+} satisfies ExportedHandler<Env>;
+
+
+async function pruneS3BackupsIfConfigured(
+  cfg: Partial<S3BackupConfig>,
+  settings: Awaited<ReturnType<typeof getSettings>>,
+  nowMs = Date.now(),
+): Promise<number> {
+  const maxCount = Number(settings.backup_retention_count || 0) || 0;
+  const maxDays = Number(settings.backup_retention_days || 0) || 0;
+  if (maxCount <= 0 && maxDays <= 0) return 0;
+  const listed = await s3ListBackupObjects(cfg, 1000);
+  const toDelete = selectBackupsToPrune(listed, { maxCount, maxDays, nowMs });
+  let deleted = 0;
+  for (const key of toDelete) {
+    await s3DeleteBackupObject(cfg, key);
+    deleted++;
+  }
+  return deleted;
+}
+
+async function pruneR2BackupsIfConfigured(
+  bucket: R2Bucket,
+  settings: Awaited<ReturnType<typeof getSettings>>,
+  nowMs = Date.now(),
+): Promise<number> {
+  const maxCount = Number(settings.backup_retention_count || 0) || 0;
+  const maxDays = Number(settings.backup_retention_days || 0) || 0;
+  if (maxCount <= 0 && maxDays <= 0) return 0;
+  const listed = await bucket.list({ prefix: 'backups/', limit: 1000 });
+  const items = (listed.objects || []).map((obj) => ({
+    key: obj.key,
+    lastModified: obj.uploaded ? obj.uploaded.toISOString() : '',
+  }));
+  const toDelete = selectBackupsToPrune(items, { maxCount, maxDays, nowMs });
+  if (toDelete.length > 0) {
+    await bucket.delete(toDelete);
+  }
+  return toDelete.length;
+}
+
+async function buildBackupArtifact(params: {
+  backup: Awaited<ReturnType<typeof exportFullBackup>>;
+  prefix: string;
+  timestamp: string;
+  format: 'json' | 'sql';
+  compress: boolean;
+  password?: string;
+}): Promise<{ fileName: string; body: string | Uint8Array; contentType: string; size: number }> {
+  const cleanPass = (params.password || '').trim();
+  if (cleanPass) {
+    const envelope = await encryptBackupPayload(params.backup, cleanPass, { compress: params.compress });
+    const body = JSON.stringify(envelope);
+    return {
+      fileName: `${params.prefix}-${params.timestamp}.enc.json`,
+      body,
+      contentType: 'application/json; charset=utf-8',
+      size: new TextEncoder().encode(body).byteLength,
+    };
+  }
+  const rawText =
+    params.format === 'sql'
+      ? serializeBackupToSql(params.backup)
+      : JSON.stringify(params.backup, null, params.compress ? undefined : 2);
+  if (params.compress && typeof CompressionStream !== 'undefined') {
+    const gz = await gzipCompress(rawText);
+    return {
+      fileName: `${params.prefix}-${params.timestamp}.${params.format}.gz`,
+      body: gz,
+      contentType: 'application/gzip',
+      size: gz.byteLength,
+    };
+  }
+  return {
+    fileName: `${params.prefix}-${params.timestamp}.${params.format}`,
+    body: rawText,
+    contentType: params.format === 'sql' ? 'application/sql; charset=utf-8' : 'application/json; charset=utf-8',
+    size: new TextEncoder().encode(rawText).byteLength,
+  };
+}
+
+async function decodeBackupBytes(
+  bytes: Uint8Array,
+  keyName: string,
+  password: string,
+): Promise<unknown> {
+  const text = isGzipBytes(bytes) ? await gzipDecompressText(bytes) : new TextDecoder().decode(bytes);
+  const lower = keyName.toLowerCase().replace(/\.gz$/, '');
+  if (lower.endsWith('.sql') || text.trimStart().startsWith('--')) {
+    return parseSqlBackupToPayload(text);
+  }
+  const parsed = JSON.parse(text);
+  return isEncryptedBackupEnvelope(parsed) ? await decryptBackupPayload(parsed, password) : parsed;
+}
+
+
+async function runAutoBackupIfDue(
+  env: Env,
+  schedDate: Date,
+  settings: Awaited<ReturnType<typeof getSettings>>,
+  allowLocal: boolean,
+): Promise<void> {
+  const due = shouldRunAutoBackup(
+    {
+      enabled: Boolean(settings.backup_auto_enabled),
+      target: settings.backup_auto_target || 's3',
+      mode: settings.backup_auto_mode || 'daily',
+      interval: settings.backup_auto_interval || 1,
+      timeHm: settings.backup_auto_time || '02:00',
+      dayOfWeek: settings.backup_auto_dow ?? 1,
+      dayOfMonth: settings.backup_auto_dom || 1,
+      cronExpr: settings.backup_auto_cron || '0 2 * * *',
+      lastRunAt: settings.backup_auto_last_run_at || null,
+    },
+    schedDate.getTime(),
+  );
+  if (!due) return;
+
+  const target = settings.backup_auto_target || 's3';
+  const wantS3 = target === 's3' || target === 'both';
+  const wantR2 = target === 'r2' || target === 'both';
+
+  const nowIso = schedDate.toISOString();
+  const vnTs = new Date(schedDate.getTime() + 7 * 3600 * 1000).toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const autoPassword = (settings.backup_auto_password || '').trim();
+  const autoFormat = settings.backup_auto_format === 'sql' ? 'sql' : 'json';
+  const autoCompress = settings.backup_auto_compress !== false;
+  const includeSecrets = settings.backup_auto_include_secrets === true;
+  const backup = await exportFullBackup(env.DB, { includeSecrets });
+  const artifact = await buildBackupArtifact({
+    backup,
+    prefix: 'finmark-auto',
+    timestamp: vnTs,
+    format: autoFormat,
+    compress: autoCompress,
+    password: autoPassword,
+  });
+  const fileName = artifact.fileName;
+
+  const outcomes: string[] = [];
+  const errors: string[] = [];
+
+  if (wantS3) {
+    if (!settings.backup_s3_bucket?.trim()) {
+      errors.push('S3 chưa cấu hình bucket');
+    } else {
+      try {
+        const s3Cfg: Partial<S3BackupConfig> = {
+          endpoint: settings.backup_s3_endpoint,
+          region: settings.backup_s3_region,
+          bucket: settings.backup_s3_bucket,
+          prefix: settings.backup_s3_prefix,
+          accessKeyId: settings.backup_s3_access_key,
+          secretAccessKey: settings.backup_s3_secret_key,
+          allowLocal,
+        };
+        const up = await s3PutBackupObject(s3Cfg, fileName, artifact.body, artifact.contentType);
+        const pruned = await pruneS3BackupsIfConfigured(s3Cfg, settings, schedDate.getTime()).catch(() => 0);
+        outcomes.push(
+          `S3 (${Math.max(1, Math.round(up.size / 1024))} KB)${pruned > 0 ? ` · đã xóa ${pruned} bản cũ` : ''}`,
+        );
+      } catch (err) {
+        errors.push(`S3: ${err instanceof Error ? err.message : 'lỗi upload'}`);
+      }
+    }
+  }
+
+  if (wantR2) {
+    if (!env.BACKUP_BUCKET) {
+      errors.push('R2 chưa gắn BACKUP_BUCKET');
+    } else {
+      try {
+        await env.BACKUP_BUCKET.put(`backups/${fileName}`, artifact.body, {
+          httpMetadata: { contentType: artifact.contentType },
+        });
+        const pruned = await pruneR2BackupsIfConfigured(env.BACKUP_BUCKET, settings, schedDate.getTime()).catch(() => 0);
+        outcomes.push(
+          `R2 (${Math.max(1, Math.round(artifact.size / 1024))} KB)${pruned > 0 ? ` · đã xóa ${pruned} bản cũ` : ''}`,
+        );
+      } catch (err) {
+        errors.push(`R2: ${err instanceof Error ? err.message : 'lỗi upload'}`);
+      }
+    }
+  }
+
+  const statusText =
+    errors.length === 0
+      ? `Thành công: ${outcomes.join(' + ')}`
+      : outcomes.length > 0
+        ? `Một phần (${outcomes.join(', ')}) · Lỗi: ${errors.join('; ')}`
+        : `Lỗi: ${errors.join('; ')}`;
+
+  await updateSettings(
+    env.DB,
+    {
+      backup_auto_last_run_at: nowIso,
+      backup_auto_last_status: statusText,
+    },
+    env,
+  );
+}
+
+
+export default {
+  ...worker,
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    const response = await worker.fetch(request, env, ctx);
+    if (!request.url.startsWith('https://') || response.status === 101 || response.headers.has('Strict-Transport-Security')) {
+      return response;
+    }
+    const reqHost = (() => {
+      try {
+        return new URL(request.url).hostname.toLowerCase();
+      } catch {
+        return '';
+      }
+    })();
+    if (reqHost === 'localhost' || reqHost === '127.0.0.1' || reqHost === '[::1]') {
+      return response;
+    }
+    const secured = new Response(response.body, response);
+    secured.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    return secured;
   },
 } satisfies ExportedHandler<Env>;
