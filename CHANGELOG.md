@@ -5,7 +5,7 @@ Mọi thay đổi đáng chú ý của **Finmark** được ghi nhận tại đ�
 ## [1.0.0] - 2026-12-16
 
 ### Ra mắt chính thức (Finmark)
-- Chuyển đổi toàn bộ thương hiệu, cấu hình Worker/D1, API, MCP server (`finmark-mcp`), plugin AI (`plugins/finmark`) và tài liệu sang kho **Finmark** (`trunghieuth10/finmark`).
+- Chuyển đổi toàn bộ thương hiệu, cấu hình Worker/D1, API, MCP server (`finmark-mcp`), plugin AI (`plugins/finmark`) và tài liệu sang kho **Finmark** (`trunghieuth10/pay-personal`).
 - Triển khai **1 chạm không cần biến secret** trên Cloudflare Workers (gói Free + D1 SQLite + Durable Object `RealtimeHub` + Workers AI), bật sẵn **Smart Placement**, **Workers Observability** (`invocation_logs` & `traces`) và khoá URL mặc định (`workers_dev: false`, `preview_urls: false`).
 
 ### Tính năng cốt lõi & Tài chính cá nhân
@@ -26,4 +26,4 @@ Mọi thay đổi đáng chú ý của **Finmark** được ghi nhận tại đ�
 
 ### Tài liệu
 - Bổ sung [docs/HUONG_DAN_TELEGRAM.md](docs/HUONG_DAN_TELEGRAM.md) hướng dẫn đầy đủ Bot Telegram, menu 16 nút, báo cáo/biểu đồ và xử lý sự cố.
-- Cập nhật `README.md` và `docs/HUONG_DAN_EMAIL_ROUTING.md` đồng bộ với tên kho `trunghieuth10/finmark`, cấu hình `workers_dev: false` / `preview_urls: false` và giữ ghi nhận dự án gốc `ptn1411/pay-personal`.
+- Cập nhật `README.md` và `docs/HUONG_DAN_EMAIL_ROUTING.md` đồng bộ với tên kho `trunghieuth10/pay-personal`, cấu hình `workers_dev: false` / `preview_urls: false` và giữ ghi nhận dự án gốc `ptn1411/pay-personal`.

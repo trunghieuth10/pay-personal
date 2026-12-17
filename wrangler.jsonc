@@ -60,6 +60,6 @@
   "vars": {
     "APP_TITLE": "Finmark",
     "ALLOW_LOCAL_WEBHOOKS": "false",
-    "UPSTREAM_REPO": "trunghieuth10/finmark"
+    "UPSTREAM_REPO": "trunghieuth10/pay-personal"
   }
 }
