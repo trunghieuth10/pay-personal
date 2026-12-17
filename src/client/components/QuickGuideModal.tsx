@@ -24,6 +24,7 @@ export function QuickGuideModal({
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [webhookCount, setWebhookCount] = useState(0);
   const [telegramEnabled, setTelegramEnabled] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -45,6 +46,8 @@ export function QuickGuideModal({
         if (webhooksRes?.data) setWebhookCount(webhooksRes.data.filter((w) => w.is_active).length);
       } catch {
         // ignore
+      } finally {
+        if (active) setLoaded(true);
       }
     })();
     return () => {
@@ -63,9 +66,9 @@ export function QuickGuideModal({
 
   if (!open) return null;
 
-  const step1Done = (summary?.total_count ?? 0) > 0;
-  const step2Done = accounts.length > 0;
-  const step3Done = telegramEnabled || webhookCount > 0;
+  const step1Done = loaded && (summary?.total_count ?? 0) > 0;
+  const step2Done = loaded && accounts.length > 0;
+  const step3Done = loaded && (telegramEnabled || webhookCount > 0);
   const completedSteps = [step1Done, step2Done, step3Done].filter(Boolean).length;
 
   const go = (tab: string) => {
@@ -96,9 +99,13 @@ export function QuickGuideModal({
                 <HelpCircle size={17} style={{ color: 'var(--brand)' }} aria-hidden="true" />
                 <span>{appTitle} • Hướng dẫn</span>
               </h3>
-              <span className={completedSteps === 3 ? 'badge badge-success' : 'badge badge-brand'}>
-                Hoàn tất {completedSteps}/3
-              </span>
+              {loaded ? (
+                <span className={completedSteps === 3 ? 'badge badge-success' : 'badge badge-brand'}>
+                  Hoàn tất {completedSteps}/3
+                </span>
+              ) : (
+                <span className="badge badge-neutral">Đang kiểm tra...</span>
+              )}
             </div>
             <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.45 }}>
               Sổ thu chi thông minh, quản lý tài chính cá nhân, tạo VietQR và báo đơn tự động theo thời gian thực.
@@ -119,11 +126,15 @@ export function QuickGuideModal({
                   </span>
                   <strong style={{ fontSize: '13.5px' }}>Kết nối nguồn nhận biến động</strong>
                 </div>
-                <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  {step1Done
-                    ? `Đã kết nối thành công và ghi nhận ${(summary?.total_count ?? 0).toLocaleString('vi-VN')} giao dịch.`
-                    : 'Cài Phím tắt iPhone, MacroDroid hoặc chuyển tiếp Email ngân hàng để tự động ghi nhận giao dịch.'}
-                </span>
+                {!loaded ? (
+                  <div className="skeleton" style={{ height: 18, width: '78%' }} />
+                ) : (
+                  <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    {step1Done
+                      ? `Đã kết nối thành công và ghi nhận ${(summary?.total_count ?? 0).toLocaleString('vi-VN')} giao dịch.`
+                      : 'Cài Phím tắt iPhone, MacroDroid hoặc chuyển tiếp Email ngân hàng để tự động ghi nhận giao dịch.'}
+                  </span>
+                )}
               </div>
               <button type="button" className="link-btn" onClick={() => go('inbound')}>
                 <span>{step1Done ? 'Mở Kết nối nhận tin' : 'Cài đặt nguồn nhận ngay'}</span>
@@ -139,11 +150,15 @@ export function QuickGuideModal({
                   </span>
                   <strong style={{ fontSize: '13.5px' }}>Thiết lập Tài khoản ngân hàng &amp; Ví</strong>
                 </div>
-                <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  {step2Done
-                    ? `Đã lưu ${accounts.length} tài khoản thụ hưởng cho VietQR, QR tại quầy, Link thu tiền và đối soát số dư.`
-                    : 'Thêm tài khoản ngân hàng hoặc ví trong mục Tài chính & Ví để dùng VietQR, QR tại quầy và theo dõi số dư.'}
-                </span>
+                {!loaded ? (
+                  <div className="skeleton" style={{ height: 18, width: '84%' }} />
+                ) : (
+                  <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    {step2Done
+                      ? `Đã lưu ${accounts.length} tài khoản thụ hưởng cho VietQR, QR tại quầy, Link thu tiền và đối soát số dư.`
+                      : 'Thêm tài khoản ngân hàng hoặc ví trong mục Tài chính & Ví để dùng VietQR, QR tại quầy và theo dõi số dư.'}
+                  </span>
+                )}
               </div>
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button type="button" className="link-btn" onClick={() => go('accounts')}>
@@ -167,11 +182,15 @@ export function QuickGuideModal({
                   </span>
                   <strong style={{ fontSize: '13.5px' }}>Bật cảnh báo Telegram &amp; Webhook</strong>
                 </div>
-                <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-                  {step3Done
-                    ? `Đã kích hoạt${telegramEnabled ? ' thông báo Telegram Bot' : ''}${telegramEnabled && webhookCount > 0 ? ' và ' : ''}${webhookCount > 0 ? `${webhookCount} webhook tự động` : ''}.`
-                    : 'Cấu hình Telegram Bot (trong Cài đặt) để nhận báo biến động tức thì hoặc bật Webhook đẩy đơn sang Web/Sheets.'}
-                </span>
+                {!loaded ? (
+                  <div className="skeleton" style={{ height: 18, width: '72%' }} />
+                ) : (
+                  <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
+                    {step3Done
+                      ? `Đã kích hoạt${telegramEnabled ? ' thông báo Telegram Bot' : ''}${telegramEnabled && webhookCount > 0 ? ' và ' : ''}${webhookCount > 0 ? `${webhookCount} webhook tự động` : ''}.`
+                      : 'Cấu hình Telegram Bot (trong Cài đặt) để nhận báo biến động tức thì hoặc bật Webhook đẩy đơn sang Web/Sheets.'}
+                  </span>
+                )}
               </div>
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button type="button" className="link-btn" onClick={() => goSettings('telegram')}>

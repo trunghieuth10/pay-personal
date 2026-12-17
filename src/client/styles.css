@@ -1916,7 +1916,7 @@ dialog.modal-dialog {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 250;
+  z-index: 1200;
   background: rgba(11, 20, 38, 0.52);
   backdrop-filter: blur(2px);
   display: flex;
