@@ -216,10 +216,39 @@ export function TransactionDetailDrawer({
         if (!cancelled) setSavedAccounts(res.data || []);
       })
       .catch(() => {});
+    void api
+      .listCreditCards()
+      .then((res) => {
+        if (!cancelled) setCcCards(res.data?.cards || []);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [transactionId, refreshTrigger]);
+
+  const matchedCreditCard = useMemo(() => {
+    if (!tx || ccCards.length === 0) return null;
+    const byTxRef = ccCards.find(
+      (c) =>
+        (c.recent_transactions || []).some((rt) => rt.id === tx.id) ||
+        (c.installments || []).some(
+          (pl) =>
+            pl.origin_transaction_id === tx.id ||
+            pl.refund_transaction_id === tx.id ||
+            (pl.payments || []).some((pm) => pm.transaction_id === tx.id),
+        ),
+    );
+    if (byTxRef) return byTxRef;
+    const txTail = (tx.account_number || '').replace(/\D+/g, '').slice(-4);
+    if (txTail.length >= 4) {
+      const byTail = ccCards.find(
+        (c) => c.card.account_number.replace(/\D+/g, '').slice(-4) === txTail,
+      );
+      if (byTail) return byTail;
+    }
+    return null;
+  }, [tx, ccCards]);
 
   const handleToggleReportExclude = async () => {
     if (!tx || togglingReport) return;
@@ -1739,6 +1768,7 @@ export function TransactionDetailDrawer({
                   </div>
                 )}
 
+                {matchedCreditCard && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1770,54 +1800,71 @@ export function TransactionDetailDrawer({
                         </div>
                       ) : instMode === 'create' ? (
                         <>
-                          <select className="input" value={instCardId} onChange={(e) => setInstCardId(e.target.value)}>
-                            {ccCards.map((c) => (
-                              <option key={c.card.id} value={c.card.id}>
-                                {c.card.bank_name} ••••{c.card.account_number.slice(-4)}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            className="input"
-                            placeholder="Tên khoản trả góp"
-                            value={instTitle}
-                            onChange={(e) => setInstTitle(e.target.value)}
-                          />
-                          <div className="form-grid">
-                            <input
-                              className="input mono"
-                              type="number"
-                              min="2"
-                              max="60"
-                              placeholder="Số tháng"
-                              value={instMonths}
-                              onChange={(e) => setInstMonths(e.target.value)}
-                            />
-                            <input
-                              className="input mono"
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              placeholder="Lãi (%/tháng)"
-                              value={instRate}
-                              onChange={(e) => setInstRate(e.target.value)}
-                            />
-                            <input
-                              className="input mono"
-                              type="number"
-                              min="0"
-                              step="1000"
-                              placeholder="Phí chuyển đổi (đ)"
-                              value={instFee}
-                              onChange={(e) => setInstFee(e.target.value)}
-                            />
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '12px' }}>
+                            <span style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}>Thẻ tín dụng</span>
+                            <select className="input" value={instCardId} onChange={(e) => setInstCardId(e.target.value)}>
+                              {ccCards.map((c) => (
+                                <option key={c.card.id} value={c.card.id}>
+                                  {c.card.bank_name} ••••{c.card.account_number.slice(-4)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '12px' }}>
+                            <span style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}>Tên khoản trả góp</span>
                             <input
                               className="input"
-                              type="date"
-                              aria-label="Ngày chuyển trả góp"
-                              value={instConvertedDate}
-                              onChange={(e) => setInstConvertedDate(e.target.value)}
+                              placeholder="Tên khoản trả góp"
+                              value={instTitle}
+                              onChange={(e) => setInstTitle(e.target.value)}
                             />
+                          </label>
+                          <div className="form-grid">
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '12px' }}>
+                              <span style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}>Số tháng (kỳ)</span>
+                              <input
+                                className="input mono"
+                                type="number"
+                                min="2"
+                                max="60"
+                                placeholder="Số tháng"
+                                value={instMonths}
+                                onChange={(e) => setInstMonths(e.target.value)}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '12px' }}>
+                              <span style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}>Lãi suất (%/tháng)</span>
+                              <input
+                                className="input mono"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                placeholder="0"
+                                value={instRate}
+                                onChange={(e) => setInstRate(e.target.value)}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '12px' }}>
+                              <span style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}>Phí chuyển đổi (VNĐ)</span>
+                              <input
+                                className="input mono"
+                                type="number"
+                                min="0"
+                                step="1000"
+                                placeholder="0"
+                                value={instFee}
+                                onChange={(e) => setInstFee(e.target.value)}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '12px' }}>
+                              <span style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}>Ngày chuyển trả góp</span>
+                              <input
+                                className="input"
+                                type="date"
+                                value={instConvertedDate}
+                                onChange={(e) => setInstConvertedDate(e.target.value)}
+                              />
+                            </label>
                           </div>
                           <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
                             Tự gắn giao dịch gốc <strong>{formatVND(tx.amount)}</strong> và ngày mua{' '}
@@ -1854,13 +1901,16 @@ export function TransactionDetailDrawer({
                             }
                             return (
                               <>
-                                <select className="input" value={instPlanId} onChange={(e) => setInstPlanId(e.target.value)}>
+                                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '12px' }}>
+                                  <span style={{ color: 'var(--ink-secondary)', fontWeight: 500 }}>Chọn kế hoạch trả góp</span>
+                                  <select className="input" value={instPlanId} onChange={(e) => setInstPlanId(e.target.value)}>
                                   {plans.map((pl) => (
                                     <option key={pl.id} value={pl.id}>
                                       {pl.title} ({pl.cardLabel} · {pl.paid_months}/{pl.total_months} kỳ)
                                     </option>
                                   ))}
-                                </select>
+                                  </select>
+                                </label>
                                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setInstPanelOpen(false)}>
                                     Đóng
@@ -1886,6 +1936,8 @@ export function TransactionDetailDrawer({
                     </div>
                   )}
                 </div>
+
+                )}
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>

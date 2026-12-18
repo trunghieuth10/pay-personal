@@ -1040,60 +1040,78 @@ export default function CreditCardsView({
                           gap: 8,
                         }}
                       >
-                        <input
-                          className="input"
-                          placeholder="Tên khoản trả góp (VD: Mua Laptop)"
-                          value={instTitle}
-                          onChange={(e) => setInstTitle(e.target.value)}
-                          required
-                        />
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Tên khoản trả góp</span>
+                          <input
+                            className="input"
+                            placeholder="VD: Mua Laptop"
+                            value={instTitle}
+                            onChange={(e) => setInstTitle(e.target.value)}
+                            required
+                          />
+                        </label>
                         <div className="form-grid">
-                          <input
-                            className="input mono"
-                            type="number"
-                            min="10000"
-                            step="10000"
-                            placeholder="Tổng tiền (VNĐ)"
-                            value={instTotalAmount}
-                            onChange={(e) => setInstTotalAmount(e.target.value)}
-                            required
-                          />
-                          <input
-                            className="input mono"
-                            type="number"
-                            min="2"
-                            max="60"
-                            placeholder="Số tháng"
-                            value={instMonths}
-                            onChange={(e) => setInstMonths(e.target.value)}
-                            required
-                          />
-                          <input
-                            className="input mono"
-                            type="number"
-                            min="0"
-                            placeholder="Đã trả (kỳ)"
-                            value={instPaidMonths}
-                            onChange={(e) => setInstPaidMonths(e.target.value)}
-                          />
-                          <input
-                            className="input mono"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            placeholder="Lãi suất (%/tháng)"
-                            value={instRatePct}
-                            onChange={(e) => setInstRatePct(e.target.value)}
-                          />
-                          <input
-                            className="input mono"
-                            type="number"
-                            min="0"
-                            step="1000"
-                            placeholder="Phí chuyển đổi (đ)"
-                            value={instFeeAmount}
-                            onChange={(e) => setInstFeeAmount(e.target.value)}
-                          />
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Tổng tiền (VNĐ)</span>
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="10000"
+                              step="10000"
+                              placeholder="VD: 12000000"
+                              value={instTotalAmount}
+                              onChange={(e) => setInstTotalAmount(e.target.value)}
+                              required
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Số tháng (kỳ)</span>
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="2"
+                              max="60"
+                              placeholder="VD: 6"
+                              value={instMonths}
+                              onChange={(e) => setInstMonths(e.target.value)}
+                              required
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Đã trả (kỳ)</span>
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="0"
+                              placeholder="0"
+                              value={instPaidMonths}
+                              onChange={(e) => setInstPaidMonths(e.target.value)}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Lãi suất (%/tháng)</span>
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="0"
+                              value={instRatePct}
+                              onChange={(e) => setInstRatePct(e.target.value)}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Phí chuyển đổi (VNĐ)</span>
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="0"
+                              step="1000"
+                              placeholder="0"
+                              value={instFeeAmount}
+                              onChange={(e) => setInstFeeAmount(e.target.value)}
+                            />
+                          </label>
                         </div>
                         <div className="form-grid">
                           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
@@ -1299,15 +1317,21 @@ export default function CreditCardsView({
                                         Ghi nhận kỳ {plan.paid_months + 1}/{plan.total_months} ({formatVND(plan.monthly_amount)})
                                       </div>
                                       <div className="form-grid">
-                                        <select className="select" value={planLinkTxId} onChange={(e) => setPlanLinkTxId(e.target.value)}>
-                                          <option value="">Tạo giao dịch mới trên thẻ</option>
-                                          {item.recent_transactions.filter((t) => t.transaction_type === 'debit').map((t) => (
-                                            <option key={t.id} value={t.id}>
-                                              Gắn GD: {(t.transaction_date || t.created_at).slice(0, 10)} · {formatVND(t.amount)} · {(t.description || '').slice(0, 22)}
-                                            </option>
-                                          ))}
-                                        </select>
-                                        <input className="input" type="date" value={planPayDate} onChange={(e) => setPlanPayDate(e.target.value)} />
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                                          <span style={{ color: 'var(--text-muted)' }}>Nguồn giao dịch kỳ này</span>
+                                          <select className="select" value={planLinkTxId} onChange={(e) => setPlanLinkTxId(e.target.value)}>
+                                            <option value="">Tạo giao dịch mới trên thẻ</option>
+                                            {item.recent_transactions.filter((t) => t.transaction_type === 'debit').map((t) => (
+                                              <option key={t.id} value={t.id}>
+                                                Gắn GD: {(t.transaction_date || t.created_at).slice(0, 10)} · {formatVND(t.amount)} · {(t.description || '').slice(0, 22)}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                                          <span style={{ color: 'var(--text-muted)' }}>Ngày thanh toán kỳ</span>
+                                          <input className="input" type="date" value={planPayDate} onChange={(e) => setPlanPayDate(e.target.value)} />
+                                        </label>
                                       </div>
                                       {!planLinkTxId && (
                                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
