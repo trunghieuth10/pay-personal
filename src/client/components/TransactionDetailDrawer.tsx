@@ -111,6 +111,16 @@ export function TransactionDetailDrawer({
   const [debtBusy, setDebtBusy] = useState(false);
   const [ccPanelOpen, setCcPanelOpen] = useState(false);
   const [ccCards, setCcCards] = useState<CreditCardSummary[]>([]);
+  const [instPanelOpen, setInstPanelOpen] = useState(false);
+  const [instMode, setInstMode] = useState<'create' | 'link_period' | 'link_refund'>('create');
+  const [instCardId, setInstCardId] = useState('');
+  const [instPlanId, setInstPlanId] = useState('');
+  const [instTitle, setInstTitle] = useState('');
+  const [instMonths, setInstMonths] = useState('6');
+  const [instRate, setInstRate] = useState('0');
+  const [instFee, setInstFee] = useState('0');
+  const [instConvertedDate, setInstConvertedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [instBusy, setInstBusy] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string>('');
   const [ccNote, setCcNote] = useState('');
   const [ccBusy, setCcBusy] = useState(false);
@@ -278,6 +288,7 @@ export function TransactionDetailDrawer({
   const openCcRepayPanel = async () => {
     if (!tx) return;
     setCcPanelOpen(true);
+    setInstPanelOpen(false);
     setDebtPanelOpen(false);
     try {
       const res = await api.listCreditCards();
@@ -288,6 +299,90 @@ export function TransactionDetailDrawer({
       }
     } catch {
       // ignore
+    }
+  };
+
+  const openInstallmentPanel = async (mode: 'create' | 'link_period' | 'link_refund') => {
+    if (!tx) return;
+    setInstMode(mode);
+    setInstPanelOpen(true);
+    setCcPanelOpen(false);
+    setDebtPanelOpen(false);
+    setInstTitle((tx.description || '').slice(0, 60));
+    setInstConvertedDate(new Date().toISOString().slice(0, 10));
+    try {
+      const res = await api.listCreditCards();
+      const cards = res.data?.cards || [];
+      setCcCards(cards);
+      if (cards.length > 0) {
+        const txTail = (tx.account_number || '').replace(/\D+/g, '').slice(-4);
+        const matched = txTail
+          ? cards.find((c) => c.card.account_number.replace(/\D+/g, '').slice(-4) === txTail)
+          : undefined;
+        const targetCard = matched || cards[0];
+        setInstCardId(String(targetCard.card.id));
+        const allPlans = cards.flatMap((c) => c.installments || []);
+        const activePlans = allPlans.filter((pl) => pl.status === 'active');
+        if (mode === 'link_period' && activePlans.length > 0) {
+          setInstPlanId(String(activePlans[0].id));
+        } else if (mode === 'link_refund' && allPlans.length > 0) {
+          setInstPlanId(String(allPlans[0].id));
+        } else {
+          setInstPlanId('');
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleInstallmentAction = async () => {
+    if (!tx) return;
+    setInstBusy(true);
+    try {
+      if (instMode === 'create') {
+        if (!instCardId) {
+          notify('Vui lòng chọn thẻ tín dụng', 'error');
+          return;
+        }
+        const purchaseDate = (tx.transaction_date || tx.created_at || '').slice(0, 10);
+        await api.createCreditCardInstallment(Number(instCardId), {
+          title: instTitle.trim() || tx.description || 'Khoản trả góp',
+          total_amount: tx.amount,
+          total_months: Math.max(2, Math.min(60, Math.trunc(Number(instMonths || 6)))),
+          interest_rate_pct: Math.max(0, Number(instRate || 0)),
+          fee_amount: Math.max(0, Math.round(Number(instFee.replace(/[^\d]/g, '') || 0))),
+          purchase_date: /^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) ? purchaseDate : undefined,
+          converted_date: instConvertedDate || undefined,
+          origin_transaction_id: tx.id,
+        });
+        notify('Đã chuyển giao dịch sang kế hoạch trả góp mới');
+      } else if (instMode === 'link_period') {
+        if (!instPlanId) {
+          notify('Vui lòng chọn kế hoạch trả góp', 'error');
+          return;
+        }
+        await api.advanceCreditCardInstallment(Number(instPlanId), false, {
+          transaction_id: tx.id,
+          paid_at: tx.transaction_date || tx.created_at,
+        });
+        notify('Đã gắn giao dịch này vào kỳ trả góp tiếp theo');
+      } else {
+        if (!instPlanId) {
+          notify('Vui lòng chọn kế hoạch trả góp', 'error');
+          return;
+        }
+        await api.updateCreditCardInstallment(Number(instPlanId), {
+          refund_transaction_id: tx.id,
+        });
+        notify('Đã gắn giao dịch hoàn tiền cho kế hoạch trả góp');
+      }
+      setInstPanelOpen(false);
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không thực hiện được thao tác trả góp', 'error');
+    } finally {
+      setInstBusy(false);
     }
   };
 
@@ -1643,6 +1738,154 @@ export function TransactionDetailDrawer({
                     )}
                   </div>
                 )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <CreditCard size={14} aria-hidden="true" />
+                      <span>{tx.transaction_type === 'debit' ? 'Trả góp thẻ tín dụng' : 'Hoàn tiền / Trả góp thẻ tín dụng'}</span>
+                    </span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {tx.transaction_type === 'debit' ? (
+                        <>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void openInstallmentPanel('create')}>
+                            Chuyển sang trả góp
+                          </button>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void openInstallmentPanel('link_period')}>
+                            Gắn vào kỳ trả góp
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => void openInstallmentPanel('link_refund')}>
+                          Gắn hoàn tiền trả góp
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {instPanelOpen && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6 }}>
+                      {ccCards.length === 0 ? (
+                        <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                          Chưa có thẻ tín dụng nào. Hãy thêm thẻ ở mục Thẻ tín dụng trước.
+                        </div>
+                      ) : instMode === 'create' ? (
+                        <>
+                          <select className="input" value={instCardId} onChange={(e) => setInstCardId(e.target.value)}>
+                            {ccCards.map((c) => (
+                              <option key={c.card.id} value={c.card.id}>
+                                {c.card.bank_name} ••••{c.card.account_number.slice(-4)}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            className="input"
+                            placeholder="Tên khoản trả góp"
+                            value={instTitle}
+                            onChange={(e) => setInstTitle(e.target.value)}
+                          />
+                          <div className="form-grid">
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="2"
+                              max="60"
+                              placeholder="Số tháng"
+                              value={instMonths}
+                              onChange={(e) => setInstMonths(e.target.value)}
+                            />
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="Lãi (%/tháng)"
+                              value={instRate}
+                              onChange={(e) => setInstRate(e.target.value)}
+                            />
+                            <input
+                              className="input mono"
+                              type="number"
+                              min="0"
+                              step="1000"
+                              placeholder="Phí chuyển đổi (đ)"
+                              value={instFee}
+                              onChange={(e) => setInstFee(e.target.value)}
+                            />
+                            <input
+                              className="input"
+                              type="date"
+                              aria-label="Ngày chuyển trả góp"
+                              value={instConvertedDate}
+                              onChange={(e) => setInstConvertedDate(e.target.value)}
+                            />
+                          </div>
+                          <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                            Tự gắn giao dịch gốc <strong>{formatVND(tx.amount)}</strong> và ngày mua{' '}
+                            <strong>{(tx.transaction_date || tx.created_at).slice(0, 10)}</strong>.
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setInstPanelOpen(false)}>
+                              Đóng
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={instBusy || !instCardId}
+                              onClick={() => void handleInstallmentAction()}
+                            >
+                              {instBusy ? 'Đang lưu...' : 'Tạo kế hoạch trả góp'}
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {(() => {
+                            const plans = ccCards.flatMap((c) =>
+                              (c.installments || [])
+                                .filter((pl) => instMode === 'link_refund' || pl.status === 'active')
+                                .map((pl) => ({ ...pl, cardLabel: `${c.card.bank_name} ••••${c.card.account_number.slice(-4)}` })),
+                            );
+                            if (plans.length === 0) {
+                              return (
+                                <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                                  Chưa có kế hoạch trả góp phù hợp để liên kết.
+                                </div>
+                              );
+                            }
+                            return (
+                              <>
+                                <select className="input" value={instPlanId} onChange={(e) => setInstPlanId(e.target.value)}>
+                                  {plans.map((pl) => (
+                                    <option key={pl.id} value={pl.id}>
+                                      {pl.title} ({pl.cardLabel} · {pl.paid_months}/{pl.total_months} kỳ)
+                                    </option>
+                                  ))}
+                                </select>
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setInstPanelOpen(false)}>
+                                    Đóng
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    disabled={instBusy || !instPlanId}
+                                    onClick={() => void handleInstallmentAction()}
+                                  >
+                                    {instBusy
+                                      ? 'Đang gắn...'
+                                      : instMode === 'link_refund'
+                                        ? 'Xác nhận gắn hoàn tiền'
+                                        : 'Xác nhận gắn kỳ trả góp'}
+                                  </button>
+                                </div>
+                              </>
+                            );
+                          })()}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
