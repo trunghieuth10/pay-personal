@@ -113,6 +113,7 @@ import {
 import {
   applyReportExcludeRulesToExistingTransactions,
   bulkDeleteInboundEvents,
+  deleteTransactionsByIds,
   bulkTagTransactions,
   cancelPaymentLink,
   checkLoginRateLimit,
@@ -150,6 +151,7 @@ import {
   getPublicBranding,
   getSettings,
   saveMfaConfig,
+  consumeMfaRecoveryCodeAtomic,
   updateMfaRecoveryHashes,
   disableMfaConfig,
   getTransactionDetail,
@@ -1344,17 +1346,15 @@ async function handleApiRequest(
     if (!matched) {
       const recovery = await verifyAndConsumeRecoveryCode(rawCode, mfaConfig.recoveryHashes);
       if (recovery.matched && recovery.matchedHash) {
-        const freshRecovery = await consumeSingleUseGuard(
+        const freshRecovery = await consumeMfaRecoveryCodeAtomic(
           env.DB,
-          `mfa_rec:${recovery.matchedHash}`,
-          'mfa_recovery',
-          365 * 24 * 3600_000,
+          recovery.matchedHash,
+          recovery.remainingHashes,
         );
         if (freshRecovery) {
           matched = true;
           usedRecovery = true;
           recoveryRemaining = recovery.remainingHashes.length;
-          await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
         }
       }
     }
@@ -3155,26 +3155,7 @@ async function handleVisionVerifyReceipt(params: {
       ),
     ).slice(0, 500);
     if (ids.length > 0) {
-      const statements: D1PreparedStatement[] = [];
-      for (let i = 0; i < ids.length; i += 90) {
-        const chunk = ids.slice(i, i + 90);
-        const placeholders = chunk.map(() => '?').join(', ');
-        statements.push(
-          env.DB.prepare(
-            `UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id IN (${placeholders})`,
-          ).bind(...chunk),
-          env.DB.prepare(`UPDATE savings_books SET linked_open_tx_id = NULL WHERE linked_open_tx_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`UPDATE savings_books SET linked_interest_tx_id = NULL WHERE linked_interest_tx_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`UPDATE savings_books SET linked_settle_tx_id = NULL WHERE linked_settle_tx_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`UPDATE wallet_transfers SET debit_tx_id = NULL WHERE debit_tx_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`UPDATE wallet_transfers SET credit_tx_id = NULL WHERE credit_tx_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`DELETE FROM transaction_tag_links WHERE transaction_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`DELETE FROM webhook_deliveries WHERE transaction_id IN (${placeholders})`).bind(...chunk),
-          env.DB.prepare(`DELETE FROM transactions WHERE id IN (${placeholders})`).bind(...chunk),
-        );
-      }
-      await env.DB.batch(statements);
+      await deleteTransactionsByIds(env.DB, ids);
     }
     return json({ ok: true, deleted: ids.length });
   }
@@ -3241,20 +3222,7 @@ async function handleVisionVerifyReceipt(params: {
       return json({ ok: true, data: finalDetail });
     }
     if (method === 'DELETE' && !action) {
-      await env.DB.batch([
-        env.DB.prepare(
-          "UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id = ?",
-        ).bind(txId),
-        env.DB.prepare('UPDATE savings_books SET linked_open_tx_id = NULL WHERE linked_open_tx_id = ?').bind(txId),
-        env.DB.prepare('UPDATE savings_books SET linked_interest_tx_id = NULL WHERE linked_interest_tx_id = ?').bind(txId),
-        env.DB.prepare('UPDATE savings_books SET linked_settle_tx_id = NULL WHERE linked_settle_tx_id = ?').bind(txId),
-        env.DB.prepare('UPDATE wallet_transfers SET debit_tx_id = NULL WHERE debit_tx_id = ?').bind(txId),
-        env.DB.prepare('UPDATE wallet_transfers SET credit_tx_id = NULL WHERE credit_tx_id = ?').bind(txId),
-        env.DB.prepare('UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id = ?').bind(txId),
-        env.DB.prepare('DELETE FROM transaction_tag_links WHERE transaction_id = ?').bind(txId),
-        env.DB.prepare('DELETE FROM webhook_deliveries WHERE transaction_id = ?').bind(txId),
-        env.DB.prepare('DELETE FROM transactions WHERE id = ?').bind(txId),
-      ]);
+      await deleteTransactionsByIds(env.DB, [txId]);
       return json({ ok: true });
     }
     if (method === 'POST' && action === 'retry') {

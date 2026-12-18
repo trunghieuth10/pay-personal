@@ -4440,11 +4440,34 @@ export async function getInboundEvent(db: D1Database, id: number): Promise<Inbou
   return mapInboundRow(row, true);
 }
 
-async function deleteTransactionsByIds(db: D1Database, txIds: number[]): Promise<number> {
+export async function deleteTransactionsByIds(db: D1Database, txIds: number[]): Promise<number> {
   const cleanTxIds = Array.from(
     new Set(txIds.map((v) => Math.floor(Number(v))).filter((v) => Number.isInteger(v) && v > 0)),
   );
   if (cleanTxIds.length === 0) return 0;
+
+  // Find payment links affected either by matched_tx_id or matching order_code before deleting
+  const affectedLinkIds = new Set<number>();
+  for (let i = 0; i < cleanTxIds.length; i += 90) {
+    const chunk = cleanTxIds.slice(i, i + 90);
+    const placeholders = chunk.map(() => '?').join(', ');
+    const { results: byMatched } = await db
+      .prepare(`SELECT id FROM payment_links WHERE matched_tx_id IN (${placeholders})`)
+      .bind(...chunk)
+      .all<{ id: number }>();
+    for (const r of byMatched || []) affectedLinkIds.add(Number(r.id));
+
+    const { results: byOrder } = await db
+      .prepare(
+        `SELECT DISTINCT p.id FROM payment_links p
+         JOIN transactions t ON UPPER(TRIM(COALESCE(t.order_id, ''))) = UPPER(TRIM(p.order_code))
+         WHERE t.id IN (${placeholders}) AND t.transaction_type = 'credit' AND TRIM(COALESCE(t.order_id, '')) != ''`,
+      )
+      .bind(...chunk)
+      .all<{ id: number }>();
+    for (const r of byOrder || []) affectedLinkIds.add(Number(r.id));
+  }
+
   const statements: D1PreparedStatement[] = [];
   for (let i = 0; i < cleanTxIds.length; i += 90) {
     const chunk = cleanTxIds.slice(i, i + 90);
@@ -4455,12 +4478,69 @@ async function deleteTransactionsByIds(db: D1Database, txIds: number[]): Promise
           `UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id IN (${placeholders})`,
         )
         .bind(...chunk),
+      db.prepare(`UPDATE savings_books SET linked_open_tx_id = NULL WHERE linked_open_tx_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE savings_books SET linked_interest_tx_id = NULL WHERE linked_interest_tx_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE savings_books SET linked_settle_tx_id = NULL WHERE linked_settle_tx_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE wallet_transfers SET debit_tx_id = NULL WHERE debit_tx_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE wallet_transfers SET credit_tx_id = NULL WHERE credit_tx_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE debts SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE debt_payments SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE credit_card_installments SET origin_transaction_id = NULL WHERE origin_transaction_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE credit_card_installments SET refund_transaction_id = NULL WHERE refund_transaction_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE credit_card_installment_payments SET transaction_id = NULL WHERE transaction_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE payment_links SET matched_tx_id = NULL WHERE matched_tx_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`DELETE FROM transaction_tag_links WHERE transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`DELETE FROM webhook_deliveries WHERE transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`DELETE FROM transactions WHERE id IN (${placeholders})`).bind(...chunk),
     );
   }
   await db.batch(statements);
+
+  // Recalculate paid_amount, status, matched_tx_id, and paid_at for affected payment links
+  if (affectedLinkIds.size > 0) {
+    const nowIso = new Date().toISOString();
+    const linkIds = Array.from(affectedLinkIds);
+    const recalcStmts: D1PreparedStatement[] = [];
+    for (const linkId of linkIds) {
+      const link = await db
+        .prepare('SELECT id, order_code, expected_amount, status, expires_at FROM payment_links WHERE id = ?')
+        .bind(linkId)
+        .first<{ id: number; order_code: string; expected_amount: number; status: string; expires_at: string | null }>();
+      if (!link || link.status === 'cancelled') continue;
+      const agg = await db
+        .prepare(
+          `SELECT COALESCE(SUM(amount), 0) AS total_paid, MAX(id) AS last_tx_id, MAX(COALESCE(transaction_date, created_at)) AS last_paid_at
+           FROM transactions
+           WHERE transaction_type = 'credit' AND UPPER(TRIM(COALESCE(order_id, ''))) = UPPER(TRIM(?))`,
+        )
+        .bind(link.order_code)
+        .first<{ total_paid: number; last_tx_id: number | null; last_paid_at: string | null }>();
+      const totalPaid = Math.max(0, Math.round(Number(agg?.total_paid || 0)));
+      const expected = Math.max(0, Math.round(Number(link.expected_amount || 0)));
+      let nextStatus = 'pending';
+      if (totalPaid > 0) {
+        if (expected <= 0) nextStatus = 'paid';
+        else if (totalPaid < expected) nextStatus = 'underpaid';
+        else if (totalPaid > expected) nextStatus = 'overpaid';
+        else nextStatus = 'paid';
+      } else if (link.expires_at && link.expires_at < nowIso) {
+        nextStatus = 'expired';
+      }
+      const nextPaidAt = nextStatus === 'paid' || nextStatus === 'overpaid' ? (agg?.last_paid_at || nowIso) : null;
+      recalcStmts.push(
+        db
+          .prepare(
+            'UPDATE payment_links SET paid_amount = ?, status = ?, matched_tx_id = ?, paid_at = ?, updated_at = ? WHERE id = ?',
+          )
+          .bind(totalPaid, nextStatus, agg?.last_tx_id ?? null, nextPaidAt, nowIso, link.id),
+      );
+    }
+    if (recalcStmts.length > 0) {
+      await db.batch(recalcStmts);
+    }
+  }
+
   invalidateTransactionCaches(db);
   return cleanTxIds.length;
 }
@@ -4874,7 +4954,7 @@ export async function reconcilePaymentLinkForTransaction(
   if (tx.order_id?.trim()) {
     const row = await db
       .prepare(
-        "SELECT id, order_code FROM payment_links WHERE order_code = ? AND status IN ('pending', 'underpaid', 'expired') LIMIT 1",
+        "SELECT id, order_code FROM payment_links WHERE order_code = ? AND status IN ('pending', 'underpaid', 'paid', 'expired') LIMIT 1",
       )
       .bind(tx.order_id.trim().toUpperCase())
       .first<{ id: number; order_code: string }>();
@@ -4889,7 +4969,7 @@ export async function reconcilePaymentLinkForTransaction(
 
     if (tokenSet.size > 0) {
       const { results } = await db
-        .prepare("SELECT id, order_code FROM payment_links WHERE status IN ('pending', 'underpaid', 'expired') ORDER BY id DESC LIMIT 100")
+        .prepare("SELECT id, order_code FROM payment_links WHERE status IN ('pending', 'underpaid', 'paid', 'expired') ORDER BY id DESC LIMIT 100")
         .all<{ id: number; order_code: string }>();
       for (const candidate of results) {
         const code = String(candidate.order_code || '').trim().toUpperCase();
@@ -4922,7 +5002,7 @@ export async function reconcilePaymentLinkForTransaction(
              ELSE paid_at
            END,
            updated_at = ?
-       WHERE id = ? AND status IN ('pending', 'underpaid', 'expired')`,
+       WHERE id = ? AND status IN ('pending', 'underpaid', 'paid', 'expired')`,
     )
     .bind(roundedAmount, roundedAmount, roundedAmount, tx.id, roundedAmount, nowIso, nowIso, linkId)
     .run();
@@ -5619,6 +5699,18 @@ function mapDebtPaymentRow(row: Record<string, unknown>): DebtPaymentRecord {
 function mapDebtRow(row: Record<string, unknown>, todayIso = todayVnIsoDate()): DebtRecord {
   const principal = Math.max(0, Number(row.principal_amount || 0));
   const paid = Math.max(0, Number(row.paid_amount || 0));
+  const interestRate = Math.max(0, Number(row.interest_rate || 0));
+  const startedAtStr = String(row.started_at || '').slice(0, 10);
+  let accruedInterest = 0;
+  if (interestRate > 0 && /^\d{4}-\d{2}-\d{2}$/.test(startedAtStr)) {
+    const startMs = Date.parse(`${startedAtStr}T00:00:00Z`);
+    const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+    if (Number.isFinite(startMs) && Number.isFinite(todayMs) && todayMs > startMs) {
+      const elapsedDays = Math.floor((todayMs - startMs) / 86_400_000);
+      accruedInterest = Math.round(principal * (interestRate / 100) * (elapsedDays / 365));
+    }
+  }
+  const totalDue = Math.max(0, principal + accruedInterest - paid);
   const remaining = Math.max(0, principal - paid);
   const status = (String(row.status || 'open') as DebtStatus);
   const dueDate = row.due_date ? String(row.due_date) : null;
@@ -5636,7 +5728,9 @@ function mapDebtRow(row: Record<string, unknown>, todayIso = todayVnIsoDate()): 
     principal_amount: principal,
     paid_amount: paid,
     remaining_amount: remaining,
-    interest_rate: Math.max(0, Number(row.interest_rate || 0)),
+    interest_rate: interestRate,
+    accrued_interest: accruedInterest,
+    total_due: totalDue,
     status,
     started_at: String(row.started_at || todayIso),
     due_date: dueDate,
@@ -6101,17 +6195,36 @@ export async function listCreditCardSummaries(db: D1Database, now: Date = new Da
   if (cards.length === 0) {
     return { cards: [], payment_accounts: accounts.filter((a) => a.account_type !== 'credit_card') };
   }
-  const sinceIso = new Date(now.getTime() - 95 * 86_400_000).toISOString();
-  const { results } = await db
-    .prepare(
-      `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE COALESCE(transaction_date, created_at) >= ? ORDER BY COALESCE(transaction_date, created_at) DESC, id DESC LIMIT 1000`,
-    )
-    .bind(sinceIso)
-    .all<Record<string, unknown>>();
-  const txs = results.map(mapTransactionRow);
+  const cardTails = Array.from(
+    new Set(
+      cards
+        .map((c) => c.account_number.replace(/\D+/g, '').slice(-4))
+        .filter((t) => t.length === 4),
+    ),
+  );
+  let txRows: Record<string, unknown>[] = [];
+  if (cardTails.length > 0) {
+    const tailConds = cardTails.map(() => `REPLACE(REPLACE(COALESCE(account_number, ''), ' ', ''), '*', '') LIKE ?`).join(' OR ');
+    const tailBinds = cardTails.map((t) => `%${t}`);
+    const res = await db
+      .prepare(
+        `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE (${tailConds}) OR LOWER(COALESCE(description, '')) LIKE '%the%' OR LOWER(COALESCE(description, '')) LIKE '%thẻ%' OR LOWER(COALESCE(description, '')) LIKE '%card%' ORDER BY COALESCE(transaction_date, created_at) DESC, id DESC LIMIT 5000`,
+      )
+      .bind(...tailBinds)
+      .all<Record<string, unknown>>();
+    txRows = res.results || [];
+  } else {
+    const res = await db
+      .prepare(
+        `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions ORDER BY COALESCE(transaction_date, created_at) DESC, id DESC LIMIT 5000`,
+      )
+      .all<Record<string, unknown>>();
+    txRows = res.results || [];
+  }
+  const txs = txRows.map(mapTransactionRow);
   const [{ results: instRows }, { results: instPayRows }] = await Promise.all([
-    db.prepare('SELECT * FROM credit_card_installments ORDER BY status ASC, id DESC LIMIT 200').all<Record<string, unknown>>(),
-    db.prepare('SELECT * FROM credit_card_installment_payments ORDER BY plan_id ASC, installment_no ASC LIMIT 1000').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM credit_card_installments ORDER BY status ASC, id DESC').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM credit_card_installment_payments ORDER BY plan_id ASC, installment_no ASC').all<Record<string, unknown>>(),
   ]);
   const paymentsByPlan = new Map<number, CreditCardInstallmentPaymentRecord[]>();
   for (const pr of instPayRows) {
@@ -6602,52 +6715,80 @@ export async function advanceCreditCardInstallment(
     options?.transactionId && Number(options.transactionId) > 0 ? Math.trunc(Number(options.transactionId)) : null;
   await assertTxExists(db, linkedTxId, 'giao dịch liên kết kỳ trả góp');
 
-  const claimRes = await db
-    .prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ? AND paid_months = ?')
-    .bind(nextPaid, nextStatus, planId, currentPaid)
-    .run();
-  if (!claimRes.meta.changes) {
-    throw new Error('Kỳ trả góp vừa được cập nhật ở thao tác khác, vui lòng tải lại');
-  }
-
+  let cardForTx: BankAccountRecord | null = null;
   if (!linkedTxId && recordTransaction) {
     const accounts = await listBankAccounts(db);
-    const card = accounts.find((a) => a.id === Number(row.card_id));
-    if (card) {
-      const nowIso = new Date().toISOString();
-      const txRes = await db
-        .prepare(
-          `INSERT INTO transactions (
-            order_id, reference_code, amount, bank_code, bank_name, account_number,
-            sender_name, transaction_type, transaction_date, description, balance_after,
-            source, webhook_status, exclude_from_report, raw_data, created_at
-          ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'no_endpoint', ?, '', ?)`,
-        )
-        .bind(
-          payAmount,
-          card.bank_code,
-          card.bank_name,
-          card.account_number,
-          paidIso,
-          `Trả góp kỳ ${nextPaid}/${totalMonths}: ${String(row.title || '')}`,
-          excludeFromReport,
-          nowIso,
-        )
-        .run();
-      linkedTxId = Number(txRes.meta.last_row_id) || null;
-      invalidateTransactionCaches(db);
+    cardForTx = accounts.find((a) => a.id === Number(row.card_id)) || null;
+    if (!cardForTx) {
+      throw new Error('Không tìm thấy thẻ tín dụng liên kết để tạo giao dịch kỳ trả góp');
     }
   }
 
-  await db
-    .prepare(
-      `INSERT OR REPLACE INTO credit_card_installment_payments (
-        plan_id, installment_no, due_date, amount, transaction_id, status, paid_at, note
-      ) VALUES (?, ?, ?, ?, ?, 'paid', ?, ?)`,
-    )
-    .bind(planId, nextPaid, dueDate, payAmount, linkedTxId, paidIso, (options?.note || '').trim())
-    .run();
+  let createdTxId: number | null = null;
+  if (cardForTx) {
+    const nowIso = new Date().toISOString();
+    const txRes = await db
+      .prepare(
+        `INSERT INTO transactions (
+          order_id, reference_code, amount, bank_code, bank_name, account_number,
+          sender_name, transaction_type, transaction_date, description, balance_after,
+          source, webhook_status, exclude_from_report, raw_data, created_at
+        ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'no_endpoint', ?, '', ?)`,
+      )
+      .bind(
+        payAmount,
+        cardForTx.bank_code,
+        cardForTx.bank_name,
+        cardForTx.account_number,
+        paidIso,
+        `Trả góp kỳ ${nextPaid}/${totalMonths}: ${String(row.title || '')}`,
+        excludeFromReport,
+        nowIso,
+      )
+      .run();
+    createdTxId = Number(txRes.meta.last_row_id) || null;
+    if (!createdTxId) {
+      throw new Error('Không tạo được giao dịch kỳ trả góp');
+    }
+    linkedTxId = createdTxId;
+  }
 
+  try {
+    const [claimRes] = await db.batch([
+      db
+        .prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ? AND paid_months = ?')
+        .bind(nextPaid, nextStatus, planId, currentPaid),
+      db
+        .prepare(
+          `INSERT INTO credit_card_installment_payments (
+            plan_id, installment_no, due_date, amount, transaction_id, status, paid_at, note
+          ) SELECT ?, ?, ?, ?, ?, 'paid', ?, ? WHERE changes() > 0
+          ON CONFLICT(plan_id, installment_no) DO UPDATE SET
+            due_date = excluded.due_date,
+            amount = excluded.amount,
+            transaction_id = excluded.transaction_id,
+            status = 'paid',
+            paid_at = excluded.paid_at,
+            note = excluded.note`,
+        )
+        .bind(planId, nextPaid, dueDate, payAmount, linkedTxId, paidIso, (options?.note || '').trim()),
+    ]);
+    if (!claimRes.meta.changes) {
+      if (createdTxId) {
+        await db.prepare('DELETE FROM transactions WHERE id = ?').bind(createdTxId).run().catch(() => {});
+      }
+      throw new Error('Kỳ trả góp vừa được cập nhật ở thao tác khác, vui lòng tải lại');
+    }
+  } catch (err) {
+    if (createdTxId) {
+      await db.prepare('DELETE FROM transactions WHERE id = ?').bind(createdTxId).run().catch(() => {});
+    }
+    throw err;
+  }
+
+  if (createdTxId) {
+    invalidateTransactionCaches(db);
+  }
   return { ok: true, paid_months: nextPaid, status: nextStatus, transaction_id: linkedTxId };
 }
 
@@ -7341,6 +7482,38 @@ export async function updateMfaRecoveryHashes(db: D1Database, recoveryHashes: st
     .bind('mfa_recovery_hashes', JSON.stringify(recoveryHashes), now)
     .run();
   settingsCache.delete(db);
+}
+
+export async function consumeMfaRecoveryCodeAtomic(
+  db: D1Database,
+  matchedHash: string,
+  remainingHashes: string[],
+): Promise<boolean> {
+  await ensureSchema(db);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const tenYearsMs = 10 * 365 * 24 * 3600_000;
+  const [guardRes] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO passkey_challenges (challenge, origin, purpose, session_id, expires_at)
+         VALUES (?, 'mfa', 'mfa_recovery', '', ?)
+         ON CONFLICT(challenge) DO NOTHING`,
+      )
+      .bind(`mfa_rec:${matchedHash}`, nowMs + tenYearsMs),
+    db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         SELECT 'mfa_recovery_hashes', ?, ? WHERE changes() > 0
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .bind(JSON.stringify(remainingHashes), nowIso),
+  ]);
+  const consumed = Number(guardRes.meta.changes || 0) === 1;
+  if (consumed) {
+    settingsCache.delete(db);
+  }
+  return consumed;
 }
 
 export async function disableMfaConfig(db: D1Database): Promise<void> {

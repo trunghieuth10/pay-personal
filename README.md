@@ -67,7 +67,7 @@ Các lớp bảo vệ mặc định:
 - Bảo vệ header đầy đủ (`Content-Security-Policy` kèm SHA-256 hash cho trang lỗi, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`) và chống CSV Formula Injection khi xuất bảng kê.
 - Mật khẩu quản trị khởi tạo được băm `PBKDF2-SHA256` ngay lúc build (in 1 lần trong Cloudflare Build Log, API công khai không bao giờ trả mật khẩu rõ), hỗ trợ **TOTP MFA**, **Passkey (WebAuthn)** và bắt buộc xác thực lại (`X-Current-Password`) khi khôi phục backup chứa thông tin đăng nhập.
 - Bảo vệ OAuth/TOTP chống replay (`consumeSingleUseGuard`), bắt buộc kiểm tra cùng nguồn ở biên Cloudflare (`cf-ray`), từ chối session admin thiếu `jti`, phân quyền Telegram nhóm chỉ theo `from.id` và giới hạn kích thước phản hồi (2 MB) khi đồng bộ giá vàng/bạc.
-- Khôi phục backup nguyên tử qua `db.batch()`, hỗ trợ danh sách nguồn thông báo tin cậy (`trusted_notification_sources`, tuỳ chọn bật) cho kênh điện thoại/webhook, và chặn mặc định nhóm công cụ MCP thay đổi luồng tiền.
+- Khôi phục backup nguyên tử qua `db.batch()` với bản sao lưu `<= 1.000` câu lệnh SQL (bản sao lưu lớn hơn sẽ chạy theo từng lô 100 câu lệnh do giới hạn batch của D1), hỗ trợ danh sách nguồn thông báo tin cậy (`trusted_notification_sources`, tuỳ chọn bật) cho kênh điện thoại/webhook, và chặn mặc định nhóm công cụ MCP thay đổi luồng tiền.
 
 ---
 

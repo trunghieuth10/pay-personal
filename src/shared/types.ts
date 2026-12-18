@@ -898,6 +898,8 @@ export interface DebtRecord {
   paid_amount: number;
   remaining_amount: number;
   interest_rate: number;
+  accrued_interest?: number;
+  total_due?: number;
   status: DebtStatus;
   started_at: string;
   due_date: string | null;
@@ -1084,6 +1086,7 @@ export interface S3BackupItem {
 export interface RestoreBackupResult {
   restored_at: string;
   counts: Record<string, number>;
+  non_atomic_chunked?: boolean;
 }
 
 

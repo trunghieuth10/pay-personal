@@ -35,6 +35,7 @@ import {
   createTransactionTag,
   deleteInboundEvent,
   deleteTransactionTag,
+  deleteTransactionsByIds,
   ensureSchema,
   exportFullBackup,
   exportTransactionsCsv,
@@ -5092,16 +5093,7 @@ export async function handleTelegramWebhookUpdate(
     const txDelMatch = data.match(/^tx:del:(\d+)$/);
     if (txDelMatch) {
       const txId = Number(txDelMatch[1]);
-      await env.DB.batch([
-        env.DB
-          .prepare(
-            "UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id = ?",
-          )
-          .bind(txId),
-        env.DB.prepare('DELETE FROM transaction_tag_links WHERE transaction_id = ?').bind(txId),
-        env.DB.prepare('DELETE FROM webhook_deliveries WHERE transaction_id = ?').bind(txId),
-        env.DB.prepare('DELETE FROM transactions WHERE id = ?').bind(txId),
-      ]);
+      await deleteTransactionsByIds(env.DB, [txId]);
       await telegramApiCall(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,

@@ -359,12 +359,30 @@ export async function previewDuplicateTransaction(params: {
       crossClauses.push(`(LENGTH(${CLEAN_ACC_SQL}) < 4 OR SUBSTR(${CLEAN_ACC_SQL}, -4) = ?)`);
       crossBinds.push(accTail4);
     }
-    if (hasStrongRef) {
-      crossClauses.push(
-        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
-      );
-      crossBinds.push(cleanRef);
-    }
+    const prevOrderId = (parsed.order_id || '').trim();
+    const prevDesc = (parsed.description || '').trim();
+    const prevRoundedBalance =
+      parsed.balance_after !== null && parsed.balance_after !== undefined && Number.isFinite(Number(parsed.balance_after))
+        ? Math.round(Number(parsed.balance_after))
+        : null;
+    crossClauses.push(
+      `(
+        (? != '' AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))
+        OR (? != '' AND UPPER(TRIM(COALESCE(order_id, ''))) = UPPER(?))
+        OR (? IS NOT NULL AND balance_after IS NOT NULL AND ROUND(balance_after) = ?)
+        OR (LENGTH(TRIM(?)) >= 8 AND LOWER(TRIM(COALESCE(description, ''))) = LOWER(TRIM(?)))
+      )`,
+    );
+    crossBinds.push(
+      hasStrongRef ? cleanRef : '',
+      hasStrongRef ? cleanRef : '',
+      prevOrderId,
+      prevOrderId,
+      prevRoundedBalance,
+      prevRoundedBalance,
+      prevDesc,
+      prevDesc,
+    );
     const crossDup = await db
       .prepare(`SELECT id FROM transactions WHERE ${crossClauses.join(' AND ')} LIMIT 1`)
       .bind(...crossBinds)
@@ -565,16 +583,26 @@ async function commitParsedTransaction(params: {
       parsed.order_id,
       windowStartIso,
     ];
-    if (roundedBalance !== null) {
-      clauses.push('(balance_after IS NULL OR ROUND(balance_after) = ?)');
-      binds.push(roundedBalance);
-    }
-    if (hasStrongRef) {
-      clauses.push(
-        `(LENGTH(TRIM(COALESCE(reference_code, ''))) < 4 OR UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))`,
-      );
-      binds.push(cleanRef);
-    }
+    const mainOrderId = (parsed.order_id || '').trim();
+    const mainDesc = (parsed.description || '').trim();
+    clauses.push(
+      `(
+        (? != '' AND UPPER(TRIM(COALESCE(reference_code, ''))) = UPPER(?))
+        OR (? != '' AND UPPER(TRIM(COALESCE(order_id, ''))) = UPPER(?))
+        OR (? IS NOT NULL AND balance_after IS NOT NULL AND ROUND(balance_after) = ?)
+        OR (LENGTH(TRIM(?)) >= 8 AND LOWER(TRIM(COALESCE(description, ''))) = LOWER(TRIM(?)))
+      )`,
+    );
+    binds.push(
+      hasStrongRef ? cleanRef : '',
+      hasStrongRef ? cleanRef : '',
+      mainOrderId,
+      mainOrderId,
+      roundedBalance,
+      roundedBalance,
+      mainDesc,
+      mainDesc,
+    );
     return db
       .prepare(`SELECT * FROM transactions WHERE ${clauses.join(' AND ')} LIMIT 1`)
       .bind(...binds)

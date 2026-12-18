@@ -12,7 +12,7 @@ import {
   markGeneratedAdminPasswordClaimed,
   recordLoginFailure,
   resolveRuntimeSecrets,
-  updateMfaRecoveryHashes,
+  consumeMfaRecoveryCodeAtomic,
   verifyAdminPasswordInput,
 } from './db';
 import { verifyAndConsumeRecoveryCode, verifyTotpCodeWithStep } from './totp';
@@ -1029,15 +1029,13 @@ async function handleAuthorize(
       if (!totpMatched && rawTotp) {
         const recovery = await verifyAndConsumeRecoveryCode(rawTotp, mfaConfig.recoveryHashes);
         if (recovery.matched && recovery.matchedHash) {
-          const freshRecovery = await consumeSingleUseGuard(
+          const freshRecovery = await consumeMfaRecoveryCodeAtomic(
             env.DB,
-            `mfa_rec:${recovery.matchedHash}`,
-            'mfa_recovery',
-            365 * 24 * 3600_000,
+            recovery.matchedHash,
+            recovery.remainingHashes,
           );
           if (freshRecovery) {
             totpMatched = true;
-            await updateMfaRecoveryHashes(env.DB, recovery.remainingHashes);
           }
         }
       }

@@ -280,9 +280,10 @@ export async function restoreFullBackup(
     ),
   ];
 
-  // Execute DELETE + INSERT + stats rebuild in a single atomic D1 batch transaction
+  // Execute DELETE + INSERT + stats rebuild in a single atomic D1 batch when <= 1,000 statements
   const combinedAtomicStmts = [...deleteStmts, ...allInsertStmts, ...rebuildStatsStmts];
-  if (combinedAtomicStmts.length <= 1000) {
+  const nonAtomicChunked = combinedAtomicStmts.length > 1000;
+  if (!nonAtomicChunked) {
     await db.batch(combinedAtomicStmts);
   } else {
     await db.batch(deleteStmts);
@@ -297,6 +298,7 @@ export async function restoreFullBackup(
   return {
     restored_at: new Date().toISOString(),
     counts: restoredCounts,
+    non_atomic_chunked: nonAtomicChunked,
   };
 }
 
