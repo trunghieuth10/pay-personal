@@ -1,6 +1,6 @@
 // Finmark PWA Service Worker (static shell & assets only — never caches authenticated API or payment checkout traffic)
-const CACHE_SHELL = 'finmark-shell-v4';
-const CACHE_ASSETS = 'finmark-assets-v4';
+const CACHE_SHELL = 'finmark-shell-v5';
+const CACHE_ASSETS = 'finmark-assets-v5';
 const PRECACHE_SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 function isNeverCachedPath(pathname) {
@@ -107,7 +107,7 @@ self.addEventListener('fetch', (event) => {
   // 2. HTML navigation: Network-First so updates land immediately, offline shell fallback
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((res) => {
           if (res && res.ok && res.type === 'basic') {
             const copy = res.clone();
