@@ -178,6 +178,8 @@ import {
   createWalletTransfer,
   deleteWalletTransfer,
   advanceCreditCardInstallment,
+  updateCreditCardInstallment,
+  unlinkCreditCardInstallmentPayment,
   createCreditCardInstallment,
   deleteCreditCardInstallment,
   repayCreditCard,
@@ -4170,6 +4172,12 @@ async function handleVisionVerifyReceipt(params: {
       total_months?: number;
       paid_months?: number;
       start_date?: string;
+      interest_rate_pct?: number;
+      fee_amount?: number;
+      purchase_date?: string;
+      converted_date?: string;
+      origin_transaction_id?: number | null;
+      refund_transaction_id?: number | null;
       note?: string;
     }>(request);
     try {
@@ -4180,6 +4188,12 @@ async function handleVisionVerifyReceipt(params: {
         totalMonths: Number(body.total_months || 0),
         paidMonths: body.paid_months !== undefined ? Number(body.paid_months) : 0,
         startDate: body.start_date,
+        interestRatePct: body.interest_rate_pct !== undefined ? Number(body.interest_rate_pct) : 0,
+        feeAmount: body.fee_amount !== undefined ? Number(body.fee_amount) : 0,
+        purchaseDate: body.purchase_date,
+        convertedDate: body.converted_date,
+        originTransactionId: body.origin_transaction_id ?? null,
+        refundTransactionId: body.refund_transaction_id ?? null,
         note: body.note,
       });
       return json({ data: created }, 201);
@@ -4187,15 +4201,65 @@ async function handleVisionVerifyReceipt(params: {
       return json({ error: err instanceof Error ? err.message : 'Lỗi tạo kế hoạch trả góp' }, 400);
     }
   }
+  const ccInstPaymentDeleteMatch = path.match(/^\/api\/credit-cards\/installments\/payments\/(\d+)$/);
+  if (ccInstPaymentDeleteMatch && method === 'DELETE') {
+    try {
+      const out = await unlinkCreditCardInstallmentPayment(env.DB, Number(ccInstPaymentDeleteMatch[1]));
+      return json({ data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi hoàn tác kỳ trả góp' }, 400);
+    }
+  }
   const ccInstActionMatch = path.match(/^\/api\/credit-cards\/installments\/(\d+)(?:\/(advance))?$/);
   if (ccInstActionMatch && ccInstActionMatch[2] === 'advance' && method === 'POST') {
     const planId = Number(ccInstActionMatch[1]);
-    const body = await readJsonBody<{ record_transaction?: boolean }>(request);
+    const body = await readJsonBody<{
+      record_transaction?: boolean;
+      transaction_id?: number | null;
+      paid_at?: string;
+      note?: string;
+      amount?: number;
+      exclude_from_report?: boolean;
+    }>(request);
     try {
-      const out = await advanceCreditCardInstallment(env.DB, planId, Boolean(body.record_transaction));
+      const out = await advanceCreditCardInstallment(env.DB, planId, Boolean(body.record_transaction), {
+        transactionId: body.transaction_id ?? null,
+        paidAt: body.paid_at,
+        note: body.note,
+        amount: body.amount,
+        excludeFromReport: body.exclude_from_report,
+      });
       return json({ data: out });
     } catch (err) {
       return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật kỳ trả góp' }, 400);
+    }
+  }
+  if (ccInstActionMatch && !ccInstActionMatch[2] && method === 'PATCH') {
+    const planId = Number(ccInstActionMatch[1]);
+    const body = await readJsonBody<{
+      title?: string;
+      interest_rate_pct?: number;
+      fee_amount?: number;
+      purchase_date?: string;
+      converted_date?: string;
+      origin_transaction_id?: number | null;
+      refund_transaction_id?: number | null;
+      note?: string;
+    }>(request);
+    try {
+      const out = await updateCreditCardInstallment(env.DB, planId, {
+        title: body.title,
+        interestRatePct: body.interest_rate_pct,
+        feeAmount: body.fee_amount,
+        purchaseDate: body.purchase_date,
+        convertedDate: body.converted_date,
+        originTransactionId: body.origin_transaction_id,
+        refundTransactionId: body.refund_transaction_id,
+        note: body.note,
+      });
+      return json({ data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Lỗi cập nhật kế hoạch trả góp' }, 400);
     }
   }
   if (ccInstActionMatch && !ccInstActionMatch[2] && method === 'DELETE') {

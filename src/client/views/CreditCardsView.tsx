@@ -61,7 +61,25 @@ export default function CreditCardsView({
   const [instTotalAmount, setInstTotalAmount] = useState('');
   const [instMonths, setInstMonths] = useState('6');
   const [instPaidMonths, setInstPaidMonths] = useState('0');
+  const [instRatePct, setInstRatePct] = useState('0');
+  const [instFeeAmount, setInstFeeAmount] = useState('0');
+  const [instPurchaseDate, setInstPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [instConvertedDate, setInstConvertedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [instOriginTxId, setInstOriginTxId] = useState('');
+  const [instRefundTxId, setInstRefundTxId] = useState('');
   const [savingInst, setSavingInst] = useState(false);
+
+  const [expandedPlanId, setExpandedPlanId] = useState<number | null>(null);
+  const [planLinkTxId, setPlanLinkTxId] = useState('');
+  const [planPayDate, setPlanPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [planIncludeReport, setPlanIncludeReport] = useState(true);
+  const [editPlanPurchaseDate, setEditPlanPurchaseDate] = useState('');
+  const [editPlanConvertedDate, setEditPlanConvertedDate] = useState('');
+  const [editPlanRate, setEditPlanRate] = useState('0');
+  const [editPlanFee, setEditPlanFee] = useState('0');
+  const [editPlanOriginTx, setEditPlanOriginTx] = useState('');
+  const [editPlanRefundTx, setEditPlanRefundTx] = useState('');
+  const [savingPlanEdit, setSavingPlanEdit] = useState(false);
 
   const [showAddCard, setShowAddCard] = useState(false);
   const [newCardBank, setNewCardBank] = useState('HSBC');
@@ -335,6 +353,8 @@ export default function CreditCardsView({
     e.preventDefault();
     const amt = Math.round(Number(instTotalAmount.replace(/[^\d]/g, '') || 0));
     const months = Math.trunc(Number(instMonths || 0));
+    const fee = Math.round(Number(instFeeAmount.replace(/[^\d]/g, '') || 0));
+    const rate = Math.max(0, Number(instRatePct || 0));
     if (!instTitle.trim() || amt <= 0 || months <= 0) {
       notify('Vui lòng nhập tên khoản trả góp, tổng tiền và số kỳ hợp lệ', 'error');
       return;
@@ -346,13 +366,23 @@ export default function CreditCardsView({
         total_amount: amt,
         total_months: months,
         paid_months: Math.max(0, Math.trunc(Number(instPaidMonths || 0))),
+        interest_rate_pct: rate,
+        fee_amount: fee,
+        purchase_date: instPurchaseDate || undefined,
+        converted_date: instConvertedDate || undefined,
+        origin_transaction_id: instOriginTxId ? Number(instOriginTxId) : null,
+        refund_transaction_id: instRefundTxId ? Number(instRefundTxId) : null,
       });
-      notify('Đã thêm kế hoạch trả góp 0%');
+      notify(rate > 0 || fee > 0 ? 'Đã thêm kế hoạch trả góp (có lãi/phí)' : 'Đã thêm kế hoạch trả góp 0%');
       setAddingInstCardId(null);
       setInstTitle('');
       setInstTotalAmount('');
       setInstMonths('6');
       setInstPaidMonths('0');
+      setInstRatePct('0');
+      setInstFeeAmount('0');
+      setInstOriginTxId('');
+      setInstRefundTxId('');
       await loadData();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không thêm được trả góp', 'error');
@@ -361,20 +391,79 @@ export default function CreditCardsView({
     }
   };
 
-  const handleAdvanceInstallment = async (planId: number, recordTx: boolean) => {
+  const toggleExpandPlan = (plan: CreditCardSummary['installments'][number]) => {
+    if (expandedPlanId === plan.id) {
+      setExpandedPlanId(null);
+      return;
+    }
+    setExpandedPlanId(plan.id);
+    setPlanLinkTxId('');
+    setPlanPayDate(new Date().toISOString().slice(0, 10));
+    setPlanIncludeReport(Boolean(plan.refund_transaction_id));
+    setEditPlanPurchaseDate(plan.purchase_date || '');
+    setEditPlanConvertedDate(plan.converted_date || plan.start_date || '');
+    setEditPlanRate(String(plan.interest_rate_pct || 0));
+    setEditPlanFee(String(plan.fee_amount || 0));
+    setEditPlanOriginTx(plan.origin_transaction_id ? String(plan.origin_transaction_id) : '');
+    setEditPlanRefundTx(plan.refund_transaction_id ? String(plan.refund_transaction_id) : '');
+  };
+
+  const handleSavePlanDetails = async (planId: number) => {
+    setSavingPlanEdit(true);
     try {
-      await api.advanceCreditCardInstallment(planId, recordTx);
-      notify(recordTx ? 'Đã ghi nhận 1 kỳ trả góp vào sao kê hiện tại' : 'Đã đánh dấu hoàn thành thêm 1 kỳ trả góp');
+      await api.updateCreditCardInstallment(planId, {
+        purchase_date: editPlanPurchaseDate,
+        converted_date: editPlanConvertedDate,
+        interest_rate_pct: Math.max(0, Number(editPlanRate || 0)),
+        fee_amount: Math.max(0, Math.round(Number(editPlanFee.replace(/[^\d]/g, '') || 0))),
+        origin_transaction_id: editPlanOriginTx ? Number(editPlanOriginTx) : null,
+        refund_transaction_id: editPlanRefundTx ? Number(editPlanRefundTx) : null,
+      });
+      notify('Đã cập nhật thông tin & liên kết giao dịch trả góp');
       await loadData();
-      if (recordTx) onTransactionCreated?.();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không cập nhật được khoản trả góp', 'error');
+    } finally {
+      setSavingPlanEdit(false);
+    }
+  };
+
+  const handleAdvanceInstallment = async (
+    planId: number,
+    recordTx: boolean,
+    options?: { transaction_id?: number | null; paid_at?: string; exclude_from_report?: boolean },
+  ) => {
+    try {
+      await api.advanceCreditCardInstallment(planId, recordTx, options);
+      notify(
+        options?.transaction_id
+          ? 'Đã liên kết giao dịch ngân hàng cho kỳ trả góp'
+          : recordTx
+            ? 'Đã ghi nhận giao dịch kỳ trả góp trên thẻ'
+            : 'Đã đánh dấu hoàn thành thêm 1 kỳ trả góp',
+      );
+      setPlanLinkTxId('');
+      await loadData();
+      if (recordTx && !options?.transaction_id) onTransactionCreated?.();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi cập nhật kỳ trả góp', 'error');
+    }
+  };
+
+  const handleUnlinkPayment = async (paymentId: number) => {
+    try {
+      await api.unlinkCreditCardInstallmentPayment(paymentId);
+      notify('Đã hoàn tác bản ghi kỳ trả góp');
+      await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không hoàn tác được kỳ trả góp', 'error');
     }
   };
 
   const handleDeleteInstallment = async (planId: number) => {
     try {
       await api.deleteCreditCardInstallment(planId);
+      if (expandedPlanId === planId) setExpandedPlanId(null);
       notify('Đã xóa kế hoạch trả góp');
       await loadData();
     } catch (err) {
@@ -982,7 +1071,84 @@ export default function CreditCardsView({
                             value={instPaidMonths}
                             onChange={(e) => setInstPaidMonths(e.target.value)}
                           />
+                          <input
+                            className="input mono"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder="Lãi suất (%/tháng)"
+                            value={instRatePct}
+                            onChange={(e) => setInstRatePct(e.target.value)}
+                          />
+                          <input
+                            className="input mono"
+                            type="number"
+                            min="0"
+                            step="1000"
+                            placeholder="Phí chuyển đổi (đ)"
+                            value={instFeeAmount}
+                            onChange={(e) => setInstFeeAmount(e.target.value)}
+                          />
                         </div>
+                        <div className="form-grid">
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Ngày mua</span>
+                            <input
+                              className="input"
+                              type="date"
+                              value={instPurchaseDate}
+                              onChange={(e) => setInstPurchaseDate(e.target.value)}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Ngày chuyển trả góp</span>
+                            <input
+                              className="input"
+                              type="date"
+                              value={instConvertedDate}
+                              onChange={(e) => setInstConvertedDate(e.target.value)}
+                            />
+                          </label>
+                        </div>
+                        {item.recent_transactions.length > 0 && (
+                          <div className="form-grid">
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>GD quẹt gốc (tuỳ chọn)</span>
+                              <select className="select" value={instOriginTxId} onChange={(e) => setInstOriginTxId(e.target.value)}>
+                                <option value="">— Không liên kết —</option>
+                                {item.recent_transactions.filter((t) => t.transaction_type === 'debit').map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {(t.transaction_date || t.created_at).slice(0, 10)} · {formatVND(t.amount)} · {(t.description || '').slice(0, 28)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>GD hoàn tiền gốc (tuỳ chọn)</span>
+                              <select className="select" value={instRefundTxId} onChange={(e) => setInstRefundTxId(e.target.value)}>
+                                <option value="">— Không liên kết —</option>
+                                {item.recent_transactions.filter((t) => t.transaction_type === 'credit').map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {(t.transaction_date || t.created_at).slice(0, 10)} · +{formatVND(t.amount)} · {(t.description || '').slice(0, 28)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        )}
+                        {(() => {
+                          const pAmt = Math.round(Number(instTotalAmount.replace(/[^\d]/g, '') || 0));
+                          const pMonths = Math.max(1, Math.trunc(Number(instMonths || 1)));
+                          const pRate = Math.max(0, Number(instRatePct || 0));
+                          const pFee = Math.max(0, Math.round(Number(instFeeAmount.replace(/[^\d]/g, '') || 0)));
+                          const totalPay = pAmt + pFee + Math.round((pAmt * pRate * pMonths) / 100);
+                          return pAmt > 0 ? (
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                              Tổng phải trả: <strong className="mono">{formatVND(totalPay)}</strong> · Ước tính/tháng:{' '}
+                              <strong className="mono">{formatVND(Math.round(totalPay / pMonths))}</strong>
+                            </div>
+                          ) : null;
+                        })()}
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
                           <button type="submit" className="btn btn-primary btn-sm" disabled={savingInst}>
                             {savingInst ? 'Đang lưu...' : 'Lưu trả góp'}
@@ -993,50 +1159,211 @@ export default function CreditCardsView({
 
                     {item.installments.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        {item.installments.map((plan) => (
-                          <div
-                            key={plan.id}
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: 8,
-                              fontSize: 12.5,
-                              padding: '6px 8px',
-                              borderRadius: 8,
-                              background: 'var(--surface-elevated, rgba(148,163,184,0.08))',
-                            }}
-                          >
-                            <div style={{ minWidth: 0 }}>
-                              <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {plan.title}
+                        {item.installments.map((plan) => {
+                          const isExpanded = expandedPlanId === plan.id;
+                          const payments = plan.payments || [];
+                          const hasRateOrFee = (plan.interest_rate_pct || 0) > 0 || (plan.fee_amount || 0) > 0;
+                          return (
+                            <div
+                              key={plan.id}
+                              style={{
+                                borderRadius: 8,
+                                background: 'var(--surface-elevated, rgba(148,163,184,0.08))',
+                                padding: '8px 10px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 8,
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {plan.title}
+                                  </div>
+                                  <div style={{ color: 'var(--text-muted)', fontSize: 11.5, display: 'flex', flexWrap: 'wrap', gap: '0 8px' }}>
+                                    <span>{plan.paid_months}/{plan.total_months} kỳ · {formatVND(plan.monthly_amount)}/tháng</span>
+                                    {hasRateOrFee && (
+                                      <span>
+                                        {(plan.interest_rate_pct || 0) > 0 ? `Lãi ${plan.interest_rate_pct}%/th` : ''}
+                                        {(plan.interest_rate_pct || 0) > 0 && (plan.fee_amount || 0) > 0 ? ' + ' : ''}
+                                        {(plan.fee_amount || 0) > 0 ? `Phí ${formatVND(plan.fee_amount || 0)}` : ''}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {(plan.purchase_date || plan.converted_date) && (
+                                    <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                                      {plan.purchase_date ? `Mua: ${plan.purchase_date}` : ''}
+                                      {plan.purchase_date && plan.converted_date ? ' · ' : ''}
+                                      {plan.converted_date ? `Chuyển TG: ${plan.converted_date}` : ''}
+                                    </div>
+                                  )}
+                                </div>
+                                <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => toggleExpandPlan(plan)}
+                                  >
+                                    {isExpanded ? 'Thu gọn' : 'Chi tiết'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    title="Xóa kế hoạch trả góp"
+                                    onClick={() => void handleDeleteInstallment(plan.id)}
+                                  >
+                                    <Trash2 size={12} aria-hidden="true" />
+                                  </button>
+                                </div>
                               </div>
-                              <div style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>
-                                {plan.paid_months}/{plan.total_months} kỳ · {formatVND(plan.monthly_amount)}/tháng
-                              </div>
-                            </div>
-                            <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
-                              {plan.status === 'active' && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  title="Đánh dấu xong 1 kỳ và ghi vào sao kê hiện tại"
-                                  onClick={() => void handleAdvanceInstallment(plan.id, true)}
-                                >
-                                  +1 kỳ
-                                </button>
+
+                              {isExpanded && (
+                                <div style={{ borderTop: '1px solid var(--border-subtle, rgba(148,163,184,0.2))', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    {plan.origin_transaction_id ? (
+                                      <button
+                                        type="button"
+                                        className="filter-chip"
+                                        onClick={() => onInspectTransaction?.(plan.origin_transaction_id!)}
+                                      >
+                                        Xem GD quẹt gốc
+                                      </button>
+                                    ) : null}
+                                    {plan.refund_transaction_id ? (
+                                      <button
+                                        type="button"
+                                        className="filter-chip is-active"
+                                        onClick={() => onInspectTransaction?.(plan.refund_transaction_id!)}
+                                      >
+                                        Xem GD hoàn tiền gốc
+                                      </button>
+                                    ) : null}
+                                  </div>
+
+                                  <div className="form-grid">
+                                    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
+                                      <span style={{ color: 'var(--text-muted)' }}>Ngày mua</span>
+                                      <input className="input" type="date" value={editPlanPurchaseDate} onChange={(e) => setEditPlanPurchaseDate(e.target.value)} />
+                                    </label>
+                                    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
+                                      <span style={{ color: 'var(--text-muted)' }}>Ngày chuyển TG</span>
+                                      <input className="input" type="date" value={editPlanConvertedDate} onChange={(e) => setEditPlanConvertedDate(e.target.value)} />
+                                    </label>
+                                    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
+                                      <span style={{ color: 'var(--text-muted)' }}>Lãi (%/tháng)</span>
+                                      <input className="input mono" type="number" min="0" step="0.01" value={editPlanRate} onChange={(e) => setEditPlanRate(e.target.value)} />
+                                    </label>
+                                    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
+                                      <span style={{ color: 'var(--text-muted)' }}>Phí chuyển đổi (đ)</span>
+                                      <input className="input mono" type="number" min="0" step="1000" value={editPlanFee} onChange={(e) => setEditPlanFee(e.target.value)} />
+                                    </label>
+                                  </div>
+                                  <div className="form-grid">
+                                    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
+                                      <span style={{ color: 'var(--text-muted)' }}>Link GD quẹt gốc</span>
+                                      <select className="select" value={editPlanOriginTx} onChange={(e) => setEditPlanOriginTx(e.target.value)}>
+                                        <option value="">— Không liên kết —</option>
+                                        {item.recent_transactions.filter((t) => t.transaction_type === 'debit').map((t) => (
+                                          <option key={t.id} value={t.id}>
+                                            {(t.transaction_date || t.created_at).slice(0, 10)} · {formatVND(t.amount)} · {(t.description || '').slice(0, 24)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11 }}>
+                                      <span style={{ color: 'var(--text-muted)' }}>Link GD hoàn tiền</span>
+                                      <select className="select" value={editPlanRefundTx} onChange={(e) => setEditPlanRefundTx(e.target.value)}>
+                                        <option value="">— Không liên kết —</option>
+                                        {item.recent_transactions.filter((t) => t.transaction_type === 'credit').map((t) => (
+                                          <option key={t.id} value={t.id}>
+                                            {(t.transaction_date || t.created_at).slice(0, 10)} · +{formatVND(t.amount)} · {(t.description || '').slice(0, 24)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                  </div>
+                                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                                    <button type="button" className="btn btn-secondary btn-sm" disabled={savingPlanEdit} onClick={() => void handleSavePlanDetails(plan.id)}>
+                                      {savingPlanEdit ? 'Đang lưu...' : 'Lưu thông tin & liên kết'}
+                                    </button>
+                                  </div>
+
+                                  {plan.status === 'active' && (
+                                    <div style={{ borderTop: '1px dashed var(--border-subtle, rgba(148,163,184,0.3))', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                      <div style={{ fontWeight: 600, fontSize: 11.5 }}>
+                                        Ghi nhận kỳ {plan.paid_months + 1}/{plan.total_months} ({formatVND(plan.monthly_amount)})
+                                      </div>
+                                      <div className="form-grid">
+                                        <select className="select" value={planLinkTxId} onChange={(e) => setPlanLinkTxId(e.target.value)}>
+                                          <option value="">Tạo giao dịch mới trên thẻ</option>
+                                          {item.recent_transactions.filter((t) => t.transaction_type === 'debit').map((t) => (
+                                            <option key={t.id} value={t.id}>
+                                              Gắn GD: {(t.transaction_date || t.created_at).slice(0, 10)} · {formatVND(t.amount)} · {(t.description || '').slice(0, 22)}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <input className="input" type="date" value={planPayDate} onChange={(e) => setPlanPayDate(e.target.value)} />
+                                      </div>
+                                      {!planLinkTxId && (
+                                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, cursor: 'pointer' }}>
+                                          <input type="checkbox" checked={planIncludeReport} onChange={(e) => setPlanIncludeReport(e.target.checked)} />
+                                          <span>Tính kỳ này vào báo cáo chi tiêu (bật nếu đã hoàn tiền gốc)</span>
+                                        </label>
+                                      )}
+                                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        <button
+                                          type="button"
+                                          className="btn btn-primary btn-sm"
+                                          onClick={() =>
+                                            void handleAdvanceInstallment(plan.id, !planLinkTxId, {
+                                              transaction_id: planLinkTxId ? Number(planLinkTxId) : null,
+                                              paid_at: planPayDate ? `${planPayDate}T12:00:00.000Z` : undefined,
+                                              exclude_from_report: !planIncludeReport,
+                                            })
+                                          }
+                                        >
+                                          {planLinkTxId ? 'Gắn GD vào kỳ này' : 'Ghi nhận +1 kỳ'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary btn-sm"
+                                          onClick={() => void handleAdvanceInstallment(plan.id, false)}
+                                        >
+                                          Chỉ đánh dấu xong
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {payments.length > 0 && (
+                                    <div style={{ borderTop: '1px dashed var(--border-subtle, rgba(148,163,184,0.3))', paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                      <div style={{ fontWeight: 600, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                                        Các kỳ đã ghi nhận ({payments.length})
+                                      </div>
+                                      {payments.map((pay) => (
+                                        <div key={pay.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+                                          <span>
+                                            Kỳ {pay.installment_no}/{plan.total_months} · {pay.paid_at.slice(0, 10)} · <strong className="mono">{formatVND(pay.amount)}</strong>
+                                          </span>
+                                          <div style={{ display: 'flex', gap: 4 }}>
+                                            {pay.transaction_id ? (
+                                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onInspectTransaction?.(pay.transaction_id!)}>
+                                                Xem GD
+                                              </button>
+                                            ) : null}
+                                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleUnlinkPayment(pay.id)}>
+                                              Hoàn tác
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
                               )}
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                title="Xóa kế hoạch trả góp"
-                                onClick={() => void handleDeleteInstallment(plan.id)}
-                              >
-                                <Trash2 size={12} aria-hidden="true" />
-                              </button>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

@@ -76,7 +76,7 @@ export const RESET_SCOPE_DEFINITIONS: readonly ResetScopeDefinition[] = [
     label: 'Kế hoạch trả góp thẻ tín dụng',
     description: 'Xoá toàn bộ các khoản trả góp đang theo dõi theo kỳ.',
     requires: [],
-    autoSequenceTables: ['credit_card_installments'],
+    autoSequenceTables: ['credit_card_installment_payments', 'credit_card_installments'],
   },
   {
     id: 'payment_links',

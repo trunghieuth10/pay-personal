@@ -4,6 +4,7 @@ export const SQL_BACKUP_TABLES_ORDER = [
   'settings',
   'bank_accounts',
   'credit_card_installments',
+  'credit_card_installment_payments',
   'wallets',
   'transaction_tags',
   'transactions',

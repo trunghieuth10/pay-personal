@@ -183,6 +183,18 @@ export interface BankAccountRecord {
   created_at: string;
 }
 
+export interface CreditCardInstallmentPaymentRecord {
+  id: number;
+  plan_id: number;
+  installment_no: number;
+  due_date: string;
+  amount: number;
+  transaction_id: number | null;
+  status: 'paid';
+  paid_at: string;
+  note: string;
+}
+
 export interface CreditCardInstallmentRecord {
   id: number;
   card_id: number;
@@ -192,6 +204,14 @@ export interface CreditCardInstallmentRecord {
   monthly_amount: number;
   paid_months: number;
   start_date: string;
+  interest_rate_pct?: number;
+  fee_amount?: number;
+  total_payable?: number;
+  purchase_date?: string;
+  converted_date?: string;
+  origin_transaction_id?: number | null;
+  refund_transaction_id?: number | null;
+  payments?: CreditCardInstallmentPaymentRecord[];
   note: string;
   status: 'active' | 'completed';
   created_at: string;

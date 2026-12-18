@@ -722,6 +722,12 @@ export const api = {
       total_months: number;
       paid_months?: number;
       start_date?: string;
+      interest_rate_pct?: number;
+      fee_amount?: number;
+      purchase_date?: string;
+      converted_date?: string;
+      origin_transaction_id?: number | null;
+      refund_transaction_id?: number | null;
       note?: string;
     },
   ) =>
@@ -730,10 +736,46 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  advanceCreditCardInstallment: (planId: number, recordTransaction = false) =>
+  updateCreditCardInstallment: (
+    planId: number,
+    payload: {
+      title?: string;
+      interest_rate_pct?: number;
+      fee_amount?: number;
+      purchase_date?: string;
+      converted_date?: string;
+      origin_transaction_id?: number | null;
+      refund_transaction_id?: number | null;
+      note?: string;
+    },
+  ) =>
+    requestJson<{ data: { ok: boolean } }>(`/api/credit-cards/installments/${planId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  advanceCreditCardInstallment: (
+    planId: number,
+    recordTransaction = false,
+    options?: {
+      transaction_id?: number | null;
+      paid_at?: string;
+      note?: string;
+      amount?: number;
+      exclude_from_report?: boolean;
+    },
+  ) =>
+    requestJson<{
+      data: { ok: boolean; paid_months: number; status: 'active' | 'completed'; transaction_id: number | null };
+    }>(`/api/credit-cards/installments/${planId}/advance`, {
+      method: 'POST',
+      body: JSON.stringify({ record_transaction: recordTransaction, ...(options || {}) }),
+    }),
+
+  unlinkCreditCardInstallmentPayment: (paymentId: number) =>
     requestJson<{ data: { ok: boolean; paid_months: number; status: 'active' | 'completed' } }>(
-      `/api/credit-cards/installments/${planId}/advance`,
-      { method: 'POST', body: JSON.stringify({ record_transaction: recordTransaction }) },
+      `/api/credit-cards/installments/payments/${paymentId}`,
+      { method: 'DELETE' },
     ),
 
   deleteCreditCardInstallment: (planId: number) =>

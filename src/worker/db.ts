@@ -29,6 +29,7 @@ import type {
   CatalogItem,
   CreateDebtInput,
   CreateDebtPaymentInput,
+  CreditCardInstallmentPaymentRecord,
   CreditCardInstallmentRecord,
   DashboardSummary,
   DebtDirection,
@@ -888,11 +889,32 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       monthly_amount INTEGER NOT NULL,
       paid_months INTEGER NOT NULL DEFAULT 0,
       start_date TEXT NOT NULL,
+      interest_rate_pct REAL NOT NULL DEFAULT 0,
+      fee_amount INTEGER NOT NULL DEFAULT 0,
+      total_payable INTEGER NOT NULL DEFAULT 0,
+      purchase_date TEXT NOT NULL DEFAULT '',
+      converted_date TEXT NOT NULL DEFAULT '',
+      origin_transaction_id INTEGER,
+      refund_transaction_id INTEGER,
       note TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'active',
       created_at TEXT NOT NULL
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_cc_installments_card ON credit_card_installments(card_id, status)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS credit_card_installment_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plan_id INTEGER NOT NULL,
+      installment_no INTEGER NOT NULL,
+      due_date TEXT NOT NULL DEFAULT '',
+      amount INTEGER NOT NULL,
+      transaction_id INTEGER,
+      status TEXT NOT NULL DEFAULT 'paid',
+      paid_at TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      UNIQUE(plan_id, installment_no)
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_cc_inst_payments_plan ON credit_card_installment_payments(plan_id)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_cc_inst_payments_tx ON credit_card_installment_payments(transaction_id)'),
     db.prepare(`CREATE TABLE IF NOT EXISTS savings_books (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       bank_code TEXT NOT NULL,
@@ -1008,7 +1030,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   ]);
 
   // Batch all column-inspection PRAGMAs in a single D1 round-trip
-  const [bankAccInfo, txInfo, sbInfo, pqInfo, phInfo, inboundInfo, paymentLinksInfo, ftsFlagRes, statsRowRes, modulesMigRes] =
+  const [bankAccInfo, txInfo, sbInfo, pqInfo, phInfo, inboundInfo, paymentLinksInfo, ccInstInfo, ftsFlagRes, statsRowRes, modulesMigRes] =
     await db.batch([
       db.prepare('PRAGMA table_info(bank_accounts)'),
       db.prepare('PRAGMA table_info(transactions)'),
@@ -1017,6 +1039,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       db.prepare('PRAGMA table_info(precious_holdings)'),
       db.prepare('PRAGMA table_info(inbound_events)'),
       db.prepare('PRAGMA table_info(payment_links)'),
+      db.prepare('PRAGMA table_info(credit_card_installments)'),
       db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
       db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
       db.prepare("SELECT key, value FROM settings WHERE key IN ('enabled_modules', 'modules_v2_migrated')"),
@@ -1064,6 +1087,17 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     if (!pqCols.has('source_code')) alterStmts.push(db.prepare('ALTER TABLE precious_quotes ADD COLUMN source_code TEXT'));
     if (!pqCols.has('sync_status')) alterStmts.push(db.prepare("ALTER TABLE precious_quotes ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'ok'"));
     if (!pqCols.has('sync_error')) alterStmts.push(db.prepare('ALTER TABLE precious_quotes ADD COLUMN sync_error TEXT'));
+  }
+
+  if ((ccInstInfo.results || []).length > 0) {
+    const ccCols = colSet(ccInstInfo);
+    if (!ccCols.has('interest_rate_pct')) alterStmts.push(db.prepare('ALTER TABLE credit_card_installments ADD COLUMN interest_rate_pct REAL NOT NULL DEFAULT 0'));
+    if (!ccCols.has('fee_amount')) alterStmts.push(db.prepare('ALTER TABLE credit_card_installments ADD COLUMN fee_amount INTEGER NOT NULL DEFAULT 0'));
+    if (!ccCols.has('total_payable')) alterStmts.push(db.prepare('ALTER TABLE credit_card_installments ADD COLUMN total_payable INTEGER NOT NULL DEFAULT 0'));
+    if (!ccCols.has('purchase_date')) alterStmts.push(db.prepare("ALTER TABLE credit_card_installments ADD COLUMN purchase_date TEXT NOT NULL DEFAULT ''"));
+    if (!ccCols.has('converted_date')) alterStmts.push(db.prepare("ALTER TABLE credit_card_installments ADD COLUMN converted_date TEXT NOT NULL DEFAULT ''"));
+    if (!ccCols.has('origin_transaction_id')) alterStmts.push(db.prepare('ALTER TABLE credit_card_installments ADD COLUMN origin_transaction_id INTEGER'));
+    if (!ccCols.has('refund_transaction_id')) alterStmts.push(db.prepare('ALTER TABLE credit_card_installments ADD COLUMN refund_transaction_id INTEGER'));
   }
 
   if ((phInfo.results || []).length > 0) {
@@ -6075,20 +6109,50 @@ export async function listCreditCardSummaries(db: D1Database, now: Date = new Da
     .bind(sinceIso)
     .all<Record<string, unknown>>();
   const txs = results.map(mapTransactionRow);
-  const { results: instRows } = await db
-    .prepare('SELECT * FROM credit_card_installments ORDER BY status ASC, id DESC LIMIT 200')
-    .all<Record<string, unknown>>();
+  const [{ results: instRows }, { results: instPayRows }] = await Promise.all([
+    db.prepare('SELECT * FROM credit_card_installments ORDER BY status ASC, id DESC LIMIT 200').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM credit_card_installment_payments ORDER BY plan_id ASC, installment_no ASC LIMIT 1000').all<Record<string, unknown>>(),
+  ]);
+  const paymentsByPlan = new Map<number, CreditCardInstallmentPaymentRecord[]>();
+  for (const pr of instPayRows) {
+    const pay: CreditCardInstallmentPaymentRecord = {
+      id: Number(pr.id),
+      plan_id: Number(pr.plan_id),
+      installment_no: Math.max(1, Number(pr.installment_no || 1)),
+      due_date: String(pr.due_date || ''),
+      amount: Math.max(0, Number(pr.amount || 0)),
+      transaction_id: pr.transaction_id != null && Number(pr.transaction_id) > 0 ? Number(pr.transaction_id) : null,
+      status: 'paid',
+      paid_at: String(pr.paid_at || ''),
+      note: String(pr.note || ''),
+    };
+    const list = paymentsByPlan.get(pay.plan_id) || [];
+    list.push(pay);
+    paymentsByPlan.set(pay.plan_id, list);
+  }
   const instByCard = new Map<number, CreditCardInstallmentRecord[]>();
   for (const r of instRows) {
+    const totalAmt = Math.max(0, Number(r.total_amount || 0));
+    const totalPay = Math.max(totalAmt, Number(r.total_payable || 0));
+    const startDate = String(r.start_date || '');
+    const id = Number(r.id);
     const item: CreditCardInstallmentRecord = {
-      id: Number(r.id),
+      id,
       card_id: Number(r.card_id),
       title: String(r.title || ''),
-      total_amount: Math.max(0, Number(r.total_amount || 0)),
+      total_amount: totalAmt,
       total_months: Math.max(1, Number(r.total_months || 1)),
       monthly_amount: Math.max(0, Number(r.monthly_amount || 0)),
       paid_months: Math.max(0, Number(r.paid_months || 0)),
-      start_date: String(r.start_date || ''),
+      start_date: startDate,
+      interest_rate_pct: Math.max(0, Number(r.interest_rate_pct || 0)),
+      fee_amount: Math.max(0, Number(r.fee_amount || 0)),
+      total_payable: totalPay,
+      purchase_date: String(r.purchase_date || ''),
+      converted_date: String(r.converted_date || startDate),
+      origin_transaction_id: r.origin_transaction_id != null && Number(r.origin_transaction_id) > 0 ? Number(r.origin_transaction_id) : null,
+      refund_transaction_id: r.refund_transaction_id != null && Number(r.refund_transaction_id) > 0 ? Number(r.refund_transaction_id) : null,
+      payments: paymentsByPlan.get(id) || [],
       note: String(r.note || ''),
       status: r.status === 'completed' ? 'completed' : 'active',
       created_at: String(r.created_at || ''),
@@ -6265,6 +6329,29 @@ export async function convertTransactionToCreditCardRepayment(
   return { ok: true, card_id: card.id, source_transaction_id: tx.id, amount };
 }
 
+function computeInstallmentTotals(totalAmount: number, totalMonths: number, interestRatePct: number, feeAmount: number) {
+  const cleanPrincipal = Math.max(0, Math.round(totalAmount));
+  const cleanMonths = Math.max(1, Math.min(60, Math.trunc(totalMonths)));
+  const cleanRate = Math.max(0, Number.isFinite(interestRatePct) ? interestRatePct : 0);
+  const cleanFee = Math.max(0, Math.round(Number.isFinite(feeAmount) ? feeAmount : 0));
+  const totalInterest = Math.round((cleanPrincipal * cleanRate * cleanMonths) / 100);
+  const totalPayable = cleanPrincipal + cleanFee + totalInterest;
+  const monthlyAmount = Math.round(totalPayable / cleanMonths);
+  return { cleanPrincipal, cleanMonths, cleanRate, cleanFee, totalPayable, monthlyAmount };
+}
+
+function addMonthsToDateStr(baseDate: string, monthsToAdd: number): string {
+  const m = (baseDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const base = m
+    ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+    : new Date();
+  const targetYear = base.getUTCFullYear() + Math.floor((base.getUTCMonth() + monthsToAdd) / 12);
+  const targetMonth = (base.getUTCMonth() + monthsToAdd) % 12;
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const day = Math.min(base.getUTCDate(), maxDay);
+  return new Date(Date.UTC(targetYear, targetMonth, day)).toISOString().slice(0, 10);
+}
+
 export async function createCreditCardInstallment(
   db: D1Database,
   params: {
@@ -6274,15 +6361,25 @@ export async function createCreditCardInstallment(
     totalMonths: number;
     paidMonths?: number;
     startDate?: string;
+    interestRatePct?: number;
+    feeAmount?: number;
+    purchaseDate?: string;
+    convertedDate?: string;
+    originTransactionId?: number | null;
+    refundTransactionId?: number | null;
     note?: string;
   },
 ): Promise<CreditCardInstallmentRecord> {
   await ensureSchema(db);
   const title = (params.title || '').trim();
-  const totalAmount = Math.round(Number(params.totalAmount || 0));
-  const totalMonths = Math.max(1, Math.min(60, Math.trunc(Number(params.totalMonths || 0))));
-  const paidMonths = Math.max(0, Math.min(totalMonths, Math.trunc(Number(params.paidMonths || 0))));
-  if (!title || totalAmount <= 0) {
+  const { cleanPrincipal, cleanMonths, cleanRate, cleanFee, totalPayable, monthlyAmount } = computeInstallmentTotals(
+    Number(params.totalAmount || 0),
+    Number(params.totalMonths || 0),
+    Number(params.interestRatePct || 0),
+    Number(params.feeAmount || 0),
+  );
+  const paidMonths = Math.max(0, Math.min(cleanMonths, Math.trunc(Number(params.paidMonths || 0))));
+  if (!title || cleanPrincipal <= 0) {
     throw new Error('Vui lòng nhập tên khoản trả góp và tổng số tiền hợp lệ');
   }
   const accounts = await listBankAccounts(db);
@@ -6290,38 +6387,153 @@ export async function createCreditCardInstallment(
   if (!card) {
     throw new Error('Không tìm thấy thẻ tín dụng');
   }
-  const monthlyAmount = Math.round(totalAmount / totalMonths);
-  const startDate = (params.startDate || '').trim() || new Date().toISOString().slice(0, 10);
-  const status: 'active' | 'completed' = paidMonths >= totalMonths ? 'completed' : 'active';
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const convertedDate = (params.convertedDate || params.startDate || '').trim() || todayStr;
+  const purchaseDate = (params.purchaseDate || '').trim() || convertedDate;
+  const originTxId = params.originTransactionId && Number(params.originTransactionId) > 0 ? Math.trunc(Number(params.originTransactionId)) : null;
+  const refundTxId = params.refundTransactionId && Number(params.refundTransactionId) > 0 ? Math.trunc(Number(params.refundTransactionId)) : null;
+  const status: 'active' | 'completed' = paidMonths >= cleanMonths ? 'completed' : 'active';
   const nowIso = new Date().toISOString();
+  const note = (params.note || '').trim();
   const res = await db
     .prepare(
       `INSERT INTO credit_card_installments (
-        card_id, title, total_amount, total_months, monthly_amount, paid_months, start_date, note, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        card_id, title, total_amount, total_months, monthly_amount, paid_months, start_date,
+        interest_rate_pct, fee_amount, total_payable, purchase_date, converted_date,
+        origin_transaction_id, refund_transaction_id, note, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(card.id, title, totalAmount, totalMonths, monthlyAmount, paidMonths, startDate, (params.note || '').trim(), status, nowIso)
+    .bind(
+      card.id,
+      title,
+      cleanPrincipal,
+      cleanMonths,
+      monthlyAmount,
+      paidMonths,
+      convertedDate,
+      cleanRate,
+      cleanFee,
+      totalPayable,
+      purchaseDate,
+      convertedDate,
+      originTxId,
+      refundTxId,
+      note,
+      status,
+      nowIso,
+    )
     .run();
   return {
     id: Number(res.meta.last_row_id),
     card_id: card.id,
     title,
-    total_amount: totalAmount,
-    total_months: totalMonths,
+    total_amount: cleanPrincipal,
+    total_months: cleanMonths,
     monthly_amount: monthlyAmount,
     paid_months: paidMonths,
-    start_date: startDate,
-    note: (params.note || '').trim(),
+    start_date: convertedDate,
+    interest_rate_pct: cleanRate,
+    fee_amount: cleanFee,
+    total_payable: totalPayable,
+    purchase_date: purchaseDate,
+    converted_date: convertedDate,
+    origin_transaction_id: originTxId,
+    refund_transaction_id: refundTxId,
+    payments: [],
+    note,
     status,
     created_at: nowIso,
   };
+}
+
+export async function updateCreditCardInstallment(
+  db: D1Database,
+  planId: number,
+  patch: {
+    title?: string;
+    interestRatePct?: number;
+    feeAmount?: number;
+    purchaseDate?: string;
+    convertedDate?: string;
+    originTransactionId?: number | null;
+    refundTransactionId?: number | null;
+    note?: string;
+  },
+): Promise<{ ok: boolean }> {
+  await ensureSchema(db);
+  const row = await db
+    .prepare('SELECT * FROM credit_card_installments WHERE id = ?')
+    .bind(planId)
+    .first<Record<string, unknown>>();
+  if (!row) throw new Error('Không tìm thấy kế hoạch trả góp');
+
+  const title = patch.title !== undefined ? patch.title.trim() || String(row.title || '') : String(row.title || '');
+  const interestRatePct = patch.interestRatePct !== undefined ? patch.interestRatePct : Number(row.interest_rate_pct || 0);
+  const feeAmount = patch.feeAmount !== undefined ? patch.feeAmount : Number(row.fee_amount || 0);
+  const { totalPayable, monthlyAmount } = computeInstallmentTotals(
+    Number(row.total_amount || 0),
+    Number(row.total_months || 1),
+    interestRatePct,
+    feeAmount,
+  );
+  const purchaseDate = patch.purchaseDate !== undefined ? patch.purchaseDate.trim() : String(row.purchase_date || '');
+  const convertedDate = patch.convertedDate !== undefined ? patch.convertedDate.trim() : String(row.converted_date || row.start_date || '');
+  const originTxId =
+    patch.originTransactionId !== undefined
+      ? patch.originTransactionId && Number(patch.originTransactionId) > 0
+        ? Math.trunc(Number(patch.originTransactionId))
+        : null
+      : row.origin_transaction_id != null
+        ? Number(row.origin_transaction_id)
+        : null;
+  const refundTxId =
+    patch.refundTransactionId !== undefined
+      ? patch.refundTransactionId && Number(patch.refundTransactionId) > 0
+        ? Math.trunc(Number(patch.refundTransactionId))
+        : null
+      : row.refund_transaction_id != null
+        ? Number(row.refund_transaction_id)
+        : null;
+  const note = patch.note !== undefined ? patch.note.trim() : String(row.note || '');
+
+  await db
+    .prepare(
+      `UPDATE credit_card_installments
+       SET title = ?, interest_rate_pct = ?, fee_amount = ?, total_payable = ?, monthly_amount = ?,
+           purchase_date = ?, converted_date = ?, start_date = ?, origin_transaction_id = ?,
+           refund_transaction_id = ?, note = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      title,
+      Math.max(0, interestRatePct),
+      Math.max(0, Math.round(feeAmount)),
+      totalPayable,
+      monthlyAmount,
+      purchaseDate,
+      convertedDate,
+      convertedDate || String(row.start_date || ''),
+      originTxId,
+      refundTxId,
+      note,
+      planId,
+    )
+    .run();
+  return { ok: true };
 }
 
 export async function advanceCreditCardInstallment(
   db: D1Database,
   planId: number,
   recordTransaction: boolean = false,
-): Promise<{ ok: boolean; paid_months: number; status: 'active' | 'completed' }> {
+  options?: {
+    transactionId?: number | null;
+    paidAt?: string;
+    note?: string;
+    amount?: number;
+    excludeFromReport?: boolean;
+  },
+): Promise<{ ok: boolean; paid_months: number; status: 'active' | 'completed'; transaction_id: number | null }> {
   await ensureSchema(db);
   const row = await db
     .prepare('SELECT * FROM credit_card_installments WHERE id = ?')
@@ -6333,51 +6545,105 @@ export async function advanceCreditCardInstallment(
   const totalMonths = Math.max(1, Number(row.total_months || 1));
   const currentPaid = Math.max(0, Number(row.paid_months || 0));
   if (currentPaid >= totalMonths) {
-    return { ok: true, paid_months: currentPaid, status: 'completed' };
+    return { ok: true, paid_months: currentPaid, status: 'completed', transaction_id: null };
   }
   const nextPaid = currentPaid + 1;
   const nextStatus: 'active' | 'completed' = nextPaid >= totalMonths ? 'completed' : 'active';
-  const stmts: D1PreparedStatement[] = [
-    db
-      .prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ?')
-      .bind(nextPaid, nextStatus, planId),
-  ];
+  const paidIso = (() => {
+    if (options?.paidAt) {
+      const d = new Date(options.paidAt);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+    return new Date().toISOString();
+  })();
+  const dueDate = addMonthsToDateStr(String(row.converted_date || row.start_date || ''), nextPaid);
+  const payAmount =
+    options?.amount !== undefined && Number(options.amount) > 0
+      ? Math.round(Number(options.amount))
+      : Math.max(0, Number(row.monthly_amount || 0));
+  const hasRefund = row.refund_transaction_id != null && Number(row.refund_transaction_id) > 0;
+  const excludeFromReport = options?.excludeFromReport !== undefined ? (options.excludeFromReport ? 1 : 0) : hasRefund ? 0 : 1;
 
-  if (recordTransaction) {
+  let linkedTxId: number | null =
+    options?.transactionId && Number(options.transactionId) > 0 ? Math.trunc(Number(options.transactionId)) : null;
+
+  if (!linkedTxId && recordTransaction) {
     const accounts = await listBankAccounts(db);
     const card = accounts.find((a) => a.id === Number(row.card_id));
     if (card) {
       const nowIso = new Date().toISOString();
-      stmts.push(
-        db
-          .prepare(
-            `INSERT INTO transactions (
-              order_id, reference_code, amount, bank_code, bank_name, account_number,
-              sender_name, transaction_type, transaction_date, description, balance_after,
-              source, webhook_status, exclude_from_report, raw_data, created_at
-            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'no_endpoint', 1, '', ?)`,
-          )
-          .bind(
-            Math.max(0, Number(row.monthly_amount || 0)),
-            card.bank_code,
-            card.bank_name,
-            card.account_number,
-            nowIso,
-            `Trả góp kỳ ${nextPaid}/${totalMonths}: ${String(row.title || '')}`,
-            nowIso,
-          ),
-      );
+      const txRes = await db
+        .prepare(
+          `INSERT INTO transactions (
+            order_id, reference_code, amount, bank_code, bank_name, account_number,
+            sender_name, transaction_type, transaction_date, description, balance_after,
+            source, webhook_status, exclude_from_report, raw_data, created_at
+          ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, 'debit', ?, ?, NULL, 'manual', 'no_endpoint', ?, '', ?)`,
+        )
+        .bind(
+          payAmount,
+          card.bank_code,
+          card.bank_name,
+          card.account_number,
+          paidIso,
+          `Trả góp kỳ ${nextPaid}/${totalMonths}: ${String(row.title || '')}`,
+          excludeFromReport,
+          nowIso,
+        )
+        .run();
+      linkedTxId = Number(txRes.meta.last_row_id) || null;
+      invalidateTransactionCaches(db);
     }
   }
 
-  await db.batch(stmts);
-  if (recordTransaction) invalidateTransactionCaches(db);
+  await db.batch([
+    db
+      .prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ?')
+      .bind(nextPaid, nextStatus, planId),
+    db
+      .prepare(
+        `INSERT OR REPLACE INTO credit_card_installment_payments (
+          plan_id, installment_no, due_date, amount, transaction_id, status, paid_at, note
+        ) VALUES (?, ?, ?, ?, ?, 'paid', ?, ?)`,
+      )
+      .bind(planId, nextPaid, dueDate, payAmount, linkedTxId, paidIso, (options?.note || '').trim()),
+  ]);
+
+  return { ok: true, paid_months: nextPaid, status: nextStatus, transaction_id: linkedTxId };
+}
+
+export async function unlinkCreditCardInstallmentPayment(
+  db: D1Database,
+  paymentId: number,
+): Promise<{ ok: boolean; paid_months: number; status: 'active' | 'completed' }> {
+  await ensureSchema(db);
+  const pay = await db
+    .prepare('SELECT * FROM credit_card_installment_payments WHERE id = ?')
+    .bind(paymentId)
+    .first<Record<string, unknown>>();
+  if (!pay) throw new Error('Không tìm thấy bản ghi kỳ trả góp');
+  const planId = Number(pay.plan_id);
+  const plan = await db
+    .prepare('SELECT * FROM credit_card_installments WHERE id = ?')
+    .bind(planId)
+    .first<Record<string, unknown>>();
+  if (!plan) throw new Error('Không tìm thấy kế hoạch trả góp');
+  const currentPaid = Math.max(0, Number(plan.paid_months || 0));
+  const nextPaid = Math.max(0, currentPaid - 1);
+  const nextStatus: 'active' | 'completed' = nextPaid >= Math.max(1, Number(plan.total_months || 1)) ? 'completed' : 'active';
+  await db.batch([
+    db.prepare('DELETE FROM credit_card_installment_payments WHERE id = ?').bind(paymentId),
+    db.prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ?').bind(nextPaid, nextStatus, planId),
+  ]);
   return { ok: true, paid_months: nextPaid, status: nextStatus };
 }
 
 export async function deleteCreditCardInstallment(db: D1Database, planId: number): Promise<void> {
   await ensureSchema(db);
-  await db.prepare('DELETE FROM credit_card_installments WHERE id = ?').bind(planId).run();
+  await db.batch([
+    db.prepare('DELETE FROM credit_card_installment_payments WHERE plan_id = ?').bind(planId),
+    db.prepare('DELETE FROM credit_card_installments WHERE id = ?').bind(planId),
+  ]);
 }
 
 export {

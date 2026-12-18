@@ -11,6 +11,7 @@ export const BACKUP_TABLES_RESTORE_ORDER = [
   'settings',
   'bank_accounts',
   'credit_card_installments',
+  'credit_card_installment_payments',
   'wallets',
   'transaction_tags',
   'transactions',
@@ -339,6 +340,8 @@ export async function resetSelectedData(
     clearedTables.push('debts');
   }
   if (set.has('credit_card_installments')) {
+    stmts.push(db.prepare('DELETE FROM credit_card_installment_payments'));
+    clearedTables.push('credit_card_installment_payments');
     stmts.push(db.prepare('DELETE FROM credit_card_installments'));
     clearedTables.push('credit_card_installments');
   }
