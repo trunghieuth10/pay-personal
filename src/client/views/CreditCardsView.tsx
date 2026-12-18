@@ -80,6 +80,7 @@ export default function CreditCardsView({
   const [editPlanOriginTx, setEditPlanOriginTx] = useState('');
   const [editPlanRefundTx, setEditPlanRefundTx] = useState('');
   const [savingPlanEdit, setSavingPlanEdit] = useState(false);
+  const [advancingPlanId, setAdvancingPlanId] = useState<number | null>(null);
 
   const [showAddCard, setShowAddCard] = useState(false);
   const [newCardBank, setNewCardBank] = useState('HSBC');
@@ -433,6 +434,8 @@ export default function CreditCardsView({
     recordTx: boolean,
     options?: { transaction_id?: number | null; paid_at?: string; exclude_from_report?: boolean },
   ) => {
+    if (advancingPlanId !== null) return;
+    setAdvancingPlanId(planId);
     try {
       await api.advanceCreditCardInstallment(planId, recordTx, options);
       notify(
@@ -447,6 +450,8 @@ export default function CreditCardsView({
       if (recordTx && !options?.transaction_id) onTransactionCreated?.();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi cập nhật kỳ trả góp', 'error');
+    } finally {
+      setAdvancingPlanId(null);
     }
   };
 
@@ -1314,6 +1319,7 @@ export default function CreditCardsView({
                                         <button
                                           type="button"
                                           className="btn btn-primary btn-sm"
+                                          disabled={advancingPlanId === plan.id}
                                           onClick={() =>
                                             void handleAdvanceInstallment(plan.id, !planLinkTxId, {
                                               transaction_id: planLinkTxId ? Number(planLinkTxId) : null,
@@ -1327,6 +1333,7 @@ export default function CreditCardsView({
                                         <button
                                           type="button"
                                           className="btn btn-secondary btn-sm"
+                                          disabled={advancingPlanId === plan.id}
                                           onClick={() => void handleAdvanceInstallment(plan.id, false)}
                                         >
                                           Chỉ đánh dấu xong

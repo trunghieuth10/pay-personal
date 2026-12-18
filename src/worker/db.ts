@@ -838,7 +838,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   await runEnsureSchema(db, dbKey);
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-15-v2';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-18-v3';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -6330,14 +6330,34 @@ export async function convertTransactionToCreditCardRepayment(
 }
 
 function computeInstallmentTotals(totalAmount: number, totalMonths: number, interestRatePct: number, feeAmount: number) {
-  const cleanPrincipal = Math.max(0, Math.round(totalAmount));
-  const cleanMonths = Math.max(1, Math.min(60, Math.trunc(totalMonths)));
-  const cleanRate = Math.max(0, Number.isFinite(interestRatePct) ? interestRatePct : 0);
-  const cleanFee = Math.max(0, Math.round(Number.isFinite(feeAmount) ? feeAmount : 0));
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+    throw new Error('Tổng số tiền trả góp không hợp lệ');
+  }
+  const cleanPrincipal = Math.min(100_000_000_000, Math.max(0, Math.round(totalAmount)));
+  const cleanMonths = Math.max(1, Math.min(60, Math.trunc(Number.isFinite(totalMonths) ? totalMonths : 1)));
+  const cleanRate = Math.min(100, Math.max(0, Number.isFinite(interestRatePct) ? interestRatePct : 0));
+  const cleanFee = Math.min(cleanPrincipal * 10, Math.max(0, Math.round(Number.isFinite(feeAmount) ? feeAmount : 0)));
   const totalInterest = Math.round((cleanPrincipal * cleanRate * cleanMonths) / 100);
   const totalPayable = cleanPrincipal + cleanFee + totalInterest;
   const monthlyAmount = Math.round(totalPayable / cleanMonths);
   return { cleanPrincipal, cleanMonths, cleanRate, cleanFee, totalPayable, monthlyAmount };
+}
+
+function normalizeInstallmentDate(input: string | undefined, fallback: string): string {
+  const v = (input || '').trim();
+  if (!v) return fallback;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    throw new Error('Định dạng ngày phải là YYYY-MM-DD');
+  }
+  return v;
+}
+
+async function assertTxExists(db: D1Database, txId: number | null, label: string): Promise<void> {
+  if (!txId) return;
+  const found = await db.prepare('SELECT id FROM transactions WHERE id = ?').bind(txId).first();
+  if (!found) {
+    throw new Error(`Không tìm thấy ${label}`);
+  }
 }
 
 function addMonthsToDateStr(baseDate: string, monthsToAdd: number): string {
@@ -6388,10 +6408,14 @@ export async function createCreditCardInstallment(
     throw new Error('Không tìm thấy thẻ tín dụng');
   }
   const todayStr = new Date().toISOString().slice(0, 10);
-  const convertedDate = (params.convertedDate || params.startDate || '').trim() || todayStr;
-  const purchaseDate = (params.purchaseDate || '').trim() || convertedDate;
+  const convertedDate = normalizeInstallmentDate(params.convertedDate || params.startDate, todayStr);
+  const purchaseDate = normalizeInstallmentDate(params.purchaseDate, convertedDate);
   const originTxId = params.originTransactionId && Number(params.originTransactionId) > 0 ? Math.trunc(Number(params.originTransactionId)) : null;
   const refundTxId = params.refundTransactionId && Number(params.refundTransactionId) > 0 ? Math.trunc(Number(params.refundTransactionId)) : null;
+  await Promise.all([
+    assertTxExists(db, originTxId, 'giao dịch quẹt gốc'),
+    assertTxExists(db, refundTxId, 'giao dịch hoàn tiền'),
+  ]);
   const status: 'active' | 'completed' = paidMonths >= cleanMonths ? 'completed' : 'active';
   const nowIso = new Date().toISOString();
   const note = (params.note || '').trim();
@@ -6476,8 +6500,14 @@ export async function updateCreditCardInstallment(
     interestRatePct,
     feeAmount,
   );
-  const purchaseDate = patch.purchaseDate !== undefined ? patch.purchaseDate.trim() : String(row.purchase_date || '');
-  const convertedDate = patch.convertedDate !== undefined ? patch.convertedDate.trim() : String(row.converted_date || row.start_date || '');
+  const purchaseDate =
+    patch.purchaseDate !== undefined
+      ? normalizeInstallmentDate(patch.purchaseDate, '')
+      : String(row.purchase_date || '');
+  const convertedDate =
+    patch.convertedDate !== undefined
+      ? normalizeInstallmentDate(patch.convertedDate, String(row.start_date || ''))
+      : String(row.converted_date || row.start_date || '');
   const originTxId =
     patch.originTransactionId !== undefined
       ? patch.originTransactionId && Number(patch.originTransactionId) > 0
@@ -6494,6 +6524,10 @@ export async function updateCreditCardInstallment(
       : row.refund_transaction_id != null
         ? Number(row.refund_transaction_id)
         : null;
+  await Promise.all([
+    patch.originTransactionId !== undefined ? assertTxExists(db, originTxId, 'giao dịch quẹt gốc') : Promise.resolve(),
+    patch.refundTransactionId !== undefined ? assertTxExists(db, refundTxId, 'giao dịch hoàn tiền') : Promise.resolve(),
+  ]);
   const note = patch.note !== undefined ? patch.note.trim() : String(row.note || '');
 
   await db
@@ -6566,6 +6600,15 @@ export async function advanceCreditCardInstallment(
 
   let linkedTxId: number | null =
     options?.transactionId && Number(options.transactionId) > 0 ? Math.trunc(Number(options.transactionId)) : null;
+  await assertTxExists(db, linkedTxId, 'giao dịch liên kết kỳ trả góp');
+
+  const claimRes = await db
+    .prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ? AND paid_months = ?')
+    .bind(nextPaid, nextStatus, planId, currentPaid)
+    .run();
+  if (!claimRes.meta.changes) {
+    throw new Error('Kỳ trả góp vừa được cập nhật ở thao tác khác, vui lòng tải lại');
+  }
 
   if (!linkedTxId && recordTransaction) {
     const accounts = await listBankAccounts(db);
@@ -6596,18 +6639,14 @@ export async function advanceCreditCardInstallment(
     }
   }
 
-  await db.batch([
-    db
-      .prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ?')
-      .bind(nextPaid, nextStatus, planId),
-    db
-      .prepare(
-        `INSERT OR REPLACE INTO credit_card_installment_payments (
-          plan_id, installment_no, due_date, amount, transaction_id, status, paid_at, note
-        ) VALUES (?, ?, ?, ?, ?, 'paid', ?, ?)`,
-      )
-      .bind(planId, nextPaid, dueDate, payAmount, linkedTxId, paidIso, (options?.note || '').trim()),
-  ]);
+  await db
+    .prepare(
+      `INSERT OR REPLACE INTO credit_card_installment_payments (
+        plan_id, installment_no, due_date, amount, transaction_id, status, paid_at, note
+      ) VALUES (?, ?, ?, ?, ?, 'paid', ?, ?)`,
+    )
+    .bind(planId, nextPaid, dueDate, payAmount, linkedTxId, paidIso, (options?.note || '').trim())
+    .run();
 
   return { ok: true, paid_months: nextPaid, status: nextStatus, transaction_id: linkedTxId };
 }
