@@ -1,3 +1,4 @@
+import { CategoryReportCard } from '../components/CategoryReportCard';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -2347,6 +2348,7 @@ export function DashboardView({
         </div>,
         document.body,
       )}
+      <CategoryReportCard refreshTrigger={refreshTrigger} onManageCategories={() => onNavigate('finance')} />
     </div>
   );
 }

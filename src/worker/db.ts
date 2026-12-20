@@ -1382,6 +1382,7 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
     webhook_status: String(row.webhook_status || 'pending'),
     exclude_from_report: Boolean(Number(row.exclude_from_report || 0)),
     wallet_id: row.wallet_id !== null && row.wallet_id !== undefined ? Number(row.wallet_id) : null,
+    category_id: row.category_id !== null && row.category_id !== undefined ? Number(row.category_id) : null,
     image_data_url: row.image_data_url ? String(row.image_data_url) : null,
     raw_data: row.raw_data ? String(row.raw_data) : null,
     created_at: String(row.created_at || ''),
@@ -2943,6 +2944,7 @@ export interface TransactionQueryFilters {
   exclude_hidden?: boolean;
   report_visibility?: 'all' | 'visible' | 'hidden';
   wallet_id?: number;
+  category_id?: number;
 }
 
 function vnDateStartUtcIso(ymd: string): string | null {
@@ -2990,6 +2992,15 @@ export function buildTransactionWhere(
   if (filters.wallet_id && Number.isInteger(Number(filters.wallet_id)) && Number(filters.wallet_id) > 0) {
     clauses.push('wallet_id = ?');
     params.push(Math.trunc(Number(filters.wallet_id)));
+  }
+  if (filters.category_id !== undefined && Number.isInteger(Number(filters.category_id))) {
+    const cid = Math.trunc(Number(filters.category_id));
+    if (cid === 0) {
+      clauses.push('category_id IS NULL');
+    } else if (cid > 0) {
+      clauses.push('(category_id = ? OR category_id IN (SELECT id FROM categories WHERE parent_id = ?))');
+      params.push(cid, cid);
+    }
   }
   if (filters.type === 'credit' || filters.type === 'debit') {
     clauses.push('transaction_type = ?');

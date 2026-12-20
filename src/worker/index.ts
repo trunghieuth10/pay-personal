@@ -2845,12 +2845,15 @@ async function handleVisionVerifyReceipt(params: {
     const rv = url.searchParams.get('report_visibility');
     const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
     const walletIdParam = Number(url.searchParams.get('wallet_id'));
+    const rawCatParam = url.searchParams.get('category_id');
+    const catIdParam = rawCatParam !== null && rawCatParam !== '' ? Number(rawCatParam) : Number.NaN;
     const result = await listTransactions(env.DB, {
       page: Number(url.searchParams.get('page') || 1),
       limit: Number(url.searchParams.get('limit') || 30),
       search: url.searchParams.get('search') || undefined,
       bank_code: url.searchParams.get('bank_code') || undefined,
       wallet_id: Number.isInteger(walletIdParam) && walletIdParam > 0 ? walletIdParam : undefined,
+      category_id: Number.isInteger(catIdParam) && catIdParam >= 0 ? catIdParam : undefined,
       type: url.searchParams.get('type') || undefined,
       source: url.searchParams.get('source') || undefined,
       webhook_status: url.searchParams.get('webhook_status') || undefined,

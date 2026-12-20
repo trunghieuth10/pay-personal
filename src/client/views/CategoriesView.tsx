@@ -1,3 +1,4 @@
+import { CategoryReportCard } from '../components/CategoryReportCard';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
@@ -673,52 +674,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
       )}
 
       {tab === 'report' && (
-        <div className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-              <span style={{ color: 'var(--text-muted)' }}>Tháng</span>
-              <input className="input" type="month" value={reportMonth} onChange={(e) => setReportMonth(e.target.value)} />
-            </label>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className={reportDir === 'debit' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} onClick={() => setReportDir('debit')}>Chi tiêu</button>
-              <button type="button" className={reportDir === 'credit' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'} onClick={() => setReportDir('credit')}>Thu nhập</button>
-            </div>
-          </div>
-          {report && (
-            <>
-              <div style={{ fontSize: 13.5 }}>
-                Tổng {reportDir === 'debit' ? 'chi tiêu' : 'thu nhập'}: <strong className="mono">{formatVND(report.grand_total)}</strong>
-              </div>
-              {report.groups.length === 0 ? (
-                <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>Không có dữ liệu trong tháng này.</div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  {report.groups.map((g) => (
-                    <div key={String(g.parent_id ?? 'uncat')} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, gap: 8 }}>
-                        <strong style={{ color: g.color }}>{g.name} ({g.tx_count} GD)</strong>
-                        <span className="mono"><strong>{formatVND(g.total_amount)}</strong> · {g.pct}%</span>
-                      </div>
-                      <div style={{ height: 7, borderRadius: 99, background: 'rgba(148,163,184,0.2)', overflow: 'hidden' }}>
-                        <div style={{ height: '100%', width: `${Math.min(100, g.pct)}%`, background: g.color }} />
-                      </div>
-                      {g.children.length > 0 && (
-                        <div style={{ paddingLeft: 14, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          {g.children.map((ch) => (
-                            <div key={ch.category_id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--text-muted)' }}>
-                              <span>• {ch.name} ({ch.tx_count} GD)</span>
-                              <span className="mono">{formatVND(ch.total_amount)} · {ch.pct}%</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        <CategoryReportCard refreshTrigger={refreshTrigger} />
       )}
     </div>
   );

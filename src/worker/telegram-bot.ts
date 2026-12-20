@@ -1,3 +1,4 @@
+import { getCategoryBudgetSummary, getCategoryReport, listCategories, setTransactionCategory } from './categories-db';
 import {
   ALL_TELEGRAM_MENU_LABELS,
   buildTelegramQuickReplyMarkup,
@@ -1476,6 +1477,7 @@ export async function buildReportMessage(
         ],
         [
           { text: '💼 Tài sản', callback_data: 'fin:portfolio' },
+          { text: '📂 Theo DM', callback_data: 'rpt:cat:debit' },
           { text: '🏷️ Lọc thẻ', callback_data: 'tags:list:1' },
           { text: '🧾 DS GD', callback_data: 'txs:all:1' },
         ],
@@ -2060,6 +2062,7 @@ function buildSingleTxActionRows(
     { text: '🪙 Vàng/NT', callback_data: `tx:toprec:${tx.id}` },
   ]);
   rows.push([
+    { text: '📂 Danh mục', callback_data: `tx:catpick:${tx.id}:1` },
     { text: '➕ Thêm thẻ', callback_data: `tx:addtagprompt:${tx.id}` },
     ...(tx.transaction_type === 'debit'
       ? [{ text: '💳 Trả thẻ TD', callback_data: `tx:tocc:${tx.id}` }]
@@ -4798,6 +4801,141 @@ export async function handleTelegramWebhookUpdate(
           `🔄 Đã kích hoạt gửi lại cho GD <code>#${txId}</code>.${teleNote}`,
         );
       }
+      return;
+    }
+
+    const rptCatMatch = data.match(/^rpt:cat:(debit|credit)(?::(\d{4}-\d{2}))?$/);
+    if (rptCatMatch) {
+      const direction = rptCatMatch[1] === 'credit' ? 'credit' : 'debit';
+      const monthKey = rptCatMatch[2] || new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7);
+      const [rep, bud] = await Promise.all([
+        getCategoryReport(env.DB, { month_key: monthKey, direction }),
+        direction === 'debit' ? getCategoryBudgetSummary(env.DB, monthKey).catch(() => null) : Promise.resolve(null),
+      ]);
+      const lines: string[] = [
+        `📂 <b>BÁO CÁO ${direction === 'debit' ? 'CHI TIÊU' : 'THU NHẬP'} THEO DANH MỤC (${monthKey})</b>`,
+        `Tổng: <b>${formatVND(rep.grand_total)}</b>`,
+      ];
+      if (direction === 'debit' && bud && bud.total_budget != null) {
+        const diff = (bud.over_amount || 0) > 0
+          ? `Vượt <b>${formatVND(bud.over_amount || 0)}</b>`
+          : `Còn <b>${formatVND(bud.remaining_amount || 0)}</b>`;
+        lines.push(`Ngân sách: <b>${formatVND(bud.total_budget)}</b> · ${diff}`);
+      }
+      lines.push('');
+      if (rep.groups.length === 0) {
+        lines.push('Chưa có giao dịch được tính vào báo cáo trong tháng này.');
+      } else {
+        for (const g of rep.groups.slice(0, 12)) {
+          lines.push(`• <b>${escapeHtml(g.name)}</b>: ${formatVND(g.total_amount)} (${g.pct}% · ${g.tx_count} GD)`);
+          for (const ch of g.children.slice(0, 5)) {
+            lines.push(`   ↳ ${escapeHtml(ch.name)}: ${formatVND(ch.total_amount)} (${ch.pct}%)`);
+          }
+        }
+      }
+      const [y, m] = monthKey.split('-').map(Number);
+      const prevD = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+      const nextD = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: lines.join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: direction === 'debit' ? '✅ Chi tiêu' : 'Chi tiêu', callback_data: `rpt:cat:debit:${monthKey}` },
+              { text: direction === 'credit' ? '✅ Thu nhập' : 'Thu nhập', callback_data: `rpt:cat:credit:${monthKey}` },
+            ],
+            [
+              { text: `⬅️ ${prevD}`, callback_data: `rpt:cat:${direction}:${prevD}` },
+              { text: `${nextD} ➡️`, callback_data: `rpt:cat:${direction}:${nextD}` },
+            ],
+            [
+              { text: '📊 Báo cáo chung', callback_data: 'rpt:month' },
+              { text: '❌ Đóng', callback_data: 'ui:close' },
+            ],
+          ],
+        },
+      });
+      return;
+    }
+
+    const catPickMatch = data.match(/^tx:catpick:(\d+)(?::(\d+))?$/);
+    if (catPickMatch) {
+      const txId = Number(catPickMatch[1]);
+      const page = Math.max(1, Number(catPickMatch[2] || 1));
+      const allCats = await listCategories(env.DB, false);
+      const txDetail = await getTransactionDetail(env.DB, txId);
+      const parentMap = new Map(allCats.filter((c) => c.parent_id === null).map((c) => [c.id, c.name]));
+      const dirCats = txDetail
+        ? allCats.filter((c) => c.direction === 'both' || c.direction === txDetail.transaction_type)
+        : allCats;
+      const listToPick = dirCats.length > 0 ? dirCats : allCats;
+      const perPage = 8;
+      const totalPages = Math.max(1, Math.ceil(listToPick.length / perPage));
+      const safePage = Math.min(totalPages, page);
+      const slice = listToPick.slice((safePage - 1) * perPage, safePage * perPage);
+      const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+      for (let i = 0; i < slice.length; i += 2) {
+        rows.push(
+          slice.slice(i, i + 2).map((c) => {
+            const selected = txDetail?.category_id === c.id;
+            const prefix = selected ? '✅ ' : c.parent_id ? '• ' : '📂 ';
+            return {
+              text: `${prefix}${c.name}`.slice(0, 30),
+              callback_data: `tx:setcat:${txId}:${c.id}`,
+            };
+          }),
+        );
+      }
+      const navRow: Array<{ text: string; callback_data: string }> = [];
+      if (safePage > 1) navRow.push({ text: '⬅️ Trước', callback_data: `tx:catpick:${txId}:${safePage - 1}` });
+      if (safePage < totalPages) navRow.push({ text: 'Sau ➡️', callback_data: `tx:catpick:${txId}:${safePage + 1}` });
+      if (navRow.length > 0) rows.push(navRow);
+      const bottomRow: Array<{ text: string; callback_data: string }> = [];
+      if (txDetail?.category_id) {
+        bottomRow.push({ text: '✖️ Bỏ danh mục', callback_data: `tx:setcat:${txId}:0` });
+      }
+      bottomRow.push({ text: '↩️ Quay lại GD', callback_data: `tx:view:${txId}` });
+      rows.push(bottomRow);
+      const currentCat = txDetail?.category_id ? allCats.find((c) => c.id === txDetail.category_id) : undefined;
+      const curLabel = currentCat
+        ? `${currentCat.parent_id && parentMap.get(currentCat.parent_id) ? `${parentMap.get(currentCat.parent_id)} › ` : ''}${currentCat.name}`
+        : 'Chưa phân loại';
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: `📂 <b>CHỌN DANH MỤC CHO GD #${txId}</b>\nHiện tại: <i>${escapeHtml(curLabel)}</i>\nTrang ${safePage}/${totalPages}`,
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: rows },
+      });
+      return;
+    }
+
+    const setCatMatch = data.match(/^tx:setcat:(\d+):(\d+)$/);
+    if (setCatMatch) {
+      const txId = Number(setCatMatch[1]);
+      const catId = Number(setCatMatch[2]);
+      await setTransactionCategory(env.DB, txId, catId > 0 ? catId : null);
+      const allCats = await listCategories(env.DB, true);
+      const picked = catId > 0 ? allCats.find((c) => c.id === catId) : undefined;
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: picked
+          ? `✅ Đã gắn danh mục <b>${escapeHtml(picked.name)}</b> cho GD <code>#${txId}</code>.`
+          : `✅ Đã gỡ danh mục của GD <code>#${txId}</code>.`,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '📂 Đổi danh mục', callback_data: `tx:catpick:${txId}:1` },
+              { text: '↩️ Xem lại GD', callback_data: `tx:view:${txId}` },
+            ],
+          ],
+        },
+      });
       return;
     }
 

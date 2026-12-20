@@ -18,7 +18,7 @@ import {
   Wallet,
   Camera,
 } from 'lucide-react';
-import type { BankAccountRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
+import type { BankAccountRecord, CategoryRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
 import { getParseMethodBadge } from '../parse-method';
 import { doesTransactionMatchCard } from '../../shared/credit-cards';
 import { VIETQR_BANKS } from '../../shared/banks';
@@ -75,6 +75,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
   const [searchDebounceMs, setSearchDebounceMs] = useState<number>(250);
   const [bankCode, setBankCode] = useState('');
   const [walletId, setWalletId] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [wallets, setWallets] = useState<WalletSummary[]>([]);
   const [txType, setTxType] = useState(() => {
     try {
@@ -157,6 +159,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
         search: debouncedSearch || undefined,
         bank_code: bankCode || undefined,
         wallet_id: walletId ? Number(walletId) : undefined,
+        category_id: categoryFilter !== '' ? Number(categoryFilter) : undefined,
         type: txType || undefined,
         source: source || undefined,
         webhook_status: whStatus || undefined,
@@ -427,6 +430,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
     setDebouncedSearch('');
     setBankCode('');
     setWalletId('');
+    setCategoryFilter('');
     setTxType('');
     setSource('');
     setWhStatus('');
@@ -885,6 +889,36 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                 </select>
               </label>
             )}
+
+            <label className="filter-item" style={{ minWidth: 150 }}>
+              <span>Danh mục</span>
+              <select
+                className="select"
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">Tất cả danh mục</option>
+                <option value="0">Chưa phân loại</option>
+                {categories
+                  .filter((c) => c.parent_id === null)
+                  .map((p) => {
+                    const kids = categories.filter((ch) => ch.parent_id === p.id);
+                    return (
+                      <React.Fragment key={p.id}>
+                        <option value={p.id}>{p.name} (cả nhóm)</option>
+                        {kids.map((ch) => (
+                          <option key={ch.id} value={ch.id}>
+                            ↳ {ch.name}
+                          </option>
+                        ))}
+                      </React.Fragment>
+                    );
+                  })}
+              </select>
+            </label>
 
             <label className="filter-item" style={{ minWidth: 136 }}>
               <span>Nguồn nhận</span>
