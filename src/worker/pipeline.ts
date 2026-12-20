@@ -1,3 +1,4 @@
+import { matchCategoryIdForTransaction } from './categories-db';
 import PostalMime from 'postal-mime';
 import { buildStoredMailPayload, parseStoredMail } from '../shared/mail';
 import { generateDisplayCode } from '../shared/display-code';
@@ -928,6 +929,24 @@ async function commitParsedTransaction(params: {
 
   const createdRow = createdTxRes.results[0] as Record<string, unknown> | undefined;
   const createdTx = createdRow ? mapTransactionRow(createdRow) : null;
+  if (createdTx && !createdTx.category_id) {
+    try {
+      const matchedCatId = await matchCategoryIdForTransaction(db, {
+        description: createdTx.description,
+        sender_name: createdTx.sender_name,
+        transaction_type: createdTx.transaction_type,
+      });
+      if (matchedCatId) {
+        await db
+          .prepare('UPDATE transactions SET category_id = ? WHERE id = ? AND category_id IS NULL')
+          .bind(matchedCatId, createdTx.id)
+          .run();
+        createdTx.category_id = matchedCatId;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
 
   if (createdTx) {
     if (settings.auto_create_credit_cards) {

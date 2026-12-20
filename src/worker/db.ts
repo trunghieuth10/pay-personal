@@ -109,7 +109,7 @@ const initializedDbs = new WeakSet<object>();
 const ftsAvailableDbs = new WeakSet<object>();
 
 export const TX_SUMMARY_COLUMNS =
-  'id, tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, note, balance_after, parse_method, source, webhook_status, exclude_from_report, wallet_id, created_at';
+  'id, tx_code, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, note, balance_after, parse_method, source, webhook_status, exclude_from_report, wallet_id, category_id, created_at';
 
 const CACHE_TTL_MS = 5000;
 const SETTINGS_CACHE_TTL_MS = 5_000;
@@ -838,7 +838,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   await runEnsureSchema(db, dbKey);
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-18-v3';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-20-v4';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -901,6 +901,41 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       created_at TEXT NOT NULL
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_cc_installments_card ON credit_card_installments(card_id, status)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      parent_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      direction TEXT NOT NULL DEFAULT 'debit' CHECK (direction IN ('debit', 'credit', 'both')),
+      icon TEXT NOT NULL DEFAULT 'folder',
+      color TEXT NOT NULL DEFAULT '#16a34a',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_hidden INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_categories_parent_sort ON categories(parent_id, sort_order, id)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS category_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+      keyword TEXT NOT NULL,
+      direction TEXT NOT NULL DEFAULT 'both' CHECK (direction IN ('debit', 'credit', 'both')),
+      match_mode TEXT NOT NULL DEFAULT 'priority' CHECK (match_mode IN ('priority', 'fallback')),
+      priority INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_category_rules_active ON category_rules(is_active, match_mode, priority DESC, id ASC)'),
+    db.prepare(`CREATE TABLE IF NOT EXISTS category_budgets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      month_key TEXT NOT NULL,
+      category_id INTEGER NOT NULL DEFAULT 0,
+      amount INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      UNIQUE(month_key, category_id)
+    )`),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_category_budgets_month ON category_budgets(month_key)'),
     db.prepare(`CREATE TABLE IF NOT EXISTS credit_card_installment_payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       plan_id INTEGER NOT NULL,
@@ -1066,6 +1101,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if ((txInfo.results || []).length > 0) {
     const txCols = colSet(txInfo);
     if (!txCols.has('wallet_id')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN wallet_id INTEGER'));
+    if (!txCols.has('category_id')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN category_id INTEGER'));
     if (!txCols.has('exclude_from_report')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0'));
     if (!txCols.has('note')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN note TEXT'));
     if (!txCols.has('parse_method')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN parse_method TEXT'));
@@ -1120,6 +1156,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
 
   alterStmts.push(
     db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_wallet_id ON transactions (wallet_id)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_category_id ON transactions (category_id)'),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_transactions_tx_code ON transactions (tx_code)'),
     db.prepare('DROP INDEX IF EXISTS idx_transactions_bank_code'),
     db.prepare('DELETE FROM account_balance_snapshots'),

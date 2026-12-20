@@ -1,3 +1,20 @@
+import {
+  applyCategoryRulesToUncategorized,
+  createCategory,
+  createCategoryRule,
+  deleteCategory,
+  deleteCategoryRule,
+  getCategoryBudgetSummary,
+  getCategoryReport,
+  listCategories,
+  listCategoryRules,
+  reorderCategories,
+  seedDefaultCategoriesIfEmpty,
+  setTransactionCategory,
+  updateCategory,
+  updateCategoryRule,
+  upsertCategoryBudget,
+} from './categories-db';
 import { parseShortcutForm } from './shortcut-form';
 import { renderThemedErrorHtml } from './error-page';
 import { passkeyRequest } from './passkeys';
@@ -2883,6 +2900,147 @@ async function handleVisionVerifyReceipt(params: {
         ...SECURITY_HEADERS,
       },
     });
+  }
+
+  if (path === '/api/categories') {
+    if (method === 'GET') {
+      const includeHidden = url.searchParams.get('include_hidden') !== '0';
+      return json({ ok: true, data: await listCategories(env.DB, includeHidden) });
+    }
+    if (method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      try {
+        const created = await createCategory(env.DB, {
+          parent_id: body.parent_id != null && body.parent_id !== '' ? Number(body.parent_id) : null,
+          name: String(body.name || ''),
+          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
+          icon: body.icon != null ? String(body.icon) : undefined,
+          color: body.color != null ? String(body.color) : undefined,
+          sort_order: body.sort_order != null ? Number(body.sort_order) : undefined,
+          is_hidden: Boolean(body.is_hidden),
+        });
+        return json({ ok: true, data: created }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không tạo được danh mục' }, 400);
+      }
+    }
+  }
+  if (path === '/api/categories/seed' && method === 'POST') {
+    const created = await seedDefaultCategoriesIfEmpty(env.DB);
+    return json({ ok: true, created, data: await listCategories(env.DB, true) });
+  }
+  if (path === '/api/categories/reorder' && method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as { items?: Array<{ id: number; sort_order: number; parent_id?: number | null }> };
+    await reorderCategories(env.DB, Array.isArray(body.items) ? body.items : []);
+    return json({ ok: true, data: await listCategories(env.DB, true) });
+  }
+  const catIdMatch = path.match(/^\/api\/categories\/(\d+)$/);
+  if (catIdMatch) {
+    const catId = Number(catIdMatch[1]);
+    if (method === 'PATCH') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      try {
+        const updated = await updateCategory(env.DB, catId, {
+          parent_id: body.parent_id !== undefined ? (body.parent_id != null && body.parent_id !== '' ? Number(body.parent_id) : null) : undefined,
+          name: body.name !== undefined ? String(body.name) : undefined,
+          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
+          icon: body.icon !== undefined ? String(body.icon) : undefined,
+          color: body.color !== undefined ? String(body.color) : undefined,
+          sort_order: body.sort_order !== undefined ? Number(body.sort_order) : undefined,
+          is_hidden: body.is_hidden !== undefined ? Boolean(body.is_hidden) : undefined,
+        });
+        return json({ ok: true, data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không cập nhật được danh mục' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      await deleteCategory(env.DB, catId);
+      return json({ ok: true });
+    }
+  }
+  if (path === '/api/category-rules') {
+    if (method === 'GET') {
+      return json({ ok: true, data: await listCategoryRules(env.DB) });
+    }
+    if (method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      try {
+        const created = await createCategoryRule(env.DB, {
+          category_id: Number(body.category_id),
+          keyword: String(body.keyword || ''),
+          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
+          match_mode: body.match_mode as 'priority' | 'fallback' | undefined,
+          priority: body.priority != null ? Number(body.priority) : 0,
+          is_active: body.is_active !== false,
+        });
+        return json({ ok: true, data: created }, 201);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không tạo được quy tắc' }, 400);
+      }
+    }
+  }
+  if (path === '/api/category-rules/apply' && method === 'POST') {
+    const res = await applyCategoryRulesToUncategorized(env.DB);
+    return json({ ok: true, data: res });
+  }
+  const catRuleMatch = path.match(/^\/api\/category-rules\/(\d+)$/);
+  if (catRuleMatch) {
+    const ruleId = Number(catRuleMatch[1]);
+    if (method === 'PATCH') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      try {
+        const updated = await updateCategoryRule(env.DB, ruleId, {
+          category_id: body.category_id !== undefined ? Number(body.category_id) : undefined,
+          keyword: body.keyword !== undefined ? String(body.keyword) : undefined,
+          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
+          match_mode: body.match_mode as 'priority' | 'fallback' | undefined,
+          priority: body.priority !== undefined ? Number(body.priority) : undefined,
+          is_active: body.is_active !== undefined ? Boolean(body.is_active) : undefined,
+        });
+        return json({ ok: true, data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không cập nhật được quy tắc' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      await deleteCategoryRule(env.DB, ruleId);
+      return json({ ok: true });
+    }
+  }
+  if (path === '/api/category-budgets') {
+    if (method === 'GET') {
+      const month = url.searchParams.get('month') || '';
+      return json({ ok: true, data: await getCategoryBudgetSummary(env.DB, month) });
+    }
+    if (method === 'POST' || method === 'PUT') {
+      const body = (await request.json().catch(() => ({}))) as { month_key?: string; category_id?: number | null; amount?: number };
+      await upsertCategoryBudget(env.DB, {
+        month_key: String(body.month_key || ''),
+        category_id: body.category_id != null && Number(body.category_id) > 0 ? Number(body.category_id) : null,
+        amount: Number(body.amount || 0),
+      });
+      return json({ ok: true, data: await getCategoryBudgetSummary(env.DB, String(body.month_key || '')) });
+    }
+  }
+  if (path === '/api/category-report' && method === 'GET') {
+    const month = url.searchParams.get('month') || '';
+    const direction = url.searchParams.get('direction') === 'credit' ? 'credit' : 'debit';
+    return json({ ok: true, data: await getCategoryReport(env.DB, { month_key: month, direction }) });
+  }
+  const txCatMatch = path.match(/^\/api\/transactions\/(\d+)\/category$/);
+  if (txCatMatch && (method === 'PUT' || method === 'PATCH')) {
+    const body = (await request.json().catch(() => ({}))) as { category_id?: number | null };
+    try {
+      const assigned = await setTransactionCategory(
+        env.DB,
+        Number(txCatMatch[1]),
+        body.category_id != null && Number(body.category_id) > 0 ? Number(body.category_id) : null,
+      );
+      return json({ ok: true, data: { category_id: assigned } });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không cập nhật được danh mục' }, 400);
+    }
   }
 
   if (path === '/api/transaction-tags') {

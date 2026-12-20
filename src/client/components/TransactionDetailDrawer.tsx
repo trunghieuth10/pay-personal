@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check, Tag, Plus, Eye, EyeOff, HandCoins, CreditCard, Coins, ChevronDown } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
-import type { CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, PreciousHoldingRecord, PreciousQuoteRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
+import type { CategoryRecord, CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, PreciousHoldingRecord, PreciousQuoteRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../../shared/vn-speech';
 import { api } from '../api';
@@ -97,6 +97,8 @@ export function TransactionDetailDrawer({
   const [resendWebhooks, setResendWebhooks] = useState(false);
   const [draft, setDraft] = useState<TransactionEditDraft | null>(null);
   const [allTags, setAllTags] = useState<TransactionTagRecord[]>([]);
+  const [allCategories, setAllCategories] = useState<CategoryRecord[]>([]);
+  const [savingCat, setSavingCat] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState<KnownAccountOption[]>([]);
   const [newTagName, setNewTagName] = useState('');
   const [drawerTagOpen, setDrawerTagOpen] = useState(false);
@@ -208,6 +210,12 @@ export function TransactionDetailDrawer({
       .listTransactionTags()
       .then((res) => {
         if (!cancelled) setAllTags(res.data);
+      })
+      .catch(() => {});
+    void api
+      .listCategories(false)
+      .then((res) => {
+        if (!cancelled) setAllCategories(res.data || []);
       })
       .catch(() => {});
     void api
@@ -1765,6 +1773,55 @@ export function TransactionDetailDrawer({
                         )}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {allCategories.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                    <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Tag size={14} aria-hidden="true" />
+                      <span>Danh mục thu chi</span>
+                    </span>
+                    <select
+                      className="input"
+                      disabled={savingCat}
+                      value={tx.category_id != null ? String(tx.category_id) : ''}
+                      onChange={(e) => {
+                        const nextId = e.target.value ? Number(e.target.value) : null;
+                        setSavingCat(true);
+                        void api
+                          .setTransactionCategory(tx.id, nextId)
+                          .then(() => {
+                            setTx((prev) => (prev ? { ...prev, category_id: nextId } : prev));
+                            notify(nextId ? 'Đã gắn danh mục cho giao dịch' : 'Đã gỡ danh mục');
+                            onChanged();
+                          })
+                          .catch((err) => {
+                            notify(err instanceof Error ? err.message : 'Không cập nhật được danh mục', 'error');
+                          })
+                          .finally(() => setSavingCat(false));
+                      }}
+                    >
+                      <option value="">— Chưa phân loại —</option>
+                      {allCategories
+                        .filter((c) => c.parent_id === null)
+                        .map((parent) => {
+                          const kids = allCategories.filter((ch) => ch.parent_id === parent.id);
+                          return kids.length > 0 ? (
+                            <optgroup key={parent.id} label={parent.name}>
+                              {kids.map((ch) => (
+                                <option key={ch.id} value={ch.id}>
+                                  {ch.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ) : (
+                            <option key={parent.id} value={parent.id}>
+                              {parent.name}
+                            </option>
+                          );
+                        })}
+                    </select>
                   </div>
                 )}
 

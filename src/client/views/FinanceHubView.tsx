@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { CreditCard, HandCoins, Landmark, PiggyBank, Wallet } from 'lucide-react';
+import { CreditCard, FolderTree, HandCoins, Landmark, PiggyBank, Wallet } from 'lucide-react';
 import { BankAccountsPanel } from '../components/BankAccountsPanel';
 import type { ToastTone } from '../components/Toast';
 import CreditCardsView from './CreditCardsView';
 import DebtsView from './DebtsView';
 import SavingsBooksView from './SavingsBooksView';
+import CategoriesView from './CategoriesView';
 import WalletsView from './WalletsView';
 
-export type FinanceSection = 'accounts' | 'wallets' | 'credit-cards' | 'savings' | 'debts';
+export type FinanceSection = 'accounts' | 'wallets' | 'credit-cards' | 'savings' | 'debts' | 'categories';
 
 interface FinanceHubViewProps {
   refreshTrigger: number;
@@ -92,6 +93,16 @@ export function FinanceHubView({
           <HandCoins size={14} aria-hidden="true" />
           <span>Vay / Nợ</span>
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'categories'}
+          className={subTab === 'categories' ? 'is-active' : ''}
+          onClick={() => selectTab('categories')}
+        >
+          <FolderTree size={14} aria-hidden="true" />
+          <span>Danh mục</span>
+        </button>
       </div>
 
       {subTab === 'accounts' && (
@@ -126,6 +137,13 @@ export function FinanceHubView({
           refreshTrigger={refreshTrigger}
           onTransactionCreated={onTransactionCreated}
           onInspectTransaction={onInspectTransaction}
+          notify={notify}
+        />
+      )}
+
+      {subTab === 'categories' && (
+        <CategoriesView
+          refreshTrigger={refreshTrigger}
           notify={notify}
         />
       )}

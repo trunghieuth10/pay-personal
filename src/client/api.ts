@@ -73,6 +73,12 @@ import type {
   SystemDiagnosticsSnapshot,
   SystemVersionStatus,
   TransactionRecord,
+  CategoryBudgetSummary,
+  CategoryDirection,
+  CategoryRecord,
+  CategoryReportResult,
+  CategoryRuleMatchMode,
+  CategoryRuleRecord,
   TransactionTagRecord,
   UpdateTransactionInput,
   UniversalParserConfig,
@@ -334,6 +340,97 @@ export const api = {
     requestJson<{ ok: boolean; data: TransactionRecord }>(`/api/transactions/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+
+  listCategories: (includeHidden = true) =>
+    requestJson<{ ok: boolean; data: CategoryRecord[] }>(`/api/categories?include_hidden=${includeHidden ? '1' : '0'}`),
+
+  seedDefaultCategories: () =>
+    requestJson<{ ok: boolean; created: number; data: CategoryRecord[] }>('/api/categories/seed', {
+      method: 'POST',
+    }),
+
+  createCategory: (payload: {
+    parent_id?: number | null;
+    name: string;
+    direction?: CategoryDirection;
+    icon?: string;
+    color?: string;
+    is_hidden?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; data: CategoryRecord }>('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateCategory: (
+    id: number,
+    payload: {
+      parent_id?: number | null;
+      name?: string;
+      direction?: CategoryDirection;
+      icon?: string;
+      color?: string;
+      sort_order?: number;
+      is_hidden?: boolean;
+    },
+  ) =>
+    requestJson<{ ok: boolean; data: CategoryRecord }>(`/api/categories/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  reorderCategories: (items: Array<{ id: number; sort_order: number; parent_id?: number | null }>) =>
+    requestJson<{ ok: boolean; data: CategoryRecord[] }>('/api/categories/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+
+  deleteCategory: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/categories/${id}`, { method: 'DELETE' }),
+
+  listCategoryRules: () =>
+    requestJson<{ ok: boolean; data: CategoryRuleRecord[] }>('/api/category-rules'),
+
+  createCategoryRule: (payload: {
+    category_id: number;
+    keyword: string;
+    direction?: CategoryDirection;
+    match_mode?: CategoryRuleMatchMode;
+    priority?: number;
+    is_active?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; data: CategoryRuleRecord }>('/api/category-rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCategoryRule: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/category-rules/${id}`, { method: 'DELETE' }),
+
+  applyCategoryRules: () =>
+    requestJson<{ ok: boolean; data: { scanned: number; updated: number } }>('/api/category-rules/apply', {
+      method: 'POST',
+    }),
+
+  getCategoryBudgets: (month: string) =>
+    requestJson<{ ok: boolean; data: CategoryBudgetSummary }>(`/api/category-budgets?month=${encodeURIComponent(month)}`),
+
+  upsertCategoryBudget: (payload: { month_key: string; category_id?: number | null; amount: number }) =>
+    requestJson<{ ok: boolean; data: CategoryBudgetSummary }>('/api/category-budgets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getCategoryReport: (month: string, direction: 'debit' | 'credit') =>
+    requestJson<{ ok: boolean; data: CategoryReportResult }>(
+      `/api/category-report?month=${encodeURIComponent(month)}&direction=${direction}`,
+    ),
+
+  setTransactionCategory: (txId: number, categoryId: number | null) =>
+    requestJson<{ ok: boolean; data: { category_id: number | null } }>(`/api/transactions/${txId}/category`, {
+      method: 'PUT',
+      body: JSON.stringify({ category_id: categoryId }),
     }),
 
   listTransactionTags: () =>

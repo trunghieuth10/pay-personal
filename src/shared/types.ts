@@ -63,6 +63,7 @@ export interface TransactionRecord {
   webhook_status: string;
   exclude_from_report?: boolean;
   wallet_id?: number | null;
+  category_id?: number | null;
   image_data_url?: string | null;
   raw_data: string | null;
   created_at: string;
@@ -1382,4 +1383,89 @@ export interface CreateWalletTransferInput {
   fee?: number;
   transfer_date?: string;
   note?: string;
+}
+
+export type CategoryDirection = 'debit' | 'credit' | 'both';
+export type CategoryRuleMatchMode = 'priority' | 'fallback';
+
+export interface CategoryRecord {
+  id: number;
+  parent_id: number | null;
+  name: string;
+  direction: CategoryDirection;
+  icon: string;
+  color: string;
+  sort_order: number;
+  is_hidden: boolean;
+  tx_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CategoryRuleRecord {
+  id: number;
+  category_id: number;
+  category_name?: string;
+  category_color?: string;
+  category_icon?: string;
+  keyword: string;
+  direction: CategoryDirection;
+  match_mode: CategoryRuleMatchMode;
+  priority: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CategoryBudgetItem {
+  category_id: number;
+  category_name: string;
+  parent_id: number | null;
+  parent_name: string | null;
+  color: string;
+  icon: string;
+  budget_amount: number;
+  spent_amount: number;
+  remaining_amount: number;
+  over_amount: number;
+  usage_pct: number;
+}
+
+export interface CategoryBudgetSummary {
+  month_key: string;
+  total_budget: number | null;
+  total_spent: number;
+  remaining_amount: number | null;
+  over_amount: number | null;
+  days_remaining: number;
+  daily_allowance: number | null;
+  items: CategoryBudgetItem[];
+}
+
+export interface CategoryReportChild {
+  category_id: number;
+  name: string;
+  color: string;
+  icon: string;
+  tx_count: number;
+  total_amount: number;
+  pct: number;
+}
+
+export interface CategoryReportGroup {
+  parent_id: number | null;
+  name: string;
+  color: string;
+  icon: string;
+  tx_count: number;
+  total_amount: number;
+  pct: number;
+  children: CategoryReportChild[];
+}
+
+export interface CategoryReportResult {
+  month_key: string;
+  direction: 'debit' | 'credit';
+  grand_total: number;
+  groups: CategoryReportGroup[];
 }
