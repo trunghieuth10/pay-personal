@@ -1163,6 +1163,7 @@ export function buildTransactionInlineKeyboard(
   const actionRow1 = [
     { text: tx.note ? '🗒️ Sửa ghi chú' : '🗒️ Ghi chú', callback_data: `tx:noteprompt:${tx.id}` },
     { text: '✏️ Sửa nội dung', callback_data: `tx:editprompt:${tx.id}` },
+    { text: '📂 Danh mục', callback_data: `tx:catpick:${tx.id}:1` },
     { text: '➕ Thêm thẻ', callback_data: `tx:addtagprompt:${tx.id}` },
     {
       text: tx.exclude_from_report ? '👁️ Hiện trong BC' : '🙈 Ẩn khỏi BC',

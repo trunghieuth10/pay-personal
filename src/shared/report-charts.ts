@@ -5,6 +5,8 @@ export type PortfolioPieMode = 'pie_assets' | 'pie_liabilities' | 'pie_networth'
 export type ReportPieMode =
   | 'pie_debit_tag'
   | 'pie_credit_tag'
+  | 'pie_debit_cat'
+  | 'pie_credit_cat'
   | 'pie_bank'
   | 'pie_wallet'
   | 'pie_source'
@@ -169,6 +171,7 @@ export function buildPieBreakdown(
   mode: ReportPieMode,
   maxSlices = 6,
   walletMap?: Map<number, { name: string; color?: string }>,
+  categoryMap?: Map<number, { name: string; color?: string }>,
 ): PieBreakdownResult {
   let excludedCount = 0;
   const buckets = new Map<string, { value: number; count: number; color?: string }>();
@@ -179,7 +182,20 @@ export function buildPieBreakdown(
       continue;
     }
 
-    if (mode === 'pie_debit_tag') {
+    if (mode === 'pie_debit_cat' || mode === 'pie_credit_cat') {
+      const expect = mode === 'pie_debit_cat' ? 'debit' : 'credit';
+      if (tx.transaction_type !== expect) continue;
+      const cInfo = tx.category_id ? categoryMap?.get(tx.category_id) : undefined;
+      const key = cInfo ? cInfo.name : tx.category_id ? `Danh mục #${tx.category_id}` : 'Chưa phân loại';
+      const cur = buckets.get(key) || {
+        value: 0,
+        count: 0,
+        color: cInfo?.color || '#94a3b8',
+      };
+      cur.value += tx.amount;
+      cur.count += 1;
+      buckets.set(key, cur);
+    } else if (mode === 'pie_debit_tag') {
       if (tx.transaction_type !== 'debit') continue;
       const primaryTag = tx.tags && tx.tags.length > 0 ? tx.tags[0] : null;
       const key = primaryTag ? primaryTag.name : 'Chưa gắn thẻ';

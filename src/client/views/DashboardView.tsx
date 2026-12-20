@@ -1,4 +1,3 @@
-import { CategoryReportCard } from '../components/CategoryReportCard';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -44,6 +43,7 @@ import {
 import type {
   AppSettings,
   BankAccountRecord,
+  CategoryRecord,
   CreditCardSummary,
   DashboardSummary,
   DebtSummary,
@@ -390,6 +390,8 @@ export function DashboardView({
   const VALID_ASSET_MODES: ReportPieMode[] = ['pie_assets', 'pie_liabilities', 'pie_networth'];
   const VALID_FLOW_MODES: ReportPieMode[] = [
     'pie_inout',
+    'pie_debit_cat',
+    'pie_credit_cat',
     'pie_debit_tag',
     'pie_credit_tag',
     'pie_bank',
@@ -415,6 +417,8 @@ export function DashboardView({
     }
   });
   const [pieTxs, setPieTxs] = useState<TransactionRecord[]>([]);
+  const [pieCategories, setPieCategories] = useState<CategoryRecord[]>([]);
+  useEffect(() => { void api.listCategories(true).then((r) => setPieCategories(r.data || [])).catch(() => {}); }, [refreshTrigger]);
   const [pieLoading, setPieLoading] = useState(false);
   const [activeSliceIdx, setActiveSliceIdx] = useState<number | null>(null);
 
@@ -559,7 +563,7 @@ export function DashboardView({
     () =>
       isPortfolioPieMode(pieMode)
         ? buildPortfolioPieBreakdown(portfolioChartSnapshot, pieMode)
-        : buildPieBreakdown(pieTxs, pieMode, 6, walletLookup),
+        : buildPieBreakdown(pieTxs, pieMode, 6, walletLookup, new Map(pieCategories.map((c) => [c.id, { name: c.name, color: c.color }]))),
     [pieTxs, pieMode, walletLookup, portfolioChartSnapshot],
   );
   const activeSlice =
@@ -1713,6 +1717,8 @@ export function DashboardView({
                   ] as const)
                 : ([
                     ['pie_inout', 'Thu vs Chi'],
+                    ['pie_debit_cat', 'Chi theo DM'],
+                    ['pie_credit_cat', 'Thu theo DM'],
                     ['pie_debit_tag', 'Chi theo thẻ'],
                     ['pie_credit_tag', 'Thu theo thẻ'],
                     ['pie_bank', 'Ngân hàng'],
@@ -2348,7 +2354,6 @@ export function DashboardView({
         </div>,
         document.body,
       )}
-      <CategoryReportCard refreshTrigger={refreshTrigger} onManageCategories={() => onNavigate('finance')} />
     </div>
   );
 }

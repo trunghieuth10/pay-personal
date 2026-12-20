@@ -192,8 +192,12 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
 
   const loadTags = useCallback(async () => {
     try {
-      const res = await api.listTransactionTags();
-      setTags(res.data);
+      const [tagRes, catRes] = await Promise.all([
+        api.listTransactionTags(),
+        api.listCategories(true).catch(() => ({ data: [] as CategoryRecord[] })),
+      ]);
+      setTags(tagRes.data);
+      setCategories(catRes.data || []);
     } catch {
       // non-fatal
     }

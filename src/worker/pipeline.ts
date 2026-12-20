@@ -933,7 +933,13 @@ async function commitParsedTransaction(params: {
     try {
       const matchedCatId = await matchCategoryIdForTransaction(db, {
         description: createdTx.description,
+        note: createdTx.note,
         sender_name: createdTx.sender_name,
+        order_id: createdTx.order_id,
+        reference_code: createdTx.reference_code,
+        bank_name: createdTx.bank_name,
+        bank_code: createdTx.bank_code,
+        tag_names: (createdTx.tags || []).map((t) => t.name),
         transaction_type: createdTx.transaction_type,
       });
       if (matchedCatId) {

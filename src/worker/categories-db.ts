@@ -466,7 +466,17 @@ export async function deleteCategoryRule(db: D1Database, id: number): Promise<vo
 
 export async function matchCategoryIdForTransaction(
   db: D1Database,
-  tx: { description?: string | null; sender_name?: string | null; transaction_type: 'credit' | 'debit' },
+  tx: {
+    description?: string | null;
+    note?: string | null;
+    sender_name?: string | null;
+    order_id?: string | null;
+    reference_code?: string | null;
+    bank_name?: string | null;
+    bank_code?: string | null;
+    tag_names?: string[];
+    transaction_type: 'credit' | 'debit';
+  },
 ): Promise<number | null> {
   await ensureSchema(db);
   const rules = await db
@@ -479,7 +489,18 @@ export async function matchCategoryIdForTransaction(
     .bind(tx.transaction_type)
     .all<{ category_id: number; keyword: string }>();
 
-  const haystack = `${tx.description || ''} ${tx.sender_name || ''}`.toLowerCase();
+  const haystack = [
+    tx.description || '',
+    tx.note || '',
+    tx.sender_name || '',
+    tx.order_id || '',
+    tx.reference_code || '',
+    tx.bank_name || '',
+    tx.bank_code || '',
+    ...(tx.tag_names || []),
+  ]
+    .join(' ')
+    .toLowerCase();
   if (!haystack.trim()) return null;
 
   for (const r of rules.results || []) {
@@ -505,17 +526,44 @@ export async function applyCategoryRulesToUncategorized(db: D1Database): Promise
 
   const { results: txs } = await db
     .prepare(
-      `SELECT id, description, sender_name, transaction_type
-       FROM transactions
-       WHERE category_id IS NULL
-       ORDER BY id DESC
+      `SELECT t.id, t.description, t.note, t.sender_name, t.order_id, t.reference_code,
+              t.bank_name, t.bank_code, t.transaction_type,
+              GROUP_CONCAT(tg.name, ' ') AS tag_names
+       FROM transactions t
+       LEFT JOIN transaction_tag_links tl ON tl.transaction_id = t.id
+       LEFT JOIN transaction_tags tg ON tg.id = tl.tag_id
+       WHERE t.category_id IS NULL
+       GROUP BY t.id
+       ORDER BY t.id DESC
        LIMIT 2000`,
     )
-    .all<{ id: number; description: string | null; sender_name: string | null; transaction_type: string }>();
+    .all<{
+      id: number;
+      description: string | null;
+      note: string | null;
+      sender_name: string | null;
+      order_id: string | null;
+      reference_code: string | null;
+      bank_name: string | null;
+      bank_code: string | null;
+      transaction_type: string;
+      tag_names: string | null;
+    }>();
 
   const stmts: D1PreparedStatement[] = [];
   for (const tx of txs || []) {
-    const hay = `${tx.description || ''} ${tx.sender_name || ''}`.toLowerCase();
+    const hay = [
+      tx.description || '',
+      tx.note || '',
+      tx.sender_name || '',
+      tx.order_id || '',
+      tx.reference_code || '',
+      tx.bank_name || '',
+      tx.bank_code || '',
+      tx.tag_names || '',
+    ]
+      .join(' ')
+      .toLowerCase();
     if (!hay.trim()) continue;
     for (const r of rules) {
       if (r.direction !== 'both' && r.direction !== tx.transaction_type) continue;
