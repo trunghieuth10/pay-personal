@@ -19,7 +19,7 @@ import { callOpenAiCompatibleChat, extractOpenAiTextAndJson } from './openai-com
 import { extractOrderId } from './parser';
 
 export const MAX_VISION_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024);
-const VISION_TIMEOUT_MS = 12_000;
+const VISION_TIMEOUT_MS = 15_000;
 
 export const VISION_MODELS = [
   '@cf/google/gemma-3-12b-it',
@@ -208,35 +208,44 @@ export async function runVisionJsonPrompt(params: {
   }
 
   const runner = params.ai as AiRunner;
-  let lastError = customVisionError || 'Không phân tích được nội dung ảnh từ Workers AI';
+  const modelErrors: string[] = [];
+  if (customVisionError) {
+    modelErrors.push(customVisionError);
+  }
   for (const model of VISION_MODELS) {
+    const shortModel = model.split('/').pop() || model;
     try {
       const out = await runWithTimeout(runner.run(model, payload), VISION_TIMEOUT_MS);
-      const parsed = extractOpenAiTextAndJson(out).json;
-      if (parsed) {
-        return { parsed, modelUsed: model };
+      const extracted = extractOpenAiTextAndJson(out);
+      if (extracted.json) {
+        return { parsed: extracted.json, modelUsed: model };
       }
-      lastError = `Model ${model} trả về kết quả không phải JSON hợp lệ`;
+      const snippet = extracted.text.replace(/\s+/g, ' ').trim().slice(0, 60);
+      modelErrors.push(`${shortModel}: không phải JSON${snippet ? ` ("${snippet}")` : ''}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (/agree|license/i.test(msg)) {
         try {
           await runWithTimeout(runner.run(model, { prompt: 'agree' }), VISION_TIMEOUT_MS);
           const retryOut = await runWithTimeout(runner.run(model, payload), VISION_TIMEOUT_MS);
-          const retryParsed = extractOpenAiTextAndJson(retryOut).json;
-          if (retryParsed) {
-            return { parsed: retryParsed, modelUsed: model };
+          const retryExtracted = extractOpenAiTextAndJson(retryOut);
+          if (retryExtracted.json) {
+            return { parsed: retryExtracted.json, modelUsed: model };
           }
+          modelErrors.push(`${shortModel}: không phải JSON sau agree`);
+          continue;
         } catch (retryErr) {
-          lastError = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          const rMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+          modelErrors.push(`${shortModel}: ${rMsg.slice(0, 60)}`);
           continue;
         }
       }
-      lastError = msg;
+      modelErrors.push(`${shortModel}: ${msg.slice(0, 60)}`);
     }
   }
 
-  throw new VisionInputError(502, `Workers AI Vision lỗi: ${lastError.slice(0, 180)}`);
+  const combinedErr = modelErrors.join(' | ') || 'Không phân tích được nội dung ảnh từ Workers AI';
+  throw new VisionInputError(502, `Workers AI Vision lỗi: ${combinedErr.slice(0, 260)}`);
 }
 
 function parseVndAmount(raw: unknown): number | null {
@@ -673,10 +682,12 @@ export async function extractReceiptTransactionWithVision(params: {
     settings: params.settings,
     allowLocal: params.allowLocal,
     normalizedDataUrl: dataUrl,
-    maxTokens: 220,
+    maxTokens: 512,
     temperature: 0,
     systemPrompt: resolveReceiptScanPrompt(params.settings?.ai_receipt_prompt),
-    userPrompt: cleanHint ? `Hint: ${cleanHint}` : 'Extract receipt/bill JSON.',
+    userPrompt: cleanHint
+      ? `Hint: ${cleanHint}. Reply with ONLY one complete raw JSON object starting with { and ending with }.`
+      : 'Extract the receipt/bill and reply with ONLY one complete raw JSON object starting with { and ending with }.',
   });
 
   const amount = parseVndAmount(parsed.amount);

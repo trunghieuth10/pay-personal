@@ -144,7 +144,15 @@ function parseJsonSafely(text: string): Record<string, unknown> | null {
       ? (parsed as Record<string, unknown>)
       : null;
   } catch {
-    return null;
+    try {
+      const cleaned = text.replace(/,\s*([}\]])/g, '$1');
+      const parsed = JSON.parse(cleaned) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
   }
 }
 
