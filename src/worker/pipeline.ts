@@ -2099,17 +2099,33 @@ export async function ingestWebhookJson(params: {
     }
   }
 
-  // Apply user-configurable Inbound Filter Rules (0 extra D1 reads — cached via getSettings)
+  // Check if free-text notification payload contains multiple concatenated notifications (e.g. iPhone Notification Center batch)
+  const isFreeTextNotification =
+    !body.transaction &&
+    body.transferAmount === undefined &&
+    body.gateway === undefined &&
+    body.amount === undefined;
+  const whFreeText = isFreeTextNotification
+    ? String(body.message || body.text || body.body || body.content || body.description || '')
+    : '';
+  const whSegments = isFreeTextNotification ? splitNotificationBatch(whFreeText) : [];
+  const isBatchWebhook = whSegments.length > 1;
+
+  // Apply user-configurable Inbound Filter Rules (0 extra D1 reads — cached via getSettings).
+  // For multi-notification batches, filtering runs per-segment inside the loop below so a promo never drops a real transfer.
   const whSender = String(body.sender || body.from || body.appName || body.app_name || body.package_name || body.package || body.source || '');
   const whSubject = String(body.title || body.subject || '');
   const whBody = String(body.message || body.text || body.body || body.content || body.description || '');
-  const whFilterRes = evaluateInboundFilter(getInboundFilterConfigCached(settings), {
-    sender: whSender,
-    subject: whSubject,
-    body: whBody,
-    channel: 'webhook',
-    raw: [whSender, whSubject, whBody, rawBody.slice(0, 1500)].filter(Boolean).join('\n'),
-  });
+  const whFilterCfg = getInboundFilterConfigCached(settings);
+  const whFilterRes = isBatchWebhook
+    ? { matched: false, rule: null, action: 'none' as const, matched_condition_id: null, reason: null, log_rules: [] }
+    : evaluateInboundFilter(whFilterCfg, {
+        sender: whSender,
+        subject: whSubject,
+        body: whBody,
+        channel: 'webhook',
+        raw: [whSender, whSubject, whBody, rawBody.slice(0, 1500)].filter(Boolean).join('\n'),
+      });
   if (whFilterRes.action === 'skip' && whFilterRes.rule) {
     const filterReason = whFilterRes.reason || `[FILTER:${whFilterRes.rule.id}] ${whFilterRes.rule.name}`;
     if (!whFilterRes.rule.drop_event) {
@@ -2143,18 +2159,8 @@ export async function ingestWebhookJson(params: {
     };
   }
 
-  // Check if free-text notification payload contains multiple concatenated notifications (e.g. iPhone Notification Center batch)
-  const isFreeTextNotification =
-    !body.transaction &&
-    body.transferAmount === undefined &&
-    body.gateway === undefined &&
-    body.amount === undefined;
-
   if (isFreeTextNotification) {
-    const freeText = String(
-      body.message || body.text || body.body || body.content || body.description || '',
-    );
-    const segments = splitNotificationBatch(freeText);
+    const segments = whSegments;
     if (segments.length > 1) {
       const rawTitleHint = String(body.title || body.subject || '').trim();
       const isGenericIosTitle = /^(?:i\s*phone|ios(?:\s+shortcut)?|ph[ií]m\s+t[aắ]t|shortcuts?)$/i.test(rawTitleHint);
@@ -2188,6 +2194,39 @@ export async function ingestWebhookJson(params: {
       const effectivePrefixes = await resolveMergedOrderPrefixes(db, settings);
       for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
+        const segFilterRes = evaluateInboundFilter(whFilterCfg, {
+          sender,
+          subject: titleHint,
+          body: seg,
+          channel: 'webhook',
+          raw: [sender, titleHint, seg].filter(Boolean).join('\n'),
+        });
+        if (segFilterRes.action === 'skip' && segFilterRes.rule) {
+          const filterReason = segFilterRes.reason || `[FILTER:${segFilterRes.rule.id}] ${segFilterRes.rule.name}`;
+          if (!segFilterRes.rule.drop_event) {
+            const segEventId = baseEventId ? `${baseEventId}:${i}` : `filter_${(await sha256Hex(`${sender}:${seg}`)).slice(0, 24)}`;
+            const nowIso = new Date().toISOString();
+            await db
+              .prepare(
+                `INSERT OR IGNORE INTO inbound_events
+                   (channel, external_event_id, sender, subject, preview, payload_json, status, error_message, parse_method, received_at, processed_at)
+                 VALUES ('webhook', ?, ?, ?, ?, ?, 'skipped', ?, 'filter', ?, ?)`,
+              )
+              .bind(
+                segEventId,
+                sender || 'unknown',
+                titleHint || null,
+                inboundPreview(titleHint, seg.slice(0, 240)),
+                seg.slice(0, 16000),
+                filterReason,
+                nowIso,
+                nowIso,
+              )
+              .run();
+          }
+          outcomes.push({ status: 'skipped', duplicate: false, message: filterReason });
+          continue;
+        }
         const segUni = await tryUniversalRulesOverride({
           db,
           payload: { ...body, message: seg, text: seg },

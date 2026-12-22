@@ -838,7 +838,16 @@ export function InboundFilterRulesPanel({
                         type="button"
                         className="btn-link"
                         style={{ fontSize: 12.5 }}
-                        onClick={() => setEditingRule({ ...editingRule, mode: 'builder' })}
+                        onClick={() =>
+                          setEditingRule({
+                            ...editingRule,
+                            mode: 'builder',
+                            conditions:
+                              editingRule.conditions.length > 0
+                                ? editingRule.conditions
+                                : [{ id: uid('c'), field: 'raw', operator: 'contains_any', value: '' }],
+                          })
+                        }
                       >
                         Quay lại dạng thẻ
                       </button>
