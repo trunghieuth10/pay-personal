@@ -438,6 +438,15 @@ export async function resetSelectedData(
     stmts.push(db.prepare('DELETE FROM bank_accounts'));
     clearedTables.push('bank_accounts');
   }
+  if (set.has('categories')) {
+    if (!set.has('transactions')) {
+      stmts.push(db.prepare('UPDATE transactions SET category_id = NULL WHERE category_id IS NOT NULL'));
+    }
+    stmts.push(db.prepare('DELETE FROM category_rules'));
+    stmts.push(db.prepare('DELETE FROM category_budgets'));
+    stmts.push(db.prepare('DELETE FROM categories'));
+    clearedTables.push('category_rules', 'category_budgets', 'categories');
+  }
 
   if (stmts.length > 0) {
     await db.batch(stmts);

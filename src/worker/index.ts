@@ -3018,12 +3018,16 @@ async function handleVisionVerifyReceipt(params: {
     }
     if (method === 'POST' || method === 'PUT') {
       const body = (await request.json().catch(() => ({}))) as { month_key?: string; category_id?: number | null; amount?: number };
-      await upsertCategoryBudget(env.DB, {
-        month_key: String(body.month_key || ''),
-        category_id: body.category_id != null && Number(body.category_id) > 0 ? Number(body.category_id) : null,
-        amount: Number(body.amount || 0),
-      });
-      return json({ ok: true, data: await getCategoryBudgetSummary(env.DB, String(body.month_key || '')) });
+      try {
+        await upsertCategoryBudget(env.DB, {
+          month_key: String(body.month_key || ''),
+          category_id: body.category_id != null && Number(body.category_id) > 0 ? Number(body.category_id) : null,
+          amount: Number(body.amount || 0),
+        });
+        return json({ ok: true, data: await getCategoryBudgetSummary(env.DB, String(body.month_key || '')) });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không lưu được ngân sách' }, 400);
+      }
     }
   }
   if (path === '/api/category-report' && method === 'GET') {

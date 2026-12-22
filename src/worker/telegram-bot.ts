@@ -1478,6 +1478,8 @@ export async function buildReportMessage(
         [
           { text: '💼 Tài sản', callback_data: 'fin:portfolio' },
           { text: '📂 Theo DM', callback_data: 'rpt:cat:debit' },
+        ],
+        [
           { text: '🏷️ Lọc thẻ', callback_data: 'tags:list:1' },
           { text: '🧾 DS GD', callback_data: 'txs:all:1' },
         ],

@@ -6099,6 +6099,9 @@ export async function addDebtPayment(
   await ensureSchema(db);
   const debt = await getDebtById(db, debtId);
   if (!debt) return null;
+  if (debt.status === 'cancelled') {
+    throw new Error('Không thể ghi nhận thanh toán cho khoản nợ đã hủy');
+  }
 
   const amount = Math.round(Number(input.amount || 0));
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Số tiền trả/thu phải lớn hơn 0');
@@ -6218,15 +6221,17 @@ export async function deleteBankAccountWithOptions(
       .filter((tx) => Boolean(matchSavedBankAccount(tx.bank_code, tx.account_number, [target])))
       .map((tx) => tx.id);
 
-    for (let i = 0; i < matchingIds.length; i += 100) {
-      const chunk = matchingIds.slice(i, i + 100);
-      const placeholders = chunk.map(() => '?').join(', ');
-      await db.prepare(`DELETE FROM transactions WHERE id IN (${placeholders})`).bind(...chunk).run();
-      deletedTransactions += chunk.length;
+    if (matchingIds.length > 0) {
+      deletedTransactions = await deleteTransactionsByIds(db, matchingIds);
     }
   }
 
   await db.batch([
+    db
+      .prepare(
+        'DELETE FROM credit_card_installment_payments WHERE plan_id IN (SELECT id FROM credit_card_installments WHERE card_id = ?)',
+      )
+      .bind(id),
     db.prepare('DELETE FROM credit_card_installments WHERE card_id = ?').bind(id),
     db.prepare('DELETE FROM bank_accounts WHERE id = ?').bind(id),
   ]);
@@ -6860,10 +6865,17 @@ export async function unlinkCreditCardInstallmentPayment(
   const currentPaid = Math.max(0, Number(plan.paid_months || 0));
   const nextPaid = Math.max(0, currentPaid - 1);
   const nextStatus: 'active' | 'completed' = nextPaid >= Math.max(1, Number(plan.total_months || 1)) ? 'completed' : 'active';
-  await db.batch([
+  const batchRes = await db.batch([
     db.prepare('DELETE FROM credit_card_installment_payments WHERE id = ?').bind(paymentId),
-    db.prepare('UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ?').bind(nextPaid, nextStatus, planId),
+    db
+      .prepare(
+        'UPDATE credit_card_installments SET paid_months = ?, status = ? WHERE id = ? AND paid_months = ? AND changes() > 0',
+      )
+      .bind(nextPaid, nextStatus, planId, currentPaid),
   ]);
+  if (Number(batchRes[0]?.meta?.changes || 0) === 0 || Number(batchRes[1]?.meta?.changes || 0) === 0) {
+    throw new Error('Kỳ trả góp vừa thay đổi đồng thời, vui lòng tải lại và thử lại');
+  }
   return { ok: true, paid_months: nextPaid, status: nextStatus };
 }
 

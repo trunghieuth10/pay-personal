@@ -449,72 +449,86 @@ export async function createWalletTransfer(
   const noteSuffix = note ? ` — ${note}` : '';
 
   // Paired internal transfer transactions: both excluded from income/expense reports!
-  const debitTx = await createManualTransaction(db, {
-    transaction_type: 'debit',
-    amount,
-    bank_code: fromEp.bank_code,
-    bank_name: fromEp.bank_name,
-    account_number: fromEp.account_number,
-    description: `Điều chuyển sang ${toEp.label}${noteSuffix}`,
-    transaction_date: txDateIso,
-    exclude_from_report: true,
-    wallet_id: fromEp.wallet_id,
-  });
-
-  const creditTx = await createManualTransaction(db, {
-    transaction_type: 'credit',
-    amount,
-    bank_code: toEp.bank_code,
-    bank_name: toEp.bank_name,
-    account_number: toEp.account_number,
-    description: `Nhận điều chuyển từ ${fromEp.label}${noteSuffix}`,
-    transaction_date: txDateIso,
-    exclude_from_report: true,
-    wallet_id: toEp.wallet_id,
-  });
-
-  let feeTxId: number | null = null;
-  if (fee > 0) {
-    const feeTx = await createManualTransaction(db, {
+  const createdTxIds: number[] = [];
+  let ins: D1Result<unknown>;
+  try {
+    const debitTx = await createManualTransaction(db, {
       transaction_type: 'debit',
-      amount: fee,
+      amount,
       bank_code: fromEp.bank_code,
       bank_name: fromEp.bank_name,
       account_number: fromEp.account_number,
-      description: `Phí điều chuyển (${fromEp.label} → ${toEp.label})${noteSuffix}`,
+      description: `Điều chuyển sang ${toEp.label}${noteSuffix}`,
       transaction_date: txDateIso,
-      exclude_from_report: false,
+      exclude_from_report: true,
       wallet_id: fromEp.wallet_id,
     });
-    feeTxId = feeTx.id;
-  }
+    createdTxIds.push(debitTx.id);
 
-  const nowIso = new Date().toISOString();
-  const ins = await db
-    .prepare(
-      `INSERT INTO wallet_transfers (
-        from_kind, from_id, from_label, to_kind, to_id, to_label,
-        amount, fee, transfer_date, debit_tx_id, credit_tx_id, fee_tx_id,
-        note, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
-      fromEp.kind,
-      fromEp.id,
-      fromEp.label,
-      toEp.kind,
-      toEp.id,
-      toEp.label,
+    const creditTx = await createManualTransaction(db, {
+      transaction_type: 'credit',
       amount,
-      fee,
-      dateStr.slice(0, 10),
-      debitTx.id,
-      creditTx.id,
-      feeTxId,
-      note,
-      nowIso,
-    )
-    .run();
+      bank_code: toEp.bank_code,
+      bank_name: toEp.bank_name,
+      account_number: toEp.account_number,
+      description: `Nhận điều chuyển từ ${fromEp.label}${noteSuffix}`,
+      transaction_date: txDateIso,
+      exclude_from_report: true,
+      wallet_id: toEp.wallet_id,
+    });
+    createdTxIds.push(creditTx.id);
+
+    let feeTxId: number | null = null;
+    if (fee > 0) {
+      const feeTx = await createManualTransaction(db, {
+        transaction_type: 'debit',
+        amount: fee,
+        bank_code: fromEp.bank_code,
+        bank_name: fromEp.bank_name,
+        account_number: fromEp.account_number,
+        description: `Phí điều chuyển (${fromEp.label} → ${toEp.label})${noteSuffix}`,
+        transaction_date: txDateIso,
+        exclude_from_report: false,
+        wallet_id: fromEp.wallet_id,
+      });
+      createdTxIds.push(feeTx.id);
+      feeTxId = feeTx.id;
+    }
+
+    const nowIso = new Date().toISOString();
+    ins = await db
+      .prepare(
+        `INSERT INTO wallet_transfers (
+          from_kind, from_id, from_label, to_kind, to_id, to_label,
+          amount, fee, transfer_date, debit_tx_id, credit_tx_id, fee_tx_id,
+          note, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        fromEp.kind,
+        fromEp.id,
+        fromEp.label,
+        toEp.kind,
+        toEp.id,
+        toEp.label,
+        amount,
+        fee,
+        dateStr.slice(0, 10),
+        debitTx.id,
+        creditTx.id,
+        feeTxId,
+        note,
+        nowIso,
+      )
+      .run();
+  } catch (err) {
+    if (createdTxIds.length > 0) {
+      const ph = createdTxIds.map(() => '?').join(', ');
+      await db.prepare(`DELETE FROM transactions WHERE id IN (${ph})`).bind(...createdTxIds).run().catch(() => {});
+      invalidateTransactionCaches(db);
+    }
+    throw err;
+  }
 
   invalidateTransactionCaches(db);
   const row = await db

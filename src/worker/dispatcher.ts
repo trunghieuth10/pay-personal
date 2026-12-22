@@ -699,6 +699,10 @@ export async function retryTransactionDeliveries(
     (d) => d.status !== 'success' && d.error_code !== 'SUPERSEDED',
   );
   if (existingFailed.length === 0) {
+    const hasSuccess = (tx.deliveries || []).some((d) => d.status === 'success');
+    if (hasSuccess) {
+      return { deliveries_retried: 0, telegram: await telegramPromise };
+    }
     const [, createdIds] = await Promise.all([
       telegramPromise,
       dispatchWebhooksForTransaction(db, tx, settings, allowLocal, { skipTelegram: true }),

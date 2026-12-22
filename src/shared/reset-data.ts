@@ -11,7 +11,8 @@ export type ResetScopeId =
   | 'precious_quotes'
   | 'savings_books'
   | 'wallets'
-  | 'bank_accounts';
+  | 'bank_accounts'
+  | 'categories';
 
 export interface ResetScopeDefinition {
   id: ResetScopeId;
@@ -140,6 +141,15 @@ export const RESET_SCOPE_DEFINITIONS: readonly ResetScopeDefinition[] = [
     description: 'Xoá danh sách tài khoản/thẻ đã khai báo (tự động chọn kèm Kế hoạch trả góp thẻ).',
     requires: ['credit_card_installments'],
     autoSequenceTables: ['bank_accounts'],
+  },
+  {
+    id: 'categories',
+    group: 'optional',
+    defaultChecked: false,
+    label: 'Danh mục, Quy tắc tự động & Ngân sách',
+    description: 'Xoá toàn bộ cây danh mục thu/chi, quy tắc phân loại và hạn mức ngân sách tháng (gỡ liên kết khỏi giao dịch).',
+    requires: [],
+    autoSequenceTables: ['category_rules', 'category_budgets', 'categories'],
   },
 ];
 

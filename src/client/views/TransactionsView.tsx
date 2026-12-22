@@ -1894,7 +1894,6 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
             alignItems: 'center',
             justifyContent: 'center',
             padding: 16,
-            zIndex: 250,
           }}
           onClick={() => !manualSaving && setShowManualModal(false)}
         >
