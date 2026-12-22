@@ -1389,6 +1389,27 @@ function WorkspaceShell() {
 }
 
 export default function App() {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const backdrops = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop'));
+      if (backdrops.length === 0) return;
+      let top = backdrops[backdrops.length - 1];
+      let maxZ = -Infinity;
+      for (const el of backdrops) {
+        const z = Number.parseInt(window.getComputedStyle(el).zIndex, 10);
+        const effZ = Number.isNaN(z) ? 0 : z;
+        if (effZ >= maxZ) {
+          maxZ = effZ;
+          top = el;
+        }
+      }
+      top.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
   const publicPayMatch = pathname.match(/^\/pay\/([a-zA-Z0-9_-]{4,32})\/?$/);
   const staffMatch = pathname.match(/^\/staff\/([a-zA-Z0-9_-]{8,128})\/?$/);
