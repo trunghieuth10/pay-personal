@@ -1,6 +1,6 @@
 // Finmark PWA Service Worker (static shell & assets only — never caches authenticated API or payment checkout traffic)
-const CACHE_SHELL = 'finmark-shell-v5';
-const CACHE_ASSETS = 'finmark-assets-v5';
+const CACHE_SHELL = 'finmark-shell-v6';
+const CACHE_ASSETS = 'finmark-assets-v6';
 const PRECACHE_SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 function isNeverCachedPath(pathname) {
@@ -86,14 +86,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. Immutable hashed Vite assets & icons: Cache-First
+  // 1. Immutable hashed Vite assets & icons: Cache-First (never cache HTML fallback as JS/CSS)
   if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
     event.respondWith(
       caches.open(CACHE_ASSETS).then((cache) =>
         cache.match(request).then((cached) => {
-          if (cached) return cached;
+          const cachedCt = cached ? (cached.headers.get('content-type') || '').toLowerCase() : '';
+          const cachedIsBadHtml = cached && url.pathname.startsWith('/assets/') && cachedCt.includes('text/html');
+          if (cached && !cachedIsBadHtml) return cached;
+          if (cachedIsBadHtml) void cache.delete(request);
           return fetch(request).then((res) => {
-            if (res && res.ok && res.type === 'basic') {
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            const isHtmlFallback = url.pathname.startsWith('/assets/') && ct.includes('text/html');
+            if (res && res.ok && res.type === 'basic' && !isHtmlFallback) {
               cache.put(request, res.clone());
             }
             return res;

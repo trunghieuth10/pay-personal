@@ -4756,7 +4756,19 @@ export function SettingsView({
                     </span>
                   </div>
                   {onNavigate && (
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('inbound')}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        try {
+                          window.sessionStorage.setItem('pp_inbound_subtab', 'filter_rules');
+                        } catch {
+                          // ignore
+                        }
+                        window.dispatchEvent(new CustomEvent('pp:open-inbound-subtab', { detail: 'filter_rules' }));
+                        onNavigate('inbound');
+                      }}
+                    >
                       Quản lý quy tắc lọc →
                     </button>
                   )}

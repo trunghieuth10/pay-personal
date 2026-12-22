@@ -128,8 +128,35 @@ export function InboundView({
   onOpenMail?: (id?: number) => void;
   refreshTrigger?: number;
 }) {
-  const [subTab, setSubTab] = useState<'guide' | 'sandbox' | 'events' | 'filter_rules'>('guide');
+  const [subTab, setSubTab] = useState<'guide' | 'sandbox' | 'events' | 'filter_rules'>(() => {
+    try {
+      const pending = window.sessionStorage.getItem('pp_inbound_subtab');
+      if (pending === 'filter_rules' || pending === 'events' || pending === 'sandbox' || pending === 'guide') {
+        window.sessionStorage.removeItem('pp_inbound_subtab');
+        return pending;
+      }
+    } catch {
+      // ignore
+    }
+    return 'guide';
+  });
   const [filterPrefill, setFilterPrefill] = useState<{ sender: string; subject: string; body: string; channel: string } | null>(null);
+
+  useEffect(() => {
+    const onOpenSubTab = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail === 'filter_rules' || detail === 'events' || detail === 'sandbox' || detail === 'guide') {
+        setSubTab(detail);
+        try {
+          window.sessionStorage.removeItem('pp_inbound_subtab');
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('pp:open-inbound-subtab', onOpenSubTab);
+    return () => window.removeEventListener('pp:open-inbound-subtab', onOpenSubTab);
+  }, []);
   const [guideClient, setGuideClient] = useState<'iphone' | 'gmail' | 'macrodroid' | 'json'>('iphone');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [pendingConfirms, setPendingConfirms] = useState<InboundEventRecord[]>([]);
