@@ -5031,8 +5031,6 @@ export function SettingsView({
                   ).length;
                   const activeDef =
                     AI_PROMPT_DEFINITIONS.find((d) => d.key === activeAiPromptKey) || AI_PROMPT_DEFINITIONS[0];
-                  const activeVal = aiSystemPrompts[activeDef.key] ?? activeDef.defaultPrompt;
-                  const isActiveCustom = Boolean(sanitizeAiPromptByKey(activeDef.key, activeVal));
                   return (
                     <div className="field">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -5062,96 +5060,79 @@ export function SettingsView({
                         )}
                       </div>
 
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '6px 0 10px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
                         {AI_PROMPT_DEFINITIONS.map((def) => {
-                          const isSelected = def.key === activeDef.key;
-                          const isCustom = Boolean(sanitizeAiPromptByKey(def.key, aiSystemPrompts[def.key]));
+                          const val = aiSystemPrompts[def.key] ?? def.defaultPrompt;
+                          const isCustom = Boolean(sanitizeAiPromptByKey(def.key, val));
+                          const isFocused = def.key === activeDef.key;
                           return (
-                            <button
+                            <div
                               key={def.key}
-                              type="button"
-                              className={`btn btn-sm ${isSelected ? 'btn-primary' : ''}`}
                               onClick={() => setActiveAiPromptKey(def.key)}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                              style={{
+                                padding: '12px',
+                                borderRadius: 10,
+                                border: isFocused ? '1px solid var(--brand-border)' : '1px solid var(--border-subtle)',
+                                background: 'var(--bg-subtle)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 8,
+                              }}
                             >
-                              <span>{def.shortLabel}</span>
-                              {isCustom && (
-                                <span
-                                  style={{
-                                    width: 6,
-                                    height: 6,
-                                    borderRadius: '50%',
-                                    background: isSelected ? '#fff' : 'var(--emerald-ink, #10b981)',
-                                    display: 'inline-block',
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                  <strong style={{ fontSize: 13.5 }}>{def.label}</strong>
+                                  <span
+                                    className={`pill ${isCustom ? 'pill-info' : 'pill-muted'}`}
+                                    style={{ fontSize: 11 }}
+                                  >
+                                    {isCustom ? 'Tuỳ chỉnh' : 'Mặc định'}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={!isCustom}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setAiSystemPrompts((prev) => ({
+                                      ...prev,
+                                      [def.key]: def.defaultPrompt,
+                                    }));
                                   }}
-                                  title="Đang dùng prompt tuỳ chỉnh"
-                                />
-                              )}
-                            </button>
+                                >
+                                  <RotateCcw size={13} /> Khôi phục mặc định
+                                </button>
+                              </div>
+
+                              <textarea
+                                className="input mono"
+                                rows={def.rows}
+                                maxLength={def.maxLen}
+                                placeholder={def.defaultPrompt}
+                                value={val}
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  setActiveAiPromptKey(def.key);
+                                  setAiSystemPrompts((prev) => ({
+                                    ...prev,
+                                    [def.key]: nextVal,
+                                  }));
+                                }}
+                                style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
+                              />
+
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                                <span className="field-hint" style={{ flex: 1 }}>
+                                  {def.description} Giữ nguyên các khoá JSON (<code>{def.jsonKeysHint}</code>) để hệ thống bóc tách chính xác. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
+                                </span>
+                                <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
+                                  {val.length}/{def.maxLen}
+                                </span>
+                              </div>
+                            </div>
                           );
                         })}
-                      </div>
-
-                      <div
-                        style={{
-                          padding: '12px',
-                          borderRadius: 10,
-                          border: '1px solid var(--border-subtle, #dde5e0)',
-                          background: 'var(--surface-muted, #f8faf9)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 8,
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: 13.5 }}>{activeDef.label}</strong>
-                            <span
-                              className={`pill ${isActiveCustom ? 'pill-info' : 'pill-muted'}`}
-                              style={{ fontSize: 11 }}
-                            >
-                              {isActiveCustom ? 'Tuỳ chỉnh' : 'Mặc định'}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={!isActiveCustom}
-                            onClick={() =>
-                              setAiSystemPrompts((prev) => ({
-                                ...prev,
-                                [activeDef.key]: activeDef.defaultPrompt,
-                              }))
-                            }
-                          >
-                            <RotateCcw size={13} /> Khôi phục mặc định
-                          </button>
-                        </div>
-
-                        <textarea
-                          className="input mono"
-                          rows={activeDef.rows}
-                          maxLength={activeDef.maxLen}
-                          placeholder={activeDef.defaultPrompt}
-                          value={activeVal}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setAiSystemPrompts((prev) => ({
-                              ...prev,
-                              [activeDef.key]: val,
-                            }));
-                          }}
-                          style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
-                        />
-
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-                          <span className="field-hint" style={{ flex: 1 }}>
-                            {activeDef.description} Giữ nguyên các khoá JSON (<code>{activeDef.jsonKeysHint}</code>) để hệ thống bóc tách chính xác. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
-                          </span>
-                          <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
-                            {activeVal.length}/{activeDef.maxLen}
-                          </span>
-                        </div>
                       </div>
                     </div>
                   );

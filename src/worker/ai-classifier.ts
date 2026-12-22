@@ -109,15 +109,51 @@ interface AiClassifierPayload {
   reason?: unknown;
 }
 
+function foldViText(text: string): string {
+  return (text || '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[đĐ₫]/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
 /** A payer's completed Agribank merchant receipt is not a credit alert. */
 function isConfirmedAgribankPayment(parsed: ParsedTransactionResult, text: string): boolean {
   if (!parsed.is_transaction || parsed.amount <= 0 || parsed.transaction_type !== 'debit'
     || !['VBA', 'AGRIBANK'].includes(parsed.bank_code)) {
     return false;
   }
-  const folded = text.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ₫]/g, 'd')
-    .toLowerCase().replace(/\s+/g, ' ');
+  const folded = foldViText(text);
   return /\bquy khach (?:da|vua) thanh toan thanh cong(?: so tien)? [0-9][0-9.,]{0,19}\s*(?:vnd|d) cho\b/.test(folded);
+}
+
+/** Deterministic guard so completed payer notifications (e.g. MoMo "Thanh toán Google thành công") are never flipped to credit. */
+export function isConfirmedPayerPayment(text: string): boolean {
+  const folded = foldViText(text);
+  if (!folded) return false;
+  // Never override merchant-received or refund alerts
+  if (
+    /\b(?:nhan (?:duoc|tien|thanh toan)|khach(?: hang)? (?:da |vua )?thanh toan|cong tien|nap tien|hoan tien|refund|reversal|tra lai|da duoc hoan|ban vua nhan)\b/.test(
+      folded,
+    )
+  ) {
+    return false;
+  }
+  return (
+    /\b(?:ban|quy khach) (?:da |vua )?(?:thuc hien )?thanh toan(?: [^\n.]{0,40})? thanh cong\b/.test(folded) ||
+    /\bthanh toan [^\n.]{1,40} thanh cong\b/.test(folded) ||
+    /\bthanh toan thanh cong (?:cho |hoa don |don hang |dich vu )/.test(folded)
+  );
+}
+
+function sanitizeAiReferenceCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  // Must look like a compact reference token with at least one digit (rejects plain words/titles)
+  if (!/^[A-Za-z0-9._:/-]{4,40}$/.test(trimmed) || !/\d/.test(trimmed)) return null;
+  return trimmed;
 }
 
 export function shouldInvokeAiFallback(
@@ -224,7 +260,10 @@ function applyClassifiedPayload(params: {
   if (data.transaction_type !== 'debit' && data.transaction_type !== 'credit') {
     return { usedAi: false, aiReason: 'AI chưa xác định được chiều giao dịch.', result: params.fallback };
   }
-  const direction = data.transaction_type;
+  const direction: 'debit' | 'credit' =
+    isConfirmedPayerPayment(params.text)
+      ? 'debit'
+      : data.transaction_type;
   const bankHint =
     (typeof data.bank_code === 'string' && data.bank_code.trim()) ||
     (typeof data.bank_name === 'string' && data.bank_name.trim()) ||
@@ -259,7 +298,7 @@ function applyClassifiedPayload(params: {
       sender_name:
         (typeof data.sender_name === 'string' && data.sender_name.trim()) || params.fallback.sender_name,
       reference_code:
-        (typeof data.reference_code === 'string' && data.reference_code.trim()) ||
+        sanitizeAiReferenceCode(data.reference_code) ||
         params.fallback.reference_code,
       order_id: resolvedOrderId,
       description: desc,

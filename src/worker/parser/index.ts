@@ -955,7 +955,7 @@ function parseGenericBankContent(
     );
   const hasDebitCue =
     hsbcCharge ||
-    /(?:ghi no|\bdebit\b|rut tien|tru tien|(?:vua|da)\s+(?:giam|tru)\b|chuyen tien di|phi dich vu|thanh toan thanh cong|(?:vua|da)\s+thanh toan|(?:ban\s+)?(?:vua|da)\s+chuyen\b|chuyen tien thanh cong|(?:da\s+)?thuc\s+hien\s+giao\s+dich|chi\s+tieu\s+the|the\s+tin\s+dung)/i.test(
+    /(?:ghi no|\bdebit\b|rut tien|tru tien|(?:vua|da)\s+(?:giam|tru)\b|chuyen tien di|phi dich vu|thanh toan thanh cong|thanh toan\s+[^\n.]{1,40}\s+thanh cong|thuc hien thanh toan|(?:vua|da)\s+thanh toan|(?:ban\s+)?(?:vua|da)\s+chuyen\b|chuyen tien thanh cong|(?:da\s+)?thuc\s+hien\s+giao\s+dich|chi\s+tieu\s+the|the\s+tin\s+dung)/i.test(
       strippedNoticeProbe,
     );
 

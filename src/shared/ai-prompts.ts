@@ -12,7 +12,10 @@ export const DEFAULT_AI_CLASSIFIER_PROMPT = [
   'Rules:',
   '- Mark is_transaction=false for bill-due reminders (hóa đơn đến kỳ, chưa thanh toán, chạm để thanh toán), payment requests (yêu cầu chuyển tiền), promos/cashback/card ads (tặng quà, hoàn X% tối đa ...đ/tháng, hoàn tiền lên đến, ưu đãi, xài/mở thẻ Visa Debit nhận ưu đãi, khám phá ngay), OTP, or failed/cancelled transactions.',
   '- Only mark is_transaction=true when money actually entered ("credit") or left ("debit") an account/wallet.',
-  '- Extract VietQR/Napas reference codes (e.g. FT..., SO GD, Ma tham chieu, Ref) into "reference_code" and merchant order codes (e.g. DH1024, ORD..., PAY...) into "order_id".',
+  '- Direction rules (CRITICAL):',
+  '  * "debit" (money out): "Bạn đã thực hiện thanh toán thành công cho ...", "Thanh toán <tên dịch vụ> thành công", "Bạn vừa thanh toán", "Bạn đã chuyển tiền", "Giao dịch thành công - ...", "đã trừ", "rút tiền", "chi tiêu thẻ", "phí dịch vụ".',
+  '  * "credit" (money in): "Bạn nhận được ...", "Nhận tiền thành công", "Cộng tiền", "Nạp tiền thành công", "Hoàn tiền", "Trả lãi", "Khách hàng đã thanh toán cho bạn", "+<số tiền>".',
+  '- Extract ONLY compact alphanumeric codes with NO spaces (e.g. FT26123..., 12345678, Ma GD/Ref) into "reference_code" (NEVER put notification titles like "Thanh toán Google thành công" into "reference_code"). Put merchant order codes (e.g. DH1024, ORD..., PAY...) into "order_id".',
   '- "amount" must be a positive integer in VND (no dots/commas).',
 ].join('\n');
 
