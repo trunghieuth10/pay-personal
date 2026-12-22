@@ -4865,13 +4865,14 @@ export async function handleTelegramWebhookUpdate(
     if (catPickMatch) {
       const txId = Number(catPickMatch[1]);
       const page = Math.max(1, Number(catPickMatch[2] || 1));
-      const allCats = await listCategories(env.DB, false);
+      const allCatsWithHidden = await listCategories(env.DB, true);
+      const visibleCats = allCatsWithHidden.filter((c) => !c.is_hidden);
       const txDetail = await getTransactionDetail(env.DB, txId);
-      const parentMap = new Map(allCats.filter((c) => c.parent_id === null).map((c) => [c.id, c.name]));
+      const parentMap = new Map(allCatsWithHidden.filter((c) => c.parent_id === null).map((c) => [c.id, c.name]));
       const dirCats = txDetail
-        ? allCats.filter((c) => c.direction === 'both' || c.direction === txDetail.transaction_type)
-        : allCats;
-      const listToPick = dirCats.length > 0 ? dirCats : allCats;
+        ? visibleCats.filter((c) => c.direction === 'both' || c.direction === txDetail.transaction_type)
+        : visibleCats;
+      const listToPick = dirCats.length > 0 ? dirCats : visibleCats;
       const perPage = 8;
       const totalPages = Math.max(1, Math.ceil(listToPick.length / perPage));
       const safePage = Math.min(totalPages, page);
@@ -4899,7 +4900,7 @@ export async function handleTelegramWebhookUpdate(
       }
       bottomRow.push({ text: '↩️ Quay lại GD', callback_data: `tx:view:${txId}` });
       rows.push(bottomRow);
-      const currentCat = txDetail?.category_id ? allCats.find((c) => c.id === txDetail.category_id) : undefined;
+      const currentCat = txDetail?.category_id ? allCatsWithHidden.find((c) => c.id === txDetail.category_id) : undefined;
       const curLabel = currentCat
         ? `${currentCat.parent_id && parentMap.get(currentCat.parent_id) ? `${parentMap.get(currentCat.parent_id)} › ` : ''}${currentCat.name}`
         : 'Chưa phân loại';

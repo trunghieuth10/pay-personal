@@ -14,6 +14,9 @@ export const BACKUP_TABLES_RESTORE_ORDER = [
   'credit_card_installment_payments',
   'wallets',
   'transaction_tags',
+  'categories',
+  'category_rules',
+  'category_budgets',
   'transactions',
   'transaction_tag_links',
   'wallet_transfers',
@@ -392,6 +395,26 @@ export async function resetSelectedData(
       stmts.push(
         db.prepare(
           'UPDATE wallet_transfers SET debit_tx_id = NULL, credit_tx_id = NULL, fee_tx_id = NULL WHERE debit_tx_id IS NOT NULL OR credit_tx_id IS NOT NULL OR fee_tx_id IS NOT NULL',
+        ),
+      );
+    }
+    if (!set.has('credit_card_installments')) {
+      stmts.push(
+        db.prepare(
+          'UPDATE credit_card_installments SET origin_transaction_id = NULL WHERE origin_transaction_id IS NOT NULL',
+        ),
+        db.prepare(
+          'UPDATE credit_card_installments SET refund_transaction_id = NULL WHERE refund_transaction_id IS NOT NULL',
+        ),
+        db.prepare(
+          'UPDATE credit_card_installment_payments SET transaction_id = NULL WHERE transaction_id IS NOT NULL',
+        ),
+      );
+    }
+    if (!set.has('payment_links')) {
+      stmts.push(
+        db.prepare(
+          "UPDATE payment_links SET matched_tx_id = NULL, paid_amount = 0, paid_at = NULL, status = CASE WHEN status = 'cancelled' THEN 'cancelled' ELSE 'pending' END WHERE matched_tx_id IS NOT NULL OR paid_amount > 0 OR status IN ('paid', 'underpaid', 'overpaid')",
         ),
       );
     }

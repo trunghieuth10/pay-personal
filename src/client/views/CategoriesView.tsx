@@ -20,7 +20,6 @@ import type {
   CategoryBudgetSummary,
   CategoryDirection,
   CategoryRecord,
-  CategoryReportResult,
   CategoryRuleMatchMode,
   CategoryRuleRecord,
 } from '../../shared/types';
@@ -58,9 +57,6 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   const [rules, setRules] = useState<CategoryRuleRecord[]>([]);
   const [budgetMonth, setBudgetMonth] = useState(currentVnMonthKey);
   const [budgetSummary, setBudgetSummary] = useState<CategoryBudgetSummary | null>(null);
-  const [reportMonth, setReportMonth] = useState(currentVnMonthKey);
-  const [reportDir, setReportDir] = useState<'debit' | 'credit'>('debit');
-  const [report, setReport] = useState<CategoryReportResult | null>(null);
   const [loading, setLoading] = useState(false);
 
   // Category form state
@@ -93,20 +89,22 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
       const cats = cRes.data || [];
       setCategories(cats);
       setRules(rRes.data || []);
-      if (!ruleCatId && cats.length > 0) {
+      if (cats.length > 0) {
         const firstChild = cats.find((c) => c.parent_id !== null) || cats[0];
-        setRuleCatId(String(firstChild.id));
-      }
-      if (!catBudgetId && cats.length > 0) {
-        const firstExpense = cats.find((c) => c.direction !== 'credit' && c.parent_id !== null) || cats.find((c) => c.direction !== 'credit');
-        if (firstExpense) setCatBudgetId(String(firstExpense.id));
+        setRuleCatId((prev) => prev || String(firstChild.id));
+        const firstExpense =
+          cats.find((c) => c.direction !== 'credit' && c.parent_id !== null) ||
+          cats.find((c) => c.direction !== 'credit');
+        if (firstExpense) {
+          setCatBudgetId((prev) => prev || String(firstExpense.id));
+        }
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không tải được danh mục', 'error');
     } finally {
       setLoading(false);
     }
-  }, [notify, ruleCatId, catBudgetId]);
+  }, [notify]);
 
   const loadBudgets = useCallback(async () => {
     try {
@@ -118,15 +116,6 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     }
   }, [budgetMonth]);
 
-  const loadReport = useCallback(async () => {
-    try {
-      const res = await api.getCategoryReport(reportMonth, reportDir);
-      setReport(res.data);
-    } catch {
-      // ignore
-    }
-  }, [reportMonth, reportDir]);
-
   useEffect(() => {
     void loadCore();
   }, [loadCore, refreshTrigger]);
@@ -134,10 +123,6 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   useEffect(() => {
     if (tab === 'budgets') void loadBudgets();
   }, [tab, loadBudgets, refreshTrigger]);
-
-  useEffect(() => {
-    if (tab === 'report') void loadReport();
-  }, [tab, loadReport, refreshTrigger]);
 
   const parents = useMemo(
     () => categories.filter((c) => c.parent_id === null).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id),
@@ -281,7 +266,8 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     e.preventDefault();
     setBudgetBusy(true);
     try {
-      const amount = Math.max(0, Math.round(Number(totalBudgetInput.replace(/[^\d]/g, '') || 0)));
+      const raw = Number(totalBudgetInput);
+      const amount = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
       const res = await api.upsertCategoryBudget({ month_key: budgetMonth, category_id: null, amount });
       setBudgetSummary(res.data);
       notify(amount > 0 ? 'Đã lưu tổng ngân sách tháng' : 'Đã gỡ tổng ngân sách tháng');
@@ -297,11 +283,12 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     if (!catBudgetId) return;
     setBudgetBusy(true);
     try {
-      const amount = Math.max(0, Math.round(Number(catBudgetInput.replace(/[^\d]/g, '') || 0)));
+      const raw = Number(catBudgetInput);
+      const amount = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
       const res = await api.upsertCategoryBudget({ month_key: budgetMonth, category_id: Number(catBudgetId), amount });
       setBudgetSummary(res.data);
       setCatBudgetInput('');
-      notify('Đã lưu hạn mức danh mục');
+      notify(amount > 0 ? 'Đã lưu hạn mức danh mục' : 'Đã gỡ hạn mức danh mục');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không lưu được hạn mức danh mục', 'error');
     } finally {
@@ -363,7 +350,12 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
                 <span style={{ color: 'var(--text-muted)' }}>Nhóm cha</span>
-                <select className="select" value={catParentId} onChange={(e) => setCatParentId(e.target.value)}>
+                <select
+                  className="select"
+                  value={catParentId}
+                  disabled={editingCatId != null && (childrenByParent.get(editingCatId)?.length || 0) > 0}
+                  onChange={(e) => setCatParentId(e.target.value)}
+                >
                   <option value="">— Là nhóm cha (cấp 1) —</option>
                   {parents.filter((p) => p.id !== editingCatId).map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
@@ -467,11 +459,13 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                           {ch.is_hidden && <span style={{ fontSize: 11, color: '#ea580c' }}>(Ẩn)</span>}
                         </div>
                         <div style={{ display: 'flex', gap: 2 }}>
-                          <button type="button" className="btn btn-ghost btn-sm" disabled={cIdx === 0} onClick={() => void handleMoveSibling(kids, cIdx, -1)}><ArrowUp size={12} /></button>
-                          <button type="button" className="btn btn-ghost btn-sm" disabled={cIdx === kids.length - 1} onClick={() => void handleMoveSibling(kids, cIdx, 1)}><ArrowDown size={12} /></button>
+                          <button type="button" className="btn btn-ghost btn-sm" title="Lên" aria-label="Di chuyển lên" disabled={cIdx === 0} onClick={() => void handleMoveSibling(kids, cIdx, -1)}><ArrowUp size={12} /></button>
+                          <button type="button" className="btn btn-ghost btn-sm" title="Xuống" aria-label="Di chuyển xuống" disabled={cIdx === kids.length - 1} onClick={() => void handleMoveSibling(kids, cIdx, 1)}><ArrowDown size={12} /></button>
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
+                            title="Sửa"
+                            aria-label="Sửa danh mục"
                             onClick={() => {
                               setEditingCatId(ch.id);
                               setCatName(ch.name);
@@ -483,10 +477,10 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                           >
                             <Pencil size={12} />
                           </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleToggleHidden(ch)}>
+                          <button type="button" className="btn btn-ghost btn-sm" title="Ẩn/hiện" aria-label={ch.is_hidden ? 'Hiện danh mục' : 'Ẩn danh mục'} onClick={() => void handleToggleHidden(ch)}>
                             {ch.is_hidden ? <Eye size={12} /> : <EyeOff size={12} />}
                           </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDeleteCategory(ch)}>
+                          <button type="button" className="btn btn-ghost btn-sm" title="Xóa" aria-label="Xóa danh mục" onClick={() => void handleDeleteCategory(ch)}>
                             <Trash2 size={12} />
                           </button>
                         </div>
@@ -563,7 +557,17 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => void api.deleteCategoryRule(r.id).then(() => loadCore())}
+                    title="Xóa quy tắc"
+                    aria-label="Xóa quy tắc"
+                    onClick={() =>
+                      void api
+                        .deleteCategoryRule(r.id)
+                        .then(() => {
+                          notify('Đã xóa quy tắc');
+                          return loadCore();
+                        })
+                        .catch((err) => notify(err instanceof Error ? err.message : 'Không xóa được quy tắc', 'error'))
+                    }
                   >
                     <Trash2 size={13} />
                   </button>
@@ -627,7 +631,16 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
           <form className="panel" style={{ padding: 14, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }} onSubmit={(e) => void handleSaveCatBudget(e)}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, flex: 1, minWidth: 160 }}>
               <span style={{ color: 'var(--text-muted)' }}>Danh mục chi</span>
-              <select className="select" value={catBudgetId} onChange={(e) => setCatBudgetId(e.target.value)}>
+              <select
+                className="select"
+                value={catBudgetId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setCatBudgetId(nextId);
+                  const existing = budgetSummary?.items.find((it) => String(it.category_id) === nextId);
+                  setCatBudgetInput(existing && existing.budget_amount > 0 ? String(existing.budget_amount) : '');
+                }}
+              >
                 {categories.filter((c) => c.direction !== 'credit').map((c) => (
                   <option key={c.id} value={c.id}>{c.parent_id ? `↳ ${c.name}` : c.name}</option>
                 ))}

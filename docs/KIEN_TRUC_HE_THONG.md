@@ -67,7 +67,7 @@ flowchart TB
 | `src/client/views/` | 26 màn hình React 18 SPA: Tổng quan (`DashboardView`), Sổ giao dịch (`TransactionsView`), Tài chính (`FinanceHubView`), Ví (`WalletsView`), Tiết kiệm (`SavingsBooksView`), Thẻ tín dụng (`CreditCardsView`), Vay/Nợ (`DebtsView`), Vàng/Bạc/Ngoại tệ (`PreciousAssetsView`), Link thanh toán (`PaymentLinksView`), Hộp thư (`MailboxView`), Webhook (`WebhooksView`), MCP (`McpControlView`), Cài đặt (`SettingsView`)... |
 | `src/client/components/` | Các thành phần dùng chung như `TransactionDetailDrawer`, `QuickGuideModal`, `Toast`, biểu đồ & modal |
 | `src/shared/` | Kiểu dữ liệu TypeScript (`types.ts`), danh mục ngân hàng Việt Nam (`banks.ts`), sinh mã VietQR (`vietqr.ts`), đọc số tiền tiếng Việt (`vn-speech.ts`), định dạng backup/reset (`sql-backup.ts`, `reset-data.ts`) |
-| `migrations/` | 20 file SQL migration (`0001_init.sql` → `0020_credit_card_installment_details.sql`) |
+| `migrations/` | 21 file SQL migration (`0001_init.sql` → `0021_categories_rules_budgets.sql`) |
 
 ## 3. Mô hình dữ liệu D1 (31 bảng)
 
@@ -81,7 +81,7 @@ Dữ liệu được tổ chức thành 6 cụm nghiệp vụ chính trong Cloud
 - **Xác thực, MCP & Cấu hình:** `settings`, `admin_sessions`, `admin_passkeys`, `passkey_challenges`, `auth_rate_limits`, `mcp_oauth_clients`, `mcp_oauth_codes`, `mcp_oauth_tokens`.
 
 ### Cơ chế nâng cấp schema tự động
-`ensureSchema()` trong `src/worker/db.ts` kiểm soát phiên bản qua `SCHEMA_BOOTSTRAP_VERSION` (hiện tại `2026-12-18-v3`). Khi deploy phiên bản mới có bảng hoặc cột mới, Worker tự tạo bảng / `ALTER TABLE` an toàn ngay lần truy cập đầu tiên.
+`ensureSchema()` trong `src/worker/db.ts` kiểm soát phiên bản qua `SCHEMA_BOOTSTRAP_VERSION` (hiện tại `2026-12-20-v4`). Khi deploy phiên bản mới có bảng hoặc cột mới, Worker tự tạo bảng / `ALTER TABLE` an toàn ngay lần truy cập đầu tiên.
 
 ## 4. Kiến trúc bảo mật
 

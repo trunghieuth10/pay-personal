@@ -564,7 +564,7 @@ export function DashboardView({
       isPortfolioPieMode(pieMode)
         ? buildPortfolioPieBreakdown(portfolioChartSnapshot, pieMode)
         : buildPieBreakdown(pieTxs, pieMode, 6, walletLookup, new Map(pieCategories.map((c) => [c.id, { name: c.name, color: c.color }]))),
-    [pieTxs, pieMode, walletLookup, portfolioChartSnapshot],
+    [pieTxs, pieMode, walletLookup, pieCategories, portfolioChartSnapshot],
   );
   const activeSlice =
     activeSliceIdx !== null && pieBreakdown.slices[activeSliceIdx]

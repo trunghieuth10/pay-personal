@@ -309,16 +309,41 @@ export async function reorderCategories(
   items: Array<{ id: number; sort_order: number; parent_id?: number | null }>,
 ): Promise<void> {
   await ensureSchema(db);
+  const existingRows = await db
+    .prepare('SELECT id, parent_id FROM categories')
+    .all<{ id: number; parent_id: number | null }>();
+  const currentParent = new Map<number, number | null>();
+  const childrenCount = new Map<number, number>();
+  for (const r of existingRows.results || []) {
+    const cid = Number(r.id);
+    const pid = r.parent_id != null ? Number(r.parent_id) : null;
+    currentParent.set(cid, pid);
+    if (pid !== null) childrenCount.set(pid, (childrenCount.get(pid) || 0) + 1);
+  }
+
   const nowIso = new Date().toISOString();
   const stmts: D1PreparedStatement[] = [];
   for (const item of items.slice(0, 200)) {
     const id = Math.trunc(Number(item.id));
-    if (!Number.isInteger(id) || id <= 0) continue;
-    const sortOrder = Math.trunc(Number(item.sort_order || 0));
+    if (!Number.isInteger(id) || id <= 0 || !currentParent.has(id)) continue;
+    const rawSort = Number(item.sort_order ?? 0);
+    const sortOrder = Number.isFinite(rawSort) ? Math.trunc(rawSort) : 0;
     if (item.parent_id !== undefined) {
-      const parentId = item.parent_id != null && Number(item.parent_id) > 0 && Number(item.parent_id) !== id
-        ? Math.trunc(Number(item.parent_id))
-        : null;
+      const parentId =
+        item.parent_id != null && Number(item.parent_id) > 0 && Number(item.parent_id) !== id
+          ? Math.trunc(Number(item.parent_id))
+          : null;
+      if (parentId !== null) {
+        if (!currentParent.has(parentId)) {
+          throw new Error('Không tìm thấy nhóm danh mục cha');
+        }
+        if (currentParent.get(parentId) !== null) {
+          throw new Error('Chỉ hỗ trợ tối đa 2 cấp danh mục (Nhóm cha → Danh mục con)');
+        }
+        if ((childrenCount.get(id) || 0) > 0) {
+          throw new Error('Không thể chuyển nhóm đang có danh mục con thành danh mục con');
+        }
+      }
       stmts.push(
         db.prepare('UPDATE categories SET sort_order = ?, parent_id = ?, updated_at = ? WHERE id = ?').bind(sortOrder, parentId, nowIso, id),
       );
@@ -604,8 +629,8 @@ function resolveMonthBounds(monthKey: string): { monthKey: string; fromIso: stri
   const key = /^\d{4}-\d{2}$/.test(monthKey) ? monthKey : fallbackKey;
   const [y, m] = key.split('-').map(Number);
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const fromIso = `${key}-01T00:00:00.000+07:00`;
-  const toIso = `${key}-${String(lastDay).padStart(2, '0')}T23:59:59.999+07:00`;
+  const fromIso = new Date(`${key}-01T00:00:00.000+07:00`).toISOString();
+  const toIso = new Date(`${key}-${String(lastDay).padStart(2, '0')}T23:59:59.999+07:00`).toISOString();
 
   const todayKey = vnNow.toISOString().slice(0, 7);
   let daysRemaining = lastDay;
@@ -624,7 +649,8 @@ export async function upsertCategoryBudget(
   await ensureSchema(db);
   const { monthKey } = resolveMonthBounds(input.month_key);
   const categoryId = input.category_id != null && Number(input.category_id) > 0 ? Math.trunc(Number(input.category_id)) : 0;
-  const amount = Math.max(0, Math.round(Number(input.amount || 0)));
+  const rawAmount = Number(input.amount);
+  const amount = Number.isFinite(rawAmount) ? Math.max(0, Math.round(rawAmount)) : 0;
   const nowIso = new Date().toISOString();
 
   if (amount === 0) {
@@ -803,16 +829,24 @@ export async function getCategoryReport(
     }
   }
 
-  const uncat = aggMap.get(0);
-  if (uncat && uncat.total > 0) {
+  const knownCatIds = new Set(cats.map((c) => c.id));
+  let uncatCount = aggMap.get(0)?.count || 0;
+  let uncatTotal = aggMap.get(0)?.total || 0;
+  for (const [cid, val] of aggMap.entries()) {
+    if (cid !== 0 && !knownCatIds.has(cid)) {
+      uncatCount += val.count;
+      uncatTotal += val.total;
+    }
+  }
+  if (uncatTotal > 0) {
     groups.push({
       parent_id: null,
       name: 'Chưa phân loại',
       color: '#94a3b8',
       icon: 'help-circle',
-      tx_count: uncat.count,
-      total_amount: uncat.total,
-      pct: grandTotal > 0 ? Math.round((uncat.total / grandTotal) * 1000) / 10 : 0,
+      tx_count: uncatCount,
+      total_amount: uncatTotal,
+      pct: grandTotal > 0 ? Math.round((uncatTotal / grandTotal) * 1000) / 10 : 0,
       children: [],
     });
   }

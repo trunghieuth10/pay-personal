@@ -213,7 +213,7 @@ export function TransactionDetailDrawer({
       })
       .catch(() => {});
     void api
-      .listCategories(false)
+      .listCategories(true)
       .then((res) => {
         if (!cancelled) setAllCategories(res.data || []);
       })
@@ -1806,18 +1806,27 @@ export function TransactionDetailDrawer({
                       {allCategories
                         .filter((c) => c.parent_id === null)
                         .map((parent) => {
-                          const kids = allCategories.filter((ch) => ch.parent_id === parent.id);
+                          const visibleParent = !parent.is_hidden || tx.category_id === parent.id;
+                          const kids = allCategories.filter(
+                            (ch) => ch.parent_id === parent.id && (!ch.is_hidden || tx.category_id === ch.id),
+                          );
+                          if (!visibleParent && kids.length === 0) return null;
                           return kids.length > 0 ? (
-                            <optgroup key={parent.id} label={parent.name}>
+                            <optgroup key={parent.id} label={parent.is_hidden ? `${parent.name} (Đang ẩn)` : parent.name}>
+                              {visibleParent && (
+                                <option value={parent.id}>
+                                  {parent.name}{parent.is_hidden ? ' (Đang ẩn)' : ' (Nhóm)'}
+                                </option>
+                              )}
                               {kids.map((ch) => (
                                 <option key={ch.id} value={ch.id}>
-                                  {ch.name}
+                                  {ch.name}{ch.is_hidden ? ' (Đang ẩn)' : ''}
                                 </option>
                               ))}
                             </optgroup>
                           ) : (
                             <option key={parent.id} value={parent.id}>
-                              {parent.name}
+                              {parent.name}{parent.is_hidden ? ' (Đang ẩn)' : ''}
                             </option>
                           );
                         })}

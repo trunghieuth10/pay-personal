@@ -45,11 +45,27 @@
   --emerald-soft: #ecfdf5;
   --emerald-border: #a7f3d0;
 
-  /* Alias legacy vars cleanly */
+  /* Alias legacy vars cleanly (auto-themed for both light & dark) */
   --accent: var(--brand);
   --accent-hover: var(--brand-hover);
   --accent-soft: var(--brand-soft);
   --accent-border: var(--brand-border);
+  --primary: var(--brand);
+  --success: var(--emerald);
+  --danger-ink: var(--danger);
+  --warning-bg: var(--warning-soft);
+  --text-muted: var(--ink-muted);
+  --border: var(--border-subtle);
+  --line: var(--border-subtle);
+  --line-strong: var(--border-strong);
+  --surface: var(--bg-surface);
+  --surface-1: var(--bg-surface);
+  --surface-2: var(--bg-subtle);
+  --surface-elevated: var(--bg-subtle);
+  --surface-muted: var(--bg-subtle);
+  --surface-subtle: var(--bg-subtle);
+  --bg-card: var(--bg-surface);
+  --bg-muted: var(--bg-well);
 
   --info: #155dcc;
   --info-soft: #eff6ff;

@@ -4534,6 +4534,7 @@ export async function deleteTransactionsByIds(db: D1Database, txIds: number[]): 
       db.prepare(`UPDATE wallet_transfers SET fee_tx_id = NULL WHERE fee_tx_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE debts SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE debt_payments SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE precious_holdings SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE credit_card_installments SET origin_transaction_id = NULL WHERE origin_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE credit_card_installments SET refund_transaction_id = NULL WHERE refund_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE credit_card_installment_payments SET transaction_id = NULL WHERE transaction_id IN (${placeholders})`).bind(...chunk),
