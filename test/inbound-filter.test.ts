@@ -112,4 +112,44 @@ describe('inbound-filter', () => {
     expect(extractFilterRuleIdFromMessage('[FILTER:default_promos_ads] Khuyến mãi')).toBe('default_promos_ads');
     expect(extractFilterRuleIdFromMessage('normal error')).toBeNull();
   });
+
+  it('evaluates all 14 operators accurately', () => {
+    const evalOp = (op: any, value: string, body: string) =>
+      evaluateInboundFilter(
+        {
+          enabled: true,
+          rules: [
+            {
+              id: 'op_test',
+              name: 'Op test',
+              enabled: true,
+              action: 'skip',
+              match_mode: 'all',
+              mode: 'builder',
+              case_insensitive: true,
+              fold_vi: true,
+              conditions: [{ id: 'c1', field: 'body', operator: op, value }],
+            },
+          ],
+        },
+        { body },
+      ).matched;
+
+    expect(evalOp('equals', 'xin chao', 'Xin chào')).toBe(true);
+    expect(evalOp('not_equals', 'xin chao', 'Tam biet')).toBe(true);
+    expect(evalOp('contains', 'vay', 'Vay nhanh 24h')).toBe(true);
+    expect(evalOp('not_contains', 'vay', 'Chuyen khoan')).toBe(true);
+    expect(evalOp('regex', 'otp\\s+\\d{4}', 'Ma OTP 1234')).toBe(true);
+    expect(evalOp('not_regex', 'otp\\s+\\d{4}', 'Thanh toan 50k')).toBe(true);
+    expect(evalOp('contains_any', 'vay, uu dai', 'Nhận ưu đãi ngay')).toBe(true);
+    expect(evalOp('not_contains_any', 'vay, uu dai', 'Chuyen khoan 100k')).toBe(true);
+    expect(evalOp('starts_with', 'tb:', 'TB: Bao tri')).toBe(true);
+    expect(evalOp('ends_with', 'ngay!', 'Dang ky ngay!')).toBe(true);
+    expect(evalOp('not_starts_with', 'tb:', 'GD: +100k')).toBe(true);
+    expect(evalOp('not_ends_with', 'ngay!', 'Hoan tat')).toBe(true);
+    expect(evalOp('exists', '', 'Co noi dung')).toBe(true);
+    expect(evalOp('exists', '', '   ')).toBe(false);
+    expect(evalOp('not_exists', '', '')).toBe(true);
+    expect(evalOp('not_exists', '', 'abc')).toBe(false);
+  });
 });

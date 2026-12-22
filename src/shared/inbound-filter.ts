@@ -2,12 +2,20 @@ import { validateSafeRegex } from './universal-parser';
 
 export type InboundFilterField = 'sender' | 'subject' | 'body' | 'channel' | 'raw';
 export type InboundFilterOperator =
-  | 'contains'
-  | 'contains_any'
-  | 'not_contains'
   | 'equals'
+  | 'not_equals'
+  | 'contains'
+  | 'not_contains'
+  | 'regex'
+  | 'not_regex'
+  | 'contains_any'
+  | 'not_contains_any'
   | 'starts_with'
-  | 'regex';
+  | 'ends_with'
+  | 'not_starts_with'
+  | 'not_ends_with'
+  | 'exists'
+  | 'not_exists';
 export type InboundFilterAction = 'skip' | 'skip_ai' | 'allow' | 'log';
 export type InboundFilterMatchMode = 'all' | 'any';
 export type InboundFilterRuleMode = 'builder' | 'expression';
@@ -307,13 +315,33 @@ export const DEFAULT_INBOUND_FILTER_CONFIG: InboundFilterConfig = {
 
 const VALID_FIELDS = new Set<InboundFilterField>(['sender', 'subject', 'body', 'channel', 'raw']);
 const VALID_OPS = new Set<InboundFilterOperator>([
-  'contains',
-  'contains_any',
-  'not_contains',
   'equals',
-  'starts_with',
+  'not_equals',
+  'contains',
+  'not_contains',
   'regex',
+  'not_regex',
+  'contains_any',
+  'not_contains_any',
+  'starts_with',
+  'ends_with',
+  'not_starts_with',
+  'not_ends_with',
+  'exists',
+  'not_exists',
 ]);
+
+export function operatorNeedsValue(op: InboundFilterOperator): boolean {
+  return op !== 'exists' && op !== 'not_exists';
+}
+
+export function operatorUsesList(op: InboundFilterOperator): boolean {
+  return op === 'contains_any' || op === 'not_contains_any';
+}
+
+export function operatorUsesRegex(op: InboundFilterOperator): boolean {
+  return op === 'regex' || op === 'not_regex';
+}
 const VALID_ACTIONS = new Set<InboundFilterAction>(['skip', 'skip_ai', 'allow', 'log']);
 
 function sanitizeId(raw: unknown, fallback: string): string {
@@ -383,7 +411,7 @@ export function sanitizeInboundFilterConfig(raw: unknown): InboundFilterConfig {
         ? (co.operator as InboundFilterOperator)
         : 'contains';
       const value = String(co.value ?? '').trim().slice(0, MAX_INBOUND_FILTER_VALUE_LEN);
-      if (!value) continue;
+      if (!value && operatorNeedsValue(operator)) continue;
       conditions.push({
         id: sanitizeId(co.id, `${id}_c${j + 1}`),
         field,
@@ -501,24 +529,34 @@ function matchCondition(
   caseInsensitive: boolean,
   foldVi: boolean,
 ): boolean {
-  const haystack = normalizeForCompare(getFieldValue(input, cond.field), caseInsensitive, foldVi);
-  if (cond.operator === 'regex') {
+  const rawVal = getFieldValue(input, cond.field);
+  if (cond.operator === 'exists') return rawVal.trim().length > 0;
+  if (cond.operator === 'not_exists') return rawVal.trim().length === 0;
+
+  const haystack = normalizeForCompare(rawVal, caseInsensitive, foldVi);
+  if (cond.operator === 'regex' || cond.operator === 'not_regex') {
     const pattern = foldVi ? foldViForFilter(cond.value) : cond.value;
     const re = getCompiledRegex(pattern, caseInsensitive);
     if (!re) return false;
-    return re.test(haystack);
+    const ok = re.test(haystack);
+    return cond.operator === 'regex' ? ok : !ok;
   }
-  if (cond.operator === 'contains_any') {
+  if (cond.operator === 'contains_any' || cond.operator === 'not_contains_any') {
     const keywords = splitKeywordList(cond.value);
     if (keywords.length === 0) return false;
-    return keywords.some((kw) => haystack.includes(normalizeForCompare(kw, caseInsensitive, foldVi)));
+    const anyHit = keywords.some((kw) => haystack.includes(normalizeForCompare(kw, caseInsensitive, foldVi)));
+    return cond.operator === 'contains_any' ? anyHit : !anyHit;
   }
   const needle = normalizeForCompare(cond.value, caseInsensitive, foldVi);
   if (!needle) return false;
+  if (cond.operator === 'equals') return haystack.trim() === needle.trim();
+  if (cond.operator === 'not_equals') return haystack.trim() !== needle.trim();
   if (cond.operator === 'contains') return haystack.includes(needle);
   if (cond.operator === 'not_contains') return !haystack.includes(needle);
-  if (cond.operator === 'equals') return haystack.trim() === needle.trim();
   if (cond.operator === 'starts_with') return haystack.trimStart().startsWith(needle);
+  if (cond.operator === 'not_starts_with') return !haystack.trimStart().startsWith(needle);
+  if (cond.operator === 'ends_with') return haystack.trimEnd().endsWith(needle);
+  if (cond.operator === 'not_ends_with') return !haystack.trimEnd().endsWith(needle);
   return false;
 }
 
@@ -656,27 +694,35 @@ export function compileFilterExpression(
     }
     const opRaw = opTok.value.toLowerCase();
     let operator: InboundFilterOperator | null = null;
-    if (opRaw === 'contains') operator = negated ? 'not_contains' : 'contains';
-    else if (opRaw === 'contains_any' || opRaw === 'in') operator = 'contains_any';
+    if (opRaw === 'equals' || opRaw === '==' || opRaw === 'eq') operator = negated ? 'not_equals' : 'equals';
+    else if (opRaw === 'not_equals' || opRaw === '!=') operator = 'not_equals';
+    else if (opRaw === 'contains') operator = negated ? 'not_contains' : 'contains';
     else if (opRaw === 'not_contains') operator = 'not_contains';
-    else if (opRaw === 'equals' || opRaw === '==' || opRaw === 'eq') operator = 'equals';
-    else if (opRaw === 'starts_with') operator = 'starts_with';
-    else if (opRaw === 'matches' || opRaw === 'regex' || opRaw === '~') operator = 'regex';
+    else if (opRaw === 'contains_any' || opRaw === 'in') operator = negated ? 'not_contains_any' : 'contains_any';
+    else if (opRaw === 'not_contains_any' || opRaw === 'not_in') operator = 'not_contains_any';
+    else if (opRaw === 'starts_with') operator = negated ? 'not_starts_with' : 'starts_with';
+    else if (opRaw === 'not_starts_with') operator = 'not_starts_with';
+    else if (opRaw === 'ends_with') operator = negated ? 'not_ends_with' : 'ends_with';
+    else if (opRaw === 'not_ends_with') operator = 'not_ends_with';
+    else if (opRaw === 'matches' || opRaw === 'regex' || opRaw === '~') operator = negated ? 'not_regex' : 'regex';
+    else if (opRaw === 'not_regex' || opRaw === 'not_matches') operator = 'not_regex';
+    else if (opRaw === 'exists') operator = negated ? 'not_exists' : 'exists';
+    else if (opRaw === 'not_exists') operator = 'not_exists';
     else {
       return { ok: false, error: `Toán tử "${opTok.value}" không hợp lệ.` };
     }
-    if (negated && opRaw !== 'contains') {
-      return { ok: false, error: 'Hiện chỉ hỗ trợ "not contains".' };
-    }
 
-    const valTok = consume();
-    if (!valTok || (valTok.type !== 'string' && valTok.type !== 'word')) {
-      return { ok: false, error: `Thiếu giá trị chuỗi sau toán tử "${opTok.value}". Nên bọc trong ngoặc kép "...".` };
-    }
-    const val = valTok.value;
-    if (operator === 'regex') {
-      const check = validateFilterConditionRegex(val);
-      if (!check.ok) return { ok: false, error: `Regex không an toàn: ${check.error}` };
+    let val = '';
+    if (operatorNeedsValue(operator)) {
+      const valTok = consume();
+      if (!valTok || (valTok.type !== 'string' && valTok.type !== 'word')) {
+        return { ok: false, error: `Thiếu giá trị sau toán tử "${opTok.value}".` };
+      }
+      val = valTok.value;
+      if (operatorUsesRegex(operator)) {
+        const check = validateFilterConditionRegex(val);
+        if (!check.ok) return { ok: false, error: `Biểu thức chính quy không an toàn: ${check.error}` };
+      }
     }
     return {
       ok: true,
@@ -870,18 +916,28 @@ export function buildExpressionPreview(rule: InboundFilterRule): string {
   const parts: string[] = [];
   for (const c of rule.conditions) {
     const fieldName = c.field === 'subject' ? 'title' : c.field;
-    if (c.operator === 'contains_any') {
+    if (!operatorNeedsValue(c.operator)) {
+      parts.push(`${fieldName} ${c.operator}`);
+    } else if (operatorUsesList(c.operator)) {
       const kws = splitKeywordList(c.value);
       if (kws.length === 0) continue;
       const quoted = kws.map((k) => `"${k.replace(/"/g, '\"')}"`).join(', ');
-      parts.push(`${fieldName} contains_any {${quoted}}`);
+      parts.push(`${fieldName} ${c.operator} "${quoted.replace(/"/g, '')}"`);
     } else if (c.value.trim()) {
       const opWord =
         c.operator === 'not_contains'
           ? 'not contains'
-          : c.operator === 'regex'
-            ? 'matches'
-            : c.operator;
+          : c.operator === 'not_equals'
+            ? 'not equals'
+            : c.operator === 'not_starts_with'
+              ? 'not starts_with'
+              : c.operator === 'not_ends_with'
+                ? 'not ends_with'
+                : c.operator === 'regex'
+                  ? 'matches'
+                  : c.operator === 'not_regex'
+                    ? 'not matches'
+                    : c.operator;
       parts.push(`${fieldName} ${opWord} "${c.value.trim().replace(/"/g, '\"')}"`);
     }
   }
