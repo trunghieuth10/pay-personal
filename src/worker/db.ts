@@ -5018,7 +5018,7 @@ export async function reconcilePaymentLinkForTransaction(
 
     if (tokenSet.size > 0) {
       const { results } = await db
-        .prepare("SELECT id, order_code FROM payment_links WHERE status IN ('pending', 'underpaid', 'paid', 'expired') ORDER BY id DESC LIMIT 100")
+        .prepare("SELECT id, order_code FROM payment_links WHERE status IN ('pending', 'underpaid', 'paid', 'overpaid', 'expired') ORDER BY id DESC LIMIT 100")
         .all<{ id: number; order_code: string }>();
       for (const candidate of results) {
         const code = String(candidate.order_code || '').trim().toUpperCase();
@@ -5051,7 +5051,7 @@ export async function reconcilePaymentLinkForTransaction(
              ELSE paid_at
            END,
            updated_at = ?
-       WHERE id = ? AND status IN ('pending', 'underpaid', 'paid', 'expired')`,
+       WHERE id = ? AND status IN ('pending', 'underpaid', 'paid', 'overpaid', 'expired')`,
     )
     .bind(roundedAmount, roundedAmount, roundedAmount, tx.id, roundedAmount, nowIso, nowIso, linkId)
     .run();

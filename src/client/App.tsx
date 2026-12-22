@@ -892,7 +892,7 @@ function WorkspaceShell() {
             }))
             .filter((group) => group.items.length > 0)
             .map((group) => (
-            <div key={group.label} className="nav-group" role="group" aria-label={group.label}>
+            <div key={group.id} className="nav-group" role="group" aria-label={group.label}>
               <div className="nav-group-label">{group.label}</div>
               {group.items.map((item) => {
                 const active = tab === item.key;

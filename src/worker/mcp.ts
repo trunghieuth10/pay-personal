@@ -103,6 +103,7 @@ import {
   saveUniversalParserConfig,
   updateSettings,
   updateWebhook,
+  deleteBankAccountWithOptions,
 } from './db';
 import {
   assertAllowedWebhookUrl,
@@ -2239,8 +2240,7 @@ async function executeMcpTool(
         if (!Number.isInteger(id) || id <= 0) return { result: toolErr('Thiếu ID tài khoản hợp lệ') };
         const row = await env.DB.prepare('SELECT id FROM bank_accounts WHERE id = ?').bind(id).first<{ id: number }>();
         if (!row) return { result: toolErr(`Không tìm thấy tài khoản ngân hàng #${id}`) };
-        await env.DB.prepare('DELETE FROM bank_accounts WHERE id = ?').bind(id).run();
-        invalidateBankAccountsCache(env.DB);
+        await deleteBankAccountWithOptions(env.DB, id, { deleteTransactions: false });
         return { result: toolOk({ deleted_id: id, accounts: await listBankAccounts(env.DB) }) };
       }
 

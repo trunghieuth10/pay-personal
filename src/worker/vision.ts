@@ -263,7 +263,13 @@ function parseVndAmount(raw: unknown): number | null {
     return Number.isFinite(base) && base > 0 ? Math.round(base * 1000) : null;
   }
 
-  const digitsOnly = text.replace(/[^\d]/g, '');
+  const normalized = text.replace(/[.,]\d{1,2}$/, (m, offset, str) => {
+    // Only strip trailing decimal cents (.00 / ,00) when preceded by a dot/comma thousand group or >= 4 chars
+    const before = str.slice(0, offset);
+    if (m.length === 3 && (/[.,]/.test(before) || /^\d{4,}$/.test(before))) return '';
+    return m;
+  });
+  const digitsOnly = normalized.replace(/[^\d]/g, '');
   if (!digitsOnly) return null;
   const num = Number(digitsOnly);
   return Number.isFinite(num) && num > 0 ? Math.round(num) : null;

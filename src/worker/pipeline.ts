@@ -917,9 +917,36 @@ async function commitParsedTransaction(params: {
         'Giao dịch trùng giữa các kênh nhận tin',
       );
     }
+    await db
+      .prepare(
+        "UPDATE inbound_events SET status = 'duplicate', error_message = ?, processed_at = ? WHERE id = ?",
+      )
+      .bind('Giao dịch bị bỏ qua bởi điều kiện chống trùng đồng thời', nowIso, eventRowId)
+      .run();
+    return {
+      status: 'duplicate',
+      duplicate: true,
+      event_id: eventRowId,
+      transaction: null,
+      message: 'Giao dịch bị bỏ qua bởi điều kiện chống trùng đồng thời',
+    };
   }
 
   const txId = Number(txInsert.meta.last_row_id);
+  if (!Number.isInteger(txId) || txId <= 0) {
+    await db
+      .prepare("UPDATE inbound_events SET status = 'failed', error_message = ?, processed_at = ? WHERE id = ?")
+      .bind('Không xác định được ID giao dịch vừa tạo', nowIso, eventRowId)
+      .run();
+    return {
+      status: 'skipped',
+      duplicate: false,
+      event_id: eventRowId,
+      transaction: null,
+      message: 'Không xác định được ID giao dịch vừa tạo',
+    };
+  }
+  invalidateTransactionCaches(db);
   const [, createdTxRes] = await db.batch([
     db
       .prepare("UPDATE inbound_events SET status = 'processed', transaction_id = ?, parse_method = ?, processed_at = ? WHERE id = ?")

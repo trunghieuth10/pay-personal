@@ -6179,7 +6179,10 @@ async function sendSavingsMaturityReminders(
   if (!msg) return;
 
   try {
-    await sendTelegramMessage(settings.telegram_bot_token, chatIds[0], msg);
+    const results = await Promise.all(
+      chatIds.map((cid) => sendTelegramMessage(settings.telegram_bot_token, cid, msg)),
+    );
+    if (!results.some((r) => r.ok)) return;
     await env.DB.batch(
       toNotify.map((item) =>
         env.DB
@@ -6224,7 +6227,10 @@ async function sendCreditCardDueReminders(
   if (!msg) return;
 
   try {
-    await sendTelegramMessage(settings.telegram_bot_token, chatIds[0], msg);
+    const results = await Promise.all(
+      chatIds.map((cid) => sendTelegramMessage(settings.telegram_bot_token, cid, msg)),
+    );
+    if (!results.some((r) => r.ok)) return;
     const stmts = dueCards.map((item) =>
       env.DB
         .prepare('UPDATE bank_accounts SET last_due_notified_cycle = ? WHERE id = ?')

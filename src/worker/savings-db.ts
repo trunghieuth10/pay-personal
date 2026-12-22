@@ -626,22 +626,25 @@ export async function settleSavingsBook(
       account_number: cur.account_number || undefined,
       description: settleDesc,
       transaction_date: settledAt,
-      exclude_from_report: false,
+      exclude_from_report: true,
     });
     linkedSettleTxId = createdTx.id;
     invalidateTransactionCaches(db);
   }
 
-  await db
+  const settleUpd = await db
     .prepare(
       `UPDATE savings_books
        SET status = 'settled', settled_at = ?, settled_amount = ?,
            linked_settle_tx_id = COALESCE(?, linked_settle_tx_id),
            note = ?, updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ? AND status = 'active'`,
     )
     .bind(settledAt, settledAmount, linkedSettleTxId, nextNote.slice(0, 500), nowIso, id)
     .run();
+  if (Number(settleUpd.meta.changes || 0) === 0) {
+    throw new Error('Sổ tiết kiệm đã được tất toán trước đó');
+  }
 
   return fetchSavingsBookSummaryById(db, id);
 }

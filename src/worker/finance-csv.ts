@@ -500,9 +500,11 @@ export async function importSavingsBooksCsv(
     const earlyRate = idxEarly >= 0 ? Math.max(0, Number(String(r[idxEarly] || '').replace(',', '.')) || 0.1) : 0.1;
     const rawRoll = idxRollover >= 0 ? (r[idxRollover] || '').trim().toLowerCase() : '';
     const rolloverMode =
-      rawRoll === 'principal_only' || rawRoll === 'close' || rawRoll === 'principal_and_interest'
+      rawRoll === 'principal_only' || rawRoll === 'none' || rawRoll === 'principal_and_interest'
         ? rawRoll
-        : 'principal_and_interest';
+        : rawRoll === 'close'
+          ? 'none'
+          : 'principal_and_interest';
     const rawPayMode = idxInterestPay >= 0 ? (r[idxInterestPay] || '').trim().toLowerCase() : '';
     const interestPaymentMode =
       rawPayMode === 'upfront' || rawPayMode.includes('dau ky') || rawPayMode.includes('đầu kỳ')
