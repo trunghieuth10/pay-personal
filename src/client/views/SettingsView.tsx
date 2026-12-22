@@ -56,6 +56,7 @@ import {
   sanitizeAiPromptByKey,
   type AiPromptKey,
 } from '../../shared/ai-prompts';
+import { parseInboundFilterConfig } from '../../shared/inbound-filter';
 import {
   ALL_MODULE_IDS,
   normalizeEnabledModules,
@@ -4738,6 +4739,30 @@ export function SettingsView({
 
         {subTab === 'ai' && (
           <>
+            {(() => {
+              const filterCfg = parseInboundFilterConfig(settings?.inbound_filter_rules_json);
+              const enabledFilterCount = filterCfg.rules.filter((r) => r.enabled).length;
+              return (
+                <div
+                  className="panel"
+                  style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+                >
+                  <div style={{ fontSize: 13 }}>
+                    <strong>Quy tắc lọc tin chạy trước AI:</strong>{' '}
+                    <span style={{ color: 'var(--ink-secondary)' }}>
+                      {filterCfg.enabled
+                        ? `Đang bật ${enabledFilterCount}/${filterCfg.rules.length} quy tắc chặn rác & tiết kiệm token.`
+                        : 'Đang tắt — mọi tin lạ đều đi thẳng vào Regex / AI.'}
+                    </span>
+                  </div>
+                  {onNavigate && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('inbound')}>
+                      Quản lý quy tắc lọc →
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
             <section className="panel">
               <div className="panel-header">
                 <div>

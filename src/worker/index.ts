@@ -162,6 +162,7 @@ import {
   importDebtsCsv,
   getDashboardSummary,
   getInboundEvent,
+  getInboundFilterStats,
   getPublicPaymentLinkBySlug,
   getMfaConfig,
   getDomainLockSettings,
@@ -3409,6 +3410,12 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   // Inbound Events
+  if (method === 'GET' && path === '/api/inbound/filter-stats') {
+    const days = Number(url.searchParams.get('days') || '30');
+    const stats = await getInboundFilterStats(env.DB, Number.isFinite(days) ? days : 30);
+    return json(stats);
+  }
+
   if (method === 'GET' && path === '/api/inbound-events') {
     const summary = url.searchParams.get('view') === 'summary';
     const boxParam = url.searchParams.get('box');

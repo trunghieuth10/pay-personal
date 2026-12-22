@@ -490,6 +490,7 @@ export interface AppSettings {
   ai_fallback_telegram_notify?: boolean;
   ai_receipt_prompt?: string;
   ai_classifier_prompt?: string;
+  inbound_filter_rules_json?: string;
   ai_rule_generator_prompt?: string;
   ai_verify_receipt_prompt?: string;
   ai_scan_menu_prompt?: string;

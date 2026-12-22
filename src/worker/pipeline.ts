@@ -29,6 +29,11 @@ import {
 import { findBank } from '../shared/banks';
 import { isCreditCardRepaymentText } from '../shared/credit-cards';
 import { shouldAutoExcludeFromReport } from '../shared/report-exclude';
+import {
+  evaluateInboundFilter,
+  parseInboundFilterConfig,
+  type InboundFilterConfig,
+} from '../shared/inbound-filter';
 import { matchWalletForTransaction } from '../shared/wallets';
 import { matchSavedBankAccount, normalizeAccountNumber } from '../shared/vietqr';
 import {
@@ -77,6 +82,16 @@ export async function resolveMergedOrderPrefixes(db: D1Database, settings: AppSe
   return Array.from(new Set([...settings.order_prefixes, ...apiPrefixes]));
 }
 
+let _lastFilterJson: string | undefined;
+let _lastFilterCfg: InboundFilterConfig | null = null;
+function getInboundFilterConfigCached(settings: AppSettings): InboundFilterConfig {
+  const json = settings.inbound_filter_rules_json ?? '';
+  if (_lastFilterCfg && _lastFilterJson === json) return _lastFilterCfg;
+  _lastFilterJson = json;
+  _lastFilterCfg = parseInboundFilterConfig(json);
+  return _lastFilterCfg;
+}
+
 async function maybeRefineWithAi(params: {
   env: Env;
   settings: AppSettings;
@@ -85,8 +100,10 @@ async function maybeRefineWithAi(params: {
   text: string;
   parsed: ParsedTransactionResult;
   customPrefixes?: string[];
+  disableAiFallback?: boolean;
 }): Promise<ParsedTransactionResult> {
-  const { env, settings, sender, subject, text, parsed, customPrefixes } = params;
+  const { env, settings, sender, subject, text, parsed, customPrefixes, disableAiFallback } = params;
+  if (disableAiFallback) return parsed;
   if (!settings.ai_fallback_enabled || !isAiRuntimeAvailable(env, settings)) return parsed;
   if (!shouldInvokeAiFallback(parsed, subject, text)) return parsed;
   const { result, usedAi } = await classifyWithWorkersAi({
@@ -1296,6 +1313,44 @@ export async function ingestRawMimeEmail(params: {
     };
   }
 
+  // 3b. Apply user-configurable Inbound Filter Rules (before Universal Parser & AI)
+  const emailFilterRes = evaluateInboundFilter(getInboundFilterConfigCached(settings), {
+    sender: fromAddr,
+    subject,
+    body: text,
+    channel: 'email',
+  });
+  if (emailFilterRes.action === 'skip' && emailFilterRes.rule) {
+    const filterReason = emailFilterRes.reason || `[FILTER:${emailFilterRes.rule.id}] ${emailFilterRes.rule.name}`;
+    if (!emailFilterRes.rule.drop_event) {
+      const filterEventKey = msgIdHeader || `filter:${(await sha256Hex(`${fromAddr}:${subject}:${text.slice(0, 500)}`)).slice(0, 24)}`;
+      const nowIso = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO inbound_events
+             (channel, external_event_id, sender, recipient, subject, preview, payload_json, status, error_message, parse_method, received_at, processed_at)
+           VALUES ('email', ?, ?, ?, ?, ?, ?, 'skipped', ?, 'filter', ?, ?)`,
+        )
+        .bind(
+          filterEventKey,
+          fromAddr,
+          toAddr,
+          subject,
+          inboundPreview(subject, text.slice(0, 240)),
+          text.slice(0, 16000),
+          filterReason,
+          nowIso,
+          nowIso,
+        )
+        .run();
+    }
+    return {
+      status: 'skipped',
+      message: filterReason,
+      duplicate: false,
+    };
+  }
+
   // 4. Check Universal Parser custom rules first, then fallback to built-in VN bank parser + Workers AI
   const effectivePrefixes = await resolveMergedOrderPrefixes(db, settings);
   const uniOverride = await tryUniversalRulesOverride({
@@ -1332,6 +1387,7 @@ export async function ingestRawMimeEmail(params: {
       text,
       parsed: regexParsed,
       customPrefixes: effectivePrefixes,
+      disableAiFallback: emailFilterRes.action === 'skip_ai',
     });
     if ((!parsed.is_transaction || parsed.amount <= 0) && uniOverride?.validationErrorFallback) {
       parsed = {
@@ -1451,6 +1507,43 @@ export async function ingestJsonEmail(params: {
     };
   }
 
+  const jsonEmailFilterRes = evaluateInboundFilter(getInboundFilterConfigCached(settings), {
+    sender: fromAddr,
+    subject,
+    body: text,
+    channel: 'email',
+  });
+  if (jsonEmailFilterRes.action === 'skip' && jsonEmailFilterRes.rule) {
+    const filterReason = jsonEmailFilterRes.reason || `[FILTER:${jsonEmailFilterRes.rule.id}] ${jsonEmailFilterRes.rule.name}`;
+    if (!jsonEmailFilterRes.rule.drop_event) {
+      const filterEventKey = body.message_id || `filter:${(await sha256Hex(`${fromAddr}:${subject}:${text.slice(0, 500)}`)).slice(0, 24)}`;
+      const nowIso = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO inbound_events
+             (channel, external_event_id, sender, recipient, subject, preview, payload_json, status, error_message, parse_method, received_at, processed_at)
+           VALUES ('email', ?, ?, ?, ?, ?, ?, 'skipped', ?, 'filter', ?, ?)`,
+        )
+        .bind(
+          filterEventKey,
+          fromAddr,
+          toAddr,
+          subject,
+          inboundPreview(subject, text.slice(0, 240)),
+          JSON.stringify(body).slice(0, 16000),
+          filterReason,
+          nowIso,
+          nowIso,
+        )
+        .run();
+    }
+    return {
+      status: 'skipped',
+      message: filterReason,
+      duplicate: false,
+    };
+  }
+
   const effectivePrefixes = await resolveMergedOrderPrefixes(db, settings);
   const uniOverride = await tryUniversalRulesOverride({
     db,
@@ -1479,6 +1572,7 @@ export async function ingestJsonEmail(params: {
       text,
       parsed: regexParsed,
       customPrefixes: effectivePrefixes,
+      disableAiFallback: jsonEmailFilterRes.action === 'skip_ai',
     });
     if ((!parsed.is_transaction || parsed.amount <= 0) && uniOverride?.validationErrorFallback) {
       parsed = {
@@ -2005,6 +2099,50 @@ export async function ingestWebhookJson(params: {
     }
   }
 
+  // Apply user-configurable Inbound Filter Rules (0 extra D1 reads — cached via getSettings)
+  const whSender = String(body.sender || body.from || body.appName || body.app_name || body.package_name || body.package || body.source || '');
+  const whSubject = String(body.title || body.subject || '');
+  const whBody = String(body.message || body.text || body.body || body.content || body.description || '');
+  const whFilterRes = evaluateInboundFilter(getInboundFilterConfigCached(settings), {
+    sender: whSender,
+    subject: whSubject,
+    body: whBody,
+    channel: 'webhook',
+    raw: [whSender, whSubject, whBody, rawBody.slice(0, 1500)].filter(Boolean).join('\n'),
+  });
+  if (whFilterRes.action === 'skip' && whFilterRes.rule) {
+    const filterReason = whFilterRes.reason || `[FILTER:${whFilterRes.rule.id}] ${whFilterRes.rule.name}`;
+    if (!whFilterRes.rule.drop_event) {
+      const eventId =
+        typeof body.event_id === 'string' && body.event_id.trim()
+          ? body.event_id.trim()
+          : `filter_${await sha256Hex(rawBody)}`;
+      const nowIso = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO inbound_events
+             (channel, external_event_id, sender, subject, preview, payload_json, status, error_message, parse_method, received_at, processed_at)
+           VALUES ('webhook', ?, ?, ?, ?, ?, 'skipped', ?, 'filter', ?, ?)`,
+        )
+        .bind(
+          eventId,
+          whSender || 'unknown',
+          whSubject || null,
+          inboundPreview(whSubject, whBody || rawBody.slice(0, 240)),
+          rawBody.slice(0, 16000),
+          filterReason,
+          nowIso,
+          nowIso,
+        )
+        .run();
+    }
+    return {
+      status: 'skipped',
+      duplicate: false,
+      message: filterReason,
+    };
+  }
+
   // Check if free-text notification payload contains multiple concatenated notifications (e.g. iPhone Notification Center batch)
   const isFreeTextNotification =
     !body.transaction &&
@@ -2076,6 +2214,7 @@ export async function ingestWebhookJson(params: {
             text: seg,
             parsed: segRegexParsed,
             customPrefixes: effectivePrefixes,
+            disableAiFallback: whFilterRes.action === 'skip_ai',
           });
           if ((!segParsed.is_transaction || segParsed.amount <= 0) && segUni?.validationErrorFallback) {
             segParsed = {
@@ -2155,6 +2294,7 @@ export async function ingestWebhookJson(params: {
           text: String(body.message || body.text || body.body || body.content || body.description || ''),
           parsed: initialParsed,
           customPrefixes: effectivePrefixes,
+          disableAiFallback: whFilterRes.action === 'skip_ai',
         })
       : initialParsed;
     if ((!parsed.is_transaction || parsed.amount <= 0) && uniOverride?.validationErrorFallback) {

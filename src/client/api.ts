@@ -521,6 +521,10 @@ export const api = {
     return requestJson<{ data: InboundEventRecord[] }>(`/api/inbound-events?${qs.toString()}`);
   },
 
+  getInboundFilterStats: (days = 30) =>
+    requestJson<{ days: number; total_filtered: number; counts: Record<string, number>; last_matched: Record<string, string> }>(
+      `/api/inbound/filter-stats?days=${days}`,
+    ),
   getInboundEvent: (id: number) =>
     requestJson<{ data: InboundEventRecord; mail: StoredMail | null; webhook_payload?: string | null }>(
       `/api/inbound-events/${id}`,

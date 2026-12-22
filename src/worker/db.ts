@@ -1,6 +1,7 @@
 import { validateCronExpression } from '../shared/backup-schedule';
 import { BUILD_BOOTSTRAP_ADMIN_PASSWORD_HASH } from './generated-bootstrap';
 import { sanitizeAiPromptByKey, sanitizeReceiptScanPrompt } from '../shared/ai-prompts';
+import { extractFilterRuleIdFromMessage, parseInboundFilterConfig, serializeInboundFilterConfig } from '../shared/inbound-filter';
 import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
 import { normalizeFloatingQuickNav, normalizeFloatingQuickNavLayout, normalizeMobileQuickNav } from '../shared/mobile-quick-nav';
@@ -1943,6 +1944,7 @@ export async function getSettings(
     ai_fallback_telegram_notify: map.get('ai_fallback_telegram_notify') === 'true',
     ai_receipt_prompt: sanitizeReceiptScanPrompt(map.get('ai_receipt_prompt')),
     ai_classifier_prompt: sanitizeAiPromptByKey('classifier', map.get('ai_classifier_prompt')),
+    inbound_filter_rules_json: map.get('inbound_filter_rules_json') ?? '',
     ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', map.get('ai_rule_generator_prompt')),
     ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', map.get('ai_verify_receipt_prompt')),
     ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', map.get('ai_scan_menu_prompt')),
@@ -2370,6 +2372,13 @@ export async function updateSettings(
       throw new Error('Prompt phân loại giao dịch AI không hợp lệ');
     }
     entries.push(['ai_classifier_prompt', sanitizeAiPromptByKey('classifier', patch.ai_classifier_prompt)]);
+  }
+  if (patch.inbound_filter_rules_json !== undefined) {
+    if (typeof patch.inbound_filter_rules_json !== 'string') {
+      throw new Error('Cấu hình quy tắc lọc tin không hợp lệ');
+    }
+    const cleanCfg = parseInboundFilterConfig(patch.inbound_filter_rules_json);
+    entries.push(['inbound_filter_rules_json', serializeInboundFilterConfig(cleanCfg)]);
   }
   if (patch.ai_rule_generator_prompt !== undefined) {
     if (typeof patch.ai_rule_generator_prompt !== 'string') {
@@ -7587,3 +7596,35 @@ export async function disableMfaConfig(db: D1Database): Promise<void> {
 
 export * from './savings-db';
 export * from './wallets-db';
+
+export async function getInboundFilterStats(
+  db: D1Database,
+  days = 30,
+): Promise<{ days: number; total_filtered: number; counts: Record<string, number>; last_matched: Record<string, string> }> {
+  await ensureSchema(db);
+  const safeDays = Math.min(Math.max(Math.floor(days) || 30, 1), 365);
+  const sinceIso = new Date(Date.now() - safeDays * 86_400_000).toISOString();
+  const res = await db
+    .prepare(
+      `SELECT error_message, received_at
+       FROM inbound_events
+       WHERE parse_method = 'filter'
+         AND received_at >= ?
+         AND error_message LIKE '[FILTER:%'
+       ORDER BY id DESC
+       LIMIT 2000`,
+    )
+    .bind(sinceIso)
+    .all<{ error_message: string | null; received_at: string }>();
+  const counts: Record<string, number> = {};
+  const last_matched: Record<string, string> = {};
+  let total_filtered = 0;
+  for (const row of res.results || []) {
+    const ruleId = extractFilterRuleIdFromMessage(row.error_message);
+    if (!ruleId) continue;
+    counts[ruleId] = (counts[ruleId] || 0) + 1;
+    total_filtered += 1;
+    if (!last_matched[ruleId]) last_matched[ruleId] = row.received_at;
+  }
+  return { days: safeDays, total_filtered, counts, last_matched };
+}

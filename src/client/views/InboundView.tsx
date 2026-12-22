@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { InboundFilterRulesPanel } from '../components/InboundFilterRulesPanel';
+import { buildMacroDroidExcludeRegex, parseInboundFilterConfig } from '../../shared/inbound-filter';
 import {
   Play,
   Send,
@@ -126,7 +128,8 @@ export function InboundView({
   onOpenMail?: (id?: number) => void;
   refreshTrigger?: number;
 }) {
-  const [subTab, setSubTab] = useState<'guide' | 'sandbox' | 'events'>('guide');
+  const [subTab, setSubTab] = useState<'guide' | 'sandbox' | 'events' | 'filter_rules'>('guide');
+  const [filterPrefill, setFilterPrefill] = useState<{ sender: string; subject: string; body: string; channel: string } | null>(null);
   const [guideClient, setGuideClient] = useState<'iphone' | 'gmail' | 'macrodroid' | 'json'>('iphone');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [pendingConfirms, setPendingConfirms] = useState<InboundEventRecord[]>([]);
@@ -381,8 +384,10 @@ export function InboundView({
 
   const macroNotifBody = 'APP: [not_app_name]\nTITLE: [not_title]\nBIG: [not_text_big]\nTEXT: [notification]';
   const macroSmsBody = 'SMS_FROM: [sms_number]\nSMS_BODY: [sms_message]';
-  const macroExcludeRegex =
-    '(?is).*(otp|mã xác thực|verification code|security code|one-time password|không chia sẻ|khong chia se|do not share|never share|khám phá ngay|xem ngay|explore now|learn more|apply now|quay số|lucky draw|tặng đến|tặng tới|tặng phí|giảm đến|flash sale|săn vé|cashback up to|hoàn tới|hoàn đến|hoàn tiền đến|hoàn tiền tới|giảm tới|ưu đãi|khuyến mãi|voucher|mã giảm|đặt phòng|dùng thẻ|kiếm tiền|tiền triệu|giới thiệu bạn bè|tiền lẻ sinh lời|tích điểm|starpoint|thưởng ngay|nhận quà|vào app|chuyển khoản ngay|mở app ngay|thêm data|gói cước|thần số học|chưa xem báo cáo|điều chỉnh chi tiêu|monthly report|spending report|thẻ áp dụng|thời gian chương trình|thời gian ưu đãi|mở thẻ|đến kỳ thanh toán|bill due|payment due|login alert|new sign-in|declined|unsuccessful|nâng cấp hệ thống|bảo trì|gián đoạn).*';
+  const macroExcludeRegex = useMemo(
+    () => buildMacroDroidExcludeRegex(parseInboundFilterConfig(settings?.inbound_filter_rules_json)),
+    [settings?.inbound_filter_rules_json],
+  );
 
   const emlDryInputRef = useRef<HTMLInputElement>(null);
   const emlPersistInputRef = useRef<HTMLInputElement>(null);
@@ -510,6 +515,15 @@ export function InboundView({
             onClick={() => setSubTab('events')}
           >
             Nhật ký tin nhận
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'filter_rules'}
+            className={subTab === 'filter_rules' ? 'is-active' : ''}
+            onClick={() => setSubTab('filter_rules')}
+          >
+            Quy tắc lọc
           </button>
           </div>
         </div>
@@ -1902,11 +1916,28 @@ export function InboundView({
                               ) : (
                                 friendlyEventExplanation(ev)
                               )}
-                              {onOpenMail ? (
-                                <button type="button" className="btn btn-sm" onClick={() => onOpenMail(ev.id)}>
-                                  {ev.channel === 'email' ? 'Đọc thư' : 'Xem chi tiết'}
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {onOpenMail ? (
+                                  <button type="button" className="btn btn-sm" onClick={() => onOpenMail(ev.id)}>
+                                    {ev.channel === 'email' ? 'Đọc thư' : 'Xem chi tiết'}
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => {
+                                    setFilterPrefill({
+                                      sender: ev.sender || '',
+                                      subject: ev.subject || '',
+                                      body: ev.preview || '',
+                                      channel: ev.channel || 'webhook',
+                                    });
+                                    setSubTab('filter_rules');
+                                  }}
+                                >
+                                  Chặn tương tự
                                 </button>
-                              ) : null}
+                              </div>
                             </div>
                           </td>
                         </tr>
@@ -1918,6 +1949,15 @@ export function InboundView({
             </>
           )}
         </section>
+      )}
+
+      {subTab === 'filter_rules' && (
+        <InboundFilterRulesPanel
+          settings={settings}
+          onSettingsUpdated={(next) => setSettings(next)}
+          prefillDraft={filterPrefill}
+          onPrefillConsumed={() => setFilterPrefill(null)}
+        />
       )}
     </div>
   );
