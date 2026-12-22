@@ -167,8 +167,8 @@ function KeywordChipInput({
           minHeight: 42,
           padding: '6px 10px',
           borderRadius: 10,
-          border: '1px solid var(--border-subtle, var(--border))',
-          background: 'var(--bg-card, var(--surface))',
+          border: '1px solid var(--border)',
+          background: 'var(--surface)',
         }}
       >
         {chips.map((chip, idx) => (
@@ -181,8 +181,8 @@ function KeywordChipInput({
               padding: '3px 8px',
               borderRadius: 6,
               fontSize: 12.5,
-              background: 'var(--bg-subtle, var(--surface-subtle))',
-              border: '1px solid var(--border-subtle, var(--border))',
+              background: 'var(--surface-subtle)',
+              border: '1px solid var(--border)',
               color: 'var(--ink-primary)',
             }}
           >
@@ -419,6 +419,9 @@ export function InboundFilterRulesPanel({
   };
 
   const handleDeleteRule = (id: string) => {
+    const target = config.rules.find((r) => r.id === id);
+    const label = target ? `"${target.name}"` : 'quy tắc này';
+    if (!window.confirm(`Xóa ${label}?`)) return;
     markDirty({ ...config, rules: config.rules.filter((r) => r.id !== id) });
   };
 
@@ -523,7 +526,7 @@ export function InboundFilterRulesPanel({
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <ShieldCheck size={18} style={{ color: 'var(--brand-primary)' }} aria-hidden="true" />
+              <ShieldCheck size={18} style={{ color: 'var(--primary)' }} aria-hidden="true" />
               <strong style={{ fontSize: 15 }}>Quy tắc lọc tin nhận</strong>
               <span className={config.enabled ? 'badge badge-success' : 'badge badge-warning'}>
                 {config.enabled ? `Đang bật ${enabledCount} trên ${config.rules.length}` : 'Đang tắt'}
@@ -577,79 +580,81 @@ export function InboundFilterRulesPanel({
                 padding: '10px 12px',
                 opacity: rule.enabled ? 1 : 0.6,
                 display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                flexWrap: 'wrap',
+                flexDirection: 'column',
+                gap: 6,
                 ...drag.getItemStyle(idx),
               }}
             >
-              <button
-                type="button"
-                className="icon-btn"
-                title="Kéo thả để sắp xếp"
-                aria-label={`Kéo thả quy tắc ${rule.name}`}
-                onPointerDown={handleProps.onPointerDown}
-                style={{
-                  ...handleProps.style,
-                  cursor: 'grab',
-                  touchAction: 'none',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <GripVertical size={16} />
-              </button>
-              <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', minWidth: 22 }}>
-                #{idx + 1}
-              </span>
-              <div style={{ flex: 1, minWidth: 190, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: 13.5 }}>{rule.name}</strong>
-                  <span className={meta.badgeClass}>{meta.label}</span>
-                  {rule.action === 'skip' && rule.drop_event && (
-                    <span className="badge badge-info">Không lưu nhật ký</span>
-                  )}
-                  {rule.mode === 'expression' && <span className="tag-chip">Biểu thức</span>}
-                  {rule.is_default && <span className="tag-chip">Mặc định</span>}
-                  {hits > 0 && (
-                    <span className="pill is-ok" style={{ fontSize: 11 }}>
-                      {hits} lượt trong 30 ngày
-                    </span>
-                  )}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', wordBreak: 'break-word' }}>
-                  {summarizeConditions(rule)}
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', margin: '0 4px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={rule.enabled}
-                    onChange={() => handleToggleRule(rule.id)}
-                    aria-label={`Bật hoặc tắt ${rule.name}`}
-                  />
-                </label>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                 <button
                   type="button"
                   className="icon-btn"
-                  title="Chỉnh sửa"
-                  aria-label="Chỉnh sửa"
-                  onClick={() => {
-                    setEditingRule({ ...rule, conditions: rule.conditions.map((c) => ({ ...c })) });
-                    setIsNewRule(false);
+                  title="Kéo thả để sắp xếp"
+                  aria-label={`Kéo thả quy tắc ${rule.name}`}
+                  onPointerDown={handleProps.onPointerDown}
+                  style={{
+                    ...handleProps.style,
+                    cursor: 'grab',
+                    touchAction: 'none',
+                    color: 'var(--text-muted)',
+                    flexShrink: 0,
                   }}
                 >
-                  <Pencil size={14} />
+                  <GripVertical size={16} />
                 </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="Xóa"
-                  aria-label="Xóa"
-                  onClick={() => handleDeleteRule(rule.id)}
-                >
-                  <Trash2 size={14} />
-                </button>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', paddingTop: 6, flexShrink: 0 }}>
+                  #{idx + 1}
+                </span>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13.5, wordBreak: 'break-word' }}>{rule.name}</strong>
+                    <span className={meta.badgeClass}>{meta.label}</span>
+                    {rule.action === 'skip' && rule.drop_event && (
+                      <span className="badge badge-info">Không lưu nhật ký</span>
+                    )}
+                    {rule.mode === 'expression' && <span className="tag-chip">Biểu thức</span>}
+                    {rule.is_default && <span className="tag-chip">Mặc định</span>}
+                    {hits > 0 && (
+                      <span className="pill is-ok" style={{ fontSize: 11 }}>
+                        {hits} lượt trong 30 ngày
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-secondary)', wordBreak: 'break-word' }}>
+                    {summarizeConditions(rule)}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', margin: '0 4px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={() => handleToggleRule(rule.id)}
+                      aria-label={`Bật hoặc tắt ${rule.name}`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Chỉnh sửa"
+                    aria-label="Chỉnh sửa"
+                    onClick={() => {
+                      setEditingRule({ ...rule, conditions: rule.conditions.map((c) => ({ ...c })) });
+                      setIsNewRule(false);
+                    }}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Xóa"
+                    aria-label="Xóa"
+                    onClick={() => handleDeleteRule(rule.id)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               </div>
             </div>
           );
@@ -664,7 +669,7 @@ export function InboundFilterRulesPanel({
       {/* Local Simulator */}
       <div className="panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <FlaskConical size={16} style={{ color: 'var(--brand-primary)' }} aria-hidden="true" />
+          <FlaskConical size={16} style={{ color: 'var(--primary)' }} aria-hidden="true" />
           <strong style={{ fontSize: 13.5 }}>Kiểm thử trực tiếp trên trình duyệt</strong>
         </div>
         <div className="grid-2" style={{ gap: 8 }}>
@@ -702,8 +707,8 @@ export function InboundFilterRulesPanel({
             fontSize: 12.5,
             padding: '8px 10px',
             borderRadius: 8,
-            background: 'var(--bg-subtle, var(--surface-subtle))',
-            border: '1px solid var(--border-subtle, var(--border))',
+            background: 'var(--surface-subtle)',
+            border: '1px solid var(--border)',
           }}
         >
           {simResult.matched && simResult.rule ? (
@@ -745,6 +750,29 @@ export function InboundFilterRulesPanel({
         </div>
       )}
 
+      {dirty && !editingRule && (
+        <div
+          className="panel"
+          style={{
+            position: 'sticky',
+            bottom: 12,
+            zIndex: 40,
+            padding: '10px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            border: '1px solid var(--primary)',
+            boxShadow: '0 6px 20px rgba(0, 0, 0, 0.16)',
+          }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 600 }}>Có thay đổi chưa lưu</span>
+          <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={handleSaveAll}>
+            <Save size={13} aria-hidden="true" /> {saving ? 'Đang lưu...' : 'Lưu thay đổi'}
+          </button>
+        </div>
+      )}
+
       {/* Modal Popup Rule Editor (mobile-friendly scrollable) */}
       {editingRule && (
         <div
@@ -755,14 +783,7 @@ export function InboundFilterRulesPanel({
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditingRule(null);
           }}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '12px',
-          }}
+          style={{ padding: 12 }}
         >
           <div
             className="panel"
@@ -780,7 +801,7 @@ export function InboundFilterRulesPanel({
             <div
               style={{
                 padding: '14px 16px',
-                borderBottom: '1px solid var(--border-subtle, var(--border))',
+                borderBottom: '1px solid var(--border)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -893,8 +914,8 @@ export function InboundFilterRulesPanel({
                             style={{
                               padding: '12px 14px',
                               borderRadius: 12,
-                              background: 'var(--bg-subtle, var(--surface-subtle))',
-                              border: '1px solid var(--border-subtle, var(--border))',
+                              background: 'var(--surface-subtle)',
+                              border: '1px solid var(--border)',
                               display: 'flex',
                               flexDirection: 'column',
                               gap: 10,
@@ -1088,8 +1109,8 @@ export function InboundFilterRulesPanel({
                 style={{
                   padding: '12px 14px',
                   borderRadius: 12,
-                  background: 'var(--bg-subtle, var(--surface-subtle))',
-                  border: '1px solid var(--border-subtle, var(--border))',
+                  background: 'var(--surface-subtle)',
+                  border: '1px solid var(--border)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 8,
@@ -1148,7 +1169,7 @@ export function InboundFilterRulesPanel({
             <div
               style={{
                 padding: '12px 16px',
-                borderTop: '1px solid var(--border-subtle, var(--border))',
+                borderTop: '1px solid var(--border)',
                 display: 'flex',
                 justifyContent: 'flex-end',
                 gap: 8,
