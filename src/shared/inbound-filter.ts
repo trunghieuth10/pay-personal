@@ -861,3 +861,32 @@ export function buildMacroDroidExcludeRegex(config: InboundFilterConfig): string
   if (parts.length === 0) return '';
   return `(?is).*(${parts.join('|')}).*`;
 }
+
+/**
+ * Sinh chuỗi Expression Preview dễ đọc từ các thẻ điều kiện (giống giao diện Cloudflare).
+ */
+export function buildExpressionPreview(rule: InboundFilterRule): string {
+  if (rule.mode === 'expression') return (rule.expression || '').trim();
+  const parts: string[] = [];
+  for (const c of rule.conditions) {
+    const fieldName = c.field === 'subject' ? 'title' : c.field;
+    if (c.operator === 'contains_any') {
+      const kws = splitKeywordList(c.value);
+      if (kws.length === 0) continue;
+      const quoted = kws.map((k) => `"${k.replace(/"/g, '\"')}"`).join(', ');
+      parts.push(`${fieldName} contains_any {${quoted}}`);
+    } else if (c.value.trim()) {
+      const opWord =
+        c.operator === 'not_contains'
+          ? 'not contains'
+          : c.operator === 'regex'
+            ? 'matches'
+            : c.operator;
+      parts.push(`${fieldName} ${opWord} "${c.value.trim().replace(/"/g, '\"')}"`);
+    }
+  }
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return `(${parts[0]})`;
+  const joiner = rule.match_mode === 'all' ? ' and ' : ' or ';
+  return `(${parts.join(joiner)})`;
+}

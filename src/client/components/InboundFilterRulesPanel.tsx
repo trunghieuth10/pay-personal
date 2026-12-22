@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
@@ -10,27 +11,29 @@ import {
   Save,
   ShieldCheck,
   Trash2,
-  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import type { AppSettings } from '../../shared/types';
 import {
+  buildExpressionPreview,
   buildMacroDroidExcludeRegex,
   compileFilterExpression,
-  splitKeywordList,
   DEFAULT_INBOUND_FILTER_CONFIG,
   evaluateInboundFilter,
   isBroadFilterRule,
+  MAX_INBOUND_FILTER_VALUE_LEN,
   parseInboundFilterConfig,
   serializeInboundFilterConfig,
+  splitKeywordList,
   validateFilterConditionRegex,
   type InboundFilterAction,
   type InboundFilterCondition,
   type InboundFilterConfig,
   type InboundFilterField,
   type InboundFilterOperator,
-  type InboundFilterRuleMode,
   type InboundFilterRule,
+  type InboundFilterRuleMode,
 } from '../../shared/inbound-filter';
 import { CopyButton, useToast } from './Toast';
 
@@ -51,7 +54,7 @@ const FIELD_LABELS: Record<InboundFilterField, string> = {
 
 const OP_LABELS: Record<InboundFilterOperator, string> = {
   contains: 'Chứa',
-  contains_any: 'Chứa 1 trong các từ',
+  contains_any: 'Nằm trong danh sách (chip)',
   not_contains: 'Không chứa',
   equals: 'Bằng chính xác',
   starts_with: 'Bắt đầu bằng',
@@ -90,7 +93,7 @@ function uid(prefix: string): string {
 
 function summarizeConditions(rule: InboundFilterRule): string {
   if (rule.mode === 'expression' && rule.expression?.trim()) {
-    return `Expression: ${rule.expression.trim()}`;
+    return rule.expression.trim();
   }
   if (rule.conditions.length === 0) return 'Chưa có điều kiện';
   const joiner = rule.match_mode === 'all' ? ' VÀ ' : ' HOẶC ';
@@ -106,6 +109,121 @@ function summarizeConditions(rule: InboundFilterRule): string {
       return `${FIELD_LABELS[c.field]} ${OP_LABELS[c.operator].toLowerCase()} "${val}"`;
     })
     .join(joiner);
+}
+
+/** Ô nhập giá trị dạng thẻ (tag/chip) giống giao diện Security Rules. */
+function KeywordChipInput({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (nextValue: string) => void;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState('');
+  const chips = useMemo(() => splitKeywordList(value), [value]);
+
+  const addDraftTokens = (raw: string) => {
+    const incoming = splitKeywordList(raw);
+    if (incoming.length === 0) return;
+    const seen = new Set(chips.map((c) => c.toLowerCase()));
+    const merged = [...chips];
+    for (const item of incoming) {
+      if (!seen.has(item.toLowerCase())) {
+        seen.add(item.toLowerCase());
+        merged.push(item);
+      }
+    }
+    onChange(merged.join('\n'));
+    setDraft('');
+  };
+
+  const removeChip = (idx: number) => {
+    const next = chips.filter((_, i) => i !== idx);
+    onChange(next.join('\n'));
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 6,
+          minHeight: 42,
+          padding: '6px 10px',
+          borderRadius: 10,
+          border: '1px solid var(--border-subtle, var(--border))',
+          background: 'var(--bg-card, var(--surface))',
+        }}
+      >
+        {chips.map((chip, idx) => (
+          <span
+            key={`${chip}-${idx}`}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '3px 8px',
+              borderRadius: 6,
+              fontSize: 12.5,
+              background: 'var(--bg-subtle, var(--surface-subtle))',
+              border: '1px solid var(--border-subtle, var(--border))',
+              color: 'var(--ink-primary)',
+            }}
+          >
+            <span>{chip}</span>
+            <button
+              type="button"
+              onClick={() => removeChip(idx)}
+              aria-label={`Xóa từ khóa ${chip}`}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                padding: 0,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <X size={12} />
+            </button>
+          </span>
+        ))}
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ',') {
+              e.preventDefault();
+              addDraftTokens(draft);
+            } else if (e.key === 'Backspace' && !draft && chips.length > 0) {
+              removeChip(chips.length - 1);
+            }
+          }}
+          onBlur={() => {
+            if (draft.trim()) addDraftTokens(draft);
+          }}
+          placeholder={chips.length === 0 ? placeholder || 'Nhập từ khóa rồi bấm Enter hoặc dấu phẩy...' : 'Thêm từ...'}
+          style={{
+            flex: 1,
+            minWidth: 140,
+            border: 'none',
+            outline: 'none',
+            background: 'transparent',
+            color: 'var(--ink-primary)',
+            fontSize: 13,
+            padding: '2px 4px',
+          }}
+        />
+      </div>
+      <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+        Gõ từ khóa rồi bấm <strong>Enter</strong> hoặc dấu <strong>,</strong> để tạo thẻ — có thể dán nhiều dòng cùng lúc (<strong>{chips.length}</strong> thẻ).
+      </span>
+    </div>
+  );
 }
 
 export function InboundFilterRulesPanel({
@@ -174,27 +292,29 @@ export function InboundFilterRulesPanel({
       conds.push({
         id: uid('c'),
         field: 'subject',
-        operator: 'contains',
+        operator: 'contains_any',
         value: prefillDraft.subject.trim().slice(0, 120),
       });
     } else if (prefillDraft.body.trim()) {
       conds.push({
         id: uid('c'),
         field: 'body',
-        operator: 'contains',
+        operator: 'contains_any',
         value: prefillDraft.body.trim().slice(0, 120),
       });
     }
     setEditingRule({
       id: uid('rule'),
-      name: prefillDraft.sender ? `Chặn ${prefillDraft.sender.slice(0, 32)}` : 'Quy tắc chặn mới',
+      name: prefillDraft.sender ? `Lọc tin rác (${prefillDraft.sender.slice(0, 28)})` : 'Quy tắc lọc mới',
       enabled: true,
       action: 'skip',
       drop_event: false,
       match_mode: conds.length > 1 ? 'all' : 'any',
+      mode: 'builder',
+      expression: '',
       case_insensitive: true,
       fold_vi: true,
-      conditions: conds.length > 0 ? conds : [{ id: uid('c'), field: 'raw', operator: 'contains', value: '' }],
+      conditions: conds.length > 0 ? conds : [{ id: uid('c'), field: 'raw', operator: 'contains_any', value: '' }],
     });
     setIsNewRule(true);
     setSimSender(prefillDraft.sender || '');
@@ -217,7 +337,6 @@ export function InboundFilterRulesPanel({
   );
 
   const macroExcludeRegex = useMemo(() => buildMacroDroidExcludeRegex(config), [config]);
-
   const enabledCount = config.rules.filter((r) => r.enabled).length;
 
   const markDirty = (next: InboundFilterConfig) => {
@@ -279,10 +398,10 @@ export function InboundFilterRulesPanel({
       action: 'skip',
       drop_event: false,
       match_mode: 'any',
-      case_insensitive: true,
-      fold_vi: true,
       mode: 'builder',
       expression: '',
+      case_insensitive: true,
+      fold_vi: true,
       conditions: [{ id: uid('c'), field: 'raw', operator: 'contains_any', value: '' }],
     });
     setIsNewRule(true);
@@ -335,6 +454,7 @@ export function InboundFilterRulesPanel({
         drop_event: editingRule.action === 'skip' ? Boolean(editingRule.drop_event) : false,
       };
     }
+
     if (isNewRule) {
       markDirty({ ...config, rules: [finalized, ...config.rules] });
     } else {
@@ -345,6 +465,11 @@ export function InboundFilterRulesPanel({
     }
     setEditingRule(null);
   };
+
+  const editorPreview = useMemo(
+    () => (editingRule ? buildExpressionPreview(editingRule) : ''),
+    [editingRule],
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -406,55 +531,284 @@ export function InboundFilterRulesPanel({
         </div>
       </div>
 
-      {/* Inline Editor when creating/editing */}
+      {/* Cloudflare-style Rule Builder Editor */}
       {editingRule && (
         <div
           className="panel"
           style={{
-            padding: '14px 16px',
+            padding: '16px',
             border: '1px solid var(--brand-primary)',
             display: 'flex',
             flexDirection: 'column',
-            gap: 12,
+            gap: 14,
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: 14 }}>
-              {isNewRule ? 'Thêm quy tắc lọc mới' : `Chỉnh sửa: ${editingRule.name}`}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <strong style={{ fontSize: 15 }}>
+              {isNewRule ? 'Tạo quy tắc lọc mới' : `Chỉnh sửa: ${editingRule.name}`}
             </strong>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingRule(null)}>
-              Huỷ
+            <button type="button" className="icon-btn" aria-label="Đóng" onClick={() => setEditingRule(null)}>
+              <X size={16} />
             </button>
           </div>
 
-          <div className="grid-2" style={{ gap: 10 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
-              Tên quy tắc
-              <input
-                className="input"
-                value={editingRule.name}
-                onChange={(e) => setEditingRule({ ...editingRule, name: e.target.value })}
-                placeholder="VD: Chặn quảng cáo mở thẻ MB"
-              />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
-              Hành động khi khớp
-              <select
-                className="input"
-                value={editingRule.action}
-                onChange={(e) =>
-                  setEditingRule({ ...editingRule, action: e.target.value as InboundFilterAction })
-                }
-              >
-                {(Object.keys(ACTION_META) as InboundFilterAction[]).map((act) => (
-                  <option key={act} value={act}>
-                    {ACTION_META[act].label} — {ACTION_META[act].desc}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 600 }}>
+            Tên quy tắc
+            <input
+              className="input"
+              style={{ fontWeight: 400 }}
+              value={editingRule.name}
+              onChange={(e) => setEditingRule({ ...editingRule, name: e.target.value })}
+              placeholder="VD: Quảng cáo trả góp / mở thẻ"
+            />
+          </label>
+
+          {/* When incoming messages match... */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 600 }}>Khi tin nhắn đến khớp...</div>
+
+            {editingRule.mode === 'expression' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <textarea
+                  className="input mono"
+                  rows={4}
+                  value={editingRule.expression || ''}
+                  onChange={(e) => setEditingRule({ ...editingRule, expression: e.target.value })}
+                  placeholder={'(body contains "trả góp" or body contains "vay") and body not contains "số dư mới"'}
+                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    {(editingRule.expression || '').length} / {MAX_INBOUND_FILTER_VALUE_LEN} ký tự
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-link"
+                    style={{ fontSize: 12.5 }}
+                    onClick={() => setEditingRule({ ...editingRule, mode: 'builder' })}
+                  >
+                    Quay lại dạng thẻ điều kiện
+                  </button>
+                </div>
+                {editingRule.expression?.trim() && (() => {
+                  const check = compileFilterExpression(editingRule.expression);
+                  return check.ok ? (
+                    <span style={{ fontSize: 12, color: 'var(--success)' }}>Biểu thức hợp lệ.</span>
+                  ) : (
+                    <span style={{ fontSize: 12, color: 'var(--danger-ink)' }}>Lỗi cú pháp: {check.error}</span>
+                  );
+                })()}
+                <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                  Trường: <code>sender</code>, <code>title</code>, <code>body</code>, <code>channel</code>, <code>raw</code> •
+                  Toán tử: <code>contains</code>, <code>not contains</code>, <code>equals</code>, <code>starts_with</code>, <code>matches</code> •
+                  Nối: <code>and</code>, <code>or</code>, <code>(...)</code>
+                </div>
+              </div>
+            ) : (
+              <>
+                {editingRule.conditions.map((cond, idx) => {
+                  const regexErr =
+                    cond.operator === 'regex' && cond.value.trim()
+                      ? validateFilterConditionRegex(cond.value).error
+                      : null;
+                  return (
+                    <React.Fragment key={cond.id}>
+                      {idx > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ minWidth: 92, fontWeight: 600 }}
+                            title="Bấm để đổi giữa Và (And) và Hoặc (Or)"
+                            onClick={() =>
+                              setEditingRule({
+                                ...editingRule,
+                                match_mode: editingRule.match_mode === 'all' ? 'any' : 'all',
+                              })
+                            }
+                          >
+                            {editingRule.match_mode === 'all' ? 'And (VÀ)' : 'Or (HOẶC)'}
+                          </button>
+                        </div>
+                      )}
+                      <div
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: 12,
+                          background: 'var(--bg-subtle, var(--surface-subtle))',
+                          border: '1px solid var(--border-subtle, var(--border))',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                          position: 'relative',
+                        }}
+                      >
+                        {editingRule.conditions.length > 1 && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            aria-label="Xóa điều kiện"
+                            style={{ position: 'absolute', top: 8, right: 8 }}
+                            onClick={() =>
+                              setEditingRule({
+                                ...editingRule,
+                                conditions: editingRule.conditions.filter((_, i) => i !== idx),
+                              })
+                            }
+                          >
+                            <X size={15} />
+                          </button>
+                        )}
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 600 }}>
+                          Trường (Field)
+                          <select
+                            className="input"
+                            style={{ fontWeight: 400 }}
+                            value={cond.field}
+                            onChange={(e) => {
+                              const next = [...editingRule.conditions];
+                              next[idx] = { ...cond, field: e.target.value as InboundFilterField };
+                              setEditingRule({ ...editingRule, conditions: next });
+                            }}
+                          >
+                            {(Object.keys(FIELD_LABELS) as InboundFilterField[]).map((f) => (
+                              <option key={f} value={f}>
+                                {FIELD_LABELS[f]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 600 }}>
+                          Toán tử (Operator)
+                          <select
+                            className="input"
+                            style={{ fontWeight: 400 }}
+                            value={cond.operator}
+                            onChange={(e) => {
+                              const next = [...editingRule.conditions];
+                              next[idx] = { ...cond, operator: e.target.value as InboundFilterOperator };
+                              setEditingRule({ ...editingRule, conditions: next });
+                            }}
+                          >
+                            {(Object.keys(OP_LABELS) as InboundFilterOperator[]).map((op) => (
+                              <option key={op} value={op}>
+                                {OP_LABELS[op]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 600 }}>Giá trị (Value)</span>
+                          {cond.operator === 'contains_any' ? (
+                            <KeywordChipInput
+                              value={cond.value}
+                              onChange={(val) => {
+                                const next = [...editingRule.conditions];
+                                next[idx] = { ...cond, value: val };
+                                setEditingRule({ ...editingRule, conditions: next });
+                              }}
+                              placeholder="VD: trả góp dư nợ, vốn sẵn có..."
+                            />
+                          ) : (
+                            <input
+                              className="input mono"
+                              value={cond.value}
+                              placeholder={
+                                cond.operator === 'regex' ? 'VD: (otp|ma xac thuc)' : 'Nhập giá trị...'
+                              }
+                              onChange={(e) => {
+                                const next = [...editingRule.conditions];
+                                next[idx] = { ...cond, value: e.target.value };
+                                setEditingRule({ ...editingRule, conditions: next });
+                              }}
+                            />
+                          )}
+                          {regexErr && (
+                            <span style={{ fontSize: 11.5, color: 'var(--danger-ink)' }}>
+                              Regex không an toàn: {regexErr}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+
+                {/* And / Or buttons like Cloudflare */}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      setEditingRule({
+                        ...editingRule,
+                        match_mode: 'all',
+                        conditions: [
+                          ...editingRule.conditions,
+                          { id: uid('c'), field: 'body', operator: 'contains_any', value: '' },
+                        ],
+                      })
+                    }
+                  >
+                    + And (VÀ)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      setEditingRule({
+                        ...editingRule,
+                        match_mode: 'any',
+                        conditions: [
+                          ...editingRule.conditions,
+                          { id: uid('c'), field: 'body', operator: 'contains_any', value: '' },
+                        ],
+                      })
+                    }
+                  >
+                    + Or (HOẶC)
+                  </button>
+                </div>
+
+                {/* Live Expression Preview + Edit expression link */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Xem trước biểu thức (Expression Preview)</span>
+                    <button
+                      type="button"
+                      className="btn-link"
+                      style={{ fontSize: 12.5 }}
+                      onClick={() =>
+                        setEditingRule({
+                          ...editingRule,
+                          mode: 'expression',
+                          expression: editorPreview || '',
+                        })
+                      }
+                    >
+                      Chỉnh sửa biểu thức
+                    </button>
+                  </div>
+                  <pre
+                    className="code-block"
+                    style={{
+                      margin: 0,
+                      padding: '10px 12px',
+                      fontSize: 12,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {editorPreview || '(chưa có điều kiện)'}
+                  </pre>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)', textAlign: 'right' }}>
+                    {editorPreview.length} / {MAX_INBOUND_FILTER_VALUE_LEN} ký tự
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
+          {/* Options */}
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5 }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
               <input
@@ -470,10 +824,41 @@ export function InboundFilterRulesPanel({
                 checked={editingRule.fold_vi}
                 onChange={(e) => setEditingRule({ ...editingRule, fold_vi: e.target.checked })}
               />
-              Bỏ dấu tiếng Việt khi so khớp
+              Bỏ dấu tiếng Việt
             </label>
+          </div>
+
+          {/* Then take action... */}
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: 12,
+              background: 'var(--bg-subtle, var(--surface-subtle))',
+              border: '1px solid var(--border-subtle, var(--border))',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <span style={{ fontSize: 13.5, fontWeight: 600 }}>Hành động thực hiện...</span>
+            <select
+              className="input"
+              value={editingRule.action}
+              onChange={(e) =>
+                setEditingRule({ ...editingRule, action: e.target.value as InboundFilterAction })
+              }
+            >
+              {(Object.keys(ACTION_META) as InboundFilterAction[]).map((act) => (
+                <option key={act} value={act}>
+                  {ACTION_META[act].label}
+                </option>
+              ))}
+            </select>
+            <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+              {ACTION_META[editingRule.action].desc}
+            </span>
             {editingRule.action === 'skip' && (
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={Boolean(editingRule.drop_event)}
@@ -483,211 +868,6 @@ export function InboundFilterRulesPanel({
               </label>
             )}
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-            <div className="segmented" role="tablist" aria-label="Chế độ nhập điều kiện">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={editingRule.mode !== 'expression'}
-                className={editingRule.mode !== 'expression' ? 'is-active' : ''}
-                onClick={() => setEditingRule({ ...editingRule, mode: 'builder' })}
-              >
-                Dạng điều kiện
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={editingRule.mode === 'expression'}
-                className={editingRule.mode === 'expression' ? 'is-active' : ''}
-                onClick={() => setEditingRule({ ...editingRule, mode: 'expression' })}
-              >
-                Dạng Expression
-              </button>
-            </div>
-            {editingRule.mode !== 'expression' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-                <span>Khớp khi:</span>
-                <select
-                  className="input"
-                  style={{ width: 'auto' }}
-                  value={editingRule.match_mode}
-                  onChange={(e) =>
-                    setEditingRule({ ...editingRule, match_mode: e.target.value as 'all' | 'any' })
-                  }
-                >
-                  <option value="any">Bất kỳ điều kiện nào (HOẶC)</option>
-                  <option value="all">Tất cả điều kiện (VÀ)</option>
-                </select>
-              </div>
-            )}
-          </div>
-
-          {editingRule.mode === 'expression' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <textarea
-                className="input mono"
-                rows={3}
-                value={editingRule.expression || ''}
-                onChange={(e) => setEditingRule({ ...editingRule, expression: e.target.value })}
-                placeholder={'VD: (body contains "trả góp" or body contains "vay") and body not contains "số dư mới"'}
-              />
-              {editingRule.expression?.trim() && (() => {
-                const check = compileFilterExpression(editingRule.expression);
-                return check.ok ? (
-                  <span style={{ fontSize: 11.5, color: 'var(--success)' }}>Biểu thức hợp lệ.</span>
-                ) : (
-                  <span style={{ fontSize: 11.5, color: 'var(--danger-ink)' }}>Lỗi cú pháp: {check.error}</span>
-                );
-              })()}
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-                <span>Trường: <code>sender</code>, <code>title</code>, <code>body</code>, <code>channel</code>, <code>raw</code></span>
-                <span>• Toán tử: <code>contains</code>, <code>not contains</code>, <code>equals</code>, <code>starts_with</code>, <code>matches</code></span>
-                <span>• Nối: <code>and</code>, <code>or</code>, <code>(...)</code></span>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() =>
-                    setEditingRule({
-                      ...editingRule,
-                      expression: 'body contains "trả góp" or body contains "vốn sẵn có"',
-                    })
-                  }
-                >
-                  Mẫu 1: Vay / trả góp
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() =>
-                    setEditingRule({
-                      ...editingRule,
-                      expression: 'title contains "khuyến mãi" and body not contains "giao dịch thành công"',
-                    })
-                  }
-                >
-                  Mẫu 2: KM trừ GD thật
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {editingRule.conditions.map((cond, idx) => {
-                const regexErr =
-                  cond.operator === 'regex' && cond.value.trim()
-                    ? validateFilterConditionRegex(cond.value).error
-                    : null;
-                return (
-                  <div key={cond.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-                      <select
-                        className="input"
-                        style={{ width: 170 }}
-                        value={cond.field}
-                        onChange={(e) => {
-                          const next = [...editingRule.conditions];
-                          next[idx] = { ...cond, field: e.target.value as InboundFilterField };
-                          setEditingRule({ ...editingRule, conditions: next });
-                        }}
-                      >
-                        {(Object.keys(FIELD_LABELS) as InboundFilterField[]).map((f) => (
-                          <option key={f} value={f}>
-                            {FIELD_LABELS[f]}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        className="input"
-                        style={{ width: 175 }}
-                        value={cond.operator}
-                        onChange={(e) => {
-                          const next = [...editingRule.conditions];
-                          next[idx] = { ...cond, operator: e.target.value as InboundFilterOperator };
-                          setEditingRule({ ...editingRule, conditions: next });
-                        }}
-                      >
-                        {(Object.keys(OP_LABELS) as InboundFilterOperator[]).map((op) => (
-                          <option key={op} value={op}>
-                            {OP_LABELS[op]}
-                          </option>
-                        ))}
-                      </select>
-                      {cond.operator === 'contains_any' ? (
-                        <textarea
-                          className="input"
-                          rows={3}
-                          style={{ flex: 1, minWidth: 220 }}
-                          value={cond.value}
-                          placeholder="Mỗi từ khóa 1 dòng hoặc ngăn cách dấu phẩy — không cần gõ () hay |"
-                          onChange={(e) => {
-                            const next = [...editingRule.conditions];
-                            next[idx] = { ...cond, value: e.target.value };
-                            setEditingRule({ ...editingRule, conditions: next });
-                          }}
-                        />
-                      ) : (
-                        <input
-                          className="input mono"
-                          style={{ flex: 1, minWidth: 200 }}
-                          value={cond.value}
-                          placeholder={cond.operator === 'regex' ? 'VD: (tu khoa 1|tu khoa 2)' : 'Nhập từ khóa...'}
-                          onChange={(e) => {
-                            const next = [...editingRule.conditions];
-                            next[idx] = { ...cond, value: e.target.value };
-                            setEditingRule({ ...editingRule, conditions: next });
-                          }}
-                        />
-                      )}
-                      {editingRule.conditions.length > 1 && (
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          aria-label="Xóa điều kiện"
-                          onClick={() =>
-                            setEditingRule({
-                              ...editingRule,
-                              conditions: editingRule.conditions.filter((_, i) => i !== idx),
-                            })
-                          }
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                    {cond.operator === 'contains_any' && (
-                      <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-                        Đang nhận <strong>{splitKeywordList(cond.value).length}</strong> từ khóa (ngăn cách bằng xuống dòng hoặc dấu phẩy, không cần <code>()|</code>).
-                      </span>
-                    )}
-                    {regexErr && (
-                      <span style={{ fontSize: 11.5, color: 'var(--danger-ink)' }}>
-                        Regex không an toàn: {regexErr}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() =>
-                    setEditingRule({
-                      ...editingRule,
-                      conditions: [
-                        ...editingRule.conditions,
-                        { id: uid('c'), field: 'raw', operator: 'contains_any', value: '' },
-                      ],
-                    })
-                  }
-                >
-                  <Plus size={12} /> Thêm điều kiện
-                </button>
-              </div>
-            </div>
-          )}
 
           {isBroadFilterRule(editingRule) && (
             <div
@@ -703,7 +883,7 @@ export function InboundFilterRulesPanel({
             >
               <AlertTriangle size={14} aria-hidden="true" />
               <span>
-                Quy tắc này khá rộng — cân nhắc kết hợp thêm điều kiện <strong>Người gửi</strong> hoặc bật chế độ{' '}
+                Quy tắc này khá rộng — cân nhắc thêm điều kiện <strong>Không chứa</strong> hoặc dùng{' '}
                 <strong>Ghi log thử</strong> trước khi chặn thật.
               </span>
             </div>
@@ -748,6 +928,7 @@ export function InboundFilterRulesPanel({
                   {rule.action === 'skip' && rule.drop_event && (
                     <span className="badge badge-info">Không lưu DB</span>
                   )}
+                  {rule.mode === 'expression' && <span className="tag-chip">Expression</span>}
                   {rule.is_default && <span className="tag-chip">Mặc định</span>}
                   {hits > 0 && (
                     <span className="pill is-ok" style={{ fontSize: 11 }}>
@@ -831,7 +1012,7 @@ export function InboundFilterRulesPanel({
             className="input"
             value={simSender}
             onChange={(e) => setSimSender(e.target.value)}
-            placeholder="Người gửi / App (vd: TPBank Mobile)"
+            placeholder="Người gửi / App (vd: HSBC Vietnam)"
           />
           <select className="input" value={simChannel} onChange={(e) => setSimChannel(e.target.value)}>
             <option value="webhook">webhook</option>
