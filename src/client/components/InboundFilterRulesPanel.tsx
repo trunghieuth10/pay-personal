@@ -16,6 +16,8 @@ import { api } from '../api';
 import type { AppSettings } from '../../shared/types';
 import {
   buildMacroDroidExcludeRegex,
+  compileFilterExpression,
+  splitKeywordList,
   DEFAULT_INBOUND_FILTER_CONFIG,
   evaluateInboundFilter,
   isBroadFilterRule,
@@ -27,6 +29,7 @@ import {
   type InboundFilterConfig,
   type InboundFilterField,
   type InboundFilterOperator,
+  type InboundFilterRuleMode,
   type InboundFilterRule,
 } from '../../shared/inbound-filter';
 import { CopyButton, useToast } from './Toast';
@@ -48,6 +51,7 @@ const FIELD_LABELS: Record<InboundFilterField, string> = {
 
 const OP_LABELS: Record<InboundFilterOperator, string> = {
   contains: 'Chứa',
+  contains_any: 'Chứa 1 trong các từ',
   not_contains: 'Không chứa',
   equals: 'Bằng chính xác',
   starts_with: 'Bắt đầu bằng',
@@ -85,10 +89,19 @@ function uid(prefix: string): string {
 }
 
 function summarizeConditions(rule: InboundFilterRule): string {
+  if (rule.mode === 'expression' && rule.expression?.trim()) {
+    return `Expression: ${rule.expression.trim()}`;
+  }
   if (rule.conditions.length === 0) return 'Chưa có điều kiện';
   const joiner = rule.match_mode === 'all' ? ' VÀ ' : ' HOẶC ';
   return rule.conditions
     .map((c) => {
+      if (c.operator === 'contains_any') {
+        const kws = splitKeywordList(c.value);
+        const preview = kws.slice(0, 5).join(', ');
+        const more = kws.length > 5 ? ` (+${kws.length - 5} từ)` : '';
+        return `${FIELD_LABELS[c.field]}: ${preview}${more}`;
+      }
       const val = c.value.length > 48 ? `${c.value.slice(0, 48)}…` : c.value;
       return `${FIELD_LABELS[c.field]} ${OP_LABELS[c.operator].toLowerCase()} "${val}"`;
     })
@@ -268,7 +281,9 @@ export function InboundFilterRulesPanel({
       match_mode: 'any',
       case_insensitive: true,
       fold_vi: true,
-      conditions: [{ id: uid('c'), field: 'raw', operator: 'contains', value: '' }],
+      mode: 'builder',
+      expression: '',
+      conditions: [{ id: uid('c'), field: 'raw', operator: 'contains_any', value: '' }],
     });
     setIsNewRule(true);
   };
@@ -280,26 +295,46 @@ export function InboundFilterRulesPanel({
       notify('Vui lòng nhập tên quy tắc', 'error');
       return;
     }
-    const cleanConds = editingRule.conditions.filter((c) => c.value.trim().length > 0);
-    if (cleanConds.length === 0) {
-      notify('Vui lòng thêm ít nhất 1 điều kiện có giá trị', 'error');
-      return;
-    }
-    for (const c of cleanConds) {
-      if (c.operator === 'regex') {
-        const check = validateFilterConditionRegex(c.value);
-        if (!check.ok) {
-          notify(`Regex không hợp lệ: ${check.error}`, 'error');
-          return;
+    const mode: InboundFilterRuleMode = editingRule.mode === 'expression' ? 'expression' : 'builder';
+    let finalized: InboundFilterRule;
+    if (mode === 'expression') {
+      const expr = (editingRule.expression || '').trim();
+      const check = compileFilterExpression(expr);
+      if (!check.ok) {
+        notify(`Biểu thức không hợp lệ: ${check.error}`, 'error');
+        return;
+      }
+      finalized = {
+        ...editingRule,
+        name: cleanName,
+        mode: 'expression',
+        expression: expr,
+        drop_event: editingRule.action === 'skip' ? Boolean(editingRule.drop_event) : false,
+      };
+    } else {
+      const cleanConds = editingRule.conditions.filter((c) => c.value.trim().length > 0);
+      if (cleanConds.length === 0) {
+        notify('Vui lòng thêm ít nhất 1 điều kiện có giá trị', 'error');
+        return;
+      }
+      for (const c of cleanConds) {
+        if (c.operator === 'regex') {
+          const check = validateFilterConditionRegex(c.value);
+          if (!check.ok) {
+            notify(`Regex không hợp lệ: ${check.error}`, 'error');
+            return;
+          }
         }
       }
+      finalized = {
+        ...editingRule,
+        name: cleanName,
+        mode: 'builder',
+        expression: '',
+        conditions: cleanConds.map((c) => ({ ...c, value: c.value.trim() })),
+        drop_event: editingRule.action === 'skip' ? Boolean(editingRule.drop_event) : false,
+      };
     }
-    const finalized: InboundFilterRule = {
-      ...editingRule,
-      name: cleanName,
-      conditions: cleanConds.map((c) => ({ ...c, value: c.value.trim() })),
-      drop_event: editingRule.action === 'skip' ? Boolean(editingRule.drop_event) : false,
-    };
     if (isNewRule) {
       markDirty({ ...config, rules: [finalized, ...config.rules] });
     } else {
@@ -449,115 +484,210 @@ export function InboundFilterRulesPanel({
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
-            <span>Khớp khi:</span>
-            <select
-              className="input"
-              style={{ width: 'auto' }}
-              value={editingRule.match_mode}
-              onChange={(e) =>
-                setEditingRule({ ...editingRule, match_mode: e.target.value as 'all' | 'any' })
-              }
-            >
-              <option value="any">Bất kỳ điều kiện nào (HOẶC / OR)</option>
-              <option value="all">Tất cả điều kiện (VÀ / AND)</option>
-            </select>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {editingRule.conditions.map((cond, idx) => {
-              const regexErr =
-                cond.operator === 'regex' && cond.value.trim()
-                  ? validateFilterConditionRegex(cond.value).error
-                  : null;
-              return (
-                <div key={cond.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <select
-                      className="input"
-                      style={{ width: 170 }}
-                      value={cond.field}
-                      onChange={(e) => {
-                        const next = [...editingRule.conditions];
-                        next[idx] = { ...cond, field: e.target.value as InboundFilterField };
-                        setEditingRule({ ...editingRule, conditions: next });
-                      }}
-                    >
-                      {(Object.keys(FIELD_LABELS) as InboundFilterField[]).map((f) => (
-                        <option key={f} value={f}>
-                          {FIELD_LABELS[f]}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      className="input"
-                      style={{ width: 145 }}
-                      value={cond.operator}
-                      onChange={(e) => {
-                        const next = [...editingRule.conditions];
-                        next[idx] = { ...cond, operator: e.target.value as InboundFilterOperator };
-                        setEditingRule({ ...editingRule, conditions: next });
-                      }}
-                    >
-                      {(Object.keys(OP_LABELS) as InboundFilterOperator[]).map((op) => (
-                        <option key={op} value={op}>
-                          {OP_LABELS[op]}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      className="input mono"
-                      style={{ flex: 1, minWidth: 200 }}
-                      value={cond.value}
-                      placeholder={cond.operator === 'regex' ? '(tu khoa 1|tu khoa 2)' : 'Nhập từ khóa...'}
-                      onChange={(e) => {
-                        const next = [...editingRule.conditions];
-                        next[idx] = { ...cond, value: e.target.value };
-                        setEditingRule({ ...editingRule, conditions: next });
-                      }}
-                    />
-                    {editingRule.conditions.length > 1 && (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label="Xóa điều kiện"
-                        onClick={() =>
-                          setEditingRule({
-                            ...editingRule,
-                            conditions: editingRule.conditions.filter((_, i) => i !== idx),
-                          })
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </div>
-                  {regexErr && (
-                    <span style={{ fontSize: 11.5, color: 'var(--danger-ink)' }}>
-                      Regex không an toàn: {regexErr}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-            <div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div className="segmented" role="tablist" aria-label="Chế độ nhập điều kiện">
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() =>
-                  setEditingRule({
-                    ...editingRule,
-                    conditions: [
-                      ...editingRule.conditions,
-                      { id: uid('c'), field: 'raw', operator: 'contains', value: '' },
-                    ],
-                  })
-                }
+                role="tab"
+                aria-selected={editingRule.mode !== 'expression'}
+                className={editingRule.mode !== 'expression' ? 'is-active' : ''}
+                onClick={() => setEditingRule({ ...editingRule, mode: 'builder' })}
               >
-                <Plus size={12} /> Thêm điều kiện
+                Dạng điều kiện
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editingRule.mode === 'expression'}
+                className={editingRule.mode === 'expression' ? 'is-active' : ''}
+                onClick={() => setEditingRule({ ...editingRule, mode: 'expression' })}
+              >
+                Dạng Expression
               </button>
             </div>
+            {editingRule.mode !== 'expression' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                <span>Khớp khi:</span>
+                <select
+                  className="input"
+                  style={{ width: 'auto' }}
+                  value={editingRule.match_mode}
+                  onChange={(e) =>
+                    setEditingRule({ ...editingRule, match_mode: e.target.value as 'all' | 'any' })
+                  }
+                >
+                  <option value="any">Bất kỳ điều kiện nào (HOẶC)</option>
+                  <option value="all">Tất cả điều kiện (VÀ)</option>
+                </select>
+              </div>
+            )}
           </div>
+
+          {editingRule.mode === 'expression' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <textarea
+                className="input mono"
+                rows={3}
+                value={editingRule.expression || ''}
+                onChange={(e) => setEditingRule({ ...editingRule, expression: e.target.value })}
+                placeholder={'VD: (body contains "trả góp" or body contains "vay") and body not contains "số dư mới"'}
+              />
+              {editingRule.expression?.trim() && (() => {
+                const check = compileFilterExpression(editingRule.expression);
+                return check.ok ? (
+                  <span style={{ fontSize: 11.5, color: 'var(--success)' }}>Biểu thức hợp lệ.</span>
+                ) : (
+                  <span style={{ fontSize: 11.5, color: 'var(--danger-ink)' }}>Lỗi cú pháp: {check.error}</span>
+                );
+              })()}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                <span>Trường: <code>sender</code>, <code>title</code>, <code>body</code>, <code>channel</code>, <code>raw</code></span>
+                <span>• Toán tử: <code>contains</code>, <code>not contains</code>, <code>equals</code>, <code>starts_with</code>, <code>matches</code></span>
+                <span>• Nối: <code>and</code>, <code>or</code>, <code>(...)</code></span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    setEditingRule({
+                      ...editingRule,
+                      expression: 'body contains "trả góp" or body contains "vốn sẵn có"',
+                    })
+                  }
+                >
+                  Mẫu 1: Vay / trả góp
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    setEditingRule({
+                      ...editingRule,
+                      expression: 'title contains "khuyến mãi" and body not contains "giao dịch thành công"',
+                    })
+                  }
+                >
+                  Mẫu 2: KM trừ GD thật
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {editingRule.conditions.map((cond, idx) => {
+                const regexErr =
+                  cond.operator === 'regex' && cond.value.trim()
+                    ? validateFilterConditionRegex(cond.value).error
+                    : null;
+                return (
+                  <div key={cond.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                      <select
+                        className="input"
+                        style={{ width: 170 }}
+                        value={cond.field}
+                        onChange={(e) => {
+                          const next = [...editingRule.conditions];
+                          next[idx] = { ...cond, field: e.target.value as InboundFilterField };
+                          setEditingRule({ ...editingRule, conditions: next });
+                        }}
+                      >
+                        {(Object.keys(FIELD_LABELS) as InboundFilterField[]).map((f) => (
+                          <option key={f} value={f}>
+                            {FIELD_LABELS[f]}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        className="input"
+                        style={{ width: 175 }}
+                        value={cond.operator}
+                        onChange={(e) => {
+                          const next = [...editingRule.conditions];
+                          next[idx] = { ...cond, operator: e.target.value as InboundFilterOperator };
+                          setEditingRule({ ...editingRule, conditions: next });
+                        }}
+                      >
+                        {(Object.keys(OP_LABELS) as InboundFilterOperator[]).map((op) => (
+                          <option key={op} value={op}>
+                            {OP_LABELS[op]}
+                          </option>
+                        ))}
+                      </select>
+                      {cond.operator === 'contains_any' ? (
+                        <textarea
+                          className="input"
+                          rows={3}
+                          style={{ flex: 1, minWidth: 220 }}
+                          value={cond.value}
+                          placeholder="Mỗi từ khóa 1 dòng hoặc ngăn cách dấu phẩy — không cần gõ () hay |"
+                          onChange={(e) => {
+                            const next = [...editingRule.conditions];
+                            next[idx] = { ...cond, value: e.target.value };
+                            setEditingRule({ ...editingRule, conditions: next });
+                          }}
+                        />
+                      ) : (
+                        <input
+                          className="input mono"
+                          style={{ flex: 1, minWidth: 200 }}
+                          value={cond.value}
+                          placeholder={cond.operator === 'regex' ? 'VD: (tu khoa 1|tu khoa 2)' : 'Nhập từ khóa...'}
+                          onChange={(e) => {
+                            const next = [...editingRule.conditions];
+                            next[idx] = { ...cond, value: e.target.value };
+                            setEditingRule({ ...editingRule, conditions: next });
+                          }}
+                        />
+                      )}
+                      {editingRule.conditions.length > 1 && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          aria-label="Xóa điều kiện"
+                          onClick={() =>
+                            setEditingRule({
+                              ...editingRule,
+                              conditions: editingRule.conditions.filter((_, i) => i !== idx),
+                            })
+                          }
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                    {cond.operator === 'contains_any' && (
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                        Đang nhận <strong>{splitKeywordList(cond.value).length}</strong> từ khóa (ngăn cách bằng xuống dòng hoặc dấu phẩy, không cần <code>()|</code>).
+                      </span>
+                    )}
+                    {regexErr && (
+                      <span style={{ fontSize: 11.5, color: 'var(--danger-ink)' }}>
+                        Regex không an toàn: {regexErr}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    setEditingRule({
+                      ...editingRule,
+                      conditions: [
+                        ...editingRule.conditions,
+                        { id: uid('c'), field: 'raw', operator: 'contains_any', value: '' },
+                      ],
+                    })
+                  }
+                >
+                  <Plus size={12} /> Thêm điều kiện
+                </button>
+              </div>
+            </div>
+          )}
 
           {isBroadFilterRule(editingRule) && (
             <div

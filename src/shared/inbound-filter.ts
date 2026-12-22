@@ -1,9 +1,16 @@
 import { validateSafeRegex } from './universal-parser';
 
 export type InboundFilterField = 'sender' | 'subject' | 'body' | 'channel' | 'raw';
-export type InboundFilterOperator = 'contains' | 'not_contains' | 'equals' | 'starts_with' | 'regex';
+export type InboundFilterOperator =
+  | 'contains'
+  | 'contains_any'
+  | 'not_contains'
+  | 'equals'
+  | 'starts_with'
+  | 'regex';
 export type InboundFilterAction = 'skip' | 'skip_ai' | 'allow' | 'log';
 export type InboundFilterMatchMode = 'all' | 'any';
+export type InboundFilterRuleMode = 'builder' | 'expression';
 
 export interface InboundFilterCondition {
   id: string;
@@ -20,6 +27,8 @@ export interface InboundFilterRule {
   /** Chỉ áp dụng khi action === 'skip': nếu true thì bỏ hẳn, không ghi dòng skipped vào inbound_events (0 D1 write). */
   drop_event?: boolean;
   match_mode: InboundFilterMatchMode;
+  mode?: InboundFilterRuleMode;
+  expression?: string;
   case_insensitive: boolean;
   fold_vi: boolean;
   conditions: InboundFilterCondition[];
@@ -50,7 +59,7 @@ export interface InboundFilterEvalResult {
 
 export const MAX_INBOUND_FILTER_RULES = 50;
 export const MAX_INBOUND_FILTER_CONDITIONS = 10;
-export const MAX_INBOUND_FILTER_VALUE_LEN = 1024;
+export const MAX_INBOUND_FILTER_VALUE_LEN = 2000;
 export const MAX_INBOUND_FILTER_JSON_LEN = 64_000;
 
 export function foldViForFilter(input: string): string {
@@ -70,6 +79,17 @@ function makeCond(
   return { id, field, operator, value };
 }
 
+export function splitKeywordList(raw: string): string[] {
+  return String(raw || '')
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 6 nhóm quy tắc lọc mặc định theo LOẠI spam (không gắn cứng tên ngân hàng).
+ * Dùng toán tử `contains_any` (ngăn cách dòng/dấu phẩy) để người dùng đọc và sửa dễ dàng, không cần nhớ cú pháp `()|`.
+ */
 export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
   {
     id: 'default_otp_security',
@@ -78,6 +98,7 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
     action: 'skip',
     drop_event: false,
     match_mode: 'any',
+    mode: 'builder',
     case_insensitive: true,
     fold_vi: true,
     is_default: true,
@@ -85,24 +106,40 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
       makeCond(
         'c_otp_1',
         'raw',
-        'regex',
-        '(otp|ma xac thuc|verification code|security code|one-time password|khong chia se|do not share|never share|login alert|new sign-in)',
+        'contains_any',
+        [
+          'otp',
+          'mã xác thực',
+          'verification code',
+          'security code',
+          'one-time password',
+          'không chia sẻ',
+          'do not share',
+          'never share',
+          'login alert',
+          'new sign-in',
+        ].join('\n'),
       ),
     ],
   },
   {
-    id: 'default_tpbank_share',
-    name: 'TPBank chia sẻ biến động số dư',
+    id: 'default_balance_share',
+    name: 'Chia sẻ biến động số dư',
     enabled: true,
     action: 'skip',
     drop_event: false,
-    match_mode: 'all',
+    match_mode: 'any',
+    mode: 'builder',
     case_insensitive: true,
     fold_vi: true,
     is_default: true,
     conditions: [
-      makeCond('c_tpb_1', 'sender', 'contains', 'tpbank'),
-      makeCond('c_tpb_2', 'raw', 'contains', 'chia se bien dong so du'),
+      makeCond(
+        'c_share_1',
+        'raw',
+        'contains_any',
+        ['chia sẻ biến động số dư', 'chia se bien dong so du', 'chia sẻ giao dịch'].join('\n'),
+      ),
     ],
   },
   {
@@ -112,6 +149,7 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
     action: 'skip',
     drop_event: false,
     match_mode: 'any',
+    mode: 'builder',
     case_insensitive: true,
     fold_vi: true,
     is_default: true,
@@ -119,24 +157,60 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
       makeCond(
         'c_promo_1',
         'raw',
-        'regex',
-        '(kham pha ngay|xem ngay|explore now|learn more|apply now|quay so|lucky draw|tang den|tang toi|tang phi|giam den|giam toi|flash sale|san ve|rinh ve|viezone|cashback up to|hoan toi|hoan den|hoan tien den|hoan tien toi|hoan tien len den|uu dai|khuyen mai|voucher|ma giam|dat phong|kiem tien|tien trieu|gioi thieu ban be|dung bo lo)',
-      ),
-      makeCond(
-        'c_promo_2',
-        'raw',
-        'regex',
-        '(the ap dung|thoi gian chuong trinh|thoi gian uu dai|them data|goi cuoc|than so hoc|mo khoa van menh|khong phai giao dich)',
+        'contains_any',
+        [
+          'khám phá ngay',
+          'xem ngay',
+          'explore now',
+          'learn more',
+          'apply now',
+          'quay số',
+          'lucky draw',
+          'tặng đến',
+          'tặng tới',
+          'tặng phí',
+          'giảm đến',
+          'giảm tới',
+          'flash sale',
+          'săn vé',
+          'rinh vé',
+          'viezone',
+          'nhận ngay 01 vé',
+          'cashback up to',
+          'hoàn tới',
+          'hoàn đến',
+          'hoàn tiền đến',
+          'hoàn tiền tới',
+          'hoàn tiền lên đến',
+          'ưu đãi',
+          'khuyến mãi',
+          'voucher',
+          'mã giảm',
+          'đặt phòng',
+          'kiếm tiền',
+          'tiền triệu',
+          'giới thiệu bạn bè',
+          'đừng bỏ lỡ',
+          'thẻ áp dụng',
+          'thời gian chương trình',
+          'thời gian ưu đãi',
+          'thêm data',
+          'gói cước',
+          'thần số học',
+          'mở khóa vận mệnh',
+          'không phải giao dịch',
+        ].join('\n'),
       ),
     ],
   },
   {
     id: 'default_loans_cards_loyalty',
-    name: 'Mời vay, mở thẻ & tích điểm',
+    name: 'Mời vay, trả góp, mở thẻ & tích điểm',
     enabled: true,
     action: 'skip',
     drop_event: false,
     match_mode: 'any',
+    mode: 'builder',
     case_insensitive: true,
     fold_vi: true,
     is_default: true,
@@ -144,14 +218,31 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
       makeCond(
         'c_loan_1',
         'raw',
-        'regex',
-        '(von san co|lai chi tu|phe duyet tu dong|can tien truoc ngay luong|rut tien mat 0 phi|mo the|dung the|tien le sinh loi|tien cua ban van dang|sinh loi nhan tenh|tich diem|starpoint|thuong ngay|nhan qua|mo tai khoan chung khoan)',
-      ),
-      makeCond(
-        'c_loan_2',
-        'raw',
-        'regex',
-        '(vao app|chuyen khoan ngay|mo app ngay)',
+        'contains_any',
+        [
+          'vốn sẵn có',
+          'chi tiêu linh hoạt',
+          'lãi chỉ từ',
+          'phê duyệt tự động',
+          'nhận tư vấn ngay',
+          'cần tiền trước ngày lương',
+          'rút tiền mặt 0 phí',
+          'trả góp dư nợ',
+          'cơ hội trả góp',
+          'mở thẻ',
+          'dùng thẻ',
+          'tiền lẻ sinh lời',
+          'tiền của bạn vẫn đang',
+          'sinh lời nhàn tênh',
+          'tích điểm',
+          'starpoint',
+          'thưởng ngay',
+          'nhận quà',
+          'mở tài khoản chứng khoán',
+          'vào app',
+          'chuyển khoản ngay',
+          'mở app ngay',
+        ].join('\n'),
       ),
     ],
   },
@@ -162,6 +253,7 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
     action: 'skip',
     drop_event: false,
     match_mode: 'any',
+    mode: 'builder',
     case_insensitive: true,
     fold_vi: true,
     is_default: true,
@@ -169,8 +261,20 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
       makeCond(
         'c_due_1',
         'raw',
-        'regex',
-        '(den ky thanh toan|bill due|payment due|declined|unsuccessful|giao dich khong the thuc hien|tom tat sao ke the tin dung|chua xem bao cao|dieu chinh chi tieu|monthly report|spending report)',
+        'contains_any',
+        [
+          'đến kỳ thanh toán',
+          'bill due',
+          'payment due',
+          'declined',
+          'unsuccessful',
+          'giao dịch không thể thực hiện',
+          'tóm tắt sao kê thẻ tín dụng',
+          'chưa xem báo cáo',
+          'điều chỉnh chi tiêu',
+          'monthly report',
+          'spending report',
+        ].join('\n'),
       ),
     ],
   },
@@ -181,11 +285,17 @@ export const DEFAULT_INBOUND_FILTER_RULES: InboundFilterRule[] = [
     action: 'skip',
     drop_event: false,
     match_mode: 'any',
+    mode: 'builder',
     case_insensitive: true,
     fold_vi: true,
     is_default: true,
     conditions: [
-      makeCond('c_maint_1', 'raw', 'regex', '(nang cap he thong|bao tri|gian doan)'),
+      makeCond(
+        'c_maint_1',
+        'raw',
+        'contains_any',
+        ['nâng cấp hệ thống', 'bảo trì', 'gián đoạn'].join('\n'),
+      ),
     ],
   },
 ];
@@ -196,7 +306,14 @@ export const DEFAULT_INBOUND_FILTER_CONFIG: InboundFilterConfig = {
 };
 
 const VALID_FIELDS = new Set<InboundFilterField>(['sender', 'subject', 'body', 'channel', 'raw']);
-const VALID_OPS = new Set<InboundFilterOperator>(['contains', 'not_contains', 'equals', 'starts_with', 'regex']);
+const VALID_OPS = new Set<InboundFilterOperator>([
+  'contains',
+  'contains_any',
+  'not_contains',
+  'equals',
+  'starts_with',
+  'regex',
+]);
 const VALID_ACTIONS = new Set<InboundFilterAction>(['skip', 'skip_ai', 'allow', 'log']);
 
 function sanitizeId(raw: unknown, fallback: string): string {
@@ -244,6 +361,9 @@ export function sanitizeInboundFilterConfig(raw: unknown): InboundFilterConfig {
       ? (ro.action as InboundFilterAction)
       : 'skip';
     const match_mode: InboundFilterMatchMode = ro.match_mode === 'all' ? 'all' : 'any';
+    const mode: InboundFilterRuleMode = ro.mode === 'expression' ? 'expression' : 'builder';
+    const expression =
+      typeof ro.expression === 'string' ? ro.expression.trim().slice(0, MAX_INBOUND_FILTER_VALUE_LEN) : undefined;
     const case_insensitive = typeof ro.case_insensitive === 'boolean' ? ro.case_insensitive : true;
     const fold_vi = typeof ro.fold_vi === 'boolean' ? ro.fold_vi : true;
     const ruleEnabled = typeof ro.enabled === 'boolean' ? ro.enabled : true;
@@ -279,6 +399,8 @@ export function sanitizeInboundFilterConfig(raw: unknown): InboundFilterConfig {
       action,
       drop_event,
       match_mode,
+      mode,
+      expression,
       case_insensitive,
       fold_vi,
       conditions,
@@ -291,9 +413,7 @@ export function sanitizeInboundFilterConfig(raw: unknown): InboundFilterConfig {
 
 export function parseInboundFilterConfig(json: string | null | undefined): InboundFilterConfig {
   const raw = typeof json === 'string' ? json.trim() : '';
-  if (!raw) {
-    return sanitizeInboundFilterConfig(null);
-  }
+  if (!raw) return sanitizeInboundFilterConfig(null);
   try {
     return sanitizeInboundFilterConfig(JSON.parse(raw));
   } catch {
@@ -320,10 +440,14 @@ export function validateFilterConditionRegex(value: string): { ok: boolean; erro
 
 export function isBroadFilterRule(rule: InboundFilterRule): boolean {
   if (rule.action !== 'skip') return false;
+  if (rule.mode === 'expression') return false;
   if (rule.conditions.length !== 1) return false;
   const c = rule.conditions[0];
   if (c.field !== 'raw' && c.field !== 'body' && c.field !== 'subject') return false;
   if (c.operator === 'contains' && c.value.trim().length < 4) return true;
+  if (c.operator === 'contains_any') {
+    return splitKeywordList(c.value).some((kw) => kw.length < 3);
+  }
   if (c.operator === 'regex') {
     const folded = foldViForFilter(c.value).toLowerCase();
     return /\b(giao dich|thanh toan|chuyen khoan|vnd|so du)\b/.test(folded) && !/khong|thieu|bo lo|den ky/.test(folded);
@@ -384,6 +508,11 @@ function matchCondition(
     if (!re) return false;
     return re.test(haystack);
   }
+  if (cond.operator === 'contains_any') {
+    const keywords = splitKeywordList(cond.value);
+    if (keywords.length === 0) return false;
+    return keywords.some((kw) => haystack.includes(normalizeForCompare(kw, caseInsensitive, foldVi)));
+  }
   const needle = normalizeForCompare(cond.value, caseInsensitive, foldVi);
   if (!needle) return false;
   if (cond.operator === 'contains') return haystack.includes(needle);
@@ -391,6 +520,232 @@ function matchCondition(
   if (cond.operator === 'equals') return haystack.trim() === needle.trim();
   if (cond.operator === 'starts_with') return haystack.trimStart().startsWith(needle);
   return false;
+}
+
+// --- Safe Cloudflare-style Expression Parser ---
+// Supports: sender|subject|title|body|channel|raw, operators: contains, not contains, equals, starts_with, matches (regex),
+// logical: and, or, parentheses (...), quoted strings "..." or '...'
+type ExprToken =
+  | { type: 'lparen' }
+  | { type: 'rparen' }
+  | { type: 'and' }
+  | { type: 'or' }
+  | { type: 'not' }
+  | { type: 'word'; value: string }
+  | { type: 'string'; value: string };
+
+type ExprNode =
+  | { kind: 'cond'; cond: InboundFilterCondition }
+  | { kind: 'and'; left: ExprNode; right: ExprNode }
+  | { kind: 'or'; left: ExprNode; right: ExprNode };
+
+function tokenizeExpression(expr: string): { ok: true; tokens: ExprToken[] } | { ok: false; error: string } {
+  const tokens: ExprToken[] = [];
+  let i = 0;
+  const s = String(expr || '');
+  while (i < s.length) {
+    const ch = s[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '(') {
+      tokens.push({ type: 'lparen' });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ type: 'rparen' });
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      let val = '';
+      let closed = false;
+      while (i < s.length) {
+        if (s[i] === '\\' && i + 1 < s.length) {
+          val += s[i + 1];
+          i += 2;
+          continue;
+        }
+        if (s[i] === quote) {
+          closed = true;
+          i++;
+          break;
+        }
+        val += s[i];
+        i++;
+      }
+      if (!closed) return { ok: false, error: 'Thiếu dấu ngoặc kép đóng chuỗi.' };
+      tokens.push({ type: 'string', value: val });
+      continue;
+    }
+    let word = '';
+    while (i < s.length && !/[\s()"']/.test(s[i])) {
+      word += s[i];
+      i++;
+    }
+    const lower = word.toLowerCase();
+    if (lower === 'and' || lower === '&&') tokens.push({ type: 'and' });
+    else if (lower === 'or' || lower === '||') tokens.push({ type: 'or' });
+    else if (lower === 'not') tokens.push({ type: 'not' });
+    else tokens.push({ type: 'word', value: word });
+  }
+  return { ok: true, tokens };
+}
+
+function mapExprField(raw: string): InboundFilterField | null {
+  const f = raw.toLowerCase();
+  if (f === 'sender' || f === 'app') return 'sender';
+  if (f === 'subject' || f === 'title') return 'subject';
+  if (f === 'body' || f === 'text' || f === 'message') return 'body';
+  if (f === 'channel') return 'channel';
+  if (f === 'raw' || f === 'all') return 'raw';
+  return null;
+}
+
+export function compileFilterExpression(
+  expression: string,
+): { ok: true; ast: ExprNode } | { ok: false; error: string } {
+  const trimmed = String(expression || '').trim();
+  if (!trimmed) return { ok: false, error: 'Biểu thức không được để trống.' };
+  const tokRes = tokenizeExpression(trimmed);
+  if (!tokRes.ok) return tokRes;
+  const tokens = tokRes.tokens;
+  let pos = 0;
+
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  function parsePrimary(): { ok: true; node: ExprNode } | { ok: false; error: string } {
+    const t = peek();
+    if (!t) return { ok: false, error: 'Biểu thức bị kết thúc sớm.' };
+    if (t.type === 'lparen') {
+      consume();
+      const inner = parseOr();
+      if (!inner.ok) return inner;
+      const close = peek();
+      if (!close || close.type !== 'rparen') {
+        return { ok: false, error: 'Thiếu dấu đóng ngoặc ")".' };
+      }
+      consume();
+      return inner;
+    }
+    if (t.type !== 'word') {
+      return { ok: false, error: 'Mong đợi tên trường (sender, title, body, channel, raw).' };
+    }
+    const field = mapExprField(t.value);
+    if (!field) {
+      return {
+        ok: false,
+        error: `Trường "${t.value}" không hợp lệ. Dùng: sender, title, body, channel hoặc raw.`,
+      };
+    }
+    consume();
+
+    let negated = false;
+    if (peek()?.type === 'not') {
+      negated = true;
+      consume();
+    }
+    const opTok = consume();
+    if (!opTok || opTok.type !== 'word') {
+      return { ok: false, error: `Thiếu toán tử sau "${t.value}". Dùng: contains, equals, starts_with, matches.` };
+    }
+    const opRaw = opTok.value.toLowerCase();
+    let operator: InboundFilterOperator | null = null;
+    if (opRaw === 'contains') operator = negated ? 'not_contains' : 'contains';
+    else if (opRaw === 'contains_any' || opRaw === 'in') operator = 'contains_any';
+    else if (opRaw === 'not_contains') operator = 'not_contains';
+    else if (opRaw === 'equals' || opRaw === '==' || opRaw === 'eq') operator = 'equals';
+    else if (opRaw === 'starts_with') operator = 'starts_with';
+    else if (opRaw === 'matches' || opRaw === 'regex' || opRaw === '~') operator = 'regex';
+    else {
+      return { ok: false, error: `Toán tử "${opTok.value}" không hợp lệ.` };
+    }
+    if (negated && opRaw !== 'contains') {
+      return { ok: false, error: 'Hiện chỉ hỗ trợ "not contains".' };
+    }
+
+    const valTok = consume();
+    if (!valTok || (valTok.type !== 'string' && valTok.type !== 'word')) {
+      return { ok: false, error: `Thiếu giá trị chuỗi sau toán tử "${opTok.value}". Nên bọc trong ngoặc kép "...".` };
+    }
+    const val = valTok.value;
+    if (operator === 'regex') {
+      const check = validateFilterConditionRegex(val);
+      if (!check.ok) return { ok: false, error: `Regex không an toàn: ${check.error}` };
+    }
+    return {
+      ok: true,
+      node: {
+        kind: 'cond',
+        cond: { id: `expr_${pos}`, field, operator, value: val },
+      },
+    };
+  }
+
+  function parseAnd(): { ok: true; node: ExprNode } | { ok: false; error: string } {
+    let left = parsePrimary();
+    if (!left.ok) return left;
+    while (peek()?.type === 'and') {
+      consume();
+      const right = parsePrimary();
+      if (!right.ok) return right;
+      left = { ok: true, node: { kind: 'and', left: left.node, right: right.node } };
+    }
+    return left;
+  }
+
+  function parseOr(): { ok: true; node: ExprNode } | { ok: false; error: string } {
+    let left = parseAnd();
+    if (!left.ok) return left;
+    while (peek()?.type === 'or') {
+      consume();
+      const right = parseAnd();
+      if (!right.ok) return right;
+      left = { ok: true, node: { kind: 'or', left: left.node, right: right.node } };
+    }
+    return left;
+  }
+
+  const parsed = parseOr();
+  if (!parsed.ok) return parsed;
+  if (pos < tokens.length) {
+    return { ok: false, error: 'Có từ khóa thừa ở cuối biểu thức (thiếu and/or?).' };
+  }
+  return { ok: true, ast: parsed.node };
+}
+
+function evalExprNode(
+  node: ExprNode,
+  input: InboundFilterInput,
+  caseInsensitive: boolean,
+  foldVi: boolean,
+): boolean {
+  if (node.kind === 'cond') return matchCondition(node.cond, input, caseInsensitive, foldVi);
+  if (node.kind === 'and') {
+    return (
+      evalExprNode(node.left, input, caseInsensitive, foldVi) &&
+      evalExprNode(node.right, input, caseInsensitive, foldVi)
+    );
+  }
+  return (
+    evalExprNode(node.left, input, caseInsensitive, foldVi) ||
+    evalExprNode(node.right, input, caseInsensitive, foldVi)
+  );
+}
+
+const exprCache = new Map<string, ExprNode | null>();
+
+function getCompiledExpr(expression: string): ExprNode | null {
+  if (exprCache.has(expression)) return exprCache.get(expression) ?? null;
+  const res = compileFilterExpression(expression);
+  if (exprCache.size >= 100) exprCache.clear();
+  exprCache.set(expression, res.ok ? res.ast : null);
+  return res.ok ? res.ast : null;
 }
 
 export function evaluateInboundFilter(
@@ -403,24 +758,34 @@ export function evaluateInboundFilter(
   }
 
   for (const rule of config.rules) {
-    if (!rule.enabled || rule.conditions.length === 0) continue;
+    if (!rule.enabled) continue;
 
+    let matched = false;
     let firstMatchedCondId: string | null = null;
-    const matched =
-      rule.match_mode === 'all'
-        ? rule.conditions.every((c) => {
-            const ok = matchCondition(c, input, rule.case_insensitive, rule.fold_vi);
-            if (ok && !firstMatchedCondId) firstMatchedCondId = c.id;
-            return ok;
-          })
-        : rule.conditions.some((c) => {
-            const ok = matchCondition(c, input, rule.case_insensitive, rule.fold_vi);
-            if (ok) {
-              firstMatchedCondId = c.id;
-              return true;
-            }
-            return false;
-          });
+
+    if (rule.mode === 'expression' && rule.expression?.trim()) {
+      const ast = getCompiledExpr(rule.expression.trim());
+      if (ast) {
+        matched = evalExprNode(ast, input, rule.case_insensitive, rule.fold_vi);
+        if (matched) firstMatchedCondId = 'expression';
+      }
+    } else if (rule.conditions.length > 0) {
+      matched =
+        rule.match_mode === 'all'
+          ? rule.conditions.every((c) => {
+              const ok = matchCondition(c, input, rule.case_insensitive, rule.fold_vi);
+              if (ok && !firstMatchedCondId) firstMatchedCondId = c.id;
+              return ok;
+            })
+          : rule.conditions.some((c) => {
+              const ok = matchCondition(c, input, rule.case_insensitive, rule.fold_vi);
+              if (ok) {
+                firstMatchedCondId = c.id;
+                return true;
+              }
+              return false;
+            });
+    }
 
     if (!matched) continue;
 
@@ -464,6 +829,7 @@ export function extractFilterRuleIdFromMessage(errorMessage: string | null | und
 export function buildMacroDroidExcludeRegex(config: InboundFilterConfig): string {
   const parts: string[] = [];
   const seen = new Set<string>();
+  const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pushPart = (p: string) => {
     const clean = p.trim();
     if (!clean) return;
@@ -475,7 +841,7 @@ export function buildMacroDroidExcludeRegex(config: InboundFilterConfig): string
 
   for (const rule of config.rules || []) {
     if (!rule.enabled || rule.action !== 'skip') continue;
-    // Bỏ qua rule AND nhiều điều kiện có sender để tránh chặn nhầm toàn hệ thống trên MacroDroid
+    if (rule.mode === 'expression') continue;
     if (rule.match_mode === 'all' && rule.conditions.some((c) => c.field === 'sender')) continue;
     for (const c of rule.conditions) {
       if (c.field !== 'raw' && c.field !== 'subject' && c.field !== 'body') continue;
@@ -483,8 +849,11 @@ export function buildMacroDroidExcludeRegex(config: InboundFilterConfig): string
         const inner = c.value.trim().replace(/^\(([^()]+)\)$/, '$1');
         if (inner) pushPart(inner);
       } else if (c.operator === 'contains') {
-        const escaped = c.value.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        if (escaped) pushPart(escaped);
+        pushPart(escapeRx(c.value.trim()));
+      } else if (c.operator === 'contains_any') {
+        for (const kw of splitKeywordList(c.value)) {
+          pushPart(escapeRx(kw));
+        }
       }
     }
   }
