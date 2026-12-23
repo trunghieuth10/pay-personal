@@ -3092,7 +3092,7 @@ async function handleVisionVerifyReceipt(params: {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="tai-khoan-ngan-hang-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Content-Disposition': `attachment; filename="tai-khoan-ngan-hang-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
       },
     });
@@ -3114,7 +3114,7 @@ async function handleVisionVerifyReceipt(params: {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="the-tin-dung-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Content-Disposition': `attachment; filename="the-tin-dung-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
       },
     });
@@ -3136,7 +3136,7 @@ async function handleVisionVerifyReceipt(params: {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="vi-tien-mat-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Content-Disposition': `attachment; filename="vi-tien-mat-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
       },
     });
@@ -3158,7 +3158,7 @@ async function handleVisionVerifyReceipt(params: {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="so-tiet-kiem-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Content-Disposition': `attachment; filename="so-tiet-kiem-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
       },
     });
@@ -3194,7 +3194,7 @@ async function handleVisionVerifyReceipt(params: {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="so-vay-no-${new Date().toISOString().slice(0, 10)}.csv"`,
+        'Content-Disposition': `attachment; filename="so-vay-no-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
       },
     });
@@ -3619,10 +3619,18 @@ async function handleVisionVerifyReceipt(params: {
       }
     }
     if (method === 'DELETE' && !sub) {
+      const affected = await env.DB.prepare(
+        'SELECT DISTINCT transaction_id FROM webhook_deliveries WHERE webhook_id = ?',
+      )
+        .bind(whId)
+        .all<{ transaction_id: number }>();
       await env.DB.batch([
         env.DB.prepare('DELETE FROM webhook_deliveries WHERE webhook_id = ?').bind(whId),
         env.DB.prepare('DELETE FROM webhooks WHERE id = ?').bind(whId),
       ]);
+      for (const row of affected.results || []) {
+        await recomputeTransactionWebhookStatus(env.DB, Number(row.transaction_id));
+      }
       return json({ ok: true });
     }
     if (method === 'POST' && sub === 'test') {
@@ -5221,6 +5229,7 @@ async function handleVisionVerifyReceipt(params: {
         ai_workers_fallback?: boolean;
         ai_fallback_telegram_notify?: boolean;
         ai_classifier_prompt?: string;
+        ai_classifier_user_prompt?: string;
       };
     }>(request, 32 * 1024);
 
@@ -5281,6 +5290,10 @@ async function handleVisionVerifyReceipt(params: {
           typeof draft.ai_classifier_prompt === 'string'
             ? draft.ai_classifier_prompt
             : settings.ai_classifier_prompt,
+        ai_classifier_user_prompt:
+          typeof draft.ai_classifier_user_prompt === 'string'
+            ? draft.ai_classifier_user_prompt
+            : settings.ai_classifier_user_prompt,
       };
     }
 
@@ -6431,6 +6444,18 @@ const worker = {
             : json({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
         }
         const assetRes = await env.ASSETS.fetch(request);
+        const assetCt = (assetRes.headers.get('content-type') || '').toLowerCase();
+        // Never allow SPA fallback to serve index.html as a JS/CSS asset (causes permanent white screen after deploy)
+        if (url.pathname.startsWith('/assets/') && assetCt.includes('text/html')) {
+          return new Response('Asset not found', {
+            status: 404,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'no-store',
+              ...SECURITY_HEADERS,
+            },
+          });
+        }
         if (assetRes.status >= 400 && isHtmlBrowserRequest(request)) {
           return await themedErrorResponse(request, assetRes.status, undefined, undefined, undefined, env);
         }
@@ -6439,6 +6464,20 @@ const worker = {
           const headers = new Headers(secured.headers);
           headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
           headers.set('Service-Worker-Allowed', '/');
+          return new Response(secured.body, {
+            status: secured.status,
+            statusText: secured.statusText,
+            headers,
+          });
+        }
+        if (
+          url.pathname === '/boot-guard.js' ||
+          url.pathname === '/' ||
+          url.pathname === '/index.html' ||
+          assetCt.includes('text/html')
+        ) {
+          const headers = new Headers(secured.headers);
+          headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
           return new Response(secured.body, {
             status: secured.status,
             statusText: secured.statusText,

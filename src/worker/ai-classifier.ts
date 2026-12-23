@@ -1,4 +1,4 @@
-import { resolveAiPrompt } from '../shared/ai-prompts';
+import { renderPromptTemplate, resolveAiPrompt } from '../shared/ai-prompts';
 import { findBank } from '../shared/banks';
 import type { AiGeneratedRuleOutcome, AppSettings, ParsedTransactionResult, ParserAiStatus } from '../shared/types';
 import {
@@ -20,10 +20,63 @@ export const DEFAULT_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8';
 
 export const RECOMMENDED_WORKERS_AI_MODELS = [
   '@cf/meta/llama-3.1-8b-instruct-fp8',
+  '@cf/google/gemma-3-12b-it',
   '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   '@cf/qwen/qwen2.5-coder-32b-instruct',
-  '@cf/google/gemma-3-12b-it',
 ] as const;
+
+const DEPRECATED_WORKERS_AI_MODELS = new Set<string>();
+
+export function isDeprecatedOrMissingModelError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /\b5028\b|deprecated|no longer available|model.*not found|unknown model|404.*model/i.test(msg);
+}
+
+export function getWorkersAiCandidateModels(preferredModel: string): string[] {
+  const preferred = preferredModel.trim() || DEFAULT_AI_MODEL;
+  const ordered = [preferred, ...RECOMMENDED_WORKERS_AI_MODELS].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i,
+  );
+  const active = ordered.filter((m) => !DEPRECATED_WORKERS_AI_MODELS.has(m));
+  return active.length > 0 ? active : ordered;
+}
+
+export function resetDeprecatedWorkersAiModelsCache(): void {
+  DEPRECATED_WORKERS_AI_MODELS.clear();
+}
+
+async function runWorkersAiWithModelFallback(
+  aiRunner: { run(model: string, input: Record<string, unknown>): Promise<unknown> },
+  preferredModel: string,
+  input: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<{ output: unknown; modelUsed: string }> {
+  const candidates = getWorkersAiCandidateModels(preferredModel);
+  let lastError: unknown;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const model = candidates[i];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Workers AI timeout')), timeoutMs);
+      });
+      const output = await Promise.race([aiRunner.run(model, input), timeoutPromise]);
+      return { output, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      const isDeprecated = isDeprecatedOrMissingModelError(err);
+      if (isDeprecated) {
+        DEPRECATED_WORKERS_AI_MODELS.add(model);
+      }
+      if (!isDeprecated || i >= candidates.length - 1) {
+        throw err;
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('No Workers AI model available');
+}
 
 export function buildParserAiStatus(env: { AI?: unknown }, settings: AppSettings): ParserAiStatus {
   return {
@@ -71,7 +124,7 @@ function notifyAiFallbackTelegram(params: {
   );
   const safeModel = escapeTelegramHtml(params.model || 'custom');
   const statusLine = params.fellBackToWorkersAi
-    ? `✅ Đã tự động fallback sang <b>Workers AI</b> (<code>${escapeTelegramHtml(params.fallbackModel || s.ai_model || '@cf/meta/llama-3.2-3b-instruct')}</code>)`
+    ? `✅ Đã tự động fallback sang <b>Workers AI</b> (<code>${escapeTelegramHtml(params.fallbackModel || s.ai_model || DEFAULT_AI_MODEL)}</code>)`
     : '❌ Không thể fallback sang Workers AI (đang tắt hoặc chưa cấu hình binding AI)';
 
   const html = [
@@ -311,16 +364,15 @@ export function buildAiClassifierPrompts(params: {
   subject?: string;
   text: string;
   customSystemPrompt?: string;
+  customUserPrompt?: string;
 }): { system: string; user: string } {
   const system = resolveAiPrompt('classifier', params.customSystemPrompt);
-
-  const user = [
-    `Sender: ${params.sender || 'Unknown'}`,
-    params.subject ? `Subject: ${params.subject}` : null,
-    `Message: ${params.text.slice(0, 1400)}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const template = resolveAiPrompt('classifier_user', params.customUserPrompt);
+  const user = renderPromptTemplate(template, {
+    sender: params.sender || 'Unknown',
+    subject_line: params.subject ? `Subject: ${params.subject}\n` : '',
+    message: params.text.slice(0, 1400),
+  });
 
   return { system, user };
 }
@@ -373,6 +425,7 @@ export async function classifyWithWorkersAi(params: {
     subject: params.subject,
     text: params.text,
     customSystemPrompt: params.settings?.ai_classifier_prompt,
+    customUserPrompt: params.settings?.ai_classifier_user_prompt,
   });
 
   // Also protect the direct/diagnostic classifier, not just the automatic gate.
@@ -476,25 +529,27 @@ export async function classifyWithWorkersAi(params: {
     };
   }
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let modelUsed = selectedModel;
   try {
     const aiRunner = params.ai as unknown as {
       run(model: string, input: Record<string, unknown>): Promise<unknown>;
     };
-    const aiPromise = aiRunner.run(selectedModel, {
-      messages: [
-        { role: 'system', content: promptUsed.system },
-        { role: 'user', content: promptUsed.user },
-      ],
-      temperature: 0,
-      max_tokens: 256,
-      response_format: { type: 'json_object' },
-    });
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Workers AI timeout')), AI_TIMEOUT_MS);
-    });
-
-    const rawOutputObj = await Promise.race([aiPromise, timeoutPromise]);
+    const res = await runWorkersAiWithModelFallback(
+      aiRunner,
+      selectedModel,
+      {
+        messages: [
+          { role: 'system', content: promptUsed.system },
+          { role: 'user', content: promptUsed.user },
+        ],
+        temperature: 0,
+        max_tokens: 256,
+        response_format: { type: 'json_object' },
+      },
+      AI_TIMEOUT_MS,
+    );
+    const rawOutputObj = res.output;
+    modelUsed = res.modelUsed;
     const extracted = extractOpenAiTextAndJson(rawOutputObj);
     const rawOutput = formatRawAiOutput(extracted.json || extracted.text || rawOutputObj);
     const data = extracted.json as AiClassifierPayload | null;
@@ -504,7 +559,7 @@ export async function classifyWithWorkersAi(params: {
         usedAi: false,
         aiError: customErrorMsg || 'Workers AI trả về JSON không đúng cấu trúc phân loại',
         providerUsed: 'none',
-        modelUsed: selectedModel,
+        modelUsed,
         promptUsed,
         rawOutput,
         latencyMs: Math.max(1, Date.now() - t0),
@@ -522,7 +577,7 @@ export async function classifyWithWorkersAi(params: {
       ...applied,
       aiError: customErrorMsg,
       providerUsed: customErrorMsg ? 'workers_ai_fallback' : 'workers_ai',
-      modelUsed: selectedModel,
+      modelUsed,
       promptUsed,
       rawOutput,
       latencyMs: Math.max(1, Date.now() - t0),
@@ -535,12 +590,10 @@ export async function classifyWithWorkersAi(params: {
       usedAi: false,
       aiError: customErrorMsg ? `${customErrorMsg} | Workers AI: ${msg}` : msg,
       providerUsed: 'none',
-      modelUsed: selectedModel,
+      modelUsed,
       promptUsed,
       latencyMs: Math.max(1, Date.now() - t0),
     };
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -560,6 +613,7 @@ export async function generateRegexRuleWithWorkersAi(params: {
     sampleText,
     source: params.source,
     sender: params.sender,
+    templateOverride: params.settings.ai_rule_generator_user_prompt,
   });
   const selectedModel = params.settings.ai_model?.trim() || DEFAULT_AI_MODEL;
   const ownerId = params.ownerId || 'default';
@@ -658,27 +712,28 @@ export async function generateRegexRuleWithWorkersAi(params: {
       };
     }
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const aiRunner = params.ai as unknown as {
         run(model: string, input: Record<string, unknown>): Promise<unknown>;
       };
-      const aiPromise = aiRunner.run(selectedModel, {
-        messages: [
-          { role: 'system', content: ruleGenSystem },
-          { role: 'user', content: promptUsed },
-        ],
-        temperature: 0.1,
-        max_tokens: 900,
-      });
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Workers AI timeout')), 9000);
-      });
-      const rawOut = await Promise.race([aiPromise, timeoutPromise]);
+      const res = await runWorkersAiWithModelFallback(
+        aiRunner,
+        selectedModel,
+        {
+          messages: [
+            { role: 'system', content: ruleGenSystem },
+            { role: 'user', content: promptUsed },
+          ],
+          temperature: 0.1,
+          max_tokens: 900,
+        },
+        9000,
+      );
+      const rawOut = res.output;
       const extracted = extractOpenAiTextAndJson(rawOut);
       rawReply = extracted.text || (extracted.json ? JSON.stringify(extracted.json, null, 2) : formatRawAiOutput(rawOut));
       providerUsed = customErrorMsg ? 'workers_ai_fallback' : 'workers_ai';
-      modelUsed = selectedModel;
+      modelUsed = res.modelUsed;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return {
@@ -692,8 +747,6 @@ export async function generateRegexRuleWithWorkersAi(params: {
         raw_reply: '',
         error: customErrorMsg ? `${customErrorMsg} | Workers AI: ${msg}` : msg,
       };
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
     }
   }
 

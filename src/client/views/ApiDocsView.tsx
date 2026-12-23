@@ -3243,7 +3243,7 @@ const DOCS_SCOPED_CSS = `
   .docs-arch-grid,
   .docs-ep-io-grid,
   .docs-playground-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3252,7 +3252,7 @@ const DOCS_SCOPED_CSS = `
     display: inline-flex;
   }
   .docs-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding: 16px 14px 52px;
   }
   .docs-toc {
@@ -3263,7 +3263,7 @@ const DOCS_SCOPED_CSS = `
     display: block;
   }
   .docs-filters-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

@@ -63,15 +63,15 @@ export default function CreditCardsView({
   const [instPaidMonths, setInstPaidMonths] = useState('0');
   const [instRatePct, setInstRatePct] = useState('0');
   const [instFeeAmount, setInstFeeAmount] = useState('0');
-  const [instPurchaseDate, setInstPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [instConvertedDate, setInstConvertedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [instPurchaseDate, setInstPurchaseDate] = useState(() => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
+  const [instConvertedDate, setInstConvertedDate] = useState(() => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
   const [instOriginTxId, setInstOriginTxId] = useState('');
   const [instRefundTxId, setInstRefundTxId] = useState('');
   const [savingInst, setSavingInst] = useState(false);
 
   const [expandedPlanId, setExpandedPlanId] = useState<number | null>(null);
   const [planLinkTxId, setPlanLinkTxId] = useState('');
-  const [planPayDate, setPlanPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [planPayDate, setPlanPayDate] = useState(() => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
   const [planIncludeReport, setPlanIncludeReport] = useState(true);
   const [editPlanPurchaseDate, setEditPlanPurchaseDate] = useState('');
   const [editPlanConvertedDate, setEditPlanConvertedDate] = useState('');
@@ -399,7 +399,7 @@ export default function CreditCardsView({
     }
     setExpandedPlanId(plan.id);
     setPlanLinkTxId('');
-    setPlanPayDate(new Date().toISOString().slice(0, 10));
+    setPlanPayDate(new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
     setPlanIncludeReport(Boolean(plan.refund_transaction_id));
     setEditPlanPurchaseDate(plan.purchase_date || '');
     setEditPlanConvertedDate(plan.converted_date || plan.start_date || '');
@@ -1425,7 +1425,7 @@ export default function CreditCardsView({
                               color: 'inherit',
                             }}
                           >
-                            <span style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {tx.description || '(Không có nội dung)'}
                             </span>
                             <span
@@ -1434,6 +1434,7 @@ export default function CreditCardsView({
                                 fontSize: 12.5,
                                 fontWeight: 600,
                                 whiteSpace: 'nowrap',
+                                flexShrink: 0,
                                 color: tx.transaction_type === 'debit' ? 'var(--danger)' : 'var(--success)',
                               }}
                             >

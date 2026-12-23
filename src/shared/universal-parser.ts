@@ -1,3 +1,4 @@
+import { renderPromptTemplate, resolveAiPrompt } from './ai-prompts';
 import { findBank } from './banks';
 import type {
   BuilderFieldExtractor,
@@ -1609,58 +1610,23 @@ export function buildAiRuleGeneratorPrompt(params?: {
   sampleText?: string;
   source?: string;
   sender?: string;
+  templateOverride?: string;
 }): string {
   const source = sanitizeSourceName(params?.source || 'android_notification');
   const sender = (params?.sender || '').trim();
   const sample = (params?.sampleText || '').trim();
   const sampleBlock =
     sample || '[DÁN 1–3 THÔNG BÁO GIAO DỊCH MẪU CỦA BẠN VÀO ĐÂY]';
-
-  return [
-    'Bạn là chuyên gia phân tích thông báo ngân hàng & Regex tuyến tính cho hệ thống Finmark (Universal Notification Parser).',
-    'Hãy phân tích thông báo mẫu bên dưới và trả về ĐÚNG 1 khối JSON theo schema quy tắc để tôi dán trực tiếp vào trang Universal Parser và bấm Áp dụng ngay.',
-    '',
-    '1) Thông tin đầu vào:',
-    `- Nguồn thông báo (source): ${source}`,
-    sender ? `- Người gửi / Ứng dụng / Bot (sender): ${sender}` : '- Người gửi / Ứng dụng / Bot (sender): (không cố định)',
-    '- Nội dung mẫu:',
-    '```text',
-    sampleBlock,
-    '```',
-    '',
-    '2) Ràng buộc kỹ thuật BẮT BUỘC (tương thích cả JavaScript RegExp & Rust regex-lite, chống ReDoS):',
-    '- KHÔNG dùng lookaround (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`).',
-    '- KHÔNG dùng backreference (`\\1`, `\\k<...>`).',
-    '- KHÔNG dùng quantifier lồng nhau như `(a+)+`, tối đa 3 lần `.*` và độ dài `regex_pattern` <= 1024 ký tự.',
-    '- Với `mode: "regex"`, đặt tên Named Capture Groups chuẩn trong danh sách sau:',
-    '  `amount`, `currency`, `direction`, `transactionId`, `account`, `description`, `balance`, `occurredAt`, `senderName`, `orderId`.',
-    '- Hoặc dùng `mode: "template"` với biến `{amount}`, `{currency}`, `{direction}`, `{transactionId}`, `{account}`, `{balance}`, `{occurredAt}`, `{description}`, `{orderId}`, `{*}`.',
-    '- Giá trị `direction_mode`: `"auto"` (tự nhận diện dấu `+`/`-`), `"in"` (tiền vào), hoặc `"out"` (tiền ra).',
-    '',
-    '3) Định dạng JSON đầu ra (chỉ trả về 1 code block ```json ... ``` hợp lệ):',
-    '```json',
-    '{',
-    '  "rules": [',
-    '    {',
-    '      "name": "Tên quy tắc ngắn gọn (VD: ACB Push Biến động)",',
-    '      "mode": "regex",',
-    `      "regex_pattern": "TK\\\\s*(?<account>\\\\d+)[^+-]*(?<amount>[+-]?\\\\s*[\\\\d.,]+)",`,
-    `      "sources": ["${source}"],`,
-    sender ? `      "sender_filter": "${sender.replace(/"/g, '\\"')}",` : '      "sender_filter": "",',
-    '      "include_keywords": [],',
-    '      "exclude_keywords": ["OTP", "quang cao"],',
-    '      "direction_mode": "auto",',
-    '      "currency": "VND",',
-    '      "bank_code": "",',
-    '      "bank_name": "",',
-    '      "priority": 200,',
-    '      "case_insensitive": true,',
-    '      "required_fields": ["amount"]',
-    '    }',
-    '  ]',
-    '}',
-    '```',
-  ].join('\n');
+  const senderLine = sender
+    ? `- Người gửi / Ứng dụng / Bot (sender): ${sender}`
+    : '- Người gửi / Ứng dụng / Bot (sender): (không cố định)';
+  const template = resolveAiPrompt('rule_generator_user', params?.templateOverride);
+  return renderPromptTemplate(template, {
+    source,
+    sender_line: senderLine,
+    sender_escaped: sender.replace(/"/g, '\\"'),
+    sample: sampleBlock,
+  });
 }
 
 function tryExtractJsonCandidates(rawText: string): unknown[] {

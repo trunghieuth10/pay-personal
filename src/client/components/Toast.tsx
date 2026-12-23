@@ -27,6 +27,7 @@ let nextToastId = 1;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastMessage[]>([]);
+  const stackRef = useRef<HTMLDivElement | null>(null);
 
   const dismiss = useCallback((id: number) => {
     setItems((prev) => prev.filter((item) => item.id !== id));
@@ -51,6 +52,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const copyText = useCallback(
     (text: string, label = 'nội dung') => {
+      if (!navigator.clipboard?.writeText) {
+        notify(`Trình duyệt không hỗ trợ sao chép ${label}`, 'error');
+        return;
+      }
       void navigator.clipboard.writeText(text).then(
         () => notify(`Đã sao chép ${label}`),
         () => notify(`Không thể sao chép ${label}`, 'error'),
@@ -59,10 +64,28 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [notify],
   );
 
+  useEffect(() => {
+    const el = stackRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
+    if (!el || typeof el.showPopover !== 'function') return;
+    try {
+      if (!el.hasAttribute('popover')) {
+        el.setAttribute('popover', 'manual');
+      }
+      if (items.length > 0) {
+        if (el.matches(':popover-open')) el.hidePopover?.();
+        el.showPopover();
+      } else if (el.matches(':popover-open')) {
+        el.hidePopover?.();
+      }
+    } catch {
+      // Fallback to CSS z-index when Popover API is unavailable
+    }
+  }, [items]);
+
   return (
     <ToastContext.Provider value={{ notify, copyText }}>
       {children}
-      <div className="toast-stack" role="status" aria-live="polite">
+      <div ref={stackRef} className="toast-stack" role="status" aria-live="polite">
         {items.map((t) => (
           <div
             key={t.id}

@@ -194,7 +194,7 @@ describe('OpenAI-Compatible Custom AI Provider (Text, Vision, Failover & Securit
         headers: { 'Content-Type': 'application/json', 'X-Api-Key': 'pp_live_openai_ingest_key' },
         body: JSON.stringify({
           sender: 'WalletX',
-          message: 'Ví thông báo hạn mức chi tiêu 300.000đ đang chờ xác thực OTP',
+          message: 'Ví thông báo hạn mức chi tiêu 300.000đ đang chờ duyệt hạn mức tháng',
         }),
       }),
       env,

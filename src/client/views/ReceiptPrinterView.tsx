@@ -982,8 +982,14 @@ export function ReceiptPrinterView({
                         type="button"
                         className="btn btn-sm"
                         onClick={() => {
-                          void navigator.clipboard?.writeText(createdPayLink.url);
-                          notify('Đã chép lại link thanh toán');
+                          if (!navigator.clipboard?.writeText) {
+                            notify('Trình duyệt không hỗ trợ sao chép tự động', 'error');
+                            return;
+                          }
+                          void navigator.clipboard.writeText(createdPayLink.url).then(
+                            () => notify('Đã chép lại link thanh toán'),
+                            () => notify('Không thể sao chép link thanh toán', 'error'),
+                          );
                         }}
                       >
                         <Copy size={13} aria-hidden="true" />

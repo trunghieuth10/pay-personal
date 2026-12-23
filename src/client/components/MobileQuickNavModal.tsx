@@ -95,6 +95,16 @@ export function MobileQuickNavEditor({
     const clean = normalizeList(draft);
     setSaving(true);
     try {
+      if (isFloating) {
+        await api.updateSettings({
+          floating_quick_nav: clean,
+          floating_quick_nav_hidden: draftHidden,
+          floating_quick_nav_layout: draftLayout,
+          floating_quick_nav_show_customize: draftShowCustomize,
+        });
+      } else {
+        await api.updateSettings({ mobile_quick_nav: clean, mobile_quick_nav_hidden: draftHidden });
+      }
       try {
         if (isFloating) {
           window.localStorage.setItem('pp_floating_quick_nav', JSON.stringify(clean));
@@ -107,16 +117,6 @@ export function MobileQuickNavEditor({
         }
       } catch {
         // ignore
-      }
-      if (isFloating) {
-        await api.updateSettings({
-          floating_quick_nav: clean,
-          floating_quick_nav_hidden: draftHidden,
-          floating_quick_nav_layout: draftLayout,
-          floating_quick_nav_show_customize: draftShowCustomize,
-        });
-      } else {
-        await api.updateSettings({ mobile_quick_nav: clean, mobile_quick_nav_hidden: draftHidden });
       }
       onSaved(
         clean,
@@ -463,6 +463,9 @@ export function MobileQuickNavModal({
   return createPortal(
     <div
       className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={variant === 'floating' ? 'Tuỳ chỉnh nút nổi truy cập nhanh' : 'Tuỳ chỉnh thanh nhanh bên dưới'}
       onClick={onClose}
     >
       <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>

@@ -743,6 +743,8 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,
+                  minWidth: 0,
+                  maxWidth: '100%',
                   border: isDefault ? '1.5px solid var(--brand)' : undefined,
                 }}
               >
@@ -776,7 +778,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
+                    gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
                     gap: 8,
                     padding: '9px 10px',
                     borderRadius: 'var(--radius-sm)',
@@ -784,7 +786,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                     border: '1px solid var(--border-subtle)',
                   }}
                 >
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Số dư gần nhất</div>
                     <div
                       className="mono"
@@ -792,6 +794,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                         fontSize: 14.5,
                         fontWeight: 700,
                         marginTop: 2,
+                        overflowWrap: 'anywhere',
                         color:
                           bal && bal.latest_balance !== null
                             ? 'var(--brand-ink)'
@@ -801,11 +804,11 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                       {bal && bal.latest_balance !== null ? formatVND(bal.latest_balance) : 'Chưa có'}
                     </div>
                   </div>
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                       {bal && bal.today_count > 0 ? `Hôm nay (${bal.today_count} GD)` : 'GD gần nhất'}
                     </div>
-                    <div className="mono" style={{ fontSize: 12.5, fontWeight: 600, marginTop: 3 }}>
+                    <div className="mono" style={{ fontSize: 12.5, fontWeight: 600, marginTop: 3, overflowWrap: 'anywhere' }}>
                       {bal && (bal.today_credit > 0 || bal.today_debit > 0) ? (
                         <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
                           {bal.today_credit > 0 && (
@@ -867,7 +870,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                               color: 'inherit',
                             }}
                           >
-                            <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                            <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
                               <span
                                 style={{
                                   fontSize: 12.5,
@@ -888,6 +891,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                                 fontSize: 12.5,
                                 fontWeight: 600,
                                 whiteSpace: 'nowrap',
+                                flexShrink: 0,
                                 color: tx.transaction_type === 'debit' ? 'var(--danger)' : 'var(--emerald-ink)',
                               }}
                             >

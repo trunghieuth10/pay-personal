@@ -1,3 +1,4 @@
+import { renderPromptTemplate, resolveAiPrompt } from '../shared/ai-prompts';
 import { findBank, VIETQR_BANKS } from '../shared/banks';
 import {
   CATALOG_MAPPING_PRESETS,
@@ -2861,6 +2862,7 @@ async function executeMcpTool(
               sampleText: args.sample_text,
               source: typeof args.sample_source === 'string' ? args.sample_source : 'ios_shortcut',
               sender: typeof args.sample_sender === 'string' ? args.sample_sender : undefined,
+              templateOverride: settings.ai_rule_generator_user_prompt,
             }),
           };
         }
@@ -3352,7 +3354,7 @@ async function readMcpResource(uri: string, env: Env, settings: AppSettings, eff
   }
 }
 
-function buildMcpPrompt(name: string, args: Record<string, unknown>) {
+function buildMcpPrompt(name: string, args: Record<string, unknown>, settings?: AppSettings) {
   switch (name) {
     case 'doi-soat-doanh-thu-hom-nay':
       return {
@@ -3362,7 +3364,7 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: 'Hãy gọi get_dashboard_summary, list_payment_links (status=pending) và list_webhooks_and_deliveries (include_deliveries=true) rồi tóm tắt ngắn gọn: tổng thu/chi hôm nay, số dư các tài khoản, đơn chưa thanh toán và lỗi webhook nếu có.',
+              text: resolveAiPrompt('mcp_reconcile_today', settings?.ai_mcp_reconcile_prompt),
             },
           },
         ],
@@ -3370,7 +3372,8 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
     case 'tao-link-thu-tien-khach': {
       const amount = Number(args.amount || 0);
       const title = String(args.title || 'Thanh toán đơn hàng');
-      const customer = args.customer_name ? ` cho khách "${String(args.customer_name)}"` : '';
+      const customerArg = args.customer_name ? `, customer_name="${String(args.customer_name)}"` : '';
+      const customerPhrase = args.customer_name ? ` cho khách "${String(args.customer_name)}"` : '';
       return {
         description: 'Tạo Link thanh toán VietQR nhanh',
         messages: [
@@ -3378,7 +3381,15 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy gọi create_payment_link với title="${title}", expected_amount=${amount}${args.customer_name ? `, customer_name="${String(args.customer_name)}"` : ''} (dùng tài khoản mặc định), sau đó gửi lại tôi checkout_url, mã đơn và link ảnh QR để gửi${customer}.`,
+              text: renderPromptTemplate(
+                resolveAiPrompt('mcp_create_payment_link', settings?.ai_mcp_create_link_prompt),
+                {
+                  title,
+                  amount: String(amount),
+                  customer_arg: customerArg,
+                  customer_phrase: customerPhrase,
+                },
+              ),
             },
           },
         ],
@@ -3393,7 +3404,10 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy gọi check_order_payment với order_code="${orderCode}" và báo rõ khách đã chuyển đủ, chuyển thiếu hay chưa chuyển, kèm số tiền còn thiếu nếu có.`,
+              text: renderPromptTemplate(
+                resolveAiPrompt('mcp_check_order', settings?.ai_mcp_check_order_prompt),
+                { order_code: orderCode },
+              ),
             },
           },
         ],
@@ -3408,7 +3422,10 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy làm theo 3 bước sau bằng Finmark MCP:\n1. Gọi configure_catalog_api với ${targetUrl ? `url="${targetUrl}", ` : ''}save=false để đọc detected_array_paths, sample_keys và raw_sample.\n2. Quan sát dữ liệu gốc để suy luận đúng đường dẫn (items_path, name_path, price_path, sku_path, category_path, unit_path và price_multiplier nếu giá lưu theo nghìn đồng).\n3. Gọi lại configure_catalog_api với mapping vừa suy luận và save=true để lưu vào D1, sau đó báo lại danh sách sản phẩm mẫu đã đọc được bằng tiếng Việt.`,
+              text: renderPromptTemplate(
+                resolveAiPrompt('mcp_catalog_api', settings?.ai_mcp_catalog_api_prompt),
+                { url_arg: targetUrl ? `url="${targetUrl}", ` : '' },
+              ),
             },
           },
         ],
@@ -3425,7 +3442,10 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy kiểm tra và cấu hình trọn gói cửa hàng Finmark giúp tôi${hint ? ` (${hint})` : ''} theo 5 bước:\n1. Đọc hiện trạng bằng get_shop_settings, list_bank_accounts, get_product_catalog, list_inbound_events và tài nguyên pay://receipt/templates.\n2. Báo ngắn gọn những gì đã có và hỏi hoặc cập nhật ngay thông tin cửa hàng (update_shop_settings) + tài khoản ngân hàng mặc định (upsert_bank_account).\n3. Đề xuất & lưu mẫu hoá đơn phù hợp (configure_receipt_style), kèm mẫu QR quầy hoặc Halftone nghệ thuật (manage_halftone_presets + generate_vietqr).\n4. Nhập hoặc chuẩn hoá bảng giá món/dịch vụ (manage_product_catalog / configure_catalog_api) nếu tôi cung cấp.\n5. Rà soát cảnh báo Telegram, Workers AI, whitelist email & quyền thu ngân (configure_alerts_and_security) và kiểm tra xem có email xác nhận chuyển tiếp Gmail (forward_confirmation) hay email lỗi nào trong list_inbound_events không.`,
+              text: renderPromptTemplate(
+                resolveAiPrompt('mcp_shop_setup', settings?.ai_mcp_shop_setup_prompt),
+                { hint_phrase: hint ? ` (${hint})` : '' },
+              ),
             },
           },
         ],
@@ -3442,7 +3462,14 @@ function buildMcpPrompt(name: string, args: Record<string, unknown>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Hãy phân tích mẫu thông báo iPhone sau qua Finmark MCP theo 4 bước:\n1. Gọi parse_bank_message với source="${source}"${sender ? `, sender="${sender}"` : ''}, ai_mode="force" và text=${JSON.stringify(sampleText)} để xem kết quả Tiền xử lý -> Regex Engine -> Workers AI -> Kiểm tra trùng (reference_code).\n2. Đọc pay://parser/rules hoặc gọi get_regex_and_ai_config để xem quy tắc hiện có và trạng thái Workers AI.\n3. Nếu Regex chưa khớp chuẩn, gọi manage_workers_ai (action="generate_regex_rule", sample_text=..., source="${source}"${sender ? `, sender="${sender}"` : ''}, save=false) hoặc tự viết Regex tuyến tính an toàn ReDoS rồi kiểm thử lại qua parse_bank_message với draft_rule.\n4. Khi đã khớp chính xác số tiền, ngân hàng, mã đơn và mã tham chiếu, lưu quy tắc bằng manage_regex_rules (action="create") hoặc generate_regex_rule (save=true) và lưu mẫu test hồi quy (action="save_sample").`,
+              text: renderPromptTemplate(
+                resolveAiPrompt('mcp_regex_iphone', settings?.ai_mcp_regex_iphone_prompt),
+                {
+                  source,
+                  sender_arg: sender ? `, sender="${sender}"` : '',
+                  sample_json: JSON.stringify(sampleText),
+                },
+              ),
             },
           },
         ],
@@ -3580,7 +3607,7 @@ async function dispatchSingleRpc(
         params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
           ? (params.arguments as Record<string, unknown>)
           : {};
-      const prompt = buildMcpPrompt(promptName, promptArgs);
+      const prompt = buildMcpPrompt(promptName, promptArgs, settings);
       if (!prompt) return { response: rpcErr(id, -32602, `Prompt not found: ${promptName}`) };
       return { response: rpcOk(id, prompt) };
     }

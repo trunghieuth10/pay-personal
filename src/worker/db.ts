@@ -1,6 +1,6 @@
 import { validateCronExpression } from '../shared/backup-schedule';
 import { BUILD_BOOTSTRAP_ADMIN_PASSWORD_HASH } from './generated-bootstrap';
-import { sanitizeAiPromptByKey, sanitizeReceiptScanPrompt } from '../shared/ai-prompts';
+import { AI_PROMPT_DEFINITIONS, sanitizeAiPromptByKey, type AiPromptSettingKey } from '../shared/ai-prompts';
 import { extractFilterRuleIdFromMessage, parseInboundFilterConfig, serializeInboundFilterConfig } from '../shared/inbound-filter';
 import { normalizeTelegramMenuButtons, normalizeTelegramMenuColumns } from '../shared/telegram-menu';
 import { findInvalidDomainTokens, parseAllowedDomains } from '../shared/allowed-domains';
@@ -1929,8 +1929,8 @@ export async function getSettings(
       ? map.get('ai_fallback_enabled') === 'true'
       : true,
     ai_model:
-      !map.get('ai_model')?.trim() || ['@cf/meta/llama-3.1-8b-instruct-fp8', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/google/gemma-3-12b-it'].includes(map.get('ai_model')!.trim())
-        ? '@cf/meta/llama-3.2-3b-instruct'
+      !map.get('ai_model')?.trim() || map.get('ai_model')!.trim() === '@cf/meta/llama-3.2-3b-instruct'
+        ? '@cf/meta/llama-3.1-8b-instruct-fp8'
         : map.get('ai_model')!.trim(),
     ai_provider: map.get('ai_provider') === 'openai_compatible' ? 'openai_compatible' : 'workers_ai',
     ai_custom_base_url: map.get('ai_custom_base_url') ?? '',
@@ -1942,13 +1942,10 @@ export async function getSettings(
       ? map.get('ai_workers_fallback') === 'true'
       : true,
     ai_fallback_telegram_notify: map.get('ai_fallback_telegram_notify') === 'true',
-    ai_receipt_prompt: sanitizeReceiptScanPrompt(map.get('ai_receipt_prompt')),
-    ai_classifier_prompt: sanitizeAiPromptByKey('classifier', map.get('ai_classifier_prompt')),
     inbound_filter_rules_json: map.get('inbound_filter_rules_json') ?? '',
-    ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', map.get('ai_rule_generator_prompt')),
-    ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', map.get('ai_verify_receipt_prompt')),
-    ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', map.get('ai_scan_menu_prompt')),
-    ai_savings_book_prompt: sanitizeAiPromptByKey('savings_book', map.get('ai_savings_book_prompt')),
+    ...(Object.fromEntries(
+      AI_PROMPT_DEFINITIONS.map((def) => [def.settingKey, sanitizeAiPromptByKey(def.key, map.get(def.settingKey))]),
+    ) as Record<AiPromptSettingKey, string>),
     credit_card_reminder_time: map.get('credit_card_reminder_time') || '08:00',
     auto_create_credit_cards: map.get('auto_create_credit_cards') === 'true',
     search_debounce_ms: (() => {
@@ -2361,18 +2358,6 @@ export async function updateSettings(
       throw new Error('Vui lòng nhập Base URL và Tên Model trước khi lưu chế độ API AI riêng');
     }
   }
-  if (patch.ai_receipt_prompt !== undefined) {
-    if (typeof patch.ai_receipt_prompt !== 'string') {
-      throw new Error('Prompt quét bill AI không hợp lệ');
-    }
-    entries.push(['ai_receipt_prompt', sanitizeReceiptScanPrompt(patch.ai_receipt_prompt)]);
-  }
-  if (patch.ai_classifier_prompt !== undefined) {
-    if (typeof patch.ai_classifier_prompt !== 'string') {
-      throw new Error('Prompt phân loại giao dịch AI không hợp lệ');
-    }
-    entries.push(['ai_classifier_prompt', sanitizeAiPromptByKey('classifier', patch.ai_classifier_prompt)]);
-  }
   if (patch.inbound_filter_rules_json !== undefined) {
     if (typeof patch.inbound_filter_rules_json !== 'string') {
       throw new Error('Cấu hình quy tắc lọc tin không hợp lệ');
@@ -2380,29 +2365,13 @@ export async function updateSettings(
     const cleanCfg = parseInboundFilterConfig(patch.inbound_filter_rules_json);
     entries.push(['inbound_filter_rules_json', serializeInboundFilterConfig(cleanCfg)]);
   }
-  if (patch.ai_rule_generator_prompt !== undefined) {
-    if (typeof patch.ai_rule_generator_prompt !== 'string') {
-      throw new Error('Prompt sinh quy tắc Regex AI không hợp lệ');
+  for (const def of AI_PROMPT_DEFINITIONS) {
+    const val = patch[def.settingKey];
+    if (val === undefined) continue;
+    if (typeof val !== 'string') {
+      throw new Error(`Prompt "${def.shortLabel}" không hợp lệ`);
     }
-    entries.push(['ai_rule_generator_prompt', sanitizeAiPromptByKey('rule_generator', patch.ai_rule_generator_prompt)]);
-  }
-  if (patch.ai_verify_receipt_prompt !== undefined) {
-    if (typeof patch.ai_verify_receipt_prompt !== 'string') {
-      throw new Error('Prompt đối soát biên lai AI không hợp lệ');
-    }
-    entries.push(['ai_verify_receipt_prompt', sanitizeAiPromptByKey('verify_receipt', patch.ai_verify_receipt_prompt)]);
-  }
-  if (patch.ai_scan_menu_prompt !== undefined) {
-    if (typeof patch.ai_scan_menu_prompt !== 'string') {
-      throw new Error('Prompt quét thực đơn AI không hợp lệ');
-    }
-    entries.push(['ai_scan_menu_prompt', sanitizeAiPromptByKey('scan_menu', patch.ai_scan_menu_prompt)]);
-  }
-  if (patch.ai_savings_book_prompt !== undefined) {
-    if (typeof patch.ai_savings_book_prompt !== 'string') {
-      throw new Error('Prompt quét sổ tiết kiệm AI không hợp lệ');
-    }
-    entries.push(['ai_savings_book_prompt', sanitizeAiPromptByKey('savings_book', patch.ai_savings_book_prompt)]);
+    entries.push([def.settingKey, sanitizeAiPromptByKey(def.key, val)]);
   }
   if (patch.credit_card_reminder_time !== undefined) {
     const m = String(patch.credit_card_reminder_time || '').trim().match(/^(\d{1,2}):(\d{2})$/);

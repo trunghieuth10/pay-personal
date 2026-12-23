@@ -262,6 +262,16 @@ export function DashboardView({
       return next;
     });
   }, []);
+
+  const setAllWidgetsCollapsed = useCallback((ids: DashboardWidgetId[], collapse: boolean) => {
+    const next = collapse ? [...ids] : [];
+    setCollapsedWidgets(next);
+    try {
+      window.localStorage.setItem('pp_dashboard_collapsed', JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const { notify } = useToast();
 
   const load = useCallback(async () => {
@@ -384,6 +394,7 @@ export function DashboardView({
   const todayNet = (data?.today_credit || 0) - (data?.today_debit || 0);
   const PIE_PERIOD_KEY = 'pp_dashboard_pie_period';
   const PIE_MODE_KEY = 'pp_dashboard_pie_mode';
+  const PIE_DIR_KEY = 'pp_dashboard_pie_dir';
   const PIE_LAST_ASSET_KEY = 'pp_dashboard_pie_last_asset';
   const PIE_LAST_FLOW_KEY = 'pp_dashboard_pie_last_flow';
   const VALID_PIE_PERIODS: ReportChartPeriod[] = ['today', '7d', 'month', 'year'];
@@ -416,6 +427,18 @@ export function DashboardView({
       return 'pie_inout';
     }
   });
+  const [pieDirection, setPieDirection] = useState<'all' | 'debit' | 'credit'>(() => {
+    try {
+      const savedDir = window.localStorage.getItem(PIE_DIR_KEY);
+      if (savedDir === 'all' || savedDir === 'debit' || savedDir === 'credit') return savedDir;
+      const savedMode = window.localStorage.getItem(PIE_MODE_KEY);
+      if (savedMode === 'pie_debit_cat' || savedMode === 'pie_debit_tag') return 'debit';
+      if (savedMode === 'pie_credit_cat' || savedMode === 'pie_credit_tag') return 'credit';
+      return 'all';
+    } catch {
+      return 'all';
+    }
+  });
   const [pieTxs, setPieTxs] = useState<TransactionRecord[]>([]);
   const [pieCategories, setPieCategories] = useState<CategoryRecord[]>([]);
   useEffect(() => { void api.listCategories(true).then((r) => setPieCategories(r.data || [])).catch(() => {}); }, [refreshTrigger]);
@@ -428,6 +451,16 @@ export function DashboardView({
       window.localStorage.setItem(PIE_PERIOD_KEY, period);
     } catch {
       // ignore storage quota / privacy mode
+    }
+  }, []);
+
+  const selectPieDirection = useCallback((dir: 'all' | 'debit' | 'credit') => {
+    setPieDirection(dir);
+    setActiveSliceIdx(null);
+    try {
+      window.localStorage.setItem(PIE_DIR_KEY, dir);
+    } catch {
+      // ignore
     }
   }, []);
 
@@ -559,12 +592,30 @@ export function DashboardView({
     };
   }, [accounts, data?.account_summaries, walletsOverview, savingsOverview, precious, debtSummary, creditCards]);
 
+  const pieFlowTotals = useMemo(() => {
+    let credit = 0;
+    let debit = 0;
+    for (const tx of pieTxs) {
+      if (tx.exclude_from_report) continue;
+      if (tx.transaction_type === 'credit') credit += tx.amount;
+      else if (tx.transaction_type === 'debit') debit += tx.amount;
+    }
+    return { credit, debit, net: credit - debit };
+  }, [pieTxs]);
+
   const pieBreakdown = useMemo(
     () =>
       isPortfolioPieMode(pieMode)
         ? buildPortfolioPieBreakdown(portfolioChartSnapshot, pieMode)
-        : buildPieBreakdown(pieTxs, pieMode, 6, walletLookup, new Map(pieCategories.map((c) => [c.id, { name: c.name, color: c.color }]))),
-    [pieTxs, pieMode, walletLookup, pieCategories, portfolioChartSnapshot],
+        : buildPieBreakdown(
+            pieTxs,
+            pieMode,
+            6,
+            walletLookup,
+            new Map(pieCategories.map((c) => [c.id, { name: c.name, color: c.color }])),
+            pieDirection,
+          ),
+    [pieTxs, pieMode, pieDirection, walletLookup, pieCategories, portfolioChartSnapshot],
   );
   const activeSlice =
     activeSliceIdx !== null && pieBreakdown.slices[activeSliceIdx]
@@ -768,12 +819,38 @@ export function DashboardView({
           bankTotalBalance + walletsTotal + savingsPrincipal + preciousValue + debtNet - cardsDebtTotal;
 
         const collapsedSet = new Set<DashboardWidgetId>(collapsedWidgets);
+        const allCollapsed = visibleIds.length > 0 && visibleIds.every((id) => collapsedSet.has(id));
+        const formatCompact = (n: number): string => {
+          const abs = Math.abs(n);
+          const sign = n < 0 ? '-' : '';
+          if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(2).replace(/\.?0+$/, '').replace('.', ',')} tỷ`;
+          if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',')} tr`;
+          if (abs >= 1_000) return `${sign}${Math.round(abs / 1_000)}k`;
+          return `${sign}${abs} đ`;
+        };
+        const collapsedSummaryMap: Partial<Record<DashboardWidgetId, { text: string; tone?: 'credit' | 'debit' | 'brand' }>> = {
+          portfolio: {
+            text: `${estimatedNetWorth < 0 ? '-' : ''}${formatCompact(Math.abs(estimatedNetWorth))}`,
+            tone: estimatedNetWorth >= 0 ? 'brand' : 'debit',
+          },
+          metrics: {
+            text: `${todayNet >= 0 ? '+' : ''}${formatCompact(todayNet)}`,
+            tone: todayNet > 0 ? 'credit' : todayNet < 0 ? 'debit' : undefined,
+          },
+          accounts: bankKnownCount > 0 ? { text: formatCompact(bankTotalBalance), tone: 'brand' } : undefined,
+          credit_cards: cardsDebtTotal > 0 ? { text: `-${formatCompact(cardsDebtTotal)}`, tone: 'debit' } : { text: '0 đ' },
+          wallets: { text: formatCompact(walletsTotal), tone: walletsTotal > 0 ? 'credit' : undefined },
+          savings: savingsPrincipal > 0 ? { text: formatCompact(savingsPrincipal), tone: 'brand' } : undefined,
+          precious: preciousValue > 0 ? { text: formatCompact(preciousValue), tone: 'brand' } : undefined,
+          recent_tx: data?.recent_transactions?.length ? { text: `${data.recent_transactions.length} GD` } : undefined,
+        };
         const renderSectionToggle = (
           id: DashboardWidgetId,
           label: React.ReactNode,
           icon?: React.ReactNode,
         ) => {
           const isCollapsed = collapsedSet.has(id);
+          const summary = isCollapsed ? collapsedSummaryMap[id] : undefined;
           return (
             <button
               type="button"
@@ -782,15 +859,22 @@ export function DashboardView({
               onClick={() => toggleWidgetCollapsed(id)}
               title={isCollapsed ? 'Bấm để mở rộng mục này' : 'Bấm để thu gọn mục này'}
             >
-              {isCollapsed ? (
-                <ChevronRight size={16} className="dash-section-toggle-chevron" aria-hidden="true" />
-              ) : (
-                <ChevronDown size={16} className="dash-section-toggle-chevron" aria-hidden="true" />
-              )}
+              <span className="dash-chevron-box" aria-hidden="true">
+                {isCollapsed ? (
+                  <ChevronRight size={14} className="dash-section-toggle-chevron" />
+                ) : (
+                  <ChevronDown size={14} className="dash-section-toggle-chevron" />
+                )}
+              </span>
               {icon}
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {label}
               </span>
+              {summary && (
+                <span className={`dash-section-summary${summary.tone ? ` is-${summary.tone}` : ''}`}>
+                  {summary.text}
+                </span>
+              )}
             </button>
           );
         };
@@ -1488,12 +1572,16 @@ export function DashboardView({
             <p className="panel-sub" style={{ margin: 0 }}>
               {activeDayItem ? (
                 <>
-                  Ngày <strong className="mono">{activeDayItem.date}</strong>:{' '}
+                  Ngày{' '}
+                  <strong className="mono">
+                    {activeDayItem.date.split('-').reverse().join('/')}
+                  </strong>
+                  :{' '}
                   <span className="amount-credit">+{formatVND(activeDayItem.credit)}</span> ·{' '}
-                  <span style={{ color: 'var(--ink-secondary)' }} className="mono">
+                  <span style={{ color: 'var(--danger)', fontWeight: 600 }} className="mono">
                     -{formatVND(activeDayItem.debit)}
                   </span>{' '}
-                  ({activeDayItem.count} giao dịch)
+                  ({activeDayItem.count} GD)
                 </>
               ) : (
                 'Chạm vào từng ngày để xem tổng thu và tổng chi'
@@ -1509,7 +1597,7 @@ export function DashboardView({
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <span className="legend-dot" style={{ background: 'var(--danger)' }} />
                 <span>
-                  Chi 7 ngày: <strong className="mono">-{formatVND(chartStats.weekDebit)}</strong>
+                  Chi 7 ngày: <strong className="mono" style={{ color: 'var(--danger)' }}>-{formatVND(chartStats.weekDebit)}</strong>
                 </span>
               </span>
             </div>
@@ -1526,17 +1614,27 @@ export function DashboardView({
                   role="img"
                   aria-label="Biểu đồ thu chi trong 7 ngày gần nhất"
                 >
-                  <line x1="64" y1="20" x2="684" y2="20" stroke="var(--border-subtle)" strokeDasharray="3 3" />
-                  <line x1="64" y1="84" x2="684" y2="84" stroke="var(--border-subtle)" strokeDasharray="3 3" />
-                  <line x1="64" y1="148" x2="684" y2="148" stroke="var(--border-strong)" />
+                  <defs>
+                    <linearGradient id="cf-credit-grad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--emerald)" stopOpacity="1" />
+                      <stop offset="100%" stopColor="var(--emerald)" stopOpacity="0.68" />
+                    </linearGradient>
+                    <linearGradient id="cf-debit-grad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--danger)" stopOpacity="0.95" />
+                      <stop offset="100%" stopColor="var(--danger)" stopOpacity="0.65" />
+                    </linearGradient>
+                  </defs>
+                  <line x1="64" y1="20" x2="684" y2="20" stroke="var(--border-subtle)" strokeDasharray="3 4" />
+                  <line x1="64" y1="84" x2="684" y2="84" stroke="var(--border-subtle)" strokeDasharray="3 4" />
+                  <line x1="64" y1="148" x2="684" y2="148" stroke="var(--border-subtle)" strokeWidth="1.5" />
 
-                  <text x="56" y="24" textAnchor="end" fill="var(--ink-muted)" fontSize="12" fontFamily="JetBrains Mono, monospace">
+                  <text x="56" y="24" textAnchor="end" fill="var(--ink-muted)" fontSize="11.5" fontFamily="JetBrains Mono, monospace">
                     {compactVndLabel(chartStats.maxVal)}
                   </text>
-                  <text x="56" y="88" textAnchor="end" fill="var(--ink-muted)" fontSize="12" fontFamily="JetBrains Mono, monospace">
+                  <text x="56" y="88" textAnchor="end" fill="var(--ink-muted)" fontSize="11.5" fontFamily="JetBrains Mono, monospace">
                     {compactVndLabel(Math.round(chartStats.maxVal / 2))}
                   </text>
-                  <text x="56" y="152" textAnchor="end" fill="var(--ink-muted)" fontSize="12" fontFamily="JetBrains Mono, monospace">
+                  <text x="56" y="152" textAnchor="end" fill="var(--ink-muted)" fontSize="11.5" fontFamily="JetBrains Mono, monospace">
                     0 ₫
                   </text>
 
@@ -1546,12 +1644,12 @@ export function DashboardView({
                     const maxBarHeight = 124;
                     const creditH =
                       day.credit > 0
-                        ? Math.max(5, Math.round((day.credit / chartStats.maxVal) * maxBarHeight))
-                        : 3;
+                        ? Math.max(6, Math.round((day.credit / chartStats.maxVal) * maxBarHeight))
+                        : 2;
                     const debitH =
                       day.debit > 0
-                        ? Math.max(5, Math.round((day.debit / chartStats.maxVal) * maxBarHeight))
-                        : 3;
+                        ? Math.max(6, Math.round((day.debit / chartStats.maxVal) * maxBarHeight))
+                        : 2;
                     const isSelected = activeDayItem?.date === day.date;
                     const shortDate = `${day.date.slice(8, 10)}/${day.date.slice(5, 7)}`;
 
@@ -1562,39 +1660,38 @@ export function DashboardView({
                         onClick={() => setSelectedDay(day.date)}
                       >
                         <title>
-                          {`${day.date}: Thu +${formatVND(day.credit)} | Chi -${formatVND(day.debit)} (${day.count} GD)`}
+                          {`${day.date.split('-').reverse().join('/')}: Thu +${formatVND(day.credit)} | Chi -${formatVND(day.debit)} (${day.count} GD)`}
                         </title>
 
                         {isSelected && (
                           <rect
                             x={centerX - 30}
-                            y={12}
+                            y={10}
                             width={60}
-                            height={162}
-                            rx={6}
+                            height={166}
+                            rx={10}
                             fill="var(--brand-soft)"
-                            stroke="var(--brand-border)"
                           />
                         )}
 
                         <rect
-                          x={centerX - 17}
+                          x={centerX - 18}
                           y={148 - creditH}
-                          width={15}
+                          width={16}
                           height={creditH}
-                          rx={3}
-                          fill={day.credit > 0 ? 'var(--emerald)' : 'var(--border-strong)'}
-                          opacity={day.credit > 0 ? 1 : 0.45}
+                          rx={4}
+                          fill={day.credit > 0 ? 'url(#cf-credit-grad)' : 'var(--border-subtle)'}
+                          opacity={day.credit > 0 ? 1 : 0.7}
                         />
 
                         <rect
                           x={centerX + 2}
                           y={148 - debitH}
-                          width={15}
+                          width={16}
                           height={debitH}
-                          rx={3}
-                          fill={day.debit > 0 ? 'var(--danger)' : 'var(--border-strong)'}
-                          opacity={day.debit > 0 ? 0.9 : 0.35}
+                          rx={4}
+                          fill={day.debit > 0 ? 'url(#cf-debit-grad)' : 'var(--border-subtle)'}
+                          opacity={day.debit > 0 ? 1 : 0.7}
                         />
 
                         <text
@@ -1603,7 +1700,7 @@ export function DashboardView({
                           textAnchor="middle"
                           fill={isSelected ? 'var(--brand-ink)' : 'var(--ink-secondary)'}
                           fontWeight={isSelected ? '700' : '500'}
-                          fontSize="12"
+                          fontSize="11.5"
                           fontFamily="JetBrains Mono, monospace"
                         >
                           {shortDate}
@@ -1655,10 +1752,7 @@ export function DashboardView({
         {!collapsedSet.has('pie_breakdown') && (
         <div className="panel">
           <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-            <p className="panel-sub" style={{ margin: 0 }}>
-              Phân bổ đầy đủ hạng mục: dòng tiền thu/chi theo kỳ và cơ cấu tài sản/công nợ hiện tại.
-            </p>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div className="pie-filter-row">
               <div className="segmented" role="tablist" aria-label="Nhóm cơ cấu tài chính">
                 <button
                   type="button"
@@ -1680,70 +1774,117 @@ export function DashboardView({
                 </button>
               </div>
               {isPortfolioPieMode(pieMode) ? (
-                <span className="badge badge-info">Số liệu hiện tại</span>
+                <span className="badge badge-info">Hiện tại</span>
               ) : (
-                <div className="segmented" role="tablist" aria-label="Khoảng thời gian biểu đồ tròn">
-                  {(
-                    [
-                      ['today', 'Hôm nay'],
-                      ['7d', '7 ngày'],
-                      ['month', 'Tháng này'],
-                      ['year', 'Năm nay'],
-                    ] as const
-                  ).map(([p, label]) => (
-                    <button
-                      key={p}
-                      type="button"
-                      role="tab"
-                      aria-selected={piePeriod === p}
-                      className={piePeriod === p ? 'is-active' : ''}
-                      onClick={() => selectPiePeriod(p)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <select
+                  className="input pie-period-select"
+                  aria-label="Khoảng thời gian biểu đồ tròn"
+                  value={piePeriod}
+                  onChange={(e) => selectPiePeriod(e.target.value as 'today' | '7d' | 'month' | 'year')}
+                >
+                  <option value="today">Hôm nay</option>
+                  <option value="7d">7 ngày</option>
+                  <option value="month">Tháng này</option>
+                  <option value="year">Năm nay</option>
+                </select>
               )}
             </div>
-          </div>
-        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div className="chip-group" role="tablist" aria-label="Góc nhìn biểu đồ tròn">
+            {!isPortfolioPieMode(pieMode) && (
+              <div className="pie-dir-grid" role="tablist" aria-label="Lọc chiều dòng tiền">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={pieDirection === 'all'}
+                  className={`pie-dir-card is-all${pieDirection === 'all' ? ' is-active' : ''}`}
+                  onClick={() => selectPieDirection('all')}
+                >
+                  <span className="pie-dir-label">Thu / Chi</span>
+                  <span
+                    className="pie-dir-value"
+                    style={{
+                      color:
+                        pieFlowTotals.net > 0
+                          ? 'var(--emerald-ink)'
+                          : pieFlowTotals.net < 0
+                            ? 'var(--danger)'
+                            : 'var(--ink-primary)',
+                    }}
+                  >
+                    {pieFlowTotals.net >= 0 ? '+' : ''}
+                    {formatCompact(pieFlowTotals.net)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={pieDirection === 'debit'}
+                  className={`pie-dir-card is-debit${pieDirection === 'debit' ? ' is-active' : ''}`}
+                  onClick={() => selectPieDirection('debit')}
+                >
+                  <span className="pie-dir-label">Chi</span>
+                  <span className="pie-dir-value" style={{ color: 'var(--danger)' }}>
+                    -{formatCompact(pieFlowTotals.debit)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={pieDirection === 'credit'}
+                  className={`pie-dir-card is-credit${pieDirection === 'credit' ? ' is-active' : ''}`}
+                  onClick={() => selectPieDirection('credit')}
+                >
+                  <span className="pie-dir-label">Thu</span>
+                  <span className="pie-dir-value" style={{ color: 'var(--emerald-ink)' }}>
+                    +{formatCompact(pieFlowTotals.credit)}
+                  </span>
+                </button>
+              </div>
+            )}
+            <div className="pie-chip-scroll" role="tablist" aria-label="Góc nhìn biểu đồ tròn">
               {(isPortfolioPieMode(pieMode)
                 ? ([
                     ['pie_assets', 'Cơ cấu tài sản'],
                     ['pie_liabilities', 'Công nợ'],
-                    ['pie_networth', 'Tài sản vs Nợ'],
+                    ['pie_networth', 'TS vs Nợ'],
                   ] as const)
                 : ([
-                    ['pie_inout', 'Thu vs Chi'],
-                    ['pie_debit_cat', 'Chi theo DM'],
-                    ['pie_credit_cat', 'Thu theo DM'],
-                    ['pie_debit_tag', 'Chi theo thẻ'],
-                    ['pie_credit_tag', 'Thu theo thẻ'],
+                    ['pie_inout', 'Tất cả'],
+                    [pieDirection === 'credit' ? 'pie_credit_cat' : 'pie_debit_cat', 'Danh mục'],
+                    [pieDirection === 'credit' ? 'pie_credit_tag' : 'pie_debit_tag', 'Thẻ'],
                     ['pie_bank', 'Ngân hàng'],
-                    ['pie_wallet', 'Theo ví'],
-                    ['pie_source', 'Nguồn nhận'],
+                    ['pie_wallet', 'Ví'],
+                    ['pie_source', 'Nguồn'],
                   ] as const)
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="tab"
-                  aria-selected={pieMode === m}
-                  className={`filter-chip${pieMode === m ? ' is-active' : ''}`}
-                  onClick={() => selectPieMode(m)}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([m, label]) => {
+                const isActive =
+                  pieMode === m ||
+                  (label === 'Danh mục' && (pieMode === 'pie_debit_cat' || pieMode === 'pie_credit_cat')) ||
+                  (label === 'Thẻ' && (pieMode === 'pie_debit_tag' || pieMode === 'pie_credit_tag'));
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`filter-chip${isActive ? ' is-active' : ''}`}
+                    onClick={() => selectPieMode(m)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
-            {!isPortfolioPieMode(pieMode) && pieBreakdown.excludedCount > 0 && (
+          </div>
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {!isPortfolioPieMode(pieMode) && pieBreakdown.excludedCount > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <span className="badge badge-warning" title="Các giao dịch này đã bật Ẩn khỏi báo cáo">
                 Đã ẩn {pieBreakdown.excludedCount} GD khỏi biểu đồ
               </span>
-            )}
-          </div>
+            </div>
+          )}
 
           {!isPortfolioPieMode(pieMode) && pieLoading && pieTxs.length === 0 ? (
             <div className="skeleton" style={{ height: 210, width: '100%' }} />
@@ -1757,22 +1898,32 @@ export function DashboardView({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                gap: 20,
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))',
+                gap: 18,
                 alignItems: 'center',
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'center' }}>
                 <svg
                   viewBox="0 0 220 220"
-                  width="220"
-                  height="220"
+                  width="208"
+                  height="208"
                   role="img"
                   aria-label="Biểu đồ tròn cơ cấu thu chi"
                 >
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r={76}
+                    fill="transparent"
+                    stroke="var(--bg-well)"
+                    strokeWidth={26}
+                  />
                   {(() => {
-                    const radius = 74;
+                    const radius = 76;
                     const circumference = 2 * Math.PI * radius;
+                    const hasMultiple = pieBreakdown.slices.length > 1;
+                    const gap = hasMultiple ? 2 : 0;
                     let cumulative = 0;
                     return pieBreakdown.slices.map((slice, idx) => {
                       const frac = slice.value / (pieBreakdown.total || 1);
@@ -1788,11 +1939,11 @@ export function DashboardView({
                           r={radius}
                           fill="transparent"
                           stroke={slice.color}
-                          strokeWidth={isActive ? 36 : 30}
-                          strokeDasharray={`${Math.max(0, dash - 1.5)} ${circumference}`}
+                          strokeWidth={isActive ? 32 : 26}
+                          strokeDasharray={`${Math.max(0, dash - gap)} ${circumference}`}
                           strokeDashoffset={offset}
                           transform="rotate(-90 110 110)"
-                          style={{ cursor: 'pointer', transition: 'stroke-width 0.15s ease' }}
+                          style={{ cursor: 'pointer', transition: 'stroke-width 0.15s ease, opacity 0.15s ease', opacity: activeSliceIdx !== null && !isActive ? 0.45 : 1 }}
                           onMouseEnter={() => setActiveSliceIdx(idx)}
                           onMouseLeave={() => setActiveSliceIdx(null)}
                           onClick={() => setActiveSliceIdx(isActive ? null : idx)}
@@ -1804,84 +1955,95 @@ export function DashboardView({
                   })()}
                   <text
                     x="110"
-                    y="102"
+                    y="98"
                     textAnchor="middle"
                     fill="var(--ink-muted)"
                     fontSize="11"
                     fontWeight="600"
                   >
-                    {activeSlice ? activeSlice.label.slice(0, 18) : `TỔNG (${pieBreakdown.count} ${isPortfolioPieMode(pieMode) ? 'mục' : 'GD'})`}
+                    {activeSlice ? activeSlice.label.slice(0, 18) : `TỔNG · ${pieBreakdown.count} ${isPortfolioPieMode(pieMode) ? 'MỤC' : 'GD'}`}
                   </text>
                   <text
                     x="110"
-                    y="124"
+                    y="122"
                     textAnchor="middle"
                     fill="var(--ink-primary)"
-                    fontSize="15"
+                    fontSize="18"
                     fontWeight="700"
                     fontFamily="JetBrains Mono, monospace"
                   >
                     {compactVndLabel(activeSlice ? activeSlice.value : pieBreakdown.total)}
                   </text>
-                  {activeSlice && (
-                    <text
-                      x="110"
-                      y="142"
-                      textAnchor="middle"
-                      fill="var(--brand-ink)"
-                      fontSize="12"
-                      fontWeight="600"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {activeSlice.percent}%
-                    </text>
-                  )}
+                  <text
+                    x="110"
+                    y="140"
+                    textAnchor="middle"
+                    fill={activeSlice ? 'var(--brand-ink)' : 'var(--ink-muted)'}
+                    fontSize="11.5"
+                    fontWeight={activeSlice ? '700' : '500'}
+                    fontFamily="JetBrains Mono, monospace"
+                  >
+                    {activeSlice ? `${activeSlice.percent}%` : `${pieBreakdown.slices.length} hạng mục`}
+                  </text>
                 </svg>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
                 {pieBreakdown.slices.map((slice, idx) => {
                   const isActive = activeSliceIdx === idx;
                   return (
                     <button
                       key={slice.label}
                       type="button"
-                      className="flat-well"
+                      className="pie-legend-card"
                       onMouseEnter={() => setActiveSliceIdx(idx)}
                       onMouseLeave={() => setActiveSliceIdx(null)}
                       onClick={() => setActiveSliceIdx(isActive ? null : idx)}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '8px 12px',
-                        textAlign: 'left',
-                        cursor: 'pointer',
                         borderColor: isActive ? slice.color : undefined,
+                        background: isActive ? 'var(--bg-surface)' : undefined,
                       }}
                     >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                        <span
+                      <div className="pie-legend-card-top">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                          <span
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: 999,
+                              background: slice.color,
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span style={{ fontWeight: 600, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {slice.label}
+                          </span>
+                          <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)', flexShrink: 0 }}>({slice.count})</span>
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, flexShrink: 0 }} className="mono">
+                          <strong style={{ fontSize: '12.5px' }}>{formatVND(slice.value)}</strong>
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              minWidth: 40,
+                              textAlign: 'right',
+                              color: slice.color,
+                            }}
+                          >
+                            {slice.percent}%
+                          </span>
+                        </span>
+                      </div>
+                      <div className="pie-legend-bar-track" aria-hidden="true">
+                        <div
+                          className="pie-legend-bar-fill"
                           style={{
-                            width: 10,
-                            height: 10,
-                            borderRadius: 3,
+                            width: `${Math.min(100, Math.max(2, slice.percent))}%`,
                             background: slice.color,
-                            flexShrink: 0,
                           }}
                         />
-                        <span style={{ fontWeight: 600, fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {slice.label}
-                        </span>
-                        <span style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>({slice.count})</span>
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }} className="mono">
-                        <strong style={{ fontSize: '12.5px' }}>{formatVND(slice.value)}</strong>
-                        <span className="badge badge-neutral" style={{ minWidth: 48, justifyContent: 'center' }}>
-                          {slice.percent}%
-                        </span>
-                      </span>
+                      </div>
                     </button>
                   );
                 })}
@@ -2195,14 +2357,106 @@ export function DashboardView({
       </section>
           ),
         };
-        return visibleIds.map((id) => (
-          <React.Fragment key={id}>{widgetNodes[id]}</React.Fragment>
-        ));
+        return (
+          <div className="dash-widget-list">
+            <div className="dash-hero-pulse" style={{ marginBottom: 10 }}>
+              <button
+                type="button"
+                className="dash-hero-pulse-item"
+                onClick={() => onNavigate('finance')}
+              >
+                <span className="dash-hero-pulse-label">
+                  <span>Tài sản ròng ước tính</span>
+                  <Wallet size={13} style={{ color: 'var(--brand)' }} aria-hidden="true" />
+                </span>
+                <span
+                  className="dash-hero-pulse-value mono"
+                  style={{ color: estimatedNetWorth >= 0 ? 'var(--brand-ink)' : 'var(--danger)' }}
+                >
+                  {estimatedNetWorth < 0 ? '-' : ''}
+                  {formatVND(Math.abs(estimatedNetWorth))}
+                </span>
+                <span className="dash-hero-pulse-sub">
+                  {nonCardAccounts.length} TK · {savingsActiveCount} sổ TK
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="dash-hero-pulse-item"
+                onClick={() => onNavigate('transactions')}
+              >
+                <span className="dash-hero-pulse-label">
+                  <span>Thu chi hôm nay</span>
+                  <TrendingUp
+                    size={13}
+                    style={{ color: todayNet >= 0 ? 'var(--emerald-ink)' : 'var(--danger)' }}
+                    aria-hidden="true"
+                  />
+                </span>
+                <span
+                  className="dash-hero-pulse-value mono"
+                  style={{ color: todayNet > 0 ? 'var(--emerald-ink)' : todayNet < 0 ? 'var(--danger)' : 'var(--ink-primary)' }}
+                >
+                  {todayNet >= 0 ? '+' : ''}
+                  {formatVND(todayNet)}
+                </span>
+                <span className="dash-hero-pulse-sub">
+                  +{formatCompact(data?.today_credit || 0)} · -{formatCompact(data?.today_debit || 0)} ({data?.today_count ?? 0} GD)
+                </span>
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                marginBottom: 8,
+                padding: '0 2px',
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                Các mục theo dõi ({visibleIds.length})
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+                onClick={() => setAllWidgetsCollapsed(visibleIds, !allCollapsed)}
+              >
+                {allCollapsed ? (
+                  <>
+                    <ChevronDown size={13} aria-hidden="true" />
+                    <span>Mở hết</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronRight size={13} aria-hidden="true" />
+                    <span>Thu gọn hết</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {visibleIds.map((id) => (
+              <div
+                key={id}
+                className={`dash-widget-wrap${collapsedSet.has(id) ? ' is-collapsed' : ''}`}
+              >
+                {widgetNodes[id]}
+              </div>
+            ))}
+          </div>
+        );
       })()}
 
       {showLayoutModal && createPortal(
         <div
           className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
           onClick={() => {
             if (!savingLayout) setShowLayoutModal(false);
           }}

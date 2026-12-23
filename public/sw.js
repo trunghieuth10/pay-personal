@@ -1,7 +1,7 @@
-// Finmark PWA Service Worker (static shell & assets only — never caches authenticated API or payment checkout traffic)
-const CACHE_SHELL = 'finmark-shell-v6';
-const CACHE_ASSETS = 'finmark-assets-v6';
-const PRECACHE_SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
+// Finmark PWA Service Worker (static icons/assets only — never caches HTML shell or API traffic)
+const CACHE_SHELL = 'finmark-shell-v7';
+const CACHE_ASSETS = 'finmark-assets-v7';
+const PRECACHE_SHELL = ['/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 
 function isNeverCachedPath(pathname) {
   return (
@@ -15,7 +15,8 @@ function isNeverCachedPath(pathname) {
     pathname.startsWith('/staff/') ||
     pathname === '/openapi.json' ||
     pathname === '/img' ||
-    pathname === '/qr.png'
+    pathname === '/qr.png' ||
+    pathname === '/boot-guard.js'
   );
 }
 
@@ -81,7 +82,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept or cache API, MCP, Cloudflare internal, or public dynamic payment routes
+  // Never intercept or cache API, MCP, Cloudflare internal, boot-guard, or public dynamic payment routes
   if (isNeverCachedPath(url.pathname)) {
     return;
   }
@@ -109,18 +110,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. HTML navigation: Network-First so updates land immediately, offline shell fallback
+  // 2. HTML navigation: Always Network-Only (no-store). Never serve stale cached HTML pointing to deleted JS chunks.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request, { cache: 'no-store' })
-        .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            void caches.open(CACHE_SHELL).then((cache) => cache.put('/', copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match('/').then((hit) => hit || Response.error())),
+      fetch(request, { cache: 'no-store' }).catch(
+        () =>
+          new Response(
+            '<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Finmark — Mất kết nối</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;background:#f8fafc;color:#0f172a"><div style="max-width:380px;text-align:center;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:24px"><h1 style="margin:0 0 8px;font-size:18px">Không có kết nối mạng</h1><p style="margin:0 0 16px;font-size:14px;color:#475569">Vui lòng kiểm tra Internet rồi tải lại trang.</p><button onclick="location.reload()" style="background:#059669;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer">Tải lại</button></div></body></html>',
+            {
+              status: 503,
+              headers: {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store',
+              },
+            },
+          ),
+      ),
     );
   }
 });

@@ -1,3 +1,4 @@
+import { renderPromptTemplate, resolveAiPrompt } from './ai-prompts';
 import type {
   BillSeqMode,
   CatalogFieldMapping,
@@ -458,7 +459,14 @@ export interface CatalogAiPromptTemplate {
 }
 
 /** Builds copy-ready Vietnamese prompts so users can ask any AI to output standard catalog JSON or configure MCP. */
-export function buildCatalogAiPrompts(origin = ''): CatalogAiPromptTemplate[] {
+export function buildCatalogAiPrompts(
+  origin = '',
+  customPrompts?: {
+    api?: string;
+    sheets?: string;
+    extract?: string;
+  },
+): CatalogAiPromptTemplate[] {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const mcpUrl = cleanOrigin ? `${cleanOrigin}/api/mcp` : 'https://<ten-mien-cua-ban>/api/mcp';
 
@@ -467,51 +475,23 @@ export function buildCatalogAiPrompts(origin = ''): CatalogAiPromptTemplate[] {
       id: 'api_endpoint',
       title: 'Tạo link API từ Web có sẵn',
       subtitle: 'Dán cho AI đang code website / phần mềm bán hàng của bạn để mở sẵn đường dẫn lấy bảng giá chuẩn.',
-      prompt: `Hãy tạo cho tôi một đường dẫn API GET (ví dụ /api/public/catalog) trả về JSON đúng cấu trúc dưới đây để tôi gắn vào catalog_api_url của Finmark:
-
-- Method: GET
-- Content-Type: application/json; charset=utf-8
-- Hỗ trợ header xác thực tùy chọn: X-Api-Key hoặc Authorization: Bearer <token> (nếu để công khai thì bỏ qua)
-- Dữ liệu trả về là mảng JSON (hoặc object { "items": [...] }), mỗi sản phẩm gồm:
-  {
-    "id": "SP01",
-    "name": "Tên món / dịch vụ",
-    "price": 29000,
-    "sku": "CF01",
-    "category": "Nhóm hàng",
-    "unit": "Ly"
-  }
-- Lưu ý: "price" phải là số nguyên VND (ví dụ 29000, không nhân/chia nghìn), không dùng dấu chấm/chữ "đ".
-- Giới hạn tối đa 400 món đang kinh doanh và không cần đăng nhập cookie trình duyệt.`,
+      prompt: resolveAiPrompt('catalog_api_endpoint', customPrompts?.api),
     },
     {
       id: 'google_sheets',
       title: 'Biến Google Trang tính thành API',
       subtitle: 'Dùng Google Sheets quản lý bảng giá miễn phí rồi xuất ra link https://script.google.com/... để dán vào Finmark.',
       script: GOOGLE_SHEETS_CATALOG_APPS_SCRIPT,
-      prompt: `Tôi muốn quản lý danh sách món / bảng giá trên Google Sheets và xuất thành link JSON để dán vào catalog_api_url.
-Bảng của tôi có dòng 1 là tiêu đề cột (ví dụ: name, price, sku, category, unit — hoặc TenMon, GiaBan, DVT).
-Hãy hướng dẫn tôi từng bước đơn giản (bằng tiếng Việt, dễ hiểu cho người không rành lập trình):
-1. Mở Tiện ích mở rộng (Extensions) -> Apps Script.
-2. Dán hàm doGet() trả về JSON từ sheet đầu tiên.
-3. Bấm Triển khai (Deploy) -> Tệp triển khai mới -> Ứng dụng web -> Người có quyền truy cập: Bất kỳ ai (Anyone), rồi copy đường dẫn kết thúc bằng /exec dán vào Finmark.`,
+      prompt: resolveAiPrompt('catalog_google_sheets', customPrompts?.sheets),
     },
     {
       id: 'extract_or_mcp',
       title: 'Đọc ảnh Menu thành JSON / Chỉnh qua MCP',
       subtitle: 'Gửi ảnh chụp menu hoặc file Excel cho ChatGPT/Claude/Gemini xuất JSON chuẩn, hoặc bảo AI kết nối MCP tự sửa.',
-      prompt: `Dưới đây là thực đơn / bảng giá của cửa hàng tôi (ảnh đính kèm hoặc danh sách bên dưới). Hãy chuyển toàn bộ sang MỘT MẢNG JSON hợp lệ (chỉ trả về JSON trong block code, không giải thích dài dòng) để tôi dán vào Finmark:
-
-[
-  { "id": "SP01", "name": "Tên món đầy đủ", "price": 35000, "sku": "M01", "category": "Đồ uống", "unit": "Ly" }
-]
-
-Yêu cầu:
-- "price" quy đổi về số nguyên VND (ví dụ 35k -> 35000, 1.5tr -> 1500000).
-- Nếu sản phẩm có nhiều size (M/L), tách thành từng dòng riêng như "Trà sữa size M" và "Trà sữa size L".
-
---- (Nếu AI của bạn đã kết nối MCP tại ${mcpUrl}, chỉ cần nhắn lệnh này): ---
-Hãy dùng công cụ configure_catalog_api trên Finmark MCP để kiểm tra catalog_api_url hiện tại của quán, xem raw_sample + sample_keys rồi tự đặt lại catalog_mapping (items_path, name_path, price_path, price_multiplier) và lưu giúp tôi cho đúng chuẩn tên món + giá VND.`,
+      prompt: renderPromptTemplate(
+        resolveAiPrompt('catalog_extract_or_mcp', customPrompts?.extract),
+        { mcp_url: mcpUrl },
+      ),
     },
   ];
 }

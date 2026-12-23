@@ -90,4 +90,42 @@ describe('Finmark PWA Optimization', () => {
     expect(manifestRes.status).toBe(200);
     expect(manifestRes.headers.get('content-type')).toContain('application/manifest+json');
   });
+
+  it('never serves 200 text/html SPA fallback for missing /assets/* chunks and disables caching on HTML & boot-guard.js', async () => {
+    expect(fs.existsSync(path.join(ROOT_DIR, 'public/boot-guard.js'))).toBe(true);
+    const indexHtml = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+    expect(indexHtml).toContain('src="/boot-guard.js"');
+
+    const env: Env = {
+      DB: createMemoryD1(),
+      ASSETS: {
+        fetch: async (req: Request) => {
+          const pathname = new URL(req.url).pathname;
+          if (pathname.startsWith('/assets/missing-') || pathname === '/' || pathname === '/index.html') {
+            return new Response('<!doctype html><html></html>', {
+              status: 200,
+              headers: { 'Content-Type': 'text/html; charset=utf-8' },
+            });
+          }
+          return new Response('// boot guard', {
+            status: 200,
+            headers: { 'Content-Type': 'application/javascript; charset=utf-8' },
+          });
+        },
+      } as unknown as Fetcher,
+    };
+
+    const missingAssetRes = await worker.fetch(new Request('https://pay.example.com/assets/missing-oldhash.js'), env);
+    expect(missingAssetRes.status).toBe(404);
+    expect(missingAssetRes.headers.get('content-type')).toContain('text/plain');
+    expect(missingAssetRes.headers.get('cache-control')).toBe('no-store');
+
+    const rootRes = await worker.fetch(new Request('https://pay.example.com/'), env);
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.headers.get('cache-control')).toBe('no-cache, no-store, must-revalidate');
+
+    const guardRes = await worker.fetch(new Request('https://pay.example.com/boot-guard.js'), env);
+    expect(guardRes.status).toBe(200);
+    expect(guardRes.headers.get('cache-control')).toBe('no-cache, no-store, must-revalidate');
+  });
 });

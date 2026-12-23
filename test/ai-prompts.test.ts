@@ -43,8 +43,8 @@ function createSettingsMockD1(): D1Database {
 }
 
 describe('Centralized AI prompts in Settings', () => {
-  it('resolves defaults and sanitizes all 6 AI prompts', () => {
-    expect(AI_PROMPT_DEFINITIONS).toHaveLength(6);
+  it('resolves defaults and sanitizes all AI prompts', () => {
+    expect(AI_PROMPT_DEFINITIONS.length).toBe(21);
     for (const def of AI_PROMPT_DEFINITIONS) {
       expect(sanitizeAiPromptByKey(def.key, '')).toBe('');
       expect(sanitizeAiPromptByKey(def.key, def.defaultPrompt)).toBe('');
@@ -55,7 +55,7 @@ describe('Centralized AI prompts in Settings', () => {
       expect(sanitizeAiPromptByKey(def.key, custom)).toBe(`Custom prompt for ${def.key}\nLine 2`);
       expect(resolveAiPrompt(def.key, custom)).toBe(`Custom prompt for ${def.key}\nLine 2`);
 
-      const oversized = 'X'.repeat(MAX_AI_PROMPT_LEN + 200);
+      const oversized = 'X'.repeat(Math.max(MAX_AI_PROMPT_LEN, def.maxLen) + 200);
       expect(sanitizeAiPromptByKey(def.key, oversized).length).toBe(def.maxLen);
     }
   });

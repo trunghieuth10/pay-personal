@@ -12,6 +12,9 @@
 /index.html
   Cache-Control: no-cache, no-store, must-revalidate
 
+/boot-guard.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
 /sw.js
   Cache-Control: no-cache, no-store, must-revalidate
   Service-Worker-Allowed: /

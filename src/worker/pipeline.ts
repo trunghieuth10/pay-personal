@@ -2155,6 +2155,7 @@ export async function ingestWebhookJson(params: {
     return {
       status: 'skipped',
       duplicate: false,
+      processed_count: 0,
       message: filterReason,
     };
   }
@@ -2510,11 +2511,13 @@ export async function evaluateNotificationPipeline(params: {
     subject: effectiveSubject,
     text: envelope.normalizedText,
     customSystemPrompt: settings.ai_classifier_prompt,
+    customUserPrompt: settings.ai_classifier_user_prompt,
   });
   const ruleGenPrompt = buildAiRuleGeneratorPrompt({
     sampleText: envelope.normalizedText,
     source: envelope.source,
     sender: effectiveSender,
+    templateOverride: settings.ai_rule_generator_user_prompt,
   });
 
   const aiBound = Boolean(params.env.AI);

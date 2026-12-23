@@ -440,6 +440,21 @@ export const UniversalParserView: React.FC<UniversalParserViewProps> = ({
 
   // On-Page AI Prompt & Apply Wizard State
   const [aiSampleText, setAiSampleText] = useState(BUILTIN_QUICK_SAMPLES[0].text);
+  const [customRuleGenTemplate, setCustomRuleGenTemplate] = useState<string>('');
+  useEffect(() => {
+    let active = true;
+    void api
+      .getSettings()
+      .then((res) => {
+        if (active && res?.data?.ai_rule_generator_user_prompt) {
+          setCustomRuleGenTemplate(res.data.ai_rule_generator_user_prompt);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const [aiSource, setAiSource] = useState(BUILTIN_QUICK_SAMPLES[0].source);
   const [aiSender, setAiSender] = useState(BUILTIN_QUICK_SAMPLES[0].sender);
   const [aiReplyText, setAiReplyText] = useState('');
@@ -591,8 +606,9 @@ export const UniversalParserView: React.FC<UniversalParserViewProps> = ({
         sampleText: aiSampleText,
         source: aiSource,
         sender: aiSender,
+        templateOverride: customRuleGenTemplate || undefined,
       }),
-    [aiSampleText, aiSource, aiSender],
+    [aiSampleText, aiSource, aiSender, customRuleGenTemplate],
   );
 
   const aiParsedPreview = useMemo(() => {

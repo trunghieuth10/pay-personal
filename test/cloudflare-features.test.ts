@@ -79,7 +79,7 @@ describe('Cloudflare Workers AI, Durable Objects Realtime, Turnstile & Access', 
         headers: { 'Content-Type': 'application/json', 'X-Api-Key': 'pp_live_test_ingest_key' },
         body: JSON.stringify({
           sender: 'WalletApp',
-          message: 'Tài khoản ví của bạn có số tiền 300.000đ đang chờ xác thực OTP',
+          message: 'Tài khoản ví của bạn có số tiền 300.000đ đang chờ duyệt hạn mức tháng',
         }),
       }),
       aiEnv,

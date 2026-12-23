@@ -462,8 +462,7 @@ export async function verifyTransferReceiptImage(params: {
     allowLocal: params.allowLocal,
     normalizedDataUrl: dataUrl,
     systemPrompt: resolveAiPrompt('verify_receipt', params.settings?.ai_verify_receipt_prompt),
-    userPrompt:
-      'Extract the bank transfer receipt fields into strict JSON. Do not invent values not visible on the image.',
+    userPrompt: resolveAiPrompt('verify_receipt_user', params.settings?.ai_verify_receipt_user_prompt),
   });
 
   const amount = parseVndAmount(parsed.amount);
@@ -629,7 +628,7 @@ export async function scanMenuImageWithVision(params: {
     allowLocal: params.allowLocal,
     normalizedDataUrl: dataUrl,
     systemPrompt: resolveAiPrompt('scan_menu', params.settings?.ai_scan_menu_prompt),
-    userPrompt: 'Extract all visible menu items, VND prices, and categories into JSON.',
+    userPrompt: resolveAiPrompt('scan_menu_user', params.settings?.ai_scan_menu_user_prompt),
   });
 
   const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
@@ -693,7 +692,7 @@ export async function extractReceiptTransactionWithVision(params: {
     systemPrompt: resolveReceiptScanPrompt(params.settings?.ai_receipt_prompt),
     userPrompt: cleanHint
       ? `Hint: ${cleanHint}. Reply with ONLY one complete raw JSON object starting with { and ending with }.`
-      : 'Extract the receipt/bill and reply with ONLY one complete raw JSON object starting with { and ending with }.',
+      : resolveAiPrompt('receipt_scan_user', params.settings?.ai_receipt_user_prompt),
   });
 
   const amount = parseVndAmount(parsed.amount);
@@ -836,7 +835,9 @@ export async function extractSavingsBookWithVision(params: {
     maxTokens: 320,
     temperature: 0,
     systemPrompt: resolveAiPrompt('savings_book', params.settings?.ai_savings_book_prompt),
-    userPrompt: cleanHint ? `Hint: ${cleanHint}` : 'Extract Vietnamese savings book JSON.',
+    userPrompt: cleanHint
+      ? `Hint: ${cleanHint}`
+      : resolveAiPrompt('savings_book_user', params.settings?.ai_savings_book_user_prompt),
   });
 
   const principal = parseVndAmount(parsed.principal);

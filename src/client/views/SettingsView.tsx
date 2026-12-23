@@ -178,7 +178,7 @@ function normalizeSettingsSection(sec?: SettingsSection): NormalizedSettingsTab 
 }
 
 const AI_MODEL_OPTIONS = [
-  { value: '@cf/meta/llama-3.2-3b-instruct', label: 'Tiêu chuẩn — Llama 3.2 3B (Nhanh, nhẹ)' },
+  { value: '@cf/meta/llama-3.1-8b-instruct-fp8', label: 'Tiêu chuẩn — Llama 3.1 8B FP8 (Nhanh, ổn định)' },
   { value: '@cf/meta/llama-4-scout-17b-16e-instruct', label: 'Cân bằng — Llama 4 Scout 17B (Đa ngôn ngữ)' },
   { value: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Độ chính xác cao — Llama 3.3 70B Fast' },
 ] as const;
@@ -541,7 +541,7 @@ export function SettingsView({
     last_error_message?: string;
   } | null>(null);
   const [aiFallbackEnabled, setAiFallbackEnabled] = useState(true);
-  const [aiModel, setAiModel] = useState('@cf/meta/llama-3.2-3b-instruct');
+  const [aiModel, setAiModel] = useState('@cf/meta/llama-3.1-8b-instruct-fp8');
   const [aiProvider, setAiProvider] = useState<AiProviderMode>('workers_ai');
   const [aiCustomBaseUrl, setAiCustomBaseUrl] = useState('');
   const [aiCustomApiKey, setAiCustomApiKey] = useState('');
@@ -550,14 +550,12 @@ export function SettingsView({
   const [aiWorkersFallback, setAiWorkersFallback] = useState(true);
   const [aiFallbackTelegramNotify, setAiFallbackTelegramNotify] = useState(false);
   const [activeAiPromptKey, setActiveAiPromptKey] = useState<AiPromptKey>('receipt_scan');
-  const [aiSystemPrompts, setAiSystemPrompts] = useState<Record<AiPromptKey, string>>(() => ({
-    receipt_scan: resolveAiPrompt('receipt_scan'),
-    classifier: resolveAiPrompt('classifier'),
-    rule_generator: resolveAiPrompt('rule_generator'),
-    verify_receipt: resolveAiPrompt('verify_receipt'),
-    scan_menu: resolveAiPrompt('scan_menu'),
-    savings_book: resolveAiPrompt('savings_book'),
-  }));
+  const [aiSystemPrompts, setAiSystemPrompts] = useState<Record<AiPromptKey, string>>(
+    () =>
+      Object.fromEntries(
+        AI_PROMPT_DEFINITIONS.map((def) => [def.key, resolveAiPrompt(def.key)]),
+      ) as Record<AiPromptKey, string>,
+  );
   const [showCustomAiKey, setShowCustomAiKey] = useState(false);
   const [revealingAiKey, setRevealingAiKey] = useState(false);
   const [revealedAiKeyValue, setRevealedAiKeyValue] = useState<string | null>(null);
@@ -806,7 +804,11 @@ export function SettingsView({
     setTeleMenuColumns(normalizeTelegramMenuColumns(s.telegram_menu_columns));
     setChartImageScale(String(normalizeChartImageScale(s.chart_image_scale)));
     setAiFallbackEnabled(s.ai_fallback_enabled);
-    setAiModel(s.ai_model && !['@cf/meta/llama-3.1-8b-instruct-fp8', '@cf/qwen/qwen3-30b-a3b-fp8', '@cf/google/gemma-3-12b-it'].includes(s.ai_model) ? s.ai_model : '@cf/meta/llama-3.2-3b-instruct');
+    setAiModel(
+      s.ai_model && s.ai_model !== '@cf/meta/llama-3.2-3b-instruct'
+        ? s.ai_model
+        : '@cf/meta/llama-3.1-8b-instruct-fp8',
+    );
     setAiProvider(s.ai_provider === 'openai_compatible' ? 'openai_compatible' : 'workers_ai');
     setAiCustomBaseUrl(s.ai_custom_base_url || '');
     setAiCustomApiKey(s.ai_custom_api_key || '');
@@ -814,14 +816,11 @@ export function SettingsView({
     setAiCustomVisionModel(s.ai_custom_vision_model || '');
     setAiWorkersFallback(s.ai_workers_fallback !== false);
     setAiFallbackTelegramNotify(Boolean(s.ai_fallback_telegram_notify));
-    setAiSystemPrompts({
-      receipt_scan: resolveAiPrompt('receipt_scan', s.ai_receipt_prompt),
-      classifier: resolveAiPrompt('classifier', s.ai_classifier_prompt),
-      rule_generator: resolveAiPrompt('rule_generator', s.ai_rule_generator_prompt),
-      verify_receipt: resolveAiPrompt('verify_receipt', s.ai_verify_receipt_prompt),
-      scan_menu: resolveAiPrompt('scan_menu', s.ai_scan_menu_prompt),
-      savings_book: resolveAiPrompt('savings_book', s.ai_savings_book_prompt),
-    });
+    setAiSystemPrompts(
+      Object.fromEntries(
+        AI_PROMPT_DEFINITIONS.map((def) => [def.key, resolveAiPrompt(def.key, s[def.settingKey])]),
+      ) as Record<AiPromptKey, string>,
+    );
     setShowCustomAiKey(false);
     setRevealedAiKeyValue(null);
     setShowCatalogKey(false);
@@ -1295,8 +1294,17 @@ export function SettingsView({
   };
 
   const aiPrompts = useMemo(
-    () => buildCatalogAiPrompts(typeof window !== 'undefined' ? window.location.origin : ''),
-    [],
+    () =>
+      buildCatalogAiPrompts(typeof window !== 'undefined' ? window.location.origin : '', {
+        api: aiSystemPrompts.catalog_api_endpoint,
+        sheets: aiSystemPrompts.catalog_google_sheets,
+        extract: aiSystemPrompts.catalog_extract_or_mcp,
+      }),
+    [
+      aiSystemPrompts.catalog_api_endpoint,
+      aiSystemPrompts.catalog_google_sheets,
+      aiSystemPrompts.catalog_extract_or_mcp,
+    ],
   );
   const selectedAiPrompt = useMemo(
     () => aiPrompts.find((p) => p.id === activeAiPromptTab) || aiPrompts[0],
@@ -1868,12 +1876,9 @@ export function SettingsView({
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
         ai_fallback_telegram_notify: aiFallbackTelegramNotify,
-        ai_receipt_prompt: sanitizeAiPromptByKey('receipt_scan', aiSystemPrompts.receipt_scan),
-        ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
-        ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', aiSystemPrompts.rule_generator),
-        ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', aiSystemPrompts.verify_receipt),
-        ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', aiSystemPrompts.scan_menu),
-        ai_savings_book_prompt: sanitizeAiPromptByKey('savings_book', aiSystemPrompts.savings_book),
+        ...(Object.fromEntries(
+          AI_PROMPT_DEFINITIONS.map((def) => [def.settingKey, sanitizeAiPromptByKey(def.key, aiSystemPrompts[def.key])]),
+        ) as Record<string, string>),
         staff_viewer_enabled: staffViewerEnabled,
         staff_allowed_banks: staffAllowedBanks,
         backup_s3_endpoint: s3Endpoint.trim(),
@@ -2138,12 +2143,9 @@ export function SettingsView({
         ai_custom_vision_model: aiCustomVisionModel.trim(),
         ai_workers_fallback: aiWorkersFallback,
         ai_fallback_telegram_notify: aiFallbackTelegramNotify,
-        ai_receipt_prompt: sanitizeAiPromptByKey('receipt_scan', aiSystemPrompts.receipt_scan),
-        ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
-        ai_rule_generator_prompt: sanitizeAiPromptByKey('rule_generator', aiSystemPrompts.rule_generator),
-        ai_verify_receipt_prompt: sanitizeAiPromptByKey('verify_receipt', aiSystemPrompts.verify_receipt),
-        ai_scan_menu_prompt: sanitizeAiPromptByKey('scan_menu', aiSystemPrompts.scan_menu),
-        ai_savings_book_prompt: sanitizeAiPromptByKey('savings_book', aiSystemPrompts.savings_book),
+        ...(Object.fromEntries(
+          AI_PROMPT_DEFINITIONS.map((def) => [def.settingKey, sanitizeAiPromptByKey(def.key, aiSystemPrompts[def.key])]),
+        ) as Record<string, string>),
       });
       applyLoaded(res.data);
       onSettingsSaved?.();
@@ -2176,6 +2178,7 @@ export function SettingsView({
           ai_workers_fallback: aiWorkersFallback,
           ai_fallback_telegram_notify: aiFallbackTelegramNotify,
           ai_classifier_prompt: sanitizeAiPromptByKey('classifier', aiSystemPrompts.classifier),
+          ai_classifier_user_prompt: sanitizeAiPromptByKey('classifier_user', aiSystemPrompts.classifier_user),
         },
       });
       setAiTestResult(res.data);
@@ -4264,9 +4267,15 @@ export function SettingsView({
                             setRevealingTeleWebhookSecret(false);
                           }
                         }
-                        if (sec && navigator.clipboard) {
-                          await navigator.clipboard.writeText(sec);
-                          notify('Đã copy Webhook Secret Token!');
+                        if (sec && navigator.clipboard?.writeText) {
+                          try {
+                            await navigator.clipboard.writeText(sec);
+                            notify('Đã copy Webhook Secret Token!');
+                          } catch {
+                            notify('Không thể sao chép Webhook Secret Token', 'error');
+                          }
+                        } else if (sec) {
+                          notify('Trình duyệt không hỗ trợ sao chép tự động', 'error');
                         }
                       }}
                     >
@@ -5068,11 +5077,33 @@ export function SettingsView({
                   ).length;
                   const activeDef =
                     AI_PROMPT_DEFINITIONS.find((d) => d.key === activeAiPromptKey) || AI_PROMPT_DEFINITIONS[0];
+                  const groups: Array<{ id: 'system' | 'user' | 'template' | 'mcp'; title: string; subtitle: string }> = [
+                    {
+                      id: 'system',
+                      title: 'System Prompt (lõi AI & OCR)',
+                      subtitle: 'Quy định vai trò, schema JSON và quy tắc trích xuất cho từng tác vụ AI.',
+                    },
+                    {
+                      id: 'user',
+                      title: 'User Prompt (lời nhắc kèm ảnh / nội dung)',
+                      subtitle: 'Tin nhắn gửi trực tiếp cùng ảnh hoặc nội dung thông báo tới mô hình AI.',
+                    },
+                    {
+                      id: 'template',
+                      title: 'Mẫu Prompt sinh quy tắc & sao chép bảng giá',
+                      subtitle: 'Dùng cho Universal Parser và các nút sao chép prompt bảng giá cho AI bên ngoài.',
+                    },
+                    {
+                      id: 'mcp',
+                      title: 'MCP Prompts (trợ lý kết nối /api/mcp)',
+                      subtitle: 'Nội dung trả về khi AI client (ChatGPT, Claude, Cursor) gọi prompts/get.',
+                    },
+                  ];
                   return (
                     <div className="field">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span>Tuỳ chỉnh Prompt AI hệ thống</span>
+                          <span>Tuỳ chỉnh toàn bộ Prompt AI ({AI_PROMPT_DEFINITIONS.length} prompt)</span>
                           <span className={`pill ${customCount > 0 ? 'pill-info' : 'pill-muted'}`} style={{ fontSize: 11 }}>
                             {customCount > 0 ? `${customCount}/${AI_PROMPT_DEFINITIONS.length} tuỳ chỉnh` : 'Tất cả mặc định'}
                           </span>
@@ -5082,14 +5113,11 @@ export function SettingsView({
                             type="button"
                             className="btn btn-sm"
                             onClick={() =>
-                              setAiSystemPrompts({
-                                receipt_scan: resolveAiPrompt('receipt_scan'),
-                                classifier: resolveAiPrompt('classifier'),
-                                rule_generator: resolveAiPrompt('rule_generator'),
-                                verify_receipt: resolveAiPrompt('verify_receipt'),
-                                scan_menu: resolveAiPrompt('scan_menu'),
-                                savings_book: resolveAiPrompt('savings_book'),
-                              })
+                              setAiSystemPrompts(
+                                Object.fromEntries(
+                                  AI_PROMPT_DEFINITIONS.map((def) => [def.key, resolveAiPrompt(def.key)]),
+                                ) as Record<AiPromptKey, string>,
+                              )
                             }
                           >
                             <RotateCcw size={13} /> Khôi phục tất cả mặc định
@@ -5097,75 +5125,89 @@ export function SettingsView({
                         )}
                       </div>
 
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
-                        {AI_PROMPT_DEFINITIONS.map((def) => {
-                          const val = aiSystemPrompts[def.key] ?? def.defaultPrompt;
-                          const isCustom = Boolean(sanitizeAiPromptByKey(def.key, val));
-                          const isFocused = def.key === activeDef.key;
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 10 }}>
+                        {groups.map((grp) => {
+                          const grpDefs = AI_PROMPT_DEFINITIONS.filter((d) => d.group === grp.id);
+                          if (grpDefs.length === 0) return null;
                           return (
-                            <div
-                              key={def.key}
-                              onClick={() => setActiveAiPromptKey(def.key)}
-                              style={{
-                                padding: '12px',
-                                borderRadius: 10,
-                                border: isFocused ? '1px solid var(--brand-border)' : '1px solid var(--border-subtle)',
-                                background: 'var(--bg-subtle)',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 8,
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                  <strong style={{ fontSize: 13.5 }}>{def.label}</strong>
-                                  <span
-                                    className={`pill ${isCustom ? 'pill-info' : 'pill-muted'}`}
-                                    style={{ fontSize: 11 }}
-                                  >
-                                    {isCustom ? 'Tuỳ chỉnh' : 'Mặc định'}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="btn btn-sm"
-                                  disabled={!isCustom}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setAiSystemPrompts((prev) => ({
-                                      ...prev,
-                                      [def.key]: def.defaultPrompt,
-                                    }));
-                                  }}
-                                >
-                                  <RotateCcw size={13} /> Khôi phục mặc định
-                                </button>
+                            <div key={grp.id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                              <div>
+                                <div style={{ fontSize: 13, fontWeight: 600 }}>{grp.title} ({grpDefs.length})</div>
+                                <div className="field-hint">{grp.subtitle}</div>
                               </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                {grpDefs.map((def) => {
+                                  const val = aiSystemPrompts[def.key] ?? def.defaultPrompt;
+                                  const isCustom = Boolean(sanitizeAiPromptByKey(def.key, val));
+                                  const isFocused = def.key === activeDef.key;
+                                  return (
+                                    <div
+                                      key={def.key}
+                                      onClick={() => setActiveAiPromptKey(def.key)}
+                                      style={{
+                                        padding: '12px',
+                                        borderRadius: 10,
+                                        border: isFocused ? '1px solid var(--brand-border)' : '1px solid var(--border-subtle)',
+                                        background: 'var(--bg-subtle)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 8,
+                                      }}
+                                    >
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                          <strong style={{ fontSize: 13.5 }}>{def.label}</strong>
+                                          <span
+                                            className={`pill ${isCustom ? 'pill-info' : 'pill-muted'}`}
+                                            style={{ fontSize: 11 }}
+                                          >
+                                            {isCustom ? 'Tuỳ chỉnh' : 'Mặc định'}
+                                          </span>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm"
+                                          disabled={!isCustom}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setAiSystemPrompts((prev) => ({
+                                              ...prev,
+                                              [def.key]: def.defaultPrompt,
+                                            }));
+                                          }}
+                                        >
+                                          <RotateCcw size={13} /> Khôi phục mặc định
+                                        </button>
+                                      </div>
 
-                              <textarea
-                                className="input mono"
-                                rows={def.rows}
-                                maxLength={def.maxLen}
-                                placeholder={def.defaultPrompt}
-                                value={val}
-                                onChange={(e) => {
-                                  const nextVal = e.target.value;
-                                  setActiveAiPromptKey(def.key);
-                                  setAiSystemPrompts((prev) => ({
-                                    ...prev,
-                                    [def.key]: nextVal,
-                                  }));
-                                }}
-                                style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
-                              />
+                                      <textarea
+                                        className="input mono"
+                                        rows={def.rows}
+                                        maxLength={def.maxLen}
+                                        placeholder={def.defaultPrompt}
+                                        value={val}
+                                        onChange={(e) => {
+                                          const nextVal = e.target.value;
+                                          setActiveAiPromptKey(def.key);
+                                          setAiSystemPrompts((prev) => ({
+                                            ...prev,
+                                            [def.key]: nextVal,
+                                          }));
+                                        }}
+                                        style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
+                                      />
 
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-                                <span className="field-hint" style={{ flex: 1 }}>
-                                  {def.description} Giữ nguyên các khoá JSON (<code>{def.jsonKeysHint}</code>) để hệ thống bóc tách chính xác. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
-                                </span>
-                                <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
-                                  {val.length}/{def.maxLen}
-                                </span>
+                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                                        <span className="field-hint" style={{ flex: 1 }}>
+                                          {def.description} Lưu ý biến/khoá: <code>{def.jsonKeysHint}</code>. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
+                                        </span>
+                                        <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
+                                          {val.length}/{def.maxLen}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
                           );

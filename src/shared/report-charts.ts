@@ -172,6 +172,7 @@ export function buildPieBreakdown(
   maxSlices = 6,
   walletMap?: Map<number, { name: string; color?: string }>,
   categoryMap?: Map<number, { name: string; color?: string }>,
+  directionOverride?: 'all' | 'debit' | 'credit',
 ): PieBreakdownResult {
   let excludedCount = 0;
   const buckets = new Map<string, { value: number; count: number; color?: string }>();
@@ -182,9 +183,14 @@ export function buildPieBreakdown(
       continue;
     }
 
+    if (directionOverride === 'debit' && tx.transaction_type !== 'debit') continue;
+    if (directionOverride === 'credit' && tx.transaction_type !== 'credit') continue;
+
     if (mode === 'pie_debit_cat' || mode === 'pie_credit_cat') {
-      const expect = mode === 'pie_debit_cat' ? 'debit' : 'credit';
-      if (tx.transaction_type !== expect) continue;
+      if (!directionOverride) {
+        const expect = mode === 'pie_debit_cat' ? 'debit' : 'credit';
+        if (tx.transaction_type !== expect) continue;
+      }
       const cInfo = tx.category_id ? categoryMap?.get(tx.category_id) : undefined;
       const key = cInfo ? cInfo.name : tx.category_id ? `Danh mục #${tx.category_id}` : 'Chưa phân loại';
       const cur = buckets.get(key) || {
@@ -195,20 +201,11 @@ export function buildPieBreakdown(
       cur.value += tx.amount;
       cur.count += 1;
       buckets.set(key, cur);
-    } else if (mode === 'pie_debit_tag') {
-      if (tx.transaction_type !== 'debit') continue;
-      const primaryTag = tx.tags && tx.tags.length > 0 ? tx.tags[0] : null;
-      const key = primaryTag ? primaryTag.name : 'Chưa gắn thẻ';
-      const cur = buckets.get(key) || {
-        value: 0,
-        count: 0,
-        color: primaryTag?.color || '#94a3b8',
-      };
-      cur.value += tx.amount;
-      cur.count += 1;
-      buckets.set(key, cur);
-    } else if (mode === 'pie_credit_tag') {
-      if (tx.transaction_type !== 'credit') continue;
+    } else if (mode === 'pie_debit_tag' || mode === 'pie_credit_tag') {
+      if (!directionOverride) {
+        const expect = mode === 'pie_debit_tag' ? 'debit' : 'credit';
+        if (tx.transaction_type !== expect) continue;
+      }
       const primaryTag = tx.tags && tx.tags.length > 0 ? tx.tags[0] : null;
       const key = primaryTag ? primaryTag.name : 'Chưa gắn thẻ';
       const cur = buckets.get(key) || {

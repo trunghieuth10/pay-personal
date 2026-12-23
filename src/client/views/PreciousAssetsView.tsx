@@ -1263,8 +1263,8 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                           padding: '10px 12px',
                           marginBottom: 12,
                           borderRadius: 10,
-                          background: 'var(--surface-muted, #f6f8f7)',
-                          border: '1px solid var(--border-subtle, #dde5e0)',
+                          background: 'var(--bg-subtle)',
+                          border: '1px solid var(--border-subtle)',
                         }}
                       >
                         <select
@@ -2742,7 +2742,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
 
       {/* MODAL: THÊM / SỬA GIÁ THỦ CÔNG */}
       {showQuoteModal && (
-        <div className="modal-backdrop" onClick={() => setShowQuoteModal(false)}>
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowQuoteModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
             <div className="modal-header">
               <h3 style={{ margin: 0 }}>{qCode ? 'Chỉnh sửa giá thủ công' : 'Thêm giá vàng / bạc / ngoại tệ thủ công'}</h3>
@@ -2790,7 +2790,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
 
       {/* MODAL: THÊM NGUỒN JSON/API TÙY CHỈNH */}
       {showSourceModal && (
-        <div className="modal-backdrop" onClick={() => setShowSourceModal(false)}>
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowSourceModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
             <div className="modal-header">
               <h3 style={{ margin: 0 }}>Thêm nguồn JSON / API tùy chỉnh</h3>
@@ -2851,7 +2851,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
       )}
       {/* MODAL: CHỌN TỐI ĐA 5 MỤC HIỂN THỊ NGOÀI TRANG SỔ */}
       {showPinModal && (
-        <div className="modal-backdrop" onClick={() => setShowPinModal(false)}>
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setShowPinModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 680 }}>
             <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <h3 style={{ margin: 0 }}>Chọn mục theo dõi ngoài trang Sổ ({pinnedQuoteCodes.length}/5)</h3>
@@ -3070,7 +3070,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
       )}
 
       {previewImageUrl && (
-        <div className="modal-backdrop" onClick={() => setPreviewImageUrl(null)}>
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setPreviewImageUrl(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
             <div className="modal-header">
               <h3 style={{ margin: 0 }}>Ảnh chứng từ / sản phẩm</h3>

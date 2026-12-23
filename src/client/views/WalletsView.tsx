@@ -668,19 +668,20 @@ export default function WalletsView({
                   className="panel-body"
                   style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}
                 >
-                  <div>
+                  <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Số dư hiện tại</div>
                     <div
                       className="mono"
                       style={{
-                        fontSize: 20,
+                        fontSize: 'clamp(16px, 4.6vw, 20px)',
                         fontWeight: 700,
+                        overflowWrap: 'anywhere',
                         color: item.current_balance < 0 ? 'var(--danger)' : 'var(--ink-primary)',
                       }}
                     >
                       {formatVND(item.current_balance)}
                     </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2, overflowWrap: 'anywhere' }}>
                       Số dư ban đầu: <span className="mono">{formatVND(w.initial_balance)}</span>
                     </div>
                   </div>
@@ -688,7 +689,7 @@ export default function WalletsView({
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
+                      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
                       gap: 8,
                       padding: '8px 10px',
                       borderRadius: 'var(--radius-sm)',
@@ -696,15 +697,15 @@ export default function WalletsView({
                       fontSize: 12.5,
                     }}
                   >
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Tổng vào</div>
-                      <div className="mono" style={{ fontWeight: 600, color: 'var(--emerald-ink)' }}>
+                      <div className="mono" style={{ fontWeight: 600, color: 'var(--emerald-ink)', overflowWrap: 'anywhere' }}>
                         +{formatVND(item.total_in)}
                       </div>
                     </div>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Tổng ra</div>
-                      <div className="mono" style={{ fontWeight: 600, color: 'var(--danger)' }}>
+                      <div className="mono" style={{ fontWeight: 600, color: 'var(--danger)', overflowWrap: 'anywhere' }}>
                         -{formatVND(item.total_out)}
                       </div>
                     </div>
@@ -893,7 +894,7 @@ export default function WalletsView({
       {/* Create / Edit Wallet Modal */}
       {walletModalOpen &&
         createPortal(
-          <div className="modal-backdrop" onClick={() => !savingWallet && setWalletModalOpen(false)}>
+          <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !savingWallet && setWalletModalOpen(false)}>
             <div
               className="modal-card"
               style={{ maxWidth: 540 }}
@@ -914,7 +915,7 @@ export default function WalletsView({
               </div>
               <form onSubmit={(e) => void handleSaveWallet(e)}>
                 <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10 }}>
                     <label className="field">
                       <span>Loại ví / Nhà cung cấp</span>
                       <select

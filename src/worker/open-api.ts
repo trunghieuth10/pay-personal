@@ -1341,7 +1341,7 @@ export async function handleOpenApiV1Request(
         extraHeaders: auth.headers,
       });
     }
-    const allAccounts = await listBankAccounts(env.DB);
+    const allAccounts = (await listBankAccounts(env.DB)).filter((a) => a.account_type !== 'credit_card');
     const filtered: OpenApiBankAccount[] = allAccounts
       .filter(
         (a) =>
@@ -1479,7 +1479,7 @@ export async function handleOpenApiV1Request(
           ? body.customer_name.trim().slice(0, 120)
           : null;
 
-      const allAccounts = await listBankAccounts(env.DB);
+      const allAccounts = (await listBankAccounts(env.DB)).filter((a) => a.account_type !== 'credit_card');
       const allowedAccounts =
         auth.key.allowed_banks.length > 0
           ? allAccounts.filter((a) => auth.key.allowed_banks.includes(a.bank_code.trim().toUpperCase()))

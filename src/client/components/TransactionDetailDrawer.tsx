@@ -121,7 +121,7 @@ export function TransactionDetailDrawer({
   const [instMonths, setInstMonths] = useState('6');
   const [instRate, setInstRate] = useState('0');
   const [instFee, setInstFee] = useState('0');
-  const [instConvertedDate, setInstConvertedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [instConvertedDate, setInstConvertedDate] = useState(() => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
   const [instBusy, setInstBusy] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<string>('');
   const [ccNote, setCcNote] = useState('');
@@ -346,7 +346,7 @@ export function TransactionDetailDrawer({
     setCcPanelOpen(false);
     setDebtPanelOpen(false);
     setInstTitle((tx.description || '').slice(0, 60));
-    setInstConvertedDate(new Date().toISOString().slice(0, 10));
+    setInstConvertedDate(new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
     try {
       const res = await api.listCreditCards();
       const cards = res.data?.cards || [];

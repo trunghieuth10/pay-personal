@@ -309,41 +309,44 @@ export async function reorderCategories(
   items: Array<{ id: number; sort_order: number; parent_id?: number | null }>,
 ): Promise<void> {
   await ensureSchema(db);
-  const existingRows = await db
-    .prepare('SELECT id, parent_id FROM categories')
-    .all<{ id: number; parent_id: number | null }>();
-  const currentParent = new Map<number, number | null>();
-  const childrenCount = new Map<number, number>();
-  for (const r of existingRows.results || []) {
-    const cid = Number(r.id);
-    const pid = r.parent_id != null ? Number(r.parent_id) : null;
-    currentParent.set(cid, pid);
-    if (pid !== null) childrenCount.set(pid, (childrenCount.get(pid) || 0) + 1);
+  const existing = await listCategories(db, true);
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  const nextParents = new Map<number, number | null>(existing.map((c) => [c.id, c.parent_id]));
+  for (const item of items.slice(0, 200)) {
+    const id = Math.trunc(Number(item.id));
+    if (!byId.has(id)) continue;
+    if (item.parent_id !== undefined) {
+      const parentId =
+        item.parent_id != null && Number(item.parent_id) > 0 && Number(item.parent_id) !== id
+          ? Math.trunc(Number(item.parent_id))
+          : null;
+      nextParents.set(id, parentId);
+    }
+  }
+  for (const [id, parentId] of nextParents.entries()) {
+    if (parentId === null) continue;
+    if (!byId.has(parentId) || parentId === id) {
+      throw new Error('Không tìm thấy nhóm danh mục cha');
+    }
+    if (nextParents.get(parentId) !== null) {
+      throw new Error('Chỉ hỗ trợ tối đa 2 cấp danh mục (Nhóm cha → Danh mục con)');
+    }
+    for (const [, p] of nextParents.entries()) {
+      if (p === id) {
+        throw new Error('Không thể chuyển nhóm đang có danh mục con thành danh mục con');
+      }
+    }
   }
 
   const nowIso = new Date().toISOString();
   const stmts: D1PreparedStatement[] = [];
   for (const item of items.slice(0, 200)) {
     const id = Math.trunc(Number(item.id));
-    if (!Number.isInteger(id) || id <= 0 || !currentParent.has(id)) continue;
+    if (!byId.has(id)) continue;
     const rawSort = Number(item.sort_order ?? 0);
     const sortOrder = Number.isFinite(rawSort) ? Math.trunc(rawSort) : 0;
     if (item.parent_id !== undefined) {
-      const parentId =
-        item.parent_id != null && Number(item.parent_id) > 0 && Number(item.parent_id) !== id
-          ? Math.trunc(Number(item.parent_id))
-          : null;
-      if (parentId !== null) {
-        if (!currentParent.has(parentId)) {
-          throw new Error('Không tìm thấy nhóm danh mục cha');
-        }
-        if (currentParent.get(parentId) !== null) {
-          throw new Error('Chỉ hỗ trợ tối đa 2 cấp danh mục (Nhóm cha → Danh mục con)');
-        }
-        if ((childrenCount.get(id) || 0) > 0) {
-          throw new Error('Không thể chuyển nhóm đang có danh mục con thành danh mục con');
-        }
-      }
+      const parentId = nextParents.get(id) ?? null;
       stmts.push(
         db.prepare('UPDATE categories SET sort_order = ?, parent_id = ?, updated_at = ? WHERE id = ?').bind(sortOrder, parentId, nowIso, id),
       );

@@ -1251,14 +1251,14 @@ export default function SavingsBooksView({
                   className="panel-body"
                   style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-                    <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Tiền gốc</div>
-                      <div className="mono" style={{ fontSize: 18, fontWeight: 700 }}>
+                      <div className="mono" style={{ fontSize: 'clamp(16px, 4.4vw, 18px)', fontWeight: 700, overflowWrap: 'anywhere' }}>
                         {formatVND(b.principal)}
                       </div>
                     </div>
-                    <div style={{ textAlign: 'right' }}>
+                    <div style={{ textAlign: 'right', minWidth: 0 }}>
                       <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                         Lãi suất · {b.term_months > 0 ? `${b.term_months} tháng` : 'Không kỳ hạn'}
                       </div>
@@ -1275,6 +1275,8 @@ export default function SavingsBooksView({
                         style={{
                           display: 'flex',
                           justifyContent: 'space-between',
+                          gap: 6,
+                          flexWrap: 'wrap',
                           fontSize: 11.5,
                           color: 'var(--ink-muted)',
                           marginBottom: 4,
@@ -1315,7 +1317,7 @@ export default function SavingsBooksView({
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
+                      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
                       gap: 8,
                       padding: '8px 10px',
                       borderRadius: 'var(--radius-sm)',
@@ -1323,7 +1325,7 @@ export default function SavingsBooksView({
                       fontSize: 12.5,
                     }}
                   >
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                         {b.status === 'settled'
                           ? 'Lãi thực nhận'
@@ -1331,11 +1333,11 @@ export default function SavingsBooksView({
                             ? 'Lãi đầu kỳ đã nhận'
                             : 'Lãi tạm tính'}
                       </div>
-                      <div className="mono" style={{ fontWeight: 600, color: 'var(--emerald-ink)' }}>
+                      <div className="mono" style={{ fontWeight: 600, color: 'var(--emerald-ink)', overflowWrap: 'anywhere' }}>
                         +{formatVND(item.accrued_interest)}
                       </div>
                     </div>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                         {b.status === 'settled'
                           ? 'Tổng đã tất toán'
@@ -1343,7 +1345,7 @@ export default function SavingsBooksView({
                             ? 'Gốc nhận khi đáo hạn'
                             : 'Dự kiến nhận cả kỳ'}
                       </div>
-                      <div className="mono" style={{ fontWeight: 600 }}>
+                      <div className="mono" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                         {formatVND(
                           b.status === 'settled' && b.settled_amount !== null
                             ? b.settled_amount
@@ -1514,7 +1516,7 @@ export default function SavingsBooksView({
       {/* Create / Edit Modal */}
       {modalOpen &&
         createPortal(
-          <div className="modal-backdrop" onClick={() => !submitting && setModalOpen(false)}>
+          <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !submitting && setModalOpen(false)}>
             <div
               className="modal-card"
               style={{ maxWidth: 620 }}
@@ -1947,7 +1949,7 @@ export default function SavingsBooksView({
 
       {previewImageUrl &&
         createPortal(
-          <div className="modal-backdrop" onClick={() => setPreviewImageUrl(null)}>
+          <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setPreviewImageUrl(null)}>
             <div className="modal-card" style={{ maxWidth: 640, padding: 16 }} onClick={(e) => e.stopPropagation()}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <h3 style={{ margin: 0 }}>Ảnh chụp sổ tiết kiệm</h3>
@@ -1968,7 +1970,7 @@ export default function SavingsBooksView({
       {/* Settle Modal */}
       {settleTarget &&
         createPortal(
-          <div className="modal-backdrop" onClick={() => !settling && setSettleTarget(null)}>
+          <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !settling && setSettleTarget(null)}>
             <div
               className="modal-card"
               style={{ maxWidth: 520 }}
@@ -2116,7 +2118,7 @@ export default function SavingsBooksView({
       {/* Rollover Modal */}
       {rolloverTarget &&
         createPortal(
-          <div className="modal-backdrop" onClick={() => !rollingOver && setRolloverTarget(null)}>
+          <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !rollingOver && setRolloverTarget(null)}>
             <div className="modal-card" style={{ maxWidth: 460, width: '92vw' }} onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <h3 style={{ margin: 0, fontSize: 16 }}>Tái tục sổ tiết kiệm sang kỳ mới</h3>
@@ -2199,7 +2201,7 @@ export default function SavingsBooksView({
                       </div>
                     )}
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10 }}>
                     <label className="field">
                       <span>Kỳ hạn mới</span>
                       <select
@@ -2246,7 +2248,7 @@ export default function SavingsBooksView({
       {/* Batch AI Vision Scan Modal */}
       {batchScanOpen &&
         createPortal(
-          <div className="modal-backdrop" onClick={() => !batchScanning && !batchImporting && setBatchScanOpen(false)}>
+          <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !batchScanning && !batchImporting && setBatchScanOpen(false)}>
             <div
               className="modal-card"
               style={{ maxWidth: 760, width: '95vw' }}

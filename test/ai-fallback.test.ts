@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { classifyWithWorkersAi, shouldInvokeAiFallback } from '../src/worker/ai-classifier';
+import {
+  classifyWithWorkersAi,
+  RECOMMENDED_WORKERS_AI_MODELS,
+  resetDeprecatedWorkersAiModelsCache,
+  shouldInvokeAiFallback,
+} from '../src/worker/ai-classifier';
 import type { ParsedTransactionResult } from '../src/shared/types';
 
 const emptyRegexResult: ParsedTransactionResult = {
@@ -81,6 +86,55 @@ describe('AI fallback & transaction extraction', () => {
     expect(out.result.amount).toBe(1_500_000);
     expect(out.result.bank_code).toBe('VPB');
     expect(out.result.order_id).toBe('DH1024');
+  });
+
+  it('auto-falls back to the next recommended model on 5028 deprecated error and skips it on subsequent calls', async () => {
+    resetDeprecatedWorkersAiModelsCache();
+    const calledModels: string[] = [];
+    const mockAi = {
+      async run(model: string) {
+        calledModels.push(model);
+        if (model === '@cf/meta/llama-3.2-3b-instruct') {
+          throw new Error('5028: @cf/meta/llama-3.2-3b-instruct was deprecated on 2026-11-20.');
+        }
+        return {
+          response: JSON.stringify({
+            is_transaction: false,
+            transaction_type: 'credit',
+            amount: 0,
+            reason: 'Quảng cáo thẻ',
+          }),
+        };
+      },
+    } as unknown as Ai;
+
+    const first = await classifyWithWorkersAi({
+      ai: mockAi,
+      model: '@cf/meta/llama-3.2-3b-instruct',
+      sender: 'Timo',
+      subject: 'Thêm thẻ vật lý',
+      text: 'Thoải mái rút tiền mặt miễn phí tại ATM',
+      customPrefixes: ['DH'],
+      fallback: emptyRegexResult,
+    });
+    expect(first.usedAi).toBe(true);
+    expect(first.modelUsed).toBe(RECOMMENDED_WORKERS_AI_MODELS[0]);
+    expect(calledModels).toEqual(['@cf/meta/llama-3.2-3b-instruct', RECOMMENDED_WORKERS_AI_MODELS[0]]);
+
+    calledModels.length = 0;
+    const second = await classifyWithWorkersAi({
+      ai: mockAi,
+      model: '@cf/meta/llama-3.2-3b-instruct',
+      sender: 'Timo',
+      subject: 'Thêm thẻ vật lý',
+      text: 'Thoải mái rút tiền mặt miễn phí tại ATM',
+      customPrefixes: ['DH'],
+      fallback: emptyRegexResult,
+    });
+    expect(second.usedAi).toBe(true);
+    expect(second.modelUsed).toBe(RECOMMENDED_WORKERS_AI_MODELS[0]);
+    expect(calledModels).toEqual([RECOMMENDED_WORKERS_AI_MODELS[0]]);
+    resetDeprecatedWorkersAiModelsCache();
   });
 });
 

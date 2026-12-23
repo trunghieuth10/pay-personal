@@ -492,7 +492,7 @@ export const api = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `giao-dich-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `giao-dich-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1365,6 +1365,7 @@ export const api = {
       ai_workers_fallback?: boolean;
       ai_fallback_telegram_notify?: boolean;
       ai_classifier_prompt?: string;
+      ai_classifier_user_prompt?: string;
     };
   }) =>
     requestJson<{
