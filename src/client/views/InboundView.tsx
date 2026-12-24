@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { InboundFilterRulesPanel } from '../components/InboundFilterRulesPanel';
 import { buildMacroDroidExcludeRegex, parseInboundFilterConfig } from '../../shared/inbound-filter';
 import {
+  MACRODROID_VIETNAM_BANK_APPS,
+  buildMacroDroidFilename,
+  buildMacroDroidMacroJson,
+} from '../../shared/macrodroid-export';
+import {
   Play,
   Send,
   Upload,
@@ -23,6 +28,7 @@ import {
   Save,
   ZoomIn,
   X,
+  Download,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -415,6 +421,41 @@ export function InboundView({
     () => buildMacroDroidExcludeRegex(parseInboundFilterConfig(settings?.inbound_filter_rules_json)),
     [settings?.inbound_filter_rules_json],
   );
+  const [macroIncludeRetry, setMacroIncludeRetry] = useState(true);
+  const [macroIncludeBotVerify, setMacroIncludeBotVerify] = useState(false);
+
+  const handleDownloadMacroDroid = () => {
+    const rawKey = (settings?.ingest_api_key || '').trim();
+    if (!rawKey) {
+      notify('Vui lòng cấu hình mã X-Api-Key (Ingest API Key) trước khi xuất file .macro', 'error');
+      return;
+    }
+    const macroName = `Finmark • ${window.location.hostname}`;
+    const payload = buildMacroDroidMacroJson({
+      webhookUrl: webhookEndpoint,
+      apiKey: rawKey,
+      macroName,
+      category: 'Tài chính',
+      excludeRegex: macroExcludeRegex,
+      apps: MACRODROID_VIETNAM_BANK_APPS,
+      includeRetry: macroIncludeRetry,
+      includeBotVerifyHeader: macroIncludeBotVerify,
+    });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = buildMacroDroidFilename(macroName);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notify(
+      `Đã tải ${buildMacroDroidFilename(macroName)} (${MACRODROID_VIETNAM_BANK_APPS.length} app ngân hàng & ví${macroIncludeRetry ? ' · retry 3 lần' : ''})`,
+    );
+  };
 
   const emlDryInputRef = useRef<HTMLInputElement>(null);
   const emlPersistInputRef = useRef<HTMLInputElement>(null);
@@ -1214,6 +1255,61 @@ export function InboundView({
                     </p>
                   </div>
                   <span className="badge badge-success">Khuyên dùng dấu ngoặc vuông [...]</span>
+                </div>
+
+                <div
+                  className="flat-well"
+                  style={{
+                    background: 'var(--brand-soft)',
+                    border: '1px solid var(--brand-border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <strong style={{ fontSize: '14px', color: 'var(--brand-ink)' }}>
+                        Tạo &amp; tải file cấu hình MacroDroid tự động (.macro)
+                      </strong>
+                      <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                        Tự điền sẵn URL, <code className="mono">X-Api-Key</code>, mẫu 4 dòng chống cắt cụt VCB, <strong>{MACRODROID_VIETNAM_BANK_APPS.length} app ngân hàng &amp; ví Việt Nam</strong> và Regex lọc spam đang cấu hình. Trên Android chỉ cần tải về → bấm mở file để MacroDroid tự Import.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleDownloadMacroDroid}
+                      disabled={!settings?.ingest_api_key}
+                      style={{ flexShrink: 0 }}
+                    >
+                      <Download size={15} aria-hidden="true" />
+                      <span>Tải file .macro (tự import)</span>
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', fontSize: '12.5px' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={macroIncludeRetry}
+                        onChange={(e) => setMacroIncludeRetry(e.target.checked)}
+                      />
+                      <span>Tự gửi lại khi lỗi mạng (<strong>3 lần</strong>: ngay → 10s → 30s, server tự chống trùng)</span>
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={macroIncludeBotVerify}
+                        onChange={(e) => setMacroIncludeBotVerify(e.target.checked)}
+                      />
+                      <span>Kèm header <code className="mono">bot-verify: skiped</code> (cho rule Cloudflare WAF)</span>
+                    </label>
+                  </div>
+                  {!settings?.ingest_api_key && (
+                    <div style={{ fontSize: '12px', color: 'var(--danger)' }}>
+                      Chưa có mã X-Api-Key trong cấu hình — vui lòng tạo ở mục Cài đặt trước khi tải file .macro.
+                    </div>
+                  )}
                 </div>
 
                 <div className="flat-well iphone-guide-steps">
