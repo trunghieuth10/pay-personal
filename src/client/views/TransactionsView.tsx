@@ -409,17 +409,27 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
 
   const handleBulkMarkInternalTransfer = async () => {
     if (selectedIds.length === 0) return;
+    if (selectedIds.length === 2) {
+      const selectedRows = items.filter((t) => selectedIds.includes(t.id));
+      if (selectedRows.length === 2) {
+        if (selectedRows[0].transaction_type === selectedRows[1].transaction_type) {
+          const dirLabel = selectedRows[0].transaction_type === 'debit' ? 'Chi (-)' : 'Thu (+)';
+          notify(`Không thể ghép 2 giao dịch cùng loại ${dirLabel}. Cần chọn 1 Chi (-) và 1 Thu (+).`, 'error');
+          return;
+        }
+        if (selectedRows[0].amount !== selectedRows[1].amount) {
+          notify('Không thể ghép 2 giao dịch có số tiền chênh lệch.', 'error');
+          return;
+        }
+      }
+    }
     setBulkBusy(true);
     try {
       const res = await api.markInternalTransfer(selectedIds);
       setSelectedIds([]);
       await Promise.all([loadTags(), load()]);
       if (res.paired) {
-        notify(
-          res.amount_match
-            ? 'Đã ghép cặp chuyển nội bộ và ẩn cả 2 khỏi báo cáo'
-            : 'Đã đánh dấu cặp chuyển nội bộ (lưu ý: số tiền 2 bên khác nhau)',
-        );
+        notify('Đã ghép cặp chuyển nội bộ và ẩn cả 2 khỏi báo cáo');
       } else {
         notify(`Đã đánh dấu ${res.updated} GD chuyển nội bộ và ẩn khỏi báo cáo`);
       }

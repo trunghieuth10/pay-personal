@@ -440,6 +440,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )`),
     db.prepare('CREATE INDEX IF NOT EXISTS idx_category_rules_active ON category_rules(is_active, match_mode, priority DESC, id ASC)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS idx_category_rules_category ON category_rules(category_id)'),
     db.prepare(`CREATE TABLE IF NOT EXISTS category_budgets (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       month_key TEXT NOT NULL,

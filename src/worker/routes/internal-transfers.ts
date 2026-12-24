@@ -122,13 +122,34 @@ export async function handleInternalTransfersRoutes(
     if (found.length === 0) {
       return json({ error: 'Không tìm thấy giao dịch hợp lệ' }, 404);
     }
+    if (ids.length === 2 && found.length !== 2) {
+      return json({ error: 'Không tìm thấy đủ 2 giao dịch để ghép cặp chuyển nội bộ' }, 404);
+    }
+
+    const isPair = ids.length === 2 && found.length === 2;
+    if (isPair) {
+      if (found[0].transaction_type === found[1].transaction_type) {
+        const dirLabel = found[0].transaction_type === 'debit' ? 'Chi (-)' : 'Thu (+)';
+        return json(
+          { error: `Không thể ghép 2 giao dịch cùng loại ${dirLabel}. Chuyển nội bộ phải gồm 1 giao dịch Chi (-) và 1 giao dịch Thu (+).` },
+          400,
+        );
+      }
+      if (found[0].amount !== found[1].amount) {
+        return json(
+          {
+            error: `Không thể ghép 2 giao dịch chênh lệch số tiền (#${found[0].id}: ${found[0].amount.toLocaleString('vi-VN')}₫ ≠ #${found[1].id}: ${found[1].amount.toLocaleString('vi-VN')}₫).`,
+          },
+          400,
+        );
+      }
+    }
 
     const tag = await createTransactionTag(env.DB, {
       name: INTERNAL_TRANSFER_TAG_NAME,
       color: INTERNAL_TRANSFER_TAG_COLOR,
     });
 
-    const isPair = found.length === 2 && found[0].transaction_type !== found[1].transaction_type;
     const amountMatch = isPair && found[0].amount === found[1].amount;
 
     for (let i = 0; i < found.length; i++) {

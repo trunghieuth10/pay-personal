@@ -153,4 +153,49 @@ describe('Internal Transfer Pairing & Candidates API', () => {
     );
     expect(res.status).toBe(403);
   });
+
+  it('rejects pairing 2 same-direction transactions or mismatched amounts with 400', async () => {
+    const debit1 = await createManualTransaction(env.DB, {
+      amount: 300_000,
+      bank_code: 'VCB',
+      transaction_type: 'debit',
+      description: 'Debit 1',
+    });
+    const debit2 = await createManualTransaction(env.DB, {
+      amount: 300_000,
+      bank_code: 'ACB',
+      transaction_type: 'debit',
+      description: 'Debit 2',
+    });
+    const creditDiffAmt = await createManualTransaction(env.DB, {
+      amount: 350_000,
+      bank_code: 'ACB',
+      transaction_type: 'credit',
+      description: 'Credit diff amt',
+    });
+
+    const sameDirRes = await worker.fetch(
+      new Request('http://localhost/api/transactions/mark-internal-transfer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+        body: JSON.stringify({ ids: [debit1.id, debit2.id] }),
+      }),
+      env,
+    );
+    expect(sameDirRes.status).toBe(400);
+
+    const diffAmtRes = await worker.fetch(
+      new Request('http://localhost/api/transactions/mark-internal-transfer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+        body: JSON.stringify({ ids: [debit1.id, creditDiffAmt.id] }),
+      }),
+      env,
+    );
+    expect(diffAmtRes.status).toBe(400);
+
+    // Ensure neither rejected call accidentally hid or tagged debit1
+    const stillVisible = await getTransactionDetail(env.DB, debit1.id);
+    expect(stillVisible?.exclude_from_report).toBe(false);
+  });
 });
