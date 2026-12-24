@@ -76,6 +76,7 @@ function buildHttpRequestAction(params: {
   apiKey: string;
   blockNextAction: boolean;
   includeBotVerifyHeader: boolean;
+  returnCodeVariableName?: string;
   comment: string;
   siguid: number;
 }) {
@@ -85,51 +86,56 @@ function buildHttpRequestAction(params: {
   }
   headerParams.push({ paramName: 'X-Api-Key', paramValue: params.apiKey });
 
+  const requestConfig: Record<string, unknown> = {
+    allFilesAccessPath: '',
+    allowAnyCertificate: false,
+    basicAuthEnabled: false,
+    basicAuthPassword: '',
+    basicAuthUsername: '',
+    blockNextAction: params.blockNextAction,
+    clientCertEnabled: false,
+    clientCertKeyStoreDisplayName: '',
+    clientCertKeyStoreUri: '',
+    clientCertPassword: '',
+    contentBodyDynamicFileName: '',
+    contentBodyFileDisplayName: '',
+    contentBodyFileUri: '',
+    contentBodyFolderDisplayName: '',
+    contentBodyFolderUri: '',
+    contentBodySource: 0,
+    contentBodyText: MACRODROID_NOTIF_BODY,
+    contentType: 'text/plain',
+    followRedirects: true,
+    headerParams,
+    localFileUri: '',
+    maxTotalDurationSeconds: 3600,
+    prettifyJson: false,
+    proxyEnabled: false,
+    proxyHost: '',
+    proxyPort: 8080,
+    proxyType: 0,
+    queryParams: [],
+    requestTimeOutSeconds: 30,
+    requestType: 1,
+    saveResponseAllFilesAccessPath: '',
+    saveResponseFileName: '',
+    saveResponseFolderPathDisplayName: '',
+    saveResponseFolderPathUri: '',
+    saveResponseType: 0,
+    saveResponseUseAllFilesAccess: false,
+    saveReturnCodeToVariable: Boolean(params.returnCodeVariableName),
+    saveReturnHeadersToVariable: false,
+    urlToOpen: params.webhookUrl,
+    useAllFilesAccess: false,
+    useLocalFileUri: false,
+    useStaticContentBodyFile: true,
+  };
+  if (params.returnCodeVariableName) {
+    requestConfig.returnCodeVariableName = params.returnCodeVariableName;
+  }
+
   return {
-    requestConfig: {
-      allFilesAccessPath: '',
-      allowAnyCertificate: false,
-      basicAuthEnabled: false,
-      basicAuthPassword: '',
-      basicAuthUsername: '',
-      blockNextAction: params.blockNextAction,
-      clientCertEnabled: false,
-      clientCertKeyStoreDisplayName: '',
-      clientCertKeyStoreUri: '',
-      clientCertPassword: '',
-      contentBodyDynamicFileName: '',
-      contentBodyFileDisplayName: '',
-      contentBodyFileUri: '',
-      contentBodyFolderDisplayName: '',
-      contentBodyFolderUri: '',
-      contentBodySource: 0,
-      contentBodyText: MACRODROID_NOTIF_BODY,
-      contentType: 'text/plain',
-      followRedirects: true,
-      headerParams,
-      localFileUri: '',
-      maxTotalDurationSeconds: 3600,
-      prettifyJson: false,
-      proxyEnabled: false,
-      proxyHost: '',
-      proxyPort: 8080,
-      proxyType: 0,
-      queryParams: [],
-      requestTimeOutSeconds: 30,
-      requestType: 1,
-      saveResponseAllFilesAccessPath: '',
-      saveResponseFileName: '',
-      saveResponseFolderPathDisplayName: '',
-      saveResponseFolderPathUri: '',
-      saveResponseType: 0,
-      saveResponseUseAllFilesAccess: false,
-      saveReturnCodeToVariable: false,
-      saveReturnHeadersToVariable: false,
-      urlToOpen: params.webhookUrl,
-      useAllFilesAccess: false,
-      useLocalFileUri: false,
-      useStaticContentBodyFile: true,
-    },
+    requestConfig,
     constraintsCollapsed: false,
     disableLogging: false,
     m_SIGUID: params.siguid,
@@ -141,11 +147,84 @@ function buildHttpRequestAction(params: {
   };
 }
 
+function buildHttpCodeLocalVar(supportsInput: boolean, initialValue = 0) {
+  return {
+    dictionary: {
+      entries: [],
+      isArray: false,
+      variableType: 4,
+      type: 'Dictionary',
+    },
+    isActionBlockWorkingVar: false,
+    isLocalVar: true,
+    isSecure: false,
+    m_booleanValue: false,
+    m_decimalValue: initialValue,
+    m_intValue: initialValue,
+    m_name: 'http_code',
+    m_stringValue: '',
+    m_type: 1,
+    supportsInput,
+    supportsOutput: true,
+  };
+}
+
+function buildIfHttpNot200Action(siguid: number, constraintSiguid: number) {
+  return {
+    childrenCollapsed: false,
+    dontLogIfConditionIsFalse: false,
+    constraintsCollapsed: false,
+    disableLogging: false,
+    m_SIGUID: siguid,
+    m_classType: 'IfConditionAction',
+    m_constraintList: [
+      {
+        checkCase: false,
+        dictionaryKeys: { keys: [] },
+        dictionaryType: 1,
+        enableRegex: false,
+        m_booleanValue: false,
+        m_doubleValue: 0,
+        m_intCompareVariable: false,
+        m_intGreaterThan: false,
+        m_intLessThan: false,
+        m_intNotEqual: true,
+        m_intValue: 200,
+        m_stringComparisonType: 0,
+        m_stringEqual: true,
+        m_variable: buildHttpCodeLocalVar(true, 0),
+        constraintsCollapsed: false,
+        disableLogging: false,
+        m_SIGUID: constraintSiguid,
+        m_classType: 'MacroDroidVariableConstraint',
+        m_constraintList: [],
+        m_isDisabled: false,
+        m_isOrCondition: false,
+      },
+    ],
+    m_isDisabled: false,
+    m_isOrCondition: false,
+  };
+}
+
+function buildEndIfAction(siguid: number) {
+  return {
+    constraintsCollapsed: false,
+    disableLogging: false,
+    m_SIGUID: siguid,
+    m_classType: 'EndIfAction',
+    m_constraintList: [],
+    m_isDisabled: false,
+    m_isOrCondition: false,
+  };
+}
+
 function buildPauseAction(delaySeconds: number, comment: string, siguid: number) {
   return {
     m_delayInMilliSeconds: 0,
     m_delayInSeconds: delaySeconds,
     m_useAlarm: false,
+    unitForVariables: 0,
     constraintsCollapsed: false,
     disableLogging: false,
     m_SIGUID: siguid,
@@ -160,7 +239,7 @@ function buildPauseAction(delaySeconds: number, comment: string, siguid: number)
 /**
  * Generates a MacroDroid v1 `.macro` JSON payload matching the exact format exported by MacroDroid.
  * Note: Never embeds Telegram Bot Tokens — Finmark server dispatches Telegram alerts directly.
- * Retry relies on idempotent server-side deduplication so re-sent notifications never duplicate transactions.
+ * Smart retry checks local variable `http_code` (initialized to 0) and stops immediately on HTTP 200.
  */
 export function buildMacroDroidMacroJson(options: BuildMacroDroidOptions): Record<string, unknown> {
   const apps = options.apps && options.apps.length > 0 ? options.apps : MACRODROID_VIETNAM_BANK_APPS;
@@ -174,12 +253,15 @@ export function buildMacroDroidMacroJson(options: BuildMacroDroidOptions): Recor
   let seq = Math.floor(nowMs / 1000);
   const nextGuid = () => makeSignedGuid(++seq);
 
+  const localVariables = includeRetry ? [buildHttpCodeLocalVar(false, 0)] : [];
+
   const actionList: Array<Record<string, unknown>> = [
     buildHttpRequestAction({
       webhookUrl: options.webhookUrl.trim(),
       apiKey: options.apiKey.trim(),
       blockNextAction: includeRetry,
       includeBotVerifyHeader,
+      returnCodeVariableName: includeRetry ? 'http_code' : undefined,
       comment: 'Lần gửi 1 — chuyển thông báo ngân hàng về Finmark',
       siguid: nextGuid(),
     }),
@@ -187,24 +269,29 @@ export function buildMacroDroidMacroJson(options: BuildMacroDroidOptions): Recor
 
   if (includeRetry) {
     actionList.push(
+      buildIfHttpNot200Action(nextGuid(), nextGuid()),
       buildPauseAction(10, 'Chờ 10 giây trước khi gửi lại lần 2 (chống rớt mạng 4G/Wi-Fi)', nextGuid()),
       buildHttpRequestAction({
         webhookUrl: options.webhookUrl.trim(),
         apiKey: options.apiKey.trim(),
         blockNextAction: true,
         includeBotVerifyHeader,
-        comment: 'Lần gửi 2 (retry) — Finmark tự lọc trùng nếu lần 1 đã thành công',
+        returnCodeVariableName: 'http_code',
+        comment: 'Lần gửi 2 (retry khi http_code ≠ 200) — Finmark tự lọc trùng',
         siguid: nextGuid(),
       }),
+      buildIfHttpNot200Action(nextGuid(), nextGuid()),
       buildPauseAction(30, 'Chờ 30 giây trước khi gửi lại lần 3', nextGuid()),
       buildHttpRequestAction({
         webhookUrl: options.webhookUrl.trim(),
         apiKey: options.apiKey.trim(),
         blockNextAction: false,
         includeBotVerifyHeader,
-        comment: 'Lần gửi 3 (retry cuối) — đảm bảo không hụt đơn khi chuyển sóng',
+        comment: 'Lần gửi 3 (retry cuối khi http_code ≠ 200)',
         siguid: nextGuid(),
       }),
+      buildEndIfAction(nextGuid()),
+      buildEndIfAction(nextGuid()),
     );
   }
 
@@ -224,7 +311,7 @@ export function buildMacroDroidMacroJson(options: BuildMacroDroidOptions): Recor
       isPinned: false,
       lastEditedTimestamp: nowMs,
       localVariableSeparators: {},
-      localVariables: [],
+      localVariables,
       localVarsAlphabetical: true,
       loggingLevel: 0,
       m_GUID: nextGuid(),
@@ -259,7 +346,7 @@ export function buildMacroDroidMacroJson(options: BuildMacroDroidOptions): Recor
       ],
       m_description:
         `Tự động đồng bộ biến động số dư từ ${apps.length} app ngân hàng & ví điện tử Việt Nam về Finmark.` +
-        (includeRetry ? ' Có cơ chế tự gửi lại 3 lần (ngay → 10s → 30s), server tự chống trùng giao dịch.' : ''),
+        (includeRetry ? ' Chỉ gửi lại khi lỗi mạng / HTTP ≠ 200 (tối đa 3 lần: ngay → 10s → 30s).' : ''),
       m_enabled: true,
       m_excludeLog: false,
       m_headingColor: 0,

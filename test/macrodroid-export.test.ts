@@ -22,6 +22,7 @@ describe('macrodroid-export', () => {
       macro: {
         m_name: string;
         m_isOrCondition: boolean;
+        localVariables: Array<{ m_name: string; m_type: number; m_intValue: number; isLocalVar: boolean }>;
         m_triggerList: Array<{
           m_classType: string;
           enableRegex: boolean;
@@ -35,12 +36,20 @@ describe('macrodroid-export', () => {
         m_actionList: Array<{
           m_classType: string;
           m_delayInSeconds?: number;
+          m_constraintList?: Array<{
+            m_classType: string;
+            m_intNotEqual?: boolean;
+            m_intValue?: number;
+            m_variable?: { m_name: string };
+          }>;
           requestConfig?: {
             urlToOpen: string;
             contentType: string;
             contentBodyText: string;
             blockNextAction: boolean;
             allowAnyCertificate: boolean;
+            saveReturnCodeToVariable: boolean;
+            returnCodeVariableName?: string;
             headerParams: Array<{ paramName: string; paramValue: string }>;
           };
         }>;
@@ -51,6 +60,11 @@ describe('macrodroid-export', () => {
     expect(out.macroExportVersion).toBe(1);
     expect(out.globalVariables).toEqual([]);
     expect(out.macro.m_isOrCondition).toBe(true);
+    expect(out.macro.localVariables).toHaveLength(1);
+    expect(out.macro.localVariables[0].m_name).toBe('http_code');
+    expect(out.macro.localVariables[0].m_type).toBe(1);
+    expect(out.macro.localVariables[0].m_intValue).toBe(0);
+    expect(out.macro.localVariables[0].isLocalVar).toBe(true);
     expect(out.macro.m_constraintList.map((c) => c.m_classType)).toEqual([
       'DataOnOffConstraint',
       'WifiConstraint',
@@ -69,22 +83,35 @@ describe('macrodroid-export', () => {
     expect(trigger.m_packageNameList).toContain('vn.com.techcombank.bb.app');
     expect(trigger.m_packageNameList).toContain('com.mservice.momotransfer');
 
-    // Retry sequence: HTTP -> Pause(10s) -> HTTP -> Pause(30s) -> HTTP
+    // Smart retry sequence:
+    // HTTP1 -> If(http_code!=200) -> Pause(10s) -> HTTP2 -> If(http_code!=200) -> Pause(30s) -> HTTP3 -> EndIf -> EndIf
     expect(out.macro.m_actionList.map((a) => a.m_classType)).toEqual([
       'HttpRequestAction',
+      'IfConditionAction',
       'PauseAction',
       'HttpRequestAction',
+      'IfConditionAction',
       'PauseAction',
       'HttpRequestAction',
+      'EndIfAction',
+      'EndIfAction',
     ]);
-    expect(out.macro.m_actionList[1].m_delayInSeconds).toBe(10);
-    expect(out.macro.m_actionList[3].m_delayInSeconds).toBe(30);
+    expect(out.macro.m_actionList[2].m_delayInSeconds).toBe(10);
+    expect(out.macro.m_actionList[5].m_delayInSeconds).toBe(30);
+
+    const if1 = out.macro.m_actionList[1].m_constraintList![0];
+    expect(if1.m_classType).toBe('MacroDroidVariableConstraint');
+    expect(if1.m_intNotEqual).toBe(true);
+    expect(if1.m_intValue).toBe(200);
+    expect(if1.m_variable?.m_name).toBe('http_code');
 
     const firstHttp = out.macro.m_actionList[0].requestConfig!;
     expect(firstHttp.urlToOpen).toBe('https://pay.example.com/api/ingest/webhook');
     expect(firstHttp.contentType).toBe('text/plain');
     expect(firstHttp.contentBodyText).toBe(MACRODROID_NOTIF_BODY);
     expect(firstHttp.blockNextAction).toBe(true);
+    expect(firstHttp.saveReturnCodeToVariable).toBe(true);
+    expect(firstHttp.returnCodeVariableName).toBe('http_code');
     expect(firstHttp.allowAnyCertificate).toBe(false);
     expect(firstHttp.headerParams).toEqual([
       { paramName: 'bot-verify', paramValue: 'skiped' },
@@ -95,12 +122,13 @@ describe('macrodroid-export', () => {
     expect(JSON.stringify(out)).not.toContain('api.telegram.org');
   });
 
-  it('supports single-attempt mode without retry pauses and generates clean filenames', () => {
+  it('supports single-attempt mode without retry pauses or localVariables and generates clean filenames', () => {
     const out = buildMacroDroidMacroJson({
       webhookUrl: 'https://pay.example.com/api/ingest/webhook',
       apiKey: 'test_key',
       includeRetry: false,
-    }) as { macro: { m_actionList: Array<{ m_classType: string }> } };
+    }) as { macro: { localVariables: unknown[]; m_actionList: Array<{ m_classType: string }> } };
+    expect(out.macro.localVariables).toEqual([]);
     expect(out.macro.m_actionList.map((a) => a.m_classType)).toEqual(['HttpRequestAction']);
     expect(buildMacroDroidFilename('Finmark • pay.digicshare.net')).toBe('finmark-pay-digicshare-net.macro');
   });

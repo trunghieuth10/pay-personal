@@ -768,6 +768,74 @@ export function InboundView({
                   <span className="badge badge-success">Tự tách gộp nhiều thông báo &amp; chống trùng</span>
                 </div>
 
+                <div
+                  className="flat-well"
+                  style={{
+                    background: 'var(--brand-soft)',
+                    border: '1px solid var(--brand-border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                      <strong style={{ fontSize: '14px', color: 'var(--brand-ink)', display: 'block' }}>
+                        Cài nhanh Phím tắt iPhone (Shortcuts)
+                      </strong>
+                      <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                        Trên iOS 15+, Apple bắt buộc file <code className="mono">.shortcut</code> phải được ký bằng macOS nên web không thể xuất file tự cài trực tiếp. Bạn bấm nút bên dưới để mở thẳng ứng dụng Phím tắt hoặc tải file cấu hình JSON điền sẵn toàn bộ tham số.
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: '1 1 210px', maxWidth: 260 }}>
+                      <a
+                        href="shortcuts://create-shortcut"
+                        className="btn btn-primary"
+                        style={{ justifyContent: 'center', textDecoration: 'none' }}
+                      >
+                        <Smartphone size={15} aria-hidden="true" />
+                        <span>Mở Phím tắt trên iPhone</span>
+                      </a>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ justifyContent: 'center' }}
+                        onClick={() => {
+                          const configPayload = {
+                            name: `Finmark • ${window.location.hostname}`,
+                            method: 'POST',
+                            url: webhookEndpoint,
+                            headers: {
+                              'X-Api-Key': settings?.ingest_api_key || '<INGEST_API_KEY>',
+                            },
+                            body_type: 'form',
+                            form_fields: {
+                              title: 'iPhone',
+                              message: '<Biến Thông báo>',
+                            },
+                            recommended_apps: MACRODROID_VIETNAM_BANK_APPS.map((a) => a.name),
+                          };
+                          const blob = new Blob([JSON.stringify(configPayload, null, 2)], {
+                            type: 'application/json;charset=utf-8',
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `finmark-iphone-shortcut-config.json`;
+                          document.body.appendChild(a);
+                          a.click();
+                          document.body.removeChild(a);
+                          URL.revokeObjectURL(url);
+                          notify('Đã tải file cấu hình Phím tắt iPhone (.json)');
+                        }}
+                      >
+                        <Download size={14} aria-hidden="true" />
+                        <span>Tải cấu hình JSON điền sẵn</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="flat-well iphone-guide-steps">
                   <strong style={{ fontSize: '13.5px', color: 'var(--ink-primary)' }}>
                     3 bước tạo tự động hóa nhận báo tiền trực tiếp trên iPhone
@@ -1264,15 +1332,15 @@ export function InboundView({
                     border: '1px solid var(--brand-border)',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 10,
+                    gap: 12,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <strong style={{ fontSize: '14px', color: 'var(--brand-ink)' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+                      <strong style={{ fontSize: '14px', color: 'var(--brand-ink)', display: 'block' }}>
                         Tạo &amp; tải file cấu hình MacroDroid tự động (.macro)
                       </strong>
-                      <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                      <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
                         Tự điền sẵn URL, <code className="mono">X-Api-Key</code>, mẫu 4 dòng chống cắt cụt VCB, <strong>{MACRODROID_VIETNAM_BANK_APPS.length} app ngân hàng &amp; ví Việt Nam</strong> và Regex lọc spam đang cấu hình. Trên Android chỉ cần tải về → bấm mở file để MacroDroid tự Import.
                       </p>
                     </div>
@@ -1281,26 +1349,28 @@ export function InboundView({
                       className="btn btn-primary"
                       onClick={handleDownloadMacroDroid}
                       disabled={!settings?.ingest_api_key}
-                      style={{ flexShrink: 0 }}
+                      style={{ flex: '1 1 auto', maxWidth: 260, justifyContent: 'center' }}
                     >
                       <Download size={15} aria-hidden="true" />
                       <span>Tải file .macro (tự import)</span>
                     </button>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', fontSize: '12.5px' }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: '12.5px' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', lineHeight: 1.45 }}>
                       <input
                         type="checkbox"
                         checked={macroIncludeRetry}
                         onChange={(e) => setMacroIncludeRetry(e.target.checked)}
+                        style={{ marginTop: 2, flexShrink: 0 }}
                       />
-                      <span>Tự gửi lại khi lỗi mạng (<strong>3 lần</strong>: ngay → 10s → 30s, server tự chống trùng)</span>
+                      <span>Retry thông minh khi lỗi mạng: chỉ gửi lại nếu <code className="mono">http_code ≠ 200</code> (tối đa 3 lần: ngay → 10s → 30s; thành công <strong>200 OK</strong> là dừng ngay).</span>
                     </label>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', lineHeight: 1.45 }}>
                       <input
                         type="checkbox"
                         checked={macroIncludeBotVerify}
                         onChange={(e) => setMacroIncludeBotVerify(e.target.checked)}
+                        style={{ marginTop: 2, flexShrink: 0 }}
                       />
                       <span>Kèm header <code className="mono">bot-verify: skiped</code> (cho rule Cloudflare WAF)</span>
                     </label>
