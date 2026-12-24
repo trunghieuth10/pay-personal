@@ -607,6 +607,7 @@ export async function settleSavingsBook(
   const nowIso = new Date().toISOString();
 
   let linkedSettleTxId = parseOptionalTxId(options.linked_settle_tx_id);
+  let createdTxByUs = false;
   if (linkedSettleTxId) {
     await assertTransactionExists(db, linkedSettleTxId);
   } else if (options.create_transaction) {
@@ -629,6 +630,7 @@ export async function settleSavingsBook(
       exclude_from_report: true,
     });
     linkedSettleTxId = createdTx.id;
+    createdTxByUs = true;
     invalidateTransactionCaches(db);
   }
 
@@ -643,6 +645,10 @@ export async function settleSavingsBook(
     .bind(settledAt, settledAmount, linkedSettleTxId, nextNote.slice(0, 500), nowIso, id)
     .run();
   if (Number(settleUpd.meta.changes || 0) === 0) {
+    if (createdTxByUs && linkedSettleTxId) {
+      await db.prepare('DELETE FROM transactions WHERE id = ?').bind(linkedSettleTxId).run().catch(() => {});
+      invalidateTransactionCaches(db);
+    }
     throw new Error('Sổ tiết kiệm đã được tất toán trước đó');
   }
 

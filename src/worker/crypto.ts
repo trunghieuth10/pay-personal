@@ -184,13 +184,20 @@ export interface AdminSessionMeta {
   jti?: string;
   email?: string;
   method?: 'password' | 'google' | 'passkey';
+  uid?: number;
+  role?: string;
+  tv?: number;
 }
 
 export interface DecodedAdminSession {
   valid: boolean;
+  sub?: 'owner' | 'user';
   jti?: string;
   email?: string;
   method?: 'password' | 'google' | 'passkey';
+  uid?: number;
+  role?: string;
+  tv?: number;
   exp?: number;
 }
 
@@ -204,13 +211,16 @@ export async function signAdminSession(
   }
   const now = Math.floor(Date.now() / 1000);
   const payloadObj: Record<string, unknown> = {
-    sub: 'owner',
+    sub: meta?.uid && meta.uid > 0 ? 'user' : 'owner',
     iat: now,
     exp: now + ttlSeconds,
   };
   if (meta?.jti) payloadObj.jti = meta.jti;
   if (meta?.email) payloadObj.email = meta.email;
   if (meta?.method) payloadObj.method = meta.method;
+  if (meta?.uid && meta.uid > 0) payloadObj.uid = meta.uid;
+  if (meta?.role) payloadObj.role = meta.role;
+  if (typeof meta?.tv === 'number') payloadObj.tv = meta.tv;
 
   const encodedPayload = toBase64Url(JSON.stringify(payloadObj));
   const sig = await hmacSha256Hex(`session:${secret}`, encodedPayload);
@@ -240,17 +250,27 @@ export async function verifyAdminSessionDecoded(
       jti?: unknown;
       email?: unknown;
       method?: unknown;
+      uid?: unknown;
+      role?: unknown;
+      tv?: unknown;
     };
     const now = Math.floor(Date.now() / 1000);
-    if (parsed.sub !== 'owner' || typeof parsed.exp !== 'number' || parsed.exp <= now) {
+    if ((parsed.sub !== 'owner' && parsed.sub !== 'user') || typeof parsed.exp !== 'number' || parsed.exp <= now) {
+      return { valid: false };
+    }
+    if (parsed.sub === 'user' && (typeof parsed.uid !== 'number' || !Number.isInteger(parsed.uid) || parsed.uid <= 0)) {
       return { valid: false };
     }
     return {
       valid: true,
+      sub: parsed.sub,
       exp: parsed.exp,
       ...(typeof parsed.jti === 'string' && parsed.jti ? { jti: parsed.jti } : {}),
       ...(typeof parsed.email === 'string' && parsed.email ? { email: parsed.email } : {}),
       ...(parsed.method === 'password' || parsed.method === 'google' || parsed.method === 'passkey' ? { method: parsed.method } : {}),
+      ...(typeof parsed.uid === 'number' && Number.isInteger(parsed.uid) && parsed.uid > 0 ? { uid: parsed.uid } : {}),
+      ...(typeof parsed.role === 'string' && parsed.role ? { role: parsed.role } : {}),
+      ...(typeof parsed.tv === 'number' && Number.isInteger(parsed.tv) ? { tv: parsed.tv } : {}),
     };
   } catch {
     return { valid: false };

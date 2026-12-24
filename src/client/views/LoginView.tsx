@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   AlertTriangle,
+  User,
 } from 'lucide-react';
 import { ThemePicker, useTheme } from '../theme';
 import { api } from '../api';
@@ -79,6 +80,7 @@ export function LoginView({
 }: LoginViewProps) {
   const { theme } = useTheme();
   const dark = theme === 'dark';
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showBootstrapPassword, setShowBootstrapPassword] = useState(false);
@@ -294,7 +296,7 @@ export function LoginView({
       if (withPasskey) {
         await api.loginWithPasskey(turnstileToken || undefined);
       } else {
-        const res = await api.login(password, turnstileToken || undefined);
+        const res = await api.login(password, turnstileToken || undefined, username);
         if (res.requires_mfa && res.mfa_token) {
           setMfaToken(res.mfa_token);
           setMfaCode('');
@@ -520,16 +522,27 @@ export function LoginView({
             autoComplete="on"
             style={{ display: 'flex', flexDirection: 'column', gap: 15 }}
           >
-            <input
-              type="text"
-              name="username"
-              autoComplete="username"
-              defaultValue="admin"
-              className="sr-only"
-              tabIndex={-1}
-              aria-hidden="true"
-              readOnly
-            />
+            <div className="field">
+              <label htmlFor="admin-username-input" className="field-label" style={{ marginBottom: 4 }}>
+                Tên đăng nhập <span className="text-muted" style={{ fontWeight: 400 }}>(tuỳ chọn)</span>
+              </label>
+              <div className="input-with-action">
+                <User size={15} className="input-leading-icon" aria-hidden="true" />
+                <input
+                  id="admin-username-input"
+                  name="username"
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  className="input"
+                  style={{ paddingLeft: 34 }}
+                  placeholder="Để trống nếu đăng nhập Admin mặc định"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+              </div>
+            </div>
 
             <div className="field">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>

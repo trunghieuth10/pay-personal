@@ -112,11 +112,18 @@ export function convertPreciousUnitPrice(
   if (!Number.isFinite(p) || p <= 0) return 0;
   const qu = normalizePreciousMatchText(quoteUnit);
   const hu = normalizePreciousMatchText(holdingUnit);
-  if (!qu || !hu || qu === hu) return p;
-  if (qu === 'luong' && hu === 'chi') return p / 10;
-  if (qu === 'chi' && hu === 'luong') return p * 10;
-  if (qu === 'kg' && hu === 'luong') return p / 26.6667;
-  if (qu === 'luong' && hu === 'kg') return p * 26.6667;
+  const unitGrams: Record<string, number> = {
+    kg: 1000,
+    luong: 37.5,
+    cay: 37.5,
+    chi: 3.75,
+    phan: 0.375,
+    gram: 1,
+    g: 1,
+  };
+  const qg = unitGrams[qu];
+  const hg = unitGrams[hu];
+  if (qg && hg) return (p / qg) * hg;
   return p;
 }
 

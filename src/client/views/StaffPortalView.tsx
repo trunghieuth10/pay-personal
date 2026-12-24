@@ -92,10 +92,12 @@ export function StaffPortalView({ staffToken }: { staffToken: string }) {
       setTransactions((prev) => [tx, ...prev.filter((item) => item.id !== tx.id)].slice(0, 50));
       notify(`${tx.bank_name}: +${formatVND(tx.amount)}${tx.order_id ? ` (${tx.order_id})` : ''}`, 'ok');
 
-      // Check QR match
+      // Check QR match: prefer explicit order code/note match to avoid false positives on identical amounts
       const cleanNote = qrNote.trim().toLowerCase();
       const hay = `${tx.order_id || ''} ${tx.description || ''}`.toLowerCase();
-      if ((cleanNote.length >= 3 && hay.includes(cleanNote)) || (qrAmount > 0 && tx.amount === qrAmount)) {
+      const noteMatched = cleanNote.length >= 3 && hay.includes(cleanNote);
+      const amountMatches = qrAmount > 0 && tx.amount === qrAmount;
+      if (cleanNote.length >= 3 ? noteMatched && (qrAmount <= 0 || amountMatches) : amountMatches) {
         setMatchedPaidTx(tx);
       }
 

@@ -697,9 +697,13 @@ export function parseFlexibleAmount(raw: string | null | undefined): {
   if (!trimmed) return { amount: null, directionHint: null };
 
   let directionHint: UniversalDirection | null = null;
-  if (/^\s*\+|t[aă]ng|nh[aậ]n|c[oộ]ng|ghi\s*c[oó]|\bcredit\b|\bIN\b/i.test(trimmed)) {
+  if (/^\s*\+/.test(trimmed)) {
     directionHint = 'IN';
-  } else if (/^\s*-|gi[aả]m|tr[uừ]|ghi\s*n[oợ]|\bdebit\b|\bOUT\b/i.test(trimmed)) {
+  } else if (/^\s*-/.test(trimmed)) {
+    directionHint = 'OUT';
+  } else if (/t[aă]ng|nh[aậ]n|c[oộ]ng|ghi\s*c[oó]|\bcredit\b/i.test(trimmed) || /\bIN\b/.test(trimmed)) {
+    directionHint = 'IN';
+  } else if (/gi[aả]m|tr[uừ]|ghi\s*n[oợ]|\bdebit\b/i.test(trimmed) || /\bOUT\b/.test(trimmed)) {
     directionHint = 'OUT';
   }
 
@@ -810,8 +814,10 @@ function normalizeDirection(
   if (ruleMode === 'in') return 'IN';
   if (ruleMode === 'out') return 'OUT';
   if (rawCapture) {
-    if (/^\s*\+|t[aă]ng|nh[aậ]n|c[oộ]ng|ghi\s*c[oó]|\bcredit\b|\bIN\b/i.test(rawCapture)) return 'IN';
-    if (/^\s*-|gi[aả]m|tr[uừ]|ghi\s*n[oợ]|\bdebit\b|\bOUT\b/i.test(rawCapture)) return 'OUT';
+    if (/^\s*\+/.test(rawCapture)) return 'IN';
+    if (/^\s*-/.test(rawCapture)) return 'OUT';
+    if (/t[aă]ng|nh[aậ]n|c[oộ]ng|ghi\s*c[oó]|\bcredit\b/i.test(rawCapture) || /\bIN\b/.test(rawCapture)) return 'IN';
+    if (/gi[aả]m|tr[uừ]|ghi\s*n[oợ]|\bdebit\b/i.test(rawCapture) || /\bOUT\b/.test(rawCapture)) return 'OUT';
   }
   if (amtDirHint) return amtDirHint;
   if (/(?:ghi\s*c[oó]|\bcredit\b|v[uừ]a\s*nh[aậ]n|v[uừ]a\s*t[aă]ng|nh[aậ]n\s+ti[eề]n)/i.test(fallbackText)) {

@@ -90,16 +90,21 @@ import type {
 } from '../shared/types';
 
 import type { OpenApiKeyRecord, OpenApiKeysMeta, OpenApiScope } from '../shared/open-api';
+import type { AuthUserProfile, PermissionKey, UserRecord, UserRole } from '../shared/rbac';
 
 export type {
   AdminAuthMethod,
   AdminPasswordSource,
   AdminSessionRecord,
+  AuthUserProfile,
   McpOauthClientRecord,
   McpToolGroupId,
   OpenApiKeyRecord,
   OpenApiKeysMeta,
   OpenApiScope,
+  PermissionKey,
+  UserRecord,
+  UserRole,
 };
 
 export type AppSettingsWithOtter = AppSettings;
@@ -181,6 +186,7 @@ export const api = {
       edge_capabilities?: EdgeCapabilities;
       enabled_modules?: ToggleableModuleId[];
       sidebar_layout?: SidebarGroupConfig[];
+      user?: AuthUserProfile | null;
     }>('/api/auth/me', { cache: 'no-store' }),
 
   claimBootstrapPassword: (password?: string) =>
@@ -189,10 +195,14 @@ export const api = {
       body: JSON.stringify(password ? { password } : {}),
     }),
 
-  login: (password: string, turnstileToken?: string) =>
-    requestJson<{ ok: boolean; requires_mfa?: boolean; mfa_token?: string }>('/api/auth/login', {
+  login: (password: string, turnstileToken?: string, username?: string) =>
+    requestJson<{ ok: boolean; requires_mfa?: boolean; mfa_token?: string; user?: AuthUserProfile }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ password, turnstile_token: turnstileToken || undefined }),
+      body: JSON.stringify({
+        password,
+        username: username?.trim() || undefined,
+        turnstile_token: turnstileToken || undefined,
+      }),
     }),
 
   verifyMfaLogin: (mfaToken: string, code: string) =>
@@ -1745,6 +1755,54 @@ export const api = {
       qStr ? `/api/parser/logs?${qStr}` : '/api/parser/logs',
     );
   },
+
+  listUsers: () =>
+    requestJson<{ data: UserRecord[] }>('/api/users', { cache: 'no-store' }),
+
+  createUser: (payload: {
+    username: string;
+    display_name?: string;
+    email?: string | null;
+    password: string;
+    role: UserRole;
+    permissions?: PermissionKey[];
+    allowed_modules?: ToggleableModuleId[] | null;
+    allowed_banks?: string[];
+    is_active?: boolean;
+  }) =>
+    requestJson<{ ok: boolean; data: UserRecord }>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateUser: (
+    id: number,
+    payload: {
+      display_name?: string;
+      email?: string | null;
+      role?: UserRole;
+      permissions?: PermissionKey[];
+      allowed_modules?: ToggleableModuleId[] | null;
+      allowed_banks?: string[];
+      is_active?: boolean;
+    },
+  ) =>
+    requestJson<{ ok: boolean; data: UserRecord }>(`/api/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteUser: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/users/${id}`, { method: 'DELETE' }),
+
+  resetUserPassword: (id: number, password: string) =>
+    requestJson<{ ok: boolean }>(`/api/users/${id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  revokeUserSessions: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/users/${id}/revoke-sessions`, { method: 'POST' }),
 };
 
 async function staffRequestJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {

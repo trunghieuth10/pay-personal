@@ -2,6 +2,7 @@ import type { FullBackupPayload } from './types';
 
 export const SQL_BACKUP_TABLES_ORDER = [
   'settings',
+  'users',
   'bank_accounts',
   'credit_card_installments',
   'credit_card_installment_payments',
@@ -65,6 +66,12 @@ export function serializeBackupToSql(backup: FullBackupPayload): string {
     if (table === 'api_keys' && backup.include_secrets === false) {
       continue;
     }
+    if (
+      table === 'users' &&
+      (backup.include_secrets === false || !Array.isArray(backup.tables?.users) || backup.tables.users.length === 0)
+    ) {
+      continue;
+    }
     if (table === 'settings') {
       const settingsRows = Array.isArray(backup.tables?.settings) ? backup.tables.settings : [];
       const hasAdminHash = settingsRows.some(
@@ -84,6 +91,7 @@ export function serializeBackupToSql(backup: FullBackupPayload): string {
   // 2. Insert rows in restore order
   lines.push('-- 2. Restore data in dependency order');
   for (const table of SQL_BACKUP_TABLES_ORDER) {
+    if (backup.include_secrets === false && (table === 'api_keys' || table === 'users')) continue;
     const rows = backup.tables?.[table];
     if (!Array.isArray(rows) || rows.length === 0) continue;
     lines.push(`-- Table: ${table} (${rows.length} rows)`);

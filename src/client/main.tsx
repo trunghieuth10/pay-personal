@@ -118,17 +118,25 @@ class RootErrorBoundary extends React.Component<
   }
 }
 
+function BootMarker({ children }: { children: React.ReactNode }) {
+  React.useEffect(() => {
+    window.__FINMARK_BOOTED__ = true;
+  }, []);
+  return <>{children}</>;
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <RootErrorBoundary>
       <ThemeProvider>
-        <App />
+        <BootMarker>
+          <App />
+        </BootMarker>
       </ThemeProvider>
     </RootErrorBoundary>
   </React.StrictMode>,
 );
 
-window.__FINMARK_BOOTED__ = true;
 registerFinmarkServiceWorker();
 
 // Clear one-shot guard and strip ?_r= cache-bust param after the app boots stably

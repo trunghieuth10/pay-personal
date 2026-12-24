@@ -1,4 +1,21 @@
 import {
+  buildOwnerProfile,
+  canViewBankAccount,
+  hasPermission,
+  resolveRoutePermission,
+  type AuthUserProfile,
+} from '../shared/rbac';
+import { handleAuthSessionsRoutes } from './routes/auth-sessions';
+import { handleCategoriesRoutes } from './routes/categories';
+import { handleUsersRoutes } from './routes/users';
+import {
+  getUserById,
+  getUserByUsername,
+  toAuthUserProfile,
+  touchUserLastLogin,
+  updateUserPassword,
+} from './users-db';
+import {
   applyCategoryRulesToUncategorized,
   createCategory,
   createCategoryRule,
@@ -125,6 +142,7 @@ import {
   signAdminSession,
   timingSafeEqualStr,
   verifyAdminSessionDecoded,
+  verifyPasswordPbkdf2,
   verifyWebhookSignature,
 } from './crypto';
 import {
@@ -345,9 +363,22 @@ async function checkRestoreCredentialReauth(
     backupSettingsRows.some((row) => {
       if (!row || typeof row !== 'object') return false;
       const k = String((row as { key?: unknown }).key || '');
-      return k === 'admin_password_hash' || k === 'generated_admin_password';
+      return (
+        k === 'admin_password_hash' ||
+        k === 'generated_admin_password' ||
+        k === 'internal_session_secret' ||
+        k === 'mfa_totp_enabled' ||
+        k === 'mfa_totp_secret' ||
+        k === 'mfa_recovery_hashes' ||
+        k === 'mcp_api_key' ||
+        k === 'staff_viewer_token' ||
+        k === 'ingest_api_key' ||
+        k === 'ingest_hmac_secret'
+      );
     }) ||
-    (Array.isArray(backupTables.admin_sessions) && backupTables.admin_sessions.length > 0);
+    (Array.isArray(backupTables.admin_sessions) && backupTables.admin_sessions.length > 0) ||
+    (Array.isArray(backupTables.users) && backupTables.users.length > 0) ||
+    (Array.isArray(backupTables.api_keys) && backupTables.api_keys.length > 0);
   if (!overwritesAdminCredentials) return null;
   const suppliedCurrentPwd =
     (request.headers.get('x-current-password') || '').trim() ||
@@ -748,6 +779,7 @@ interface ResolvedAdminAuth {
   authMethod: AdminAuthMethod | null;
   currentSessionId: string | null;
   passwordSource: AdminPasswordSource;
+  user: AuthUserProfile | null;
 }
 
 function buildSessionCookie(token: string, url: URL, maxAgeSeconds = ADMIN_SESSION_TTL_SEC): string {
@@ -762,19 +794,26 @@ async function issueTrackedAdminSession(params: {
   sessionSecret: string;
   method: 'password' | 'google' | 'passkey';
   email?: string | null;
+  user?: AuthUserProfile | null;
+  tokenVersion?: number;
 }): Promise<{ jti: string; token: string; cookie: string }> {
   const jti = generateRandomSecret('adm_', 12);
   const email = params.email ? params.email.trim().toLowerCase() : null;
+  const uid = params.user?.id && params.user.id > 0 ? params.user.id : undefined;
+  const role = params.user?.role || 'owner';
   const token = await signAdminSession(params.sessionSecret, ADMIN_SESSION_TTL_SEC, {
     jti,
     method: params.method,
     ...(email ? { email } : {}),
+    ...(uid ? { uid, role, tv: params.tokenVersion ?? 1 } : {}),
   });
   await createAdminSessionRecord(params.env.DB, {
     sessionId: jti,
     rawToken: token,
     authMethod: params.method,
     userEmail: email,
+    userId: uid ?? null,
+    role,
     ipAddress: getClientIp(params.request),
     userAgent: params.request.headers.get('user-agent') || null,
     ttlSeconds: ADMIN_SESSION_TTL_SEC,
@@ -820,6 +859,7 @@ async function resolveAdminAuth(
     authMethod: null,
     currentSessionId: null,
     passwordSource: resolved.passwordSource,
+    user: null,
   };
 
   if (env.CF_ACCESS_TEAM_DOMAIN?.trim() && env.CF_ACCESS_AUD?.trim()) {
@@ -839,6 +879,7 @@ async function resolveAdminAuth(
         authMethod: 'cf_access',
         currentSessionId: null,
         passwordSource: resolved.passwordSource,
+        user: buildOwnerProfile(access.email || null),
       };
     }
     if (env.REQUIRE_CF_ACCESS === 'true') {
@@ -857,6 +898,15 @@ async function resolveAdminAuth(
     if (!decoded.jti) return null;
     const { active, needsTouch } = await validateTrackedAdminSessionWithTouch(env.DB, decoded.jti, token);
     if (!active) return null;
+    let userProfile: AuthUserProfile;
+    if (decoded.sub === 'user' && decoded.uid) {
+      const dbUser = await getUserById(env.DB, decoded.uid);
+      if (!dbUser || !dbUser.is_active) return null;
+      if (decoded.tv !== dbUser.token_version) return null;
+      userProfile = toAuthUserProfile(dbUser);
+    } else {
+      userProfile = buildOwnerProfile(decoded.email || null);
+    }
     if (needsTouch) {
       const touchPromise = touchAdminSession(env.DB, decoded.jti).catch(() => {});
       if (waitUntil) waitUntil(touchPromise);
@@ -865,10 +915,11 @@ async function resolveAdminAuth(
     const authMethod: AdminAuthMethod = decoded.method ?? 'password';
     return {
       authenticated: true,
-      accessEmail: decoded.email || null,
+      accessEmail: decoded.email || userProfile.email || null,
       authMethod,
       currentSessionId: decoded.jti || null,
       passwordSource: resolved.passwordSource,
+      user: userProfile,
     };
   };
 
@@ -1176,6 +1227,7 @@ async function handleApiRequest(
       access_email: auth.authenticated ? auth.accessEmail : null,
       auth_method: auth.authenticated ? auth.authMethod : null,
       user_email: auth.authenticated ? auth.accessEmail : null,
+      user: auth.authenticated ? auth.user : null,
       password_source: auth.authenticated ? auth.passwordSource : null,
       google_auth_enabled: Boolean(settings.google_auth_enabled && googleClientId),
       mfa_totp_enabled: auth.authenticated ? Boolean(settings.mfa_totp_enabled) : false,
@@ -1286,8 +1338,40 @@ async function handleApiRequest(
       if (status !== 200 || !('verified' in data) || (data as { verified?: boolean }).verified !== true) {
         return json({ error: 'Passkey không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.' }, 401);
       }
-    } else if (!(await verifyAdminPasswordInput(String(body.password || ''), secrets))) {
-      return json({ error: 'Mật khẩu quản trị không chính xác' }, 401);
+    } else {
+      const submittedUsername = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+      if (submittedUsername && submittedUsername !== 'owner') {
+        const dbUser = await getUserByUsername(env.DB, submittedUsername);
+        if (dbUser) {
+          if (!dbUser.is_active) {
+            return json({ error: 'Tài khoản này đã bị tạm khoá. Vui lòng liên hệ quản trị viên.' }, 403);
+          }
+          const ok = await verifyPasswordPbkdf2(String(body.password || ''), dbUser.password_hash);
+          if (!ok) {
+            return json({ error: 'Tên đăng nhập hoặc mật khẩu không chính xác' }, 401);
+          }
+          await clearLoginFailures(env.DB, clientIp);
+          await touchUserLastLogin(env.DB, dbUser.id);
+          const profile = toAuthUserProfile(dbUser);
+          const issued = await issueTrackedAdminSession({
+            request,
+            env,
+            url,
+            sessionSecret: secrets.sessionSecret,
+            method: 'password',
+            email: dbUser.email || null,
+            user: profile,
+            tokenVersion: dbUser.token_version,
+          });
+          return json({ ok: true, user: profile }, 200, { 'Set-Cookie': issued.cookie });
+        }
+        if (submittedUsername !== 'admin') {
+          return json({ error: 'Tên đăng nhập hoặc mật khẩu không chính xác' }, 401);
+        }
+      }
+      if (!(await verifyAdminPasswordInput(String(body.password || ''), secrets))) {
+        return json({ error: 'Mật khẩu quản trị không chính xác' }, 401);
+      }
     }
     await clearLoginFailures(env.DB, clientIp);
     if (secrets.adminPasswordGenerated && !secrets.adminPasswordClaimed) {
@@ -2118,6 +2202,16 @@ async function handleApiRequest(
       hubUrl.searchParams.set('role', 'staff');
       hubUrl.searchParams.set('banks', staff.allowedBanks.join(','));
     } else {
+      const u = adminAuth.user;
+      if (
+        u &&
+        !u.is_owner &&
+        (u.allowed_banks.length > 0 ||
+          !hasPermission(u, 'transactions.view') ||
+          !hasPermission(u, 'balance.view'))
+      ) {
+        return json({ error: 'Luồng realtime quản trị không khả dụng cho tài khoản bị giới hạn quyền' }, 403);
+      }
       hubUrl.searchParams.set('role', 'admin');
       if (adminAuth.currentSessionId) {
         hubUrl.searchParams.set('sid', adminAuth.currentSessionId);
@@ -2356,6 +2450,61 @@ async function handleVisionVerifyReceipt(params: {
 
   await ensureSchema(env.DB);
   const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
+
+  // Centralized RBAC enforcement for all authenticated /api/* routes
+  const requiredPerm = resolveRoutePermission(method, path);
+  if (requiredPerm && !hasPermission(adminAuth.user, requiredPerm)) {
+    return json(
+      { error: `Tài khoản của bạn không có quyền thực hiện thao tác này (${requiredPerm})` },
+      403,
+    );
+  }
+
+  // Centralized bank-scope / balance.view guard for global non-scoped endpoints
+  if (
+    adminAuth.user &&
+    !adminAuth.user.is_owner &&
+    (adminAuth.user.allowed_banks.length > 0 || !hasPermission(adminAuth.user, 'balance.view'))
+  ) {
+    const isGlobalFinanceCsv = /^\/api\/(bank-accounts|credit-cards|wallets|savings-books|debts)\/(export|import)\.csv$/.test(path);
+    const isWebhookOrDelivery =
+      path === '/api/webhooks' ||
+      path.startsWith('/api/webhooks/') ||
+      path === '/api/deliveries' ||
+      path.startsWith('/api/deliveries/');
+    const isBankAccountMutation =
+      (path === '/api/bank-accounts' || path.startsWith('/api/bank-accounts/')) &&
+      method !== 'GET' &&
+      method !== 'HEAD';
+    if (isGlobalFinanceCsv || isWebhookOrDelivery || isBankAccountMutation) {
+      return json(
+        { error: 'Chức năng này không khả dụng cho tài khoản bị giới hạn ngân hàng hoặc ẩn số dư' },
+        403,
+      );
+    }
+  }
+
+  // Multi-user RBAC Management API
+  const usersRes = await handleUsersRoutes({
+    request,
+    env,
+    method,
+    path,
+    user: adminAuth.user,
+    json,
+    readJsonBody,
+  });
+  if (usersRes) return usersRes;
+
+  if (
+    (path === '/api/auth/passkeys' ||
+      path.startsWith('/api/auth/passkeys/') ||
+      path.startsWith('/api/auth/mfa/')) &&
+    adminAuth.user &&
+    !adminAuth.user.is_owner
+  ) {
+    return json({ error: 'Chỉ tài khoản Chủ sở hữu mới có thể quản lý Passkey và 2FA toàn hệ thống' }, 403);
+  }
 
   if (path === '/api/auth/passkeys' || path.startsWith('/api/auth/passkeys/')) {
     const pkBody = method === 'POST' ? await readJsonBody<Record<string, unknown>>(request, 65536) : {};
@@ -2717,7 +2866,7 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'POST' && path === '/api/auth/password') {
-    const pwdRateKey = `pwd:${getClientIp(request)}`;
+    const pwdRateKey = `pwd:${adminAuth.user?.id ?? 'owner'}:${getClientIp(request)}`;
     const rate = await checkLoginRateLimit(env.DB, pwdRateKey);
     if (!rate.allowed) {
       return json(
@@ -2729,6 +2878,48 @@ async function handleVisionVerifyReceipt(params: {
     const body = await readJsonBody<{ current_password?: string; new_password?: string }>(request, 8 * 1024);
     const currentPassword = String(body.current_password || '');
     const newPassword = String(body.new_password || '');
+    if (adminAuth.user && adminAuth.user.id !== null) {
+      const userRow = await getUserById(env.DB, adminAuth.user.id);
+      if (!userRow || !userRow.is_active) {
+        return json({ error: 'Tài khoản không tồn tại hoặc đã bị khoá' }, 401);
+      }
+      if (!(await verifyPasswordPbkdf2(currentPassword, userRow.password_hash))) {
+        await recordLoginFailure(env.DB, pwdRateKey);
+        return json({ error: 'Mật khẩu hiện tại không chính xác' }, 401);
+      }
+      await clearLoginFailures(env.DB, pwdRateKey);
+      let nextTv: number;
+      const oldSids = (
+        await env.DB
+          .prepare('SELECT session_id FROM admin_sessions WHERE user_id = ? AND revoked_at IS NULL')
+          .bind(userRow.id)
+          .all<{ session_id: string }>()
+      ).results.map((r) => String(r.session_id)).filter(Boolean);
+      try {
+        nextTv = await updateUserPassword(env.DB, userRow.id, newPassword, true);
+      } catch (err) {
+        return json(
+          { error: err instanceof Error ? err.message : 'Không thể cập nhật mật khẩu' },
+          400,
+        );
+      }
+      if (oldSids.length > 0) {
+        await deletePushSubscriptionsForSessions(env.DB, oldSids);
+        await revokeAdminRealtimeSockets(env, { onlySessionIds: oldSids });
+      }
+      const nextSecrets = await resolveRuntimeSecrets(env.DB, env);
+      const issued = await issueTrackedAdminSession({
+        request,
+        env,
+        url,
+        sessionSecret: nextSecrets.sessionSecret,
+        method: 'password',
+        email: userRow.email || userRow.username,
+        user: toAuthUserProfile(userRow),
+        tokenVersion: nextTv,
+      });
+      return json({ ok: true }, 200, { 'Set-Cookie': issued.cookie });
+    }
     if (!(await verifyAdminPasswordInput(currentPassword, adminSecrets))) {
       await recordLoginFailure(env.DB, pwdRateKey);
       return json({ error: 'Mật khẩu hiện tại không chính xác' }, 401);
@@ -2778,33 +2969,50 @@ async function handleVisionVerifyReceipt(params: {
     return json({ ok: true }, 200, { 'Set-Cookie': issued.cookie });
   }
 
-  if (method === 'GET' && path === '/api/auth/sessions') {
-    return json({ data: await listActiveAdminSessions(env.DB, adminAuth.currentSessionId) });
-  }
-
-  if (method === 'POST' && path === '/api/auth/sessions/revoke-others') {
-    const revoked = await revokeOtherAdminSessions(env.DB, adminAuth.currentSessionId);
-    await deleteAllOtherAdminPushSubscriptions(env.DB, adminAuth.currentSessionId);
-    await revokeAdminRealtimeSockets(env, { exceptSessionId: adminAuth.currentSessionId });
-    return json({ ok: true, revoked });
-  }
-
-  const adminSessionMatch = path.match(/^\/api\/auth\/sessions\/(\d+)$/);
-  if (method === 'DELETE' && adminSessionMatch) {
-    const { revoked, sessionId } = await revokeAdminSessionByIdWithInfo(env.DB, Number(adminSessionMatch[1]));
-    if (!revoked) {
-      return json({ error: 'Không tìm thấy phiên đăng nhập hoặc đã bị thu hồi' }, 404);
-    }
-    if (sessionId) {
-      await deletePushSubscriptionsForSessions(env.DB, [sessionId]);
-      await revokeAdminRealtimeSockets(env, { onlySessionIds: [sessionId] });
-    }
-    return json({ ok: true, data: await listActiveAdminSessions(env.DB, adminAuth.currentSessionId) });
-  }
+  const authSessionsRes = await handleAuthSessionsRoutes({
+    env,
+    method,
+    path,
+    user: adminAuth.user,
+    currentSessionId: adminAuth.currentSessionId,
+    json,
+  });
+  if (authSessionsRes) return authSessionsRes;
 
   // Dashboard
   if (method === 'GET' && path === '/api/dashboard') {
-    return json({ data: await getDashboardSummary(env.DB) });
+    const summary = await getDashboardSummary(env.DB);
+    const hasBankScope = Boolean(adminAuth.user?.allowed_banks?.length);
+    const canViewBalance = hasPermission(adminAuth.user, 'balance.view');
+    const canViewInbound = hasPermission(adminAuth.user, 'inbound.view');
+    if (hasBankScope || !canViewBalance || !canViewInbound) {
+      const filteredAccounts = summary.account_summaries
+        .filter((acc) => canViewBankAccount(adminAuth.user, acc.bank_code, acc.account_number))
+        .map((acc) => (canViewBalance ? acc : { ...acc, latest_balance: null }));
+      const filteredRecent = summary.recent_transactions
+        .filter((tx) => canViewBankAccount(adminAuth.user, tx.bank_code, tx.account_number))
+        .map((tx) => (canViewBalance ? tx : { ...tx, balance_after: null }));
+      return json({
+        data: {
+          ...summary,
+          ...(hasBankScope
+            ? {
+                today_credit: filteredAccounts.reduce((s, a) => s + a.today_credit, 0),
+                today_debit: filteredAccounts.reduce((s, a) => s + a.today_debit, 0),
+                today_count: filteredAccounts.reduce((s, a) => s + a.today_count, 0),
+                total_count: filteredRecent.length,
+                daily_series: [],
+                pending_confirmations: [],
+              }
+            : !canViewInbound
+              ? { pending_confirmations: [] }
+              : {}),
+          account_summaries: filteredAccounts,
+          recent_transactions: filteredRecent,
+        },
+      });
+    }
+    return json({ data: summary });
   }
 
   // Transactions
@@ -2822,6 +3030,12 @@ async function handleVisionVerifyReceipt(params: {
       exclude_from_report?: boolean;
       image_data_url?: string | null;
     }>(request);
+    if (
+      adminAuth.user?.allowed_banks?.length &&
+      !canViewBankAccount(adminAuth.user, body?.bank_code || null, body?.account_number || null)
+    ) {
+      return json({ error: 'Bạn không có quyền tạo giao dịch cho tài khoản ngân hàng này' }, 403);
+    }
     try {
       const created = await createManualTransaction(env.DB, {
         transaction_type: body?.transaction_type === 'credit' ? 'credit' : 'debit',
@@ -2848,11 +3062,14 @@ async function handleVisionVerifyReceipt(params: {
     const walletIdParam = Number(url.searchParams.get('wallet_id'));
     const rawCatParam = url.searchParams.get('category_id');
     const catIdParam = rawCatParam !== null && rawCatParam !== '' ? Number(rawCatParam) : Number.NaN;
+    const allowedBanks = adminAuth.user?.allowed_banks?.length ? adminAuth.user.allowed_banks : undefined;
+    const canViewBalance = hasPermission(adminAuth.user, 'balance.view');
     const result = await listTransactions(env.DB, {
       page: Number(url.searchParams.get('page') || 1),
       limit: Number(url.searchParams.get('limit') || 30),
       search: url.searchParams.get('search') || undefined,
       bank_code: url.searchParams.get('bank_code') || undefined,
+      allowed_banks: allowedBanks,
       wallet_id: Number.isInteger(walletIdParam) && walletIdParam > 0 ? walletIdParam : undefined,
       category_id: Number.isInteger(catIdParam) && catIdParam >= 0 ? catIdParam : undefined,
       type: url.searchParams.get('type') || undefined,
@@ -2864,10 +3081,16 @@ async function handleVisionVerifyReceipt(params: {
       tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
       report_visibility: reportVisibility,
     });
+    if (!canViewBalance) {
+      result.data = result.data.map((row) => ({ ...row, balance_after: null }));
+    }
     return json(result);
   }
 
   if (method === 'POST' && path === '/api/transactions/import.csv') {
+    if (adminAuth.user?.allowed_banks?.length) {
+      return json({ error: 'Tài khoản bị giới hạn ngân hàng không được phép nhập sao kê CSV hàng loạt' }, 403);
+    }
     const body = await readJsonBody<{ csv?: string }>(request);
     try {
       const result = await importTransactionsCsv(env.DB, String(body.csv || ''));
@@ -2882,9 +3105,11 @@ async function handleVisionVerifyReceipt(params: {
     const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
     const tagIdParam = Number(url.searchParams.get('tag_id'));
     const walletIdParam = Number(url.searchParams.get('wallet_id'));
+    const allowedBanks = adminAuth.user?.allowed_banks?.length ? adminAuth.user.allowed_banks : undefined;
     const csv = await exportTransactionsCsv(env.DB, {
       search: url.searchParams.get('search') || undefined,
       bank_code: url.searchParams.get('bank_code') || undefined,
+      allowed_banks: allowedBanks,
       wallet_id: Number.isInteger(walletIdParam) && walletIdParam > 0 ? walletIdParam : undefined,
       type: url.searchParams.get('type') || undefined,
       source: url.searchParams.get('source') || undefined,
@@ -2906,175 +3131,17 @@ async function handleVisionVerifyReceipt(params: {
     });
   }
 
-  if (path === '/api/categories') {
-    if (method === 'GET') {
-      const includeHidden = url.searchParams.get('include_hidden') !== '0';
-      return json({ ok: true, data: await listCategories(env.DB, includeHidden) });
-    }
-    if (method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-      try {
-        const created = await createCategory(env.DB, {
-          parent_id: body.parent_id != null && body.parent_id !== '' ? Number(body.parent_id) : null,
-          name: String(body.name || ''),
-          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
-          icon: body.icon != null ? String(body.icon) : undefined,
-          color: body.color != null ? String(body.color) : undefined,
-          sort_order: body.sort_order != null ? Number(body.sort_order) : undefined,
-          is_hidden: Boolean(body.is_hidden),
-        });
-        return json({ ok: true, data: created }, 201);
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Không tạo được danh mục' }, 400);
-      }
-    }
-  }
-  if (path === '/api/categories/seed' && method === 'POST') {
-    const created = await seedDefaultCategoriesIfEmpty(env.DB);
-    return json({ ok: true, created, data: await listCategories(env.DB, true) });
-  }
-  if (path === '/api/categories/reorder' && method === 'POST') {
-    const body = (await request.json().catch(() => ({}))) as { items?: Array<{ id: number; sort_order: number; parent_id?: number | null }> };
-    await reorderCategories(env.DB, Array.isArray(body.items) ? body.items : []);
-    return json({ ok: true, data: await listCategories(env.DB, true) });
-  }
-  const catIdMatch = path.match(/^\/api\/categories\/(\d+)$/);
-  if (catIdMatch) {
-    const catId = Number(catIdMatch[1]);
-    if (method === 'PATCH') {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-      try {
-        const updated = await updateCategory(env.DB, catId, {
-          parent_id: body.parent_id !== undefined ? (body.parent_id != null && body.parent_id !== '' ? Number(body.parent_id) : null) : undefined,
-          name: body.name !== undefined ? String(body.name) : undefined,
-          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
-          icon: body.icon !== undefined ? String(body.icon) : undefined,
-          color: body.color !== undefined ? String(body.color) : undefined,
-          sort_order: body.sort_order !== undefined ? Number(body.sort_order) : undefined,
-          is_hidden: body.is_hidden !== undefined ? Boolean(body.is_hidden) : undefined,
-        });
-        return json({ ok: true, data: updated });
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Không cập nhật được danh mục' }, 400);
-      }
-    }
-    if (method === 'DELETE') {
-      await deleteCategory(env.DB, catId);
-      return json({ ok: true });
-    }
-  }
-  if (path === '/api/category-rules') {
-    if (method === 'GET') {
-      return json({ ok: true, data: await listCategoryRules(env.DB) });
-    }
-    if (method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-      try {
-        const created = await createCategoryRule(env.DB, {
-          category_id: Number(body.category_id),
-          keyword: String(body.keyword || ''),
-          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
-          match_mode: body.match_mode as 'priority' | 'fallback' | undefined,
-          priority: body.priority != null ? Number(body.priority) : 0,
-          is_active: body.is_active !== false,
-        });
-        return json({ ok: true, data: created }, 201);
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Không tạo được quy tắc' }, 400);
-      }
-    }
-  }
-  if (path === '/api/category-rules/apply' && method === 'POST') {
-    const res = await applyCategoryRulesToUncategorized(env.DB);
-    return json({ ok: true, data: res });
-  }
-  const catRuleMatch = path.match(/^\/api\/category-rules\/(\d+)$/);
-  if (catRuleMatch) {
-    const ruleId = Number(catRuleMatch[1]);
-    if (method === 'PATCH') {
-      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-      try {
-        const updated = await updateCategoryRule(env.DB, ruleId, {
-          category_id: body.category_id !== undefined ? Number(body.category_id) : undefined,
-          keyword: body.keyword !== undefined ? String(body.keyword) : undefined,
-          direction: body.direction as 'debit' | 'credit' | 'both' | undefined,
-          match_mode: body.match_mode as 'priority' | 'fallback' | undefined,
-          priority: body.priority !== undefined ? Number(body.priority) : undefined,
-          is_active: body.is_active !== undefined ? Boolean(body.is_active) : undefined,
-        });
-        return json({ ok: true, data: updated });
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Không cập nhật được quy tắc' }, 400);
-      }
-    }
-    if (method === 'DELETE') {
-      await deleteCategoryRule(env.DB, ruleId);
-      return json({ ok: true });
-    }
-  }
-  if (path === '/api/category-budgets') {
-    if (method === 'GET') {
-      const month = url.searchParams.get('month') || '';
-      return json({ ok: true, data: await getCategoryBudgetSummary(env.DB, month) });
-    }
-    if (method === 'POST' || method === 'PUT') {
-      const body = (await request.json().catch(() => ({}))) as { month_key?: string; category_id?: number | null; amount?: number };
-      try {
-        await upsertCategoryBudget(env.DB, {
-          month_key: String(body.month_key || ''),
-          category_id: body.category_id != null && Number(body.category_id) > 0 ? Number(body.category_id) : null,
-          amount: Number(body.amount || 0),
-        });
-        return json({ ok: true, data: await getCategoryBudgetSummary(env.DB, String(body.month_key || '')) });
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Không lưu được ngân sách' }, 400);
-      }
-    }
-  }
-  if (path === '/api/category-report' && method === 'GET') {
-    const month = url.searchParams.get('month') || '';
-    const direction = url.searchParams.get('direction') === 'credit' ? 'credit' : 'debit';
-    return json({ ok: true, data: await getCategoryReport(env.DB, { month_key: month, direction }) });
-  }
-  const txCatMatch = path.match(/^\/api\/transactions\/(\d+)\/category$/);
-  if (txCatMatch && (method === 'PUT' || method === 'PATCH')) {
-    const body = (await request.json().catch(() => ({}))) as { category_id?: number | null };
-    try {
-      const assigned = await setTransactionCategory(
-        env.DB,
-        Number(txCatMatch[1]),
-        body.category_id != null && Number(body.category_id) > 0 ? Number(body.category_id) : null,
-      );
-      return json({ ok: true, data: { category_id: assigned } });
-    } catch (err) {
-      return json({ error: err instanceof Error ? err.message : 'Không cập nhật được danh mục' }, 400);
-    }
-  }
-
-  if (path === '/api/transaction-tags') {
-    if (method === 'GET') {
-      return json({ data: await listTransactionTags(env.DB) });
-    }
-    if (method === 'POST') {
-      const body = await readJsonBody<{ name?: string; color?: string }>(request);
-      try {
-        const tag = await createTransactionTag(env.DB, {
-          name: body?.name || '',
-          color: body?.color,
-        });
-        return json({ data: tag }, 201);
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Không thể tạo thẻ' }, 400);
-      }
-    }
-  }
-
-  const tagIdMatch = path.match(/^\/api\/transaction-tags\/(\d+)$/);
-  if (method === 'DELETE' && tagIdMatch) {
-    const deleted = await deleteTransactionTag(env.DB, Number(tagIdMatch[1]));
-    if (!deleted) return json({ error: 'Không tìm thấy thẻ' }, 404);
-    return json({ ok: true });
-  }
+  const categoriesRes = await handleCategoriesRoutes({
+    request,
+    env,
+    url,
+    method,
+    path,
+    user: adminAuth.user,
+    json,
+    readJsonBody,
+  });
+  if (categoriesRes) return categoriesRes;
 
   // ── Quản lý Vay / Nợ (Debts & Loans) ───────────────────────────────────────
   if (method === 'GET' && path === '/api/debts') {
@@ -3094,7 +3161,8 @@ async function handleVisionVerifyReceipt(params: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="tai-khoan-ngan-hang-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
-      },
+      ...SECURITY_HEADERS,
+        },
     });
   }
 
@@ -3116,7 +3184,8 @@ async function handleVisionVerifyReceipt(params: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="the-tin-dung-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
-      },
+      ...SECURITY_HEADERS,
+        },
     });
   }
 
@@ -3138,7 +3207,8 @@ async function handleVisionVerifyReceipt(params: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="vi-tien-mat-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
-      },
+      ...SECURITY_HEADERS,
+        },
     });
   }
 
@@ -3160,7 +3230,8 @@ async function handleVisionVerifyReceipt(params: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="so-tiet-kiem-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
-      },
+      ...SECURITY_HEADERS,
+        },
     });
   }
 
@@ -3196,7 +3267,8 @@ async function handleVisionVerifyReceipt(params: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="so-vay-no-${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}.csv"`,
         'Cache-Control': 'no-store',
-      },
+      ...SECURITY_HEADERS,
+        },
     });
   }
 
@@ -3289,11 +3361,32 @@ async function handleVisionVerifyReceipt(params: {
     }
   }
 
+  const checkTxIdsAllowed = async (ids: number[]): Promise<boolean> => {
+    if (!adminAuth.user?.allowed_banks?.length || ids.length === 0) return true;
+    const placeholders = ids.map(() => '?').join(',');
+    const res = await env.DB
+      .prepare(`SELECT id, bank_code, account_number FROM transactions WHERE id IN (${placeholders})`)
+      .bind(...ids)
+      .all<{ id: number; bank_code: string; account_number: string | null }>();
+    for (const row of res.results || []) {
+      if (!canViewBankAccount(adminAuth.user, row.bank_code, row.account_number)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   if (method === 'POST' && path === '/api/transactions/bulk-tag') {
     const body = await readJsonBody<{ ids?: number[]; tag_id?: number; action?: 'add' | 'remove' }>(request);
+    const ids = Array.from(
+      new Set((Array.isArray(body?.ids) ? body.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0)),
+    ).slice(0, 500);
+    if (!(await checkTxIdsAllowed(ids))) {
+      return json({ error: 'Một hoặc nhiều giao dịch nằm ngoài phạm vi tài khoản ngân hàng được phép' }, 403);
+    }
     const updated = await bulkTagTransactions(
       env.DB,
-      Array.isArray(body?.ids) ? body.ids : [],
+      ids,
       Number(body?.tag_id || 0),
       body?.action === 'remove' ? 'remove' : 'add',
     );
@@ -3302,10 +3395,14 @@ async function handleVisionVerifyReceipt(params: {
 
   const txTagsMatch = path.match(/^\/api\/transactions\/(\d+)\/tags$/);
   if (method === 'PUT' && txTagsMatch) {
+    const txId = Number(txTagsMatch[1]);
+    if (!(await checkTxIdsAllowed([txId]))) {
+      return json({ error: 'Bạn không có quyền sửa thẻ của giao dịch thuộc tài khoản ngân hàng này' }, 403);
+    }
     const body = await readJsonBody<{ tag_ids?: number[] }>(request);
     const tags = await setTransactionTags(
       env.DB,
-      Number(txTagsMatch[1]),
+      txId,
       Array.isArray(body?.tag_ids) ? body.tag_ids : [],
     );
     return json({ ok: true, data: tags });
@@ -3320,6 +3417,9 @@ async function handleVisionVerifyReceipt(params: {
           .filter((n) => Number.isInteger(n) && n > 0),
       ),
     ).slice(0, 500);
+    if (!(await checkTxIdsAllowed(ids))) {
+      return json({ error: 'Một hoặc nhiều giao dịch nằm ngoài phạm vi tài khoản ngân hàng được phép' }, 403);
+    }
     if (ids.length > 0) {
       await deleteTransactionsByIds(env.DB, ids);
     }
@@ -3333,10 +3433,31 @@ async function handleVisionVerifyReceipt(params: {
     if (method === 'GET' && !action) {
       const detail = await getTransactionDetail(env.DB, txId);
       if (!detail) return json({ error: 'Không tìm thấy giao dịch' }, 404);
-      return json({ data: detail });
+      if (!canViewBankAccount(adminAuth.user, detail.bank_code, detail.account_number)) {
+        return json({ error: 'Bạn không có quyền xem giao dịch của tài khoản ngân hàng này' }, 403);
+      }
+      const safeDetail = hasPermission(adminAuth.user, 'balance.view')
+        ? detail
+        : { ...detail, balance_after: null, raw_data: null };
+      return json({ data: safeDetail });
     }
     if ((method === 'PATCH' || method === 'PUT') && !action) {
       const body = await readJsonBody<Record<string, unknown>>(request);
+      if (adminAuth.user?.allowed_banks?.length) {
+        const existingTx = await getTransactionDetail(env.DB, txId);
+        if (!existingTx) return json({ error: 'Không tìm thấy giao dịch' }, 404);
+        if (!canViewBankAccount(adminAuth.user, existingTx.bank_code, existingTx.account_number)) {
+          return json({ error: 'Bạn không có quyền sửa giao dịch của tài khoản ngân hàng này' }, 403);
+        }
+        const nextBank = typeof body.bank_code === 'string' ? body.bank_code : existingTx.bank_code;
+        const nextAcc =
+          body.account_number === null || typeof body.account_number === 'string'
+            ? (body.account_number as string | null)
+            : existingTx.account_number;
+        if (!canViewBankAccount(adminAuth.user, nextBank, nextAcc)) {
+          return json({ error: 'Bạn không có quyền chuyển giao dịch sang tài khoản ngân hàng này' }, 403);
+        }
+      }
       let updateRes: Awaited<ReturnType<typeof updateTransaction>>;
       try {
         updateRes = await updateTransaction(env.DB, txId, body);
@@ -3385,15 +3506,28 @@ async function handleVisionVerifyReceipt(params: {
         raw_data: null,
         deliveries: [],
       });
-      return json({ ok: true, data: finalDetail });
+      const safeFinal = hasPermission(adminAuth.user, 'balance.view')
+        ? finalDetail
+        : { ...finalDetail, balance_after: null };
+      return json({ ok: true, data: safeFinal });
     }
     if (method === 'DELETE' && !action) {
+      if (adminAuth.user?.allowed_banks?.length) {
+        const existingTx = await getTransactionDetail(env.DB, txId);
+        if (!existingTx) return json({ error: 'Không tìm thấy giao dịch' }, 404);
+        if (!canViewBankAccount(adminAuth.user, existingTx.bank_code, existingTx.account_number)) {
+          return json({ error: 'Bạn không có quyền xoá giao dịch của tài khoản ngân hàng này' }, 403);
+        }
+      }
       await deleteTransactionsByIds(env.DB, [txId]);
       return json({ ok: true });
     }
     if (method === 'POST' && action === 'retry') {
       const detail = await getTransactionDetail(env.DB, txId);
       if (!detail) return json({ error: 'Không tìm thấy giao dịch' }, 404);
+      if (!canViewBankAccount(adminAuth.user, detail.bank_code, detail.account_number)) {
+        return json({ error: 'Bạn không có quyền thao tác giao dịch của tài khoản ngân hàng này' }, 403);
+      }
       const settings = await getSettings(env.DB, env);
       const retryResult = await retryTransactionDeliveries(env.DB, detail, settings, allowLocal);
       await syncRealtimeAlarmFromDb(env);
@@ -3405,11 +3539,26 @@ async function handleVisionVerifyReceipt(params: {
           deliveries: [],
         });
       }
-      return json({ ok: true, data: updatedDetail, telegram: retryResult.telegram });
+      const safeUpdated =
+        updatedDetail && !hasPermission(adminAuth.user, 'balance.view')
+          ? { ...updatedDetail, balance_after: null }
+          : updatedDetail;
+      return json({ ok: true, data: safeUpdated, telegram: retryResult.telegram });
     }
   }
 
   // Inbound Events
+  if (
+    (path === '/api/inbound/filter-stats' ||
+      path === '/api/inbound-events' ||
+      path.startsWith('/api/inbound-events/')) &&
+    adminAuth.user &&
+    !adminAuth.user.is_owner &&
+    (adminAuth.user.allowed_banks.length > 0 || !hasPermission(adminAuth.user, 'balance.view'))
+  ) {
+    return json({ error: 'Hộp thư thông báo thô không khả dụng cho tài khoản bị giới hạn ngân hàng hoặc ẩn số dư' }, 403);
+  }
+
   if (method === 'GET' && path === '/api/inbound/filter-stats') {
     const days = Number(url.searchParams.get('days') || '30');
     const stats = await getInboundFilterStats(env.DB, Number.isFinite(days) ? days : 30);
@@ -3851,12 +4000,20 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   if (method === 'GET' && path === '/api/known-accounts') {
-    return json({ data: await listKnownAccounts(env.DB) });
+    const accounts = await listKnownAccounts(env.DB);
+    const filtered = adminAuth.user?.allowed_banks?.length
+      ? accounts.filter((acc) => canViewBankAccount(adminAuth.user, acc.bank_code, acc.account_number))
+      : accounts;
+    return json({ data: filtered });
   }
 
   if (path === '/api/bank-accounts') {
     if (method === 'GET') {
-      return json({ data: await listBankAccounts(env.DB) });
+      const accounts = await listBankAccounts(env.DB);
+      const filtered = adminAuth.user?.allowed_banks?.length
+        ? accounts.filter((acc) => canViewBankAccount(adminAuth.user, acc.bank_code, acc.account_number))
+        : accounts;
+      return json({ data: filtered });
     }
     if (method === 'POST') {
       const body = await readJsonBody<{
@@ -4420,7 +4577,11 @@ async function handleVisionVerifyReceipt(params: {
     if (method === 'GET') {
       const status = url.searchParams.get('status') || undefined;
       const limit = Number(url.searchParams.get('limit') || 60);
-      return json({ data: await listPaymentLinks(env.DB, { status, limit }) });
+      const links = await listPaymentLinks(env.DB, { status, limit });
+      const filtered = adminAuth.user?.allowed_banks?.length
+        ? links.filter((l) => canViewBankAccount(adminAuth.user, l.bank_code, l.account_number))
+        : links;
+      return json({ data: filtered });
     }
     if (method === 'POST') {
       const body = await readJsonBody<{
@@ -4435,6 +4596,12 @@ async function handleVisionVerifyReceipt(params: {
         account_holder?: string;
         expires_in_minutes?: number | null;
       }>(request);
+      if (
+        adminAuth.user?.allowed_banks?.length &&
+        !canViewBankAccount(adminAuth.user, String(body.bank_code || ''), normalizeAccountNumber(body.account_number))
+      ) {
+        return json({ error: 'Bạn không có quyền tạo link thanh toán cho tài khoản ngân hàng này' }, 403);
+      }
       try {
         const created = await createPaymentLink(env.DB, {
           title: String(body.title || ''),
@@ -4489,6 +4656,16 @@ async function handleVisionVerifyReceipt(params: {
   if (payLinkMatch) {
     const linkId = Number(payLinkMatch[1]);
     const action = payLinkMatch[2];
+    if (adminAuth.user?.allowed_banks?.length) {
+      const existingLink = await env.DB
+        .prepare('SELECT bank_code, account_number FROM payment_links WHERE id = ? LIMIT 1')
+        .bind(linkId)
+        .first<{ bank_code: string; account_number: string | null }>();
+      if (!existingLink) return json({ error: 'Không tìm thấy link thanh toán' }, 404);
+      if (!canViewBankAccount(adminAuth.user, existingLink.bank_code, existingLink.account_number)) {
+        return json({ error: 'Bạn không có quyền thao tác link thanh toán của tài khoản ngân hàng này' }, 403);
+      }
+    }
     if (method === 'POST' && action === 'cancel') {
       const updated = await cancelPaymentLink(env.DB, linkId);
       if (!updated) return json({ error: 'Không tìm thấy link thanh toán' }, 404);
@@ -4592,6 +4769,7 @@ async function handleVisionVerifyReceipt(params: {
           'Content-Type': artifact.contentType,
           'Content-Disposition': `attachment; filename="${artifact.fileName}"`,
           'Cache-Control': 'no-store',
+          ...SECURITY_HEADERS,
         },
       });
     }

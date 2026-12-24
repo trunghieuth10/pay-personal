@@ -48,6 +48,12 @@ import {
   type SidebarGroupConfig,
   type SidebarItemId,
 } from '../shared/sidebar-layout';
+import {
+  canAccessModule,
+  hasPermission,
+  USER_ROLE_LABELS,
+  type AuthUserProfile,
+} from '../shared/rbac';
 import { formatVND } from '../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
@@ -275,6 +281,7 @@ function WorkspaceShell() {
   const [accessEmail, setAccessEmail] = useState<string | null>(null);
   const [authMethod, setAuthMethod] = useState<AdminAuthMethod | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUserProfile | null>(null);
   const [passwordSource, setPasswordSource] = useState<AdminPasswordSource | undefined>(undefined);
   const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
   const [googleClientId, setGoogleClientId] = useState<string | null>(null);
@@ -404,6 +411,7 @@ function WorkspaceShell() {
       setAccessEmail(res.access_email || null);
       setAuthMethod(res.auth_method ?? null);
       setUserEmail(res.user_email ?? res.access_email ?? null);
+      setCurrentUser(res.authenticated ? (res.user ?? null) : null);
       setPasswordSource(res.password_source);
       setGoogleAuthEnabled(Boolean(res.google_auth_enabled));
       setGoogleClientId(res.google_client_id || null);
@@ -450,6 +458,7 @@ function WorkspaceShell() {
             setAuthenticated(false);
             setAuthMethod(null);
             setUserEmail(null);
+            setCurrentUser(null);
             setAuthCheckError(null);
           }
         })
@@ -525,8 +534,16 @@ function WorkspaceShell() {
     setLastSyncClock(formatClock(new Date()));
   }, [scheduleRealtimeRefresh]);
 
+  const canUseAdminRealtime =
+    authenticated &&
+    (!currentUser ||
+      currentUser.is_owner ||
+      (currentUser.allowed_banks.length === 0 &&
+        hasPermission(currentUser, 'transactions.view') &&
+        hasPermission(currentUser, 'balance.view')));
+
   const { status: realtimeStatus } = useRealtimeTransactions(
-    authenticated,
+    canUseAdminRealtime,
     handleRealtimeTx,
     undefined,
     handleRealtimeTxUpdated,
@@ -568,14 +585,23 @@ function WorkspaceShell() {
   }, [mobileQuickNavHidden]);
 
   useEffect(() => {
-    if (!isModuleEnabled(enabledModules, tab)) {
-      const firstEnabled =
+    if (!authenticated) return;
+    if (!canAccessModule(currentUser, enabledModules, tab)) {
+      const firstAllowed =
         sidebarLayout
           .flatMap((g) => g.items)
-          .find((id) => isModuleEnabled(enabledModules, id)) || 'settings';
-      setTab(firstEnabled);
+          .find((id) => canAccessModule(currentUser, enabledModules, id)) ||
+        (canAccessModule(currentUser, enabledModules, 'settings') ? 'settings' : 'dashboard');
+      if (firstAllowed !== tab) {
+        setTab(firstAllowed);
+        try {
+          window.history.replaceState(null, '', `#${firstAllowed}`);
+        } catch {
+          window.location.hash = firstAllowed;
+        }
+      }
     }
-  }, [enabledModules, sidebarLayout, tab]);
+  }, [authenticated, currentUser, enabledModules, sidebarLayout, tab]);
 
   useEffect(() => {
     const meta = TAB_META[tab];
@@ -593,6 +619,7 @@ function WorkspaceShell() {
 
   useEffect(() => {
     if (!authenticated) return;
+    if (!hasPermission(currentUser, 'settings.view')) return;
     let active = true;
     api
       .getSettings()
@@ -659,10 +686,14 @@ function WorkspaceShell() {
     return () => {
       active = false;
     };
-  }, [authenticated, refreshTick]);
+  }, [authenticated, currentUser, refreshTick]);
 
   const navigate = (next: string) => {
     if (next === 'mailbox') {
+      if (!canAccessModule(currentUser, enabledModules, 'mailbox')) {
+        notify('Tài khoản của bạn không có quyền truy cập Hộp thư đến', 'info');
+        return;
+      }
       openMailbox(null);
       return;
     }
@@ -674,6 +705,10 @@ function WorkspaceShell() {
       next === 'accounts' ||
       next === 'finance'
     ) {
+      if (!canAccessModule(currentUser, enabledModules, 'finance')) {
+        notify('Tài khoản của bạn không có quyền truy cập Tài chính & Ví', 'info');
+        return;
+      }
       if (next === 'debts') setFinanceSection('debts');
       else if (next === 'credit-cards') setFinanceSection('credit-cards');
       else if (next === 'wallets') setFinanceSection('wallets');
@@ -687,8 +722,13 @@ function WorkspaceShell() {
       return;
     }
     const safe = VALID_TABS.includes(next as ActiveTab) ? (next as ActiveTab) : 'dashboard';
-    if (!isModuleEnabled(enabledModules, safe)) {
-      notify('Module này đang tắt trong Cài đặt cửa hàng → Quản lý Sidebar', 'info');
+    if (!canAccessModule(currentUser, enabledModules, safe)) {
+      notify(
+        isModuleEnabled(enabledModules, safe)
+          ? 'Tài khoản của bạn không có quyền truy cập mục này'
+          : 'Module này đang tắt trong Cài đặt cửa hàng → Quản lý Sidebar',
+        'info',
+      );
       return;
     }
     window.location.hash = safe;
@@ -714,8 +754,8 @@ function WorkspaceShell() {
   };
 
   const openPrintForTransaction = (tx: TransactionRecord) => {
-    if (!isModuleEnabled(enabledModules, 'billing')) {
-      notify('Module In hoá đơn đang tắt trong Cài đặt cửa hàng → Quản lý Sidebar', 'info');
+    if (!canAccessModule(currentUser, enabledModules, 'billing')) {
+      notify('Tài khoản của bạn không có quyền in hoá đơn', 'info');
       return;
     }
     setPrintTx(tx);
@@ -743,12 +783,24 @@ function WorkspaceShell() {
   };
 
   const handleLogout = async () => {
-    await api.logout();
-    setAuthenticated(false);
-    setAuthMethod(null);
-    setUserEmail(null);
-    setGeneratedPassword(null);
-    notify('Đã đăng xuất tài khoản quản trị');
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session state even if network logout fails
+    } finally {
+      setAuthenticated(false);
+      setAuthMethod(null);
+      setUserEmail(null);
+      setCurrentUser(null);
+      setGeneratedPassword(null);
+      setInspectTxId(null);
+      setPrintTx(null);
+      setOpenMailId(null);
+      setLastRealtimeTx(null);
+      setCounterDraft(null);
+      setPendingTxAction(null);
+      notify('Đã đăng xuất');
+    }
   };
 
   const handleInstallApp = async () => {
@@ -888,7 +940,7 @@ function WorkspaceShell() {
           {navGroups
             .map((group) => ({
               ...group,
-              items: group.items.filter((item) => isModuleEnabled(enabledModules, item.key)),
+              items: group.items.filter((item) => canAccessModule(currentUser, enabledModules, item.key)),
             }))
             .filter((group) => group.items.length > 0)
             .map((group) => (
@@ -932,10 +984,21 @@ function WorkspaceShell() {
               )}
             </>
           )}
-          {(userEmail || accessEmail) && (
-            <div className="rail-email-pill" title={userEmail || accessEmail || ''}>
+          {(currentUser || userEmail || accessEmail) && (
+            <div
+              className="rail-email-pill"
+              title={
+                currentUser
+                  ? `${currentUser.display_name} (${USER_ROLE_LABELS[currentUser.role] || currentUser.role})`
+                  : userEmail || accessEmail || ''
+              }
+            >
               <Database size={13} aria-hidden="true" />
-              <span>{userEmail || accessEmail}</span>
+              <span>
+                {currentUser && !currentUser.is_owner
+                  ? `${currentUser.display_name} · ${USER_ROLE_LABELS[currentUser.role] || currentUser.role}`
+                  : userEmail || accessEmail || (currentUser ? currentUser.display_name : '')}
+              </span>
             </div>
           )}
           <button
@@ -1061,6 +1124,7 @@ function WorkspaceShell() {
             {tab === 'dashboard' && (
               <DashboardView
                 refreshTrigger={refreshTick}
+                enabledModules={enabledModules}
                 onNavigate={navigate}
                 onInspectTransaction={(id) => setInspectTxId(id)}
               />
@@ -1191,6 +1255,7 @@ function WorkspaceShell() {
                 accessEmail={accessEmail}
                 authMethod={authMethod}
                 userEmail={userEmail}
+                currentUser={currentUser}
                 passwordSource={passwordSource}
                 initialSection={settingsSection}
                 onSettingsSaved={() => {
@@ -1260,10 +1325,10 @@ function WorkspaceShell() {
           navigate(id);
         };
         const visibleMobileQuickNav = mobileQuickNav.filter(
-          (item) => item.id === 'menu' || isQuickActionNavId(item.id) || isModuleEnabled(enabledModules, item.id),
+          (item) => item.id === 'menu' || isQuickActionNavId(item.id) || canAccessModule(currentUser, enabledModules, item.id),
         );
         const visibleFloatingQuickNav = floatingQuickNav.filter(
-          (item) => item.id === 'menu' || isQuickActionNavId(item.id) || isModuleEnabled(enabledModules, item.id),
+          (item) => item.id === 'menu' || isQuickActionNavId(item.id) || canAccessModule(currentUser, enabledModules, item.id),
         );
         const isCurrentInQuickBar = visibleMobileQuickNav.some(
           (item) => item.id !== 'menu' && !isQuickActionNavId(item.id) && item.id === tab,

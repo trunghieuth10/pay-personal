@@ -124,9 +124,13 @@ export function parseNumericVnd(raw: string | null | undefined): {
   if (!raw) return { amount: 0, direction: null };
   const trimmed = raw.trim();
   let direction: 'credit' | 'debit' | null = null;
-  if (trimmed.startsWith('+') || /t[aă]ng|nh[aậ]n|c[oộ]ng|ghi\s*c[oó]|credit|\+/i.test(trimmed)) {
+  if (trimmed.startsWith('+')) {
     direction = 'credit';
-  } else if (trimmed.startsWith('-') || /gi[aả]m|tr[uừ]|ghi\s*n[oợ]|debit|-/i.test(trimmed)) {
+  } else if (trimmed.startsWith('-')) {
+    direction = 'debit';
+  } else if (/t[aă]ng|nh[aậ]n|c[oộ]ng|ghi\s*c[oó]|credit|\+/i.test(trimmed)) {
+    direction = 'credit';
+  } else if (/gi[aả]m|tr[uừ]|ghi\s*n[oợ]|debit/i.test(trimmed)) {
     direction = 'debit';
   }
 
@@ -161,35 +165,57 @@ export function parseNumericVnd(raw: string | null | undefined): {
   return { amount, direction };
 }
 
+function isValidVnDateParts(yyyy: string, mm: string, dd: string, hh = '00', mi = '00', ss = '00'): boolean {
+  const y = Number(yyyy);
+  const m = Number(mm);
+  const d = Number(dd);
+  const h = Number(hh);
+  const min = Number(mi);
+  const s = Number(ss);
+  if (!Number.isInteger(y) || y < 2000 || y > 2100) return false;
+  if (!Number.isInteger(m) || m < 1 || m > 12) return false;
+  if (!Number.isInteger(d) || d < 1 || d > 31) return false;
+  const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d > maxDay) return false;
+  if (!Number.isInteger(h) || h < 0 || h > 23) return false;
+  if (!Number.isInteger(min) || min < 0 || min > 59) return false;
+  if (!Number.isInteger(s) || s < 0 || s > 59) return false;
+  return true;
+}
+
 function parseVnDateTimeToIso(val: string | null | undefined): string | null {
   if (!val) return null;
   // Format 1: YYYY-MM-DD HH:mm:ss (must run BEFORE 2-digit year DD-MM-YY so "2026-11-01" is never sliced as "26-11-01")
   const ymd = val.match(/(?<!\d)(\d{4})-(\d{2})-(\d{2})[T\s]+(\d{2}):(\d{2})(?::(\d{2}))?/);
   if (ymd) {
     const [, yyyy, mm, dd, hh, mi, ss = '00'] = ymd;
-    return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
+    if (isValidVnDateParts(yyyy, mm, dd, hh, mi, ss)) {
+      return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+07:00`;
+    }
   }
   // Format 2: DD/MM/YYYY, HH:mm(:ss) or DD/MM/YY;HH:mm (TPBank, MBBank, Cake)
   const dmy = val.match(/(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})[,;\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (dmy) {
     const [, dd, mm, rawYear, hh, mi, ss = '00'] = dmy;
     const yyyy = rawYear.length === 2 ? `20${rawYear}` : rawYear;
-    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
+    if (isValidVnDateParts(yyyy, mm, dd, hh, mi, ss)) {
+      return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
+    }
   }
   // Format 3: HH:mm(:ss) DD/MM/YYYY (Agribank notifications: "21:00 26/11/2026")
   const hmdmy = val.match(/(?<!\d)(\d{1,2}):(\d{2})(?::(\d{2}))?[,\s;]+(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})(?!\d)/);
   if (hmdmy) {
     const [, hh, mi, ss = '00', dd, mm, rawYear] = hmdmy;
     const yyyy = rawYear.length === 2 ? `20${rawYear}` : rawYear;
-    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
+    if (isValidVnDateParts(yyyy, mm, dd, hh, mi, ss)) {
+      return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T${hh.padStart(2, '0')}:${mi.padStart(2, '0')}:${ss.padStart(2, '0')}+07:00`;
+    }
   }
   // Format 4: Date-only DD/MM/YYYY (e.g. HSBC: "ngày 06/12/2026")
   const dmyOnly = val.match(/(?:ng[aà]y|date|on)?\s*(?<!\d)(\d{1,2})[/-](\d{1,2})[/-](20\d{2})(?!\d)/i);
   if (dmyOnly) {
     const [, dd, mm, yyyy] = dmyOnly;
-    const dNum = Number(dd);
-    const mNum = Number(mm);
-    if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+    if (isValidVnDateParts(yyyy, mm, dd)) {
       return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}T00:00:00+07:00`;
     }
   }
@@ -559,8 +585,15 @@ function parseAcbEmail(
     let day = Number(p1);
     let month = Number(p2);
     const year = 2000 + Number(p3);
+    const hNum = Number(hh);
+    const mNum = Number(mm);
+    const sNum = Number(ss);
     if (month > 12 && day <= 12) [day, month] = [month, day];
-    res.transaction_date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${hh}:${mm}:${ss}+07:00`;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && hNum <= 23 && mNum <= 59 && sNum <= 59) {
+      res.transaction_date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${hh}:${mm}:${ss}+07:00`;
+    } else {
+      res.transaction_date = parseVnDateTimeToIso(smsHeaderMatch?.[4] || cleanText);
+    }
   } else {
     res.transaction_date = parseVnDateTimeToIso(smsHeaderMatch?.[4] || cleanText);
   }
@@ -759,8 +792,8 @@ export function isExplicitNonTransactionNotice(subject: string, text: string): b
     foldedClean.split(/(?:\|nd|\bnd|noi\s+dung(?:\s+giao\s+dich)?|loi\s+nhan|mo\s+ta)\s*:/i)[0] ||
     foldedClean;
   const strippedNoticeProbe = stripCardProductNames(foldedNoticeProbe);
-  const foldedHeaderAndNotice = `${foldVietnamese(subject || '')} ${foldedNoticeProbe}`;
-  return NON_TRANSACTION_NOTICE_RE.test(foldedHeaderAndNotice) && !STRONG_BALANCE_SIGNAL_RE.test(foldedClean);
+  const foldedHeaderAndNotice = `${foldVietnamese(subject || '')} ${strippedNoticeProbe}`;
+  return NON_TRANSACTION_NOTICE_RE.test(foldedHeaderAndNotice) && !STRONG_BALANCE_SIGNAL_RE.test(strippedFoldedClean);
 }
 
 export function extractCardNumberFromText(clean: string): string | null {
@@ -961,7 +994,7 @@ function parseGenericBankContent(
 
   if (parsedAmt.direction) {
     res.transaction_type = parsedAmt.direction;
-  } else if (hasDebitCue && !hasCreditCue && !clean.includes('+')) {
+  } else if (hasDebitCue && !hasCreditCue) {
     res.transaction_type = 'debit';
   } else {
     res.transaction_type = 'credit';

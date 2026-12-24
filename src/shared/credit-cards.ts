@@ -318,18 +318,26 @@ export function selectDueReminderCards(cards: CreditCardSummary[]): CreditCardSu
   );
 }
 
+function escapeTelegramHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 export function formatCreditCardReminderMessage(dueCards: CreditCardSummary[]): string {
   if (dueCards.length === 0) return '';
   if (dueCards.length === 1) {
     const item = dueCards[0];
-    const tail = item.card.account_number.slice(-4);
+    const bankName = escapeTelegramHtml(item.card.bank_name);
+    const tail = escapeTelegramHtml(item.card.account_number.slice(-4));
     const whenLabel =
       item.days_until_due === 0
         ? '<b>HÔM NAY là hạn thanh toán</b>'
         : `còn <b>${item.days_until_due} ngày</b> đến hạn (${item.due_date})`;
     return [
       `💳 <b>Nhắc thanh toán thẻ tín dụng</b>`,
-      `• <b>Thẻ</b>: ${item.card.bank_name} (<code>*${tail}</code>)`,
+      `• <b>Thẻ</b>: ${bankName} (<code>*${tail}</code>)`,
       `• <b>Thời hạn</b>: ${whenLabel}`,
       `• <b>Dư nợ đã chốt cần trả</b>: <b>${formatVND(item.billed_amount)}</b>`,
       item.credit_limit > 0 ? `• <b>Hạn mức còn lại</b>: ${formatVND(item.available_credit)}` : '',
@@ -345,11 +353,12 @@ export function formatCreditCardReminderMessage(dueCards: CreditCardSummary[]): 
     '',
   ];
   for (const item of dueCards) {
-    const tail = item.card.account_number.slice(-4);
+    const bankName = escapeTelegramHtml(item.card.bank_name);
+    const tail = escapeTelegramHtml(item.card.account_number.slice(-4));
     const whenLabel =
       item.days_until_due === 0 ? 'HÔM NAY' : `còn ${item.days_until_due} ngày (${item.due_date})`;
     lines.push(
-      `• <b>${item.card.bank_name}</b> (<code>*${tail}</code>): <b>${formatVND(item.billed_amount)}</b> — ${whenLabel}`,
+      `• <b>${bankName}</b> (<code>*${tail}</code>): <b>${formatVND(item.billed_amount)}</b> — ${whenLabel}`,
     );
   }
   return lines.join('\n');

@@ -175,7 +175,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedSearch, bankCode, walletId, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
+  }, [page, debouncedSearch, bankCode, walletId, categoryFilter, txType, source, whStatus, dateFrom, dateTo, selectedTagIds, reportVisibility, notify]);
 
   const isCreditCardTx = useCallback(
     (tx: TransactionRecord): boolean => {
@@ -467,9 +467,10 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
     setExporting(true);
     try {
       await api.exportTransactionsCsv({
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         bank_code: bankCode || undefined,
         wallet_id: walletId || undefined,
+        category_id: categoryFilter !== '' ? categoryFilter : undefined,
         type: txType || undefined,
         source: source || undefined,
         webhook_status: whStatus || undefined,
@@ -545,7 +546,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
   const advancedFilterCount = [bankCode, walletId, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
     Boolean,
   ).length;
-  const hasFilters = Boolean(search || bankCode || walletId || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
+  const hasFilters = Boolean(search || bankCode || walletId || categoryFilter !== '' || txType || source || whStatus || dateFrom || dateTo || reportVisibility || selectedTagIds.length > 0);
   const totalPages = Math.max(1, Math.ceil(total / 30));
   const allChecked = items.length > 0 && items.every((t) => selectedIds.includes(t.id));
 

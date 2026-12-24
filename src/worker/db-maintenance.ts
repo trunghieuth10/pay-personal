@@ -9,6 +9,7 @@ import { ensureSchema, invalidateSettingsCache, invalidateTransactionCaches } fr
 
 export const BACKUP_TABLES_RESTORE_ORDER = [
   'settings',
+  'users',
   'bank_accounts',
   'credit_card_installments',
   'credit_card_installment_payments',
@@ -63,7 +64,7 @@ export async function exportFullBackup(
   const counts: Record<string, number> = {};
 
   for (const table of BACKUP_TABLES_RESTORE_ORDER) {
-    if (!includeSecrets && table === 'api_keys') {
+    if (!includeSecrets && (table === 'api_keys' || table === 'users')) {
       tables[table] = [];
       counts[table] = 0;
       continue;
@@ -196,6 +197,11 @@ export async function restoreFullBackup(
       }
     } else if (table === 'api_keys' && payload.include_secrets === false) {
       continue;
+    } else if (
+      table === 'users' &&
+      (payload.include_secrets === false || !Array.isArray(incomingTables.users) || incomingTables.users.length === 0)
+    ) {
+      continue;
     } else {
       deleteStmts.push(db.prepare(`DELETE FROM ${table}`));
     }
@@ -205,6 +211,10 @@ export async function restoreFullBackup(
   const restoredCounts: Record<string, number> = {};
   const allInsertStmts: D1PreparedStatement[] = [];
   for (const table of BACKUP_TABLES_RESTORE_ORDER) {
+    if (payload.include_secrets === false && (table === 'api_keys' || table === 'users')) {
+      restoredCounts[table] = 0;
+      continue;
+    }
     const rawRows = incomingTables[table];
     if (!Array.isArray(rawRows) || rawRows.length === 0) {
       restoredCounts[table] = 0;
@@ -242,6 +252,9 @@ export async function restoreFullBackup(
   }
 
   const rebuildStatsStmts: D1PreparedStatement[] = [
+    ...(restoredCounts.users > 0
+      ? [db.prepare("UPDATE admin_sessions SET revoked_at = ? WHERE user_id IS NOT NULL AND revoked_at IS NULL").bind(new Date().toISOString())]
+      : []),
     db.prepare('DELETE FROM tx_global_stats'),
     db.prepare(
       `INSERT INTO tx_global_stats (id, total_count, wh_success_count, wh_failed_count)
@@ -286,18 +299,20 @@ export async function restoreFullBackup(
   // Execute DELETE + INSERT + stats rebuild in a single atomic D1 batch when <= 1,000 statements
   const combinedAtomicStmts = [...deleteStmts, ...allInsertStmts, ...rebuildStatsStmts];
   const nonAtomicChunked = combinedAtomicStmts.length > 1000;
-  if (!nonAtomicChunked) {
-    await db.batch(combinedAtomicStmts);
-  } else {
-    await db.batch(deleteStmts);
-    for (let i = 0; i < allInsertStmts.length; i += 100) {
-      await db.batch(allInsertStmts.slice(i, i + 100));
+  try {
+    if (!nonAtomicChunked) {
+      await db.batch(combinedAtomicStmts);
+    } else {
+      await db.batch(deleteStmts);
+      for (let i = 0; i < allInsertStmts.length; i += 100) {
+        await db.batch(allInsertStmts.slice(i, i + 100));
+      }
+      await db.batch(rebuildStatsStmts);
     }
-    await db.batch(rebuildStatsStmts);
+  } finally {
+    invalidateSettingsCache(db);
+    invalidateTransactionCaches(db);
   }
-
-  invalidateSettingsCache(db);
-  invalidateTransactionCaches(db);
   return {
     restored_at: new Date().toISOString(),
     counts: restoredCounts,
