@@ -467,6 +467,37 @@ export const api = {
       body: JSON.stringify({ ids, tag_id: tagId, action }),
     }),
 
+  getInternalTransferCandidates: (id: number) =>
+    requestJson<{
+      ok: boolean;
+      data: Array<{
+        id: number;
+        transaction_code: string | null;
+        bank_code: string;
+        bank_name: string;
+        account_number: string | null;
+        amount: number;
+        transaction_type: 'credit' | 'debit';
+        transaction_date: string | null;
+        created_at: string;
+        description: string | null;
+        exclude_from_report: boolean;
+        diff_minutes: number | null;
+      }>;
+    }>(`/api/transactions/${id}/internal-transfer-candidates`),
+
+  markInternalTransfer: (ids: number[]) =>
+    requestJson<{
+      ok: boolean;
+      updated: number;
+      paired: boolean;
+      amount_match: boolean;
+      tag: TransactionTagRecord;
+    }>('/api/transactions/mark-internal-transfer', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+
   deleteTransaction: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/transactions/${id}`, { method: 'DELETE' }),
 

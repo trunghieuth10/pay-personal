@@ -7,6 +7,7 @@ import {
 } from '../shared/rbac';
 import { handleAuthSessionsRoutes } from './routes/auth-sessions';
 import { handleCategoriesRoutes } from './routes/categories';
+import { handleInternalTransfersRoutes } from './routes/internal-transfers';
 import { handleUsersRoutes } from './routes/users';
 import {
   getUserById,
@@ -3375,6 +3376,18 @@ async function handleVisionVerifyReceipt(params: {
     }
     return true;
   };
+
+  const internalTransferRes = await handleInternalTransfersRoutes({
+    request,
+    env,
+    method,
+    path,
+    user: adminAuth.user,
+    checkTxIdsAllowed,
+    json,
+    readJsonBody,
+  });
+  if (internalTransferRes) return internalTransferRes;
 
   if (method === 'POST' && path === '/api/transactions/bulk-tag') {
     const body = await readJsonBody<{ ids?: number[]; tag_id?: number; action?: 'add' | 'remove' }>(request);

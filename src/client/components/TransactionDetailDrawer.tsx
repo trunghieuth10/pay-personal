@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check, Tag, Plus, Eye, EyeOff, HandCoins, CreditCard, Coins, ChevronDown } from 'lucide-react';
+import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, ArrowLeftRight, Printer, Volume2, Pencil, Check, Tag, Plus, Eye, EyeOff, HandCoins, CreditCard, Coins, ChevronDown } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
 import type { CategoryRecord, CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, PreciousHoldingRecord, PreciousQuoteRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
@@ -275,6 +275,56 @@ export function TransactionDetailDrawer({
       notify(err instanceof Error ? err.message : 'Cập nhật trạng thái báo cáo thất bại', 'error');
     } finally {
       setTogglingReport(false);
+    }
+  };
+
+  const [transferCandidates, setTransferCandidates] = useState<Array<{
+    id: number;
+    bank_code: string;
+    bank_name: string;
+    account_number: string | null;
+    amount: number;
+    transaction_type: 'credit' | 'debit';
+    transaction_date: string | null;
+    created_at: string;
+    exclude_from_report: boolean;
+    diff_minutes: number | null;
+  }>>([]);
+  const [pairingTransferId, setPairingTransferId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!tx || tx.exclude_from_report) {
+      setTransferCandidates([]);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getInternalTransferCandidates(tx.id)
+      .then((res) => {
+        if (!cancelled) setTransferCandidates(res.data || []);
+      })
+      .catch(() => {
+        if (!cancelled) setTransferCandidates([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tx?.id, tx?.exclude_from_report]);
+
+  const handlePairInternalTransfer = async (candidateId: number) => {
+    if (!tx || pairingTransferId !== null) return;
+    setPairingTransferId(candidateId);
+    try {
+      await api.markInternalTransfer([tx.id, candidateId]);
+      const refreshed = await api.getTransaction(tx.id);
+      setTx(refreshed.data);
+      setTransferCandidates([]);
+      notify(`Đã ghép cặp chuyển nội bộ #${tx.id} ↔ #${candidateId} và ẩn khỏi báo cáo`);
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không ghép được giao dịch nội bộ', 'error');
+    } finally {
+      setPairingTransferId(null);
     }
   };
 
@@ -1062,6 +1112,65 @@ export function TransactionDetailDrawer({
                     <span className="badge badge-warning">Đang chỉnh sửa</span>
                   )}
                 </div>
+
+                {!isEditing && !tx.exclude_from_report && transferCandidates.length > 0 && (
+                  <div
+                    className="flat-well"
+                    style={{
+                      marginBottom: 10,
+                      padding: '10px 12px',
+                      background: 'var(--brand-soft)',
+                      border: '1px solid var(--brand-border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: 'var(--brand-ink)' }}>
+                      <ArrowLeftRight size={14} aria-hidden="true" />
+                      <span>Phát hiện giao dịch đối ứng cùng số tiền (có thể là chuyển nội bộ)</span>
+                    </div>
+                    {transferCandidates.map((cand) => {
+                      const dt = formatShortDateTime(cand.transaction_date || cand.created_at);
+                      const isPairing = pairingTransferId === cand.id;
+                      return (
+                        <div
+                          key={cand.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                            fontSize: 12.5,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+                            <strong className="mono">#{cand.id}</strong>
+                            <BankBadge code={cand.bank_code} name={cand.bank_name} />
+                            <span className={cand.transaction_type === 'debit' ? 'amount-debit' : 'amount-credit'}>
+                              {cand.transaction_type === 'debit' ? '-' : '+'}
+                              {formatVND(cand.amount)}
+                            </span>
+                            <span style={{ color: 'var(--ink-muted)', fontSize: 11.5 }}>
+                              {dt.date} {dt.time}
+                              {cand.diff_minutes !== null ? ` (cách ${cand.diff_minutes} phút)` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={pairingTransferId !== null}
+                            onClick={() => void handlePairInternalTransfer(cand.id)}
+                          >
+                            <ArrowLeftRight size={13} aria-hidden="true" />
+                            <span>{isPairing ? 'Đang ghép...' : 'Ghép & ẩn cả 2'}</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {isEditing && draft ? (
                   <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

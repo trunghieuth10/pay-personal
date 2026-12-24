@@ -17,6 +17,7 @@ import {
   ChevronDown,
   Wallet,
   Camera,
+  ArrowLeftRight,
 } from 'lucide-react';
 import type { BankAccountRecord, CategoryRecord, KnownAccountOption, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
 import { getParseMethodBadge } from '../parse-method';
@@ -401,6 +402,29 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
       notify(`Đã gắn thẻ cho ${selectedIds.length} giao dịch`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Gắn thẻ hàng loạt thất bại', 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkMarkInternalTransfer = async () => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.markInternalTransfer(selectedIds);
+      setSelectedIds([]);
+      await Promise.all([loadTags(), load()]);
+      if (res.paired) {
+        notify(
+          res.amount_match
+            ? 'Đã ghép cặp chuyển nội bộ và ẩn cả 2 khỏi báo cáo'
+            : 'Đã đánh dấu cặp chuyển nội bộ (lưu ý: số tiền 2 bên khác nhau)',
+        );
+      } else {
+        notify(`Đã đánh dấu ${res.updated} GD chuyển nội bộ và ẩn khỏi báo cáo`);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không đánh dấu được chuyển nội bộ', 'error');
     } finally {
       setBulkBusy(false);
     }
@@ -1320,6 +1344,17 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                   </button>
                 </div>
               ) : null}
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={bulkBusy}
+                title="Gắn thẻ Chuyển nội bộ, tự động ẩn khỏi báo cáo thu chi và liên kết ghi chú nếu chọn đúng 2 giao dịch đối ứng"
+                onClick={() => void handleBulkMarkInternalTransfer()}
+              >
+                <ArrowLeftRight size={13} aria-hidden="true" />
+                <span>{selectedIds.length === 2 ? 'Ghép chuyển nội bộ' : 'Đánh dấu nội bộ'}</span>
+              </button>
 
               <button
                 type="button"
