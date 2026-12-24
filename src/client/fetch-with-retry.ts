@@ -15,10 +15,22 @@ function waitForRetry(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-// Retry reads only. A lost response to a payment mutation does not mean it failed.
+// Retry reads only. A lost response to a payment mutation does not mean it failed,
+// so mutations run at most once — bounded by a 15s timeout so UI buttons never hang forever.
 export async function fetchWithRetry(path: string, init: RequestInit = {}): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD') return fetch(path, init);
+  if (method !== 'GET' && method !== 'HEAD') {
+    const caller = init.signal;
+    if (caller?.aborted) throw caller.reason ?? new DOMException('Aborted', 'AbortError');
+    if (caller) return fetch(path, init);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new DOMException('Yêu cầu quá thời gian chờ (15s)', 'TimeoutError')), 15_000);
+    try {
+      return await fetch(path, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   for (let attempt = 0; ; attempt++) {
     const caller = init.signal;

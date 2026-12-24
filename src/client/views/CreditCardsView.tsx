@@ -301,21 +301,55 @@ export default function CreditCardsView({
 
   const handleSaveCardEdit = async (e: React.FormEvent, cardId: number) => {
     e.preventDefault();
+    if (savingCardEdit) return;
     setSavingCardEdit(true);
+    const nextLimit = Math.max(0, Number(editLimit || 0));
+    const nextStmtDay = Number(editStmtDay || 25);
+    const nextDueDay = Number(editDueDay || 10);
+    const nextCashbackRate = Math.max(0, Number(editCashbackRate || 0));
+    const nextCashbackCap = Math.max(0, Number(editCashbackCap || 0));
+    const nextReminderDays = Math.max(0, Math.min(30, Math.round(Number(editReminderDays || 3))));
     try {
       await api.updateBankAccount(cardId, {
         account_type: 'credit_card',
-        credit_limit: Math.max(0, Number(editLimit || 0)),
-        statement_day: Number(editStmtDay || 25),
-        payment_due_day: Number(editDueDay || 10),
-        cashback_rate_pct: Math.max(0, Number(editCashbackRate || 0)),
-        cashback_cap_monthly: Math.max(0, Number(editCashbackCap || 0)),
+        credit_limit: nextLimit,
+        statement_day: nextStmtDay,
+        payment_due_day: nextDueDay,
+        cashback_rate_pct: nextCashbackRate,
+        cashback_cap_monthly: nextCashbackCap,
         due_reminder_enabled: editReminderEnabled,
-        due_reminder_days_before: Math.max(0, Math.min(30, Math.round(Number(editReminderDays || 3)))),
+        due_reminder_days_before: nextReminderDays,
       });
+      setCards((prev) =>
+        prev.map((item) =>
+          item.card.id === cardId
+            ? {
+                ...item,
+                credit_limit: nextLimit,
+                available_credit: nextLimit > 0 ? Math.max(0, nextLimit - item.total_debt) : 0,
+                statement_day: nextStmtDay,
+                payment_due_day: nextDueDay,
+                cashback_rate_pct: nextCashbackRate,
+                cashback_cap_monthly: nextCashbackCap,
+                due_reminder_enabled: editReminderEnabled,
+                due_reminder_days_before: nextReminderDays,
+                card: {
+                  ...item.card,
+                  credit_limit: nextLimit,
+                  statement_day: nextStmtDay,
+                  payment_due_day: nextDueDay,
+                  cashback_rate_pct: nextCashbackRate,
+                  cashback_cap_monthly: nextCashbackCap,
+                  due_reminder_enabled: editReminderEnabled,
+                  due_reminder_days_before: nextReminderDays,
+                },
+              }
+            : item,
+        ),
+      );
       notify('Đã cập nhật thông số thẻ tín dụng');
       setEditingCardId(null);
-      await loadData();
+      void loadData();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không cập nhật được thẻ', 'error');
     } finally {

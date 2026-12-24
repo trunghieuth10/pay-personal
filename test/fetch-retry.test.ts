@@ -64,6 +64,22 @@ it.each(['POST', 'PATCH', 'PUT', 'DELETE'])('never replays %s', async (method) =
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('aborts hung PUT/POST mutations after 15s without replaying', async () => {
+  send.mockImplementationOnce(
+    (_, init) =>
+      new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      }),
+  );
+  const pending = expect(fetchWithRetry('/api/bank-accounts/1', { method: 'PUT' })).rejects.toMatchObject({
+    name: 'TimeoutError',
+  });
+  await vi.advanceTimersByTimeAsync(15_000);
+  await pending;
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it.each([400, 401, 429, 500])('passes HTTP %i straight through', async (status) => {
   send.mockResolvedValueOnce(new Response(null, { status }));
   expect((await fetchWithRetry('/read')).status).toBe(status);

@@ -148,6 +148,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       },
     });
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      throw new Error('Máy chủ phản hồi quá lâu (quá 15 giây), vui lòng kiểm tra mạng và thử lại');
+    }
     const isCallerAbort = err instanceof DOMException && err.name === 'AbortError';
     if (!isCallerAbort && isTransientNetworkError(err)) {
       throw new Error('Mất kết nối mạng tạm thời, vui lòng thử lại');

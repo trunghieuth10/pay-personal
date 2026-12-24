@@ -5319,6 +5319,15 @@ export async function listCreditCardSummaries(db: D1Database, now: Date = new Da
   if (cards.length === 0) {
     return { cards: [], payment_accounts: accounts.filter((a) => a.account_type !== 'credit_card') };
   }
+  const cardBanks = Array.from(
+    new Set(
+      cards
+        .flatMap((c) => {
+          const raw = String(c.bank_code || '').trim();
+          return raw ? [raw, raw.toUpperCase(), raw.toLowerCase()] : [];
+        }),
+    ),
+  );
   const cardTails = Array.from(
     new Set(
       cards
@@ -5326,22 +5335,40 @@ export async function listCreditCardSummaries(db: D1Database, now: Date = new Da
         .filter((t) => t.length === 4),
     ),
   );
+  const cardAliases = Array.from(
+    new Set(
+      cards
+        .flatMap((c) => [c.account_number, ...(c.aliases || [])])
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter((v) => v.length >= 2),
+    ),
+  );
+
   let txRows: Record<string, unknown>[] = [];
-  if (cardTails.length > 0) {
-    const tailConds = cardTails.map(() => `REPLACE(REPLACE(COALESCE(account_number, ''), ' ', ''), '*', '') LIKE ?`).join(' OR ');
-    const tailBinds = cardTails.map((t) => `%${t}`);
+  if (cardBanks.length > 0) {
+    const bankPlaceholders = cardBanks.map(() => '?').join(', ');
+    const subConds: string[] = [];
+    const subBinds: string[] = [];
+
+    for (const tail of cardTails) {
+      subConds.push(`REPLACE(REPLACE(COALESCE(account_number, ''), ' ', ''), '*', '') LIKE ?`);
+      subBinds.push(`%${tail}`);
+      subConds.push(`(TRIM(COALESCE(account_number, '')) = '' AND COALESCE(description, '') LIKE ?)`);
+      subBinds.push(`%${tail}%`);
+    }
+    for (const alias of cardAliases) {
+      subConds.push(`LOWER(TRIM(COALESCE(account_number, ''))) = ?`);
+      subBinds.push(alias);
+    }
+
+    const extraFilter = subConds.length > 0 ? ` AND (${subConds.join(' OR ')})` : '';
     const res = await db
       .prepare(
-        `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE (${tailConds}) OR LOWER(COALESCE(description, '')) LIKE '%the%' OR LOWER(COALESCE(description, '')) LIKE '%thẻ%' OR LOWER(COALESCE(description, '')) LIKE '%card%' ORDER BY COALESCE(transaction_date, created_at) DESC, id DESC LIMIT 5000`,
+        `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions
+         WHERE bank_code IN (${bankPlaceholders})${extraFilter}
+         ORDER BY transaction_date DESC, id DESC LIMIT 2000`,
       )
-      .bind(...tailBinds)
-      .all<Record<string, unknown>>();
-    txRows = res.results || [];
-  } else {
-    const res = await db
-      .prepare(
-        `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions ORDER BY COALESCE(transaction_date, created_at) DESC, id DESC LIMIT 5000`,
-      )
+      .bind(...cardBanks, ...subBinds)
       .all<Record<string, unknown>>();
     txRows = res.results || [];
   }
