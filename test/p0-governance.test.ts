@@ -111,4 +111,63 @@ describe('P0 Governance — Audit Logs & Integrity', () => {
     expect(logs.some((l) => l.action === 'transaction.internal_transfer_pair')).toBe(true);
     expect(logs.some((l) => l.action === 'user.reset_password' && l.target_id === String(createdUser.data.id))).toBe(true);
   });
+
+  it('serves GET /api/audit-logs to owner and denies staff without settings.view', async () => {
+    await recordAuditLog({
+      db: env.DB,
+      actor: null,
+      action: 'system.check',
+      targetType: 'db',
+      targetId: 'finmark',
+      detail: { source: 'test' },
+      ipAddress: '127.0.0.1',
+    });
+
+    const ownerRes = await worker.fetch(
+      new Request('http://localhost/api/audit-logs?limit=10', {
+        method: 'GET',
+        headers: { Cookie: ownerCookie },
+      }),
+      env,
+    );
+    expect(ownerRes.status).toBe(200);
+    const ownerBody = (await ownerRes.json()) as { data: Array<{ action: string }> };
+    expect(Array.isArray(ownerBody.data)).toBe(true);
+    expect(ownerBody.data.some((row) => row.action === 'system.check')).toBe(true);
+
+    // Create a staff user without settings.view
+    const createRes = await worker.fetch(
+      new Request('http://localhost/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+        body: JSON.stringify({
+          username: 'viewer_no_audit',
+          password: 'staff-password-789',
+          role: 'staff',
+        }),
+      }),
+      env,
+    );
+    expect(createRes.status).toBe(201);
+
+    const staffLoginRes = await worker.fetch(
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'viewer_no_audit', password: 'staff-password-789' }),
+      }),
+      env,
+    );
+    expect(staffLoginRes.status).toBe(200);
+    const staffCookie = extractCookie(staffLoginRes);
+
+    const staffRes = await worker.fetch(
+      new Request('http://localhost/api/audit-logs?limit=10', {
+        method: 'GET',
+        headers: { Cookie: staffCookie },
+      }),
+      env,
+    );
+    expect(staffRes.status).toBe(403);
+  });
 });

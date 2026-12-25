@@ -219,6 +219,27 @@ export const api = {
       cache: 'no-store',
     }),
 
+  listAuditLogs: (params?: { limit?: number; action?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.action) qs.set('action', params.action);
+    const q = qs.toString();
+    return requestJson<{
+      ok: boolean;
+      data: Array<{
+        id: number;
+        actor_user_id: number | null;
+        actor_username: string;
+        action: string;
+        target_type: string;
+        target_id: string | null;
+        detail_json: string | null;
+        ip_address: string | null;
+        created_at: string;
+      }>;
+    }>(`/api/audit-logs${q ? `?${q}` : ''}`, { cache: 'no-store' });
+  },
+
   setupMfaTotp: () =>
     requestJson<{ secret: string; otpauth_uri: string; qr_data_url: string; setup_token: string }>(
       '/api/auth/mfa/setup',

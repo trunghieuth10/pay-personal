@@ -47,6 +47,8 @@ describe('Declarative Route Policy Contract', () => {
       ['GET', '/api/inbound-events', 'inbound.view'],
       // Settings & Diagnostics
       ['GET', '/api/system/diagnostics', 'settings.view'],
+      ['GET', '/api/audit-logs', 'settings.view'],
+      ['POST', '/api/audit-logs', 'settings.manage'],
     ];
 
     for (const [method, path, expected] of matrix) {

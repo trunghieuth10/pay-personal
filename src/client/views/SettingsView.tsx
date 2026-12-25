@@ -195,6 +195,7 @@ import {
   type DedupeTimeUnit,
   type OpenAiProviderPreset,
 } from '../components/settings/constants';
+import { AuditLogsPanel } from '../components/settings/AuditLogsPanel';
 
 export function SettingsView({
   refreshTrigger = 0,
@@ -6273,6 +6274,7 @@ export function SettingsView({
               </div>
             </section>
 
+            <AuditLogsPanel />
           </>
         )}
 

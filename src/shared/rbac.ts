@@ -271,8 +271,8 @@ export function resolveRoutePermission(method: string, path: string): Permission
   if (path === '/api/users' || path.startsWith('/api/users/')) {
     return 'users.manage';
   }
-  if (path === '/api/system/diagnostics') {
-    return 'settings.view';
+  if (path === '/api/system/diagnostics' || path === '/api/audit-logs') {
+    return isRead ? 'settings.view' : 'settings.manage';
   }
   if (path === '/api/dashboard') {
     return 'dashboard.view';

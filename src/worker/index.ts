@@ -11,6 +11,7 @@ import { handleInternalTransfersRoutes } from './routes/internal-transfers';
 import { handlePaymentLinksRoutes } from './routes/payment-links';
 import { handleWebhooksRoutes } from './routes/webhooks';
 import { handleUsersRoutes } from './routes/users';
+import { listAuditLogs } from './audit-log';
 import {
   getUserById,
   getUserByUsername,
@@ -2498,6 +2499,16 @@ async function handleVisionVerifyReceipt(params: {
     readJsonBody,
   });
   if (usersRes) return usersRes;
+
+  if (method === 'GET' && path === '/api/audit-logs') {
+    if (adminAuth.user && !adminAuth.user.is_owner && adminAuth.user.allowed_banks.length > 0) {
+      return json({ error: 'Nhật ký kiểm toán tổng hợp không khả dụng cho tài khoản bị giới hạn ngân hàng' }, 403);
+    }
+    const limit = Number(url.searchParams.get('limit') || 50);
+    const action = url.searchParams.get('action') || undefined;
+    const rows = await listAuditLogs(env.DB, { limit, action });
+    return json({ ok: true, data: rows });
+  }
 
   if (
     (path === '/api/auth/passkeys' ||
