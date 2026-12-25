@@ -26,6 +26,11 @@ import type {
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import type { ToastTone } from '../components/Toast';
+import {
+  CATEGORY_ICON_OPTIONS,
+  CategoryIcon,
+  resolveCategoryIconId,
+} from '../components/CategoryIcon';
 
 type SubTab = 'categories' | 'rules' | 'budgets' | 'report';
 
@@ -65,6 +70,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   const [catParentId, setCatParentId] = useState('');
   const [catDirection, setCatDirection] = useState<CategoryDirection>('debit');
   const [catColor, setCatColor] = useState('#16a34a');
+  const [catIcon, setCatIcon] = useState('tag');
   const [catHidden, setCatHidden] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
 
@@ -150,6 +156,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     setCatParentId('');
     setCatDirection('debit');
     setCatColor('#16a34a');
+    setCatIcon('tag');
     setCatHidden(false);
   };
 
@@ -175,6 +182,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
         name: catName.trim(),
         parent_id: catParentId ? Number(catParentId) : null,
         direction: catDirection,
+        icon: catIcon,
         color: catColor,
         is_hidden: catHidden,
       };
@@ -407,6 +415,53 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                 </button>
               </div>
             </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Biểu tượng (Icon):{' '}
+                <strong style={{ color: 'var(--ink-primary)' }}>
+                  {CATEGORY_ICON_OPTIONS.find((opt) => opt.id === catIcon)?.label || 'Nhãn chung'}
+                </strong>
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Chọn biểu tượng danh mục"
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(36px, 1fr))',
+                  gap: 6,
+                }}
+              >
+                {CATEGORY_ICON_OPTIONS.map((opt) => {
+                  const active = catIcon === opt.id;
+                  const OptIcon = opt.Icon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={opt.label}
+                      title={opt.label}
+                      onClick={() => setCatIcon(opt.id)}
+                      style={{
+                        height: 36,
+                        borderRadius: 9,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        border: active ? `2px solid ${catColor}` : '1px solid var(--border, rgba(148,163,184,0.35))',
+                        background: active ? `${catColor}1f` : 'var(--bg-subtle, rgba(148,163,184,0.06))',
+                        color: active ? catColor : 'var(--ink-secondary, #475569)',
+                        transition: 'border-color 0.12s, background 0.12s',
+                      }}
+                    >
+                      <OptIcon size={16} aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </form>
 
           {parents.map((parent, pIdx) => {
@@ -415,7 +470,21 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
               <div key={parent.id} className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ width: 12, height: 12, borderRadius: 4, background: parent.color, display: 'inline-block' }} />
+                    <span
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 8,
+                        background: `${parent.color}1f`,
+                        border: `1px solid ${parent.color}40`,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <CategoryIcon name={parent.icon} categoryName={parent.name} size={15} color={parent.color} />
+                    </span>
                     <strong style={{ fontSize: 14 }}>{parent.name}</strong>
                     <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                       {parent.direction === 'credit' ? 'Thu' : parent.direction === 'both' ? 'Thu/Chi' : 'Chi'} · {parent.tx_count || 0} GD
@@ -435,6 +504,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                         setCatParentId('');
                         setCatDirection(parent.direction);
                         setCatColor(parent.color);
+                        setCatIcon(resolveCategoryIconId(parent.icon, parent.name));
                         setCatHidden(parent.is_hidden);
                       }}
                     >
@@ -453,7 +523,20 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                     {kids.map((ch, cIdx) => (
                       <div key={ch.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 8px', borderRadius: 8, background: 'var(--bg-subtle, rgba(148,163,184,0.08))' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ width: 9, height: 9, borderRadius: '50%', background: ch.color, display: 'inline-block' }} />
+                          <span
+                            style={{
+                              width: 24,
+                              height: 24,
+                              borderRadius: 7,
+                              background: `${ch.color}1a`,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <CategoryIcon name={ch.icon} categoryName={ch.name} size={13} color={ch.color} />
+                          </span>
                           <span style={{ fontSize: 13 }}>{ch.name}</span>
                           <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{ch.tx_count || 0} GD</span>
                           {ch.is_hidden && <span style={{ fontSize: 11, color: '#ea580c' }}>(Ẩn)</span>}
@@ -472,6 +555,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                               setCatParentId(String(parent.id));
                               setCatDirection(ch.direction);
                               setCatColor(ch.color);
+                              setCatIcon(resolveCategoryIconId(ch.icon, ch.name));
                               setCatHidden(ch.is_hidden);
                             }}
                           >

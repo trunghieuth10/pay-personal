@@ -36,6 +36,7 @@ import {
   ShoppingBag,
   Activity,
   Coins,
+  FolderTree,
   ShieldAlert,
   Sparkles,
   Star,
@@ -169,6 +170,7 @@ export type SettingsSection =
   | 'backup'
   | 'reset'
   | 'security'
+  | 'categories'
   | 'report_rules'
   | 'precious'
   | 'devices'
@@ -186,6 +188,7 @@ type NormalizedSettingsTab =
   | 'telegram'
   | 'inbound'
   | 'ai'
+  | 'categories'
   | 'report_rules'
   | 'precious'
   | 'staff'
@@ -204,6 +207,7 @@ const SETTINGS_TAB_TITLES: Record<NormalizedSettingsTab, { title: string; subtit
   telegram: { title: 'Telegram Bot', subtitle: 'Kết nối Bot báo thu chi, phân luồng giao dịch ẩn, menu bot và chất lượng ảnh biểu đồ.' },
   inbound: { title: 'Email & Mã đơn', subtitle: 'Từ khoá nhận diện mã đơn hàng, lọc email ngân hàng và danh sách người gửi hợp lệ.' },
   ai: { title: 'AI & Prompts', subtitle: 'Nhà cung cấp AI, API key, chọn model, system prompts và thử nghiệm nhận diện.' },
+  categories: { title: 'Danh mục thu chi', subtitle: 'Phân cấp nhóm thu chi, chọn icon/màu, quy tắc tự gắn danh mục và ngân sách theo tháng.' },
   report_rules: { title: 'Ẩn khỏi báo cáo', subtitle: 'Quy tắc loại trừ giao dịch nội bộ/không tính doanh thu khỏi thống kê.' },
   precious: { title: 'Vàng & Ngoại tệ', subtitle: 'Tần suất cập nhật giá tự động và liên kết cấu hình báo giá Telegram.' },
   staff: { title: 'Nhân viên & Quyền', subtitle: 'Quản lý nhiều tài khoản đăng nhập (RBAC) và cổng Thu ngân /staff/...' },
@@ -239,6 +243,7 @@ import {
   type OpenAiProviderPreset,
 } from '../components/settings/constants';
 import { AuditLogsPanel } from '../components/settings/AuditLogsPanel';
+import CategoriesView from './CategoriesView';
 import { StaffSettingsSection } from '../components/settings/StaffSettingsSection';
 import { TelegramSettingsSection } from '../components/settings/TelegramSettingsSection';
 import { AiSettingsSection } from '../components/settings/AiSettingsSection';
@@ -2325,6 +2330,7 @@ export function SettingsView({
             { id: 'telegram', label: 'Telegram Bot', Icon: Send },
             { id: 'inbound', label: 'Email & Mã đơn', Icon: Mail },
             { id: 'ai', label: 'AI & Prompts', Icon: Sparkles },
+            { id: 'categories', label: 'Danh mục thu chi', Icon: FolderTree },
             { id: 'report_rules', label: 'Ẩn báo cáo', Icon: EyeOff },
             { id: 'precious', label: 'Vàng & Ngoại tệ', Icon: Coins },
             { id: 'staff', label: 'Nhân viên & Quyền', Icon: Users },
@@ -4091,6 +4097,10 @@ export function SettingsView({
           />
         )}
 
+        {subTab === 'categories' && (
+          <CategoriesView refreshTrigger={refreshTrigger} notify={notify} />
+        )}
+
         {subTab === 'report_rules' && (
           <>
             <section className="panel">
@@ -5247,7 +5257,7 @@ export function SettingsView({
         )}
 
         {/* Save Bar (Sticky when dirty, works across all D1 settings tabs except Reset!) */}
-        {subTab !== 'reset' && subTab !== 'voice' && subTab !== 'audit' && subTab !== 'status' && (
+        {subTab !== 'reset' && subTab !== 'voice' && subTab !== 'categories' && subTab !== 'audit' && subTab !== 'status' && (
         <div
           className={isDirty ? 'sticky-save-bar' : 'panel'}
           style={
