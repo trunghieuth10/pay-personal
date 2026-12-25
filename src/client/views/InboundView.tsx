@@ -863,7 +863,7 @@ export function InboundView({
                   </ol>
                 </div>
 
-                <div className="table-wrap" style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
+                <div className="table-wrap table-mobile-cards" style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -875,37 +875,37 @@ export function InboundView({
                     </thead>
                     <tbody>
                       <tr>
-                        <td><strong>Lấy nội dung của URL</strong></td>
-                        <td>Đường dẫn</td>
-                        <td><span style={{ color: 'var(--ink-muted)' }}>—</span></td>
-                        <td><CopyChip value={webhookEndpoint} label="URL nhận thông báo" /></td>
+                        <td data-label="Mục trên Phím tắt iPhone"><strong>Lấy nội dung của URL</strong></td>
+                        <td data-label="Kiểu mục">Đường dẫn</td>
+                        <td data-label="Khóa (Key)"><span style={{ color: 'var(--ink-muted)' }}>—</span></td>
+                        <td data-label="Giá trị (Value)"><CopyChip value={webhookEndpoint} label="URL nhận thông báo" /></td>
                       </tr>
                       <tr>
-                        <td><strong>Phương thức</strong></td>
-                        <td>Chọn sẵn</td>
-                        <td><span style={{ color: 'var(--ink-muted)' }}>—</span></td>
-                        <td><span className="badge badge-brand mono">POST</span></td>
+                        <td data-label="Mục trên Phím tắt iPhone"><strong>Phương thức</strong></td>
+                        <td data-label="Kiểu mục">Chọn sẵn</td>
+                        <td data-label="Khóa (Key)"><span style={{ color: 'var(--ink-muted)' }}>—</span></td>
+                        <td data-label="Giá trị (Value)"><span className="badge badge-brand mono">POST</span></td>
                       </tr>
                       <tr>
-                        <td><strong>Tiêu đề</strong></td>
-                        <td>Văn bản</td>
-                        <td><CopyChip value="X-Api-Key" label="tên X-Api-Key" /></td>
-                        <td>Dán <strong>mã X-Api-Key</strong> đã chép ở ô số 2 phía trên</td>
+                        <td data-label="Mục trên Phím tắt iPhone"><strong>Tiêu đề</strong></td>
+                        <td data-label="Kiểu mục">Văn bản</td>
+                        <td data-label="Khóa (Key)"><CopyChip value="X-Api-Key" label="tên X-Api-Key" /></td>
+                        <td data-label="Giá trị (Value)">Dán <strong>mã X-Api-Key</strong> đã chép ở ô số 2 phía trên</td>
                       </tr>
                       <tr>
-                        <td><strong>Yêu cầu nội dung → Biểu mẫu</strong></td>
-                        <td>Văn bản</td>
-                        <td><CopyChip value="title" label="khóa title" /></td>
-                        <td>
+                        <td data-label="Mục trên Phím tắt iPhone"><strong>Yêu cầu nội dung → Biểu mẫu</strong></td>
+                        <td data-label="Kiểu mục">Văn bản</td>
+                        <td data-label="Khóa (Key)"><CopyChip value="title" label="khóa title" /></td>
+                        <td data-label="Giá trị (Value)">
                           Gõ <code className="mono">Iphone</code>{' '}
                           <span style={{ color: 'var(--ink-muted)' }}>(hoặc tên máy như iPhone Quầy 1; bỏ trống vẫn tự nhận)</span>
                         </td>
                       </tr>
                       <tr>
-                        <td><strong>Yêu cầu nội dung → Biểu mẫu</strong></td>
-                        <td>Văn bản</td>
-                        <td><CopyChip value="message" label="khóa message" /></td>
-                        <td>
+                        <td data-label="Mục trên Phím tắt iPhone"><strong>Yêu cầu nội dung → Biểu mẫu</strong></td>
+                        <td data-label="Kiểu mục">Văn bản</td>
+                        <td data-label="Khóa (Key)"><CopyChip value="message" label="khóa message" /></td>
+                        <td data-label="Giá trị (Value)">
                           Chọn biến phép thuật <strong>Thông báo</strong>{' '}
                           <span style={{ color: 'var(--ink-muted)' }}>(cũng chấp nhận tên khóa <code className="mono">body</code>)</span>
                         </td>
@@ -1407,7 +1407,7 @@ export function InboundView({
                   </ol>
                 </div>
 
-                <div className="table-wrap" style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
+                <div className="table-wrap table-mobile-cards" style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -1418,51 +1418,53 @@ export function InboundView({
                     </thead>
                     <tbody>
                       <tr>
-                        <td><strong>Request Settings</strong></td>
-                        <td>Request Method &amp; URL</td>
-                        <td>
-                          <span className="badge badge-brand mono" style={{ marginRight: 8 }}>POST</span>
-                          <CopyChip value={webhookEndpoint} label="URL MacroDroid" />
+                        <td data-label="Tab trong HTTP Request"><strong>Request Settings</strong></td>
+                        <td data-label="Mục cấu hình">Request Method &amp; URL</td>
+                        <td data-label="Giá trị điền vào">
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                            <span className="badge badge-brand mono">POST</span>
+                            <CopyChip value={webhookEndpoint} label="URL MacroDroid" />
+                          </div>
                         </td>
                       </tr>
                       <tr>
-                        <td><strong>Header Params</strong></td>
-                        <td>Thêm 1 dòng Header</td>
-                        <td>
+                        <td data-label="Tab trong HTTP Request"><strong>Header Params</strong></td>
+                        <td data-label="Mục cấu hình">Thêm 1 dòng Header</td>
+                        <td data-label="Giá trị điền vào">
                           Header Name: <CopyChip value="X-Api-Key" label="Header X-Api-Key" /> · Value: dán mã <strong>X-Api-Key</strong> ở ô số 2 (không bỏ dấu tiếng Việt vào Header)
                         </td>
                       </tr>
                       <tr>
-                        <td><strong>Content Body</strong></td>
-                        <td>Content Type</td>
-                        <td>
+                        <td data-label="Tab trong HTTP Request"><strong>Content Body</strong></td>
+                        <td data-label="Mục cấu hình">Content Type</td>
+                        <td data-label="Giá trị điền vào">
                           <CopyChip value="text/plain" label="Content-Type text/plain" />{' '}
                           <span style={{ color: 'var(--ink-muted)', fontSize: '12px' }}>(tránh lỗi mất dấu + và dấu &amp; của form-urlencoded)</span>
                         </td>
                       </tr>
                       <tr>
-                        <td><strong>Content Body (App Ngân hàng)</strong></td>
-                        <td>Text Body (4 dòng)</td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <td data-label="Tab trong HTTP Request"><strong>Content Body (App Ngân hàng)</strong></td>
+                        <td data-label="Mục cấu hình">Text Body (4 dòng)</td>
+                        <td data-label="Giá trị điền vào">
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                               <span style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>Đọc được cả thông báo dài Vietcombank (BIG) &amp; tin ngắn (TEXT):</span>
                               <CopyButton value={macroNotifBody} label="mẫu body MacroDroid App" text="Chép 4 dòng" size="sm" />
                             </div>
-                            <pre className="code-block" style={{ margin: 0, padding: '8px 10px', fontSize: '12px' }}>{macroNotifBody}</pre>
+                            <pre className="code-block" style={{ margin: 0, padding: '8px 10px', fontSize: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{macroNotifBody}</pre>
                           </div>
                         </td>
                       </tr>
                       <tr>
-                        <td><strong>Content Body (Tin nhắn SMS)</strong></td>
-                        <td>Text Body (nếu nhận SMS)</td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <td data-label="Tab trong HTTP Request"><strong>Content Body (Tin nhắn SMS)</strong></td>
+                        <td data-label="Mục cấu hình">Text Body (nếu nhận SMS)</td>
+                        <td data-label="Giá trị điền vào">
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                               <span style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>Dùng với Trigger <em>SMS Received</em>:</span>
                               <CopyButton value={macroSmsBody} label="mẫu body MacroDroid SMS" text="Chép 2 dòng" size="sm" />
                             </div>
-                            <pre className="code-block" style={{ margin: 0, padding: '8px 10px', fontSize: '12px' }}>{macroSmsBody}</pre>
+                            <pre className="code-block" style={{ margin: 0, padding: '8px 10px', fontSize: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{macroSmsBody}</pre>
                           </div>
                         </td>
                       </tr>
@@ -1513,7 +1515,7 @@ export function InboundView({
                     <span>Bảng trường dữ liệu hỗ trợ (message, sender, event_id)</span>
                   </summary>
                   <div className="raw-details-body">
-                    <div className="table-wrap" style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
+                    <div className="table-wrap table-mobile-cards" style={{ border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
                       <table className="data-table">
                         <thead>
                           <tr>
@@ -1525,22 +1527,22 @@ export function InboundView({
                         </thead>
                         <tbody>
                           <tr>
-                            <td><CopyChip value="message" label="trường message" /></td>
-                            <td className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>body, text, content, description</td>
-                            <td><span className="badge badge-success">Bắt buộc</span></td>
-                            <td>Nội dung thông báo ngân hàng / SMS (1 tin lẻ hoặc nhiều tin gộp chung).</td>
+                            <td data-label="Tên trường"><CopyChip value="message" label="trường message" /></td>
+                            <td data-label="Tên thay thế được hỗ trợ" className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>body, text, content, description</td>
+                            <td data-label="Bắt buộc"><span className="badge badge-success">Bắt buộc</span></td>
+                            <td data-label="Ý nghĩa">Nội dung thông báo ngân hàng / SMS (1 tin lẻ hoặc nhiều tin gộp chung).</td>
                           </tr>
                           <tr>
-                            <td><CopyChip value="sender" label="trường sender" /></td>
-                            <td className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>title, appName, bank, from</td>
-                            <td><span className="badge badge-neutral">Tuỳ chọn</span></td>
-                            <td>Tên ngân hàng hoặc thiết bị gửi.</td>
+                            <td data-label="Tên trường"><CopyChip value="sender" label="trường sender" /></td>
+                            <td data-label="Tên thay thế được hỗ trợ" className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>title, appName, bank, from</td>
+                            <td data-label="Bắt buộc"><span className="badge badge-neutral">Tuỳ chọn</span></td>
+                            <td data-label="Ý nghĩa">Tên ngân hàng hoặc thiết bị gửi.</td>
                           </tr>
                           <tr>
-                            <td><CopyChip value="event_id" label="trường event_id" /></td>
-                            <td className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>reference_code, transaction_id</td>
-                            <td><span className="badge badge-neutral">Tuỳ chọn</span></td>
-                            <td>Mã định danh chống trùng riêng (nếu bỏ trống hệ thống tự sinh).</td>
+                            <td data-label="Tên trường"><CopyChip value="event_id" label="trường event_id" /></td>
+                            <td data-label="Tên thay thế được hỗ trợ" className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>reference_code, transaction_id</td>
+                            <td data-label="Bắt buộc"><span className="badge badge-neutral">Tuỳ chọn</span></td>
+                            <td data-label="Ý nghĩa">Mã định danh chống trùng riêng (nếu bỏ trống hệ thống tự sinh).</td>
                           </tr>
                         </tbody>
                       </table>

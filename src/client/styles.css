@@ -6902,3 +6902,82 @@ dialog.modal-box > form > .modal-footer {
   flex-wrap: wrap;
 }
 
+
+/* Responsive guide/config tables -> stacked vertical cards on mobile */
+@media (max-width: 768px) {
+  .table-wrap.table-mobile-cards {
+    border: 0 !important;
+    background: transparent !important;
+    overflow-x: visible !important;
+  }
+
+  .table-mobile-cards > table.data-table,
+  .table-mobile-cards > table.data-table > tbody {
+    display: block;
+    width: 100%;
+    min-width: 0 !important;
+  }
+
+  .table-mobile-cards > table.data-table > thead {
+    display: none;
+  }
+
+  .table-mobile-cards > table.data-table > tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .table-mobile-cards > table.data-table > tbody > tr {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+  }
+
+  .table-mobile-cards > table.data-table > tbody > tr > td {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 !important;
+    border: 0 !important;
+    text-align: left !important;
+    white-space: normal !important;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  .table-mobile-cards > table.data-table > tbody > tr > td::before {
+    content: attr(data-label);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--ink-muted);
+    text-transform: uppercase;
+  }
+
+  .table-mobile-cards > table.data-table > tbody > tr > td .code-block,
+  .table-mobile-cards > table.data-table > tbody > tr > td pre {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
+  }
+
+  .table-mobile-cards > table.data-table > tbody > tr > td > div {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .table-mobile-cards > table.data-table > tbody > tr > td .copy-chip {
+    max-width: 100%;
+    word-break: break-all;
+    white-space: normal;
+  }
+}
