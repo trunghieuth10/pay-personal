@@ -916,6 +916,44 @@ export default function CreditCardsView({
                         />
                       </div>
                     )}
+                    {(item.credit_limit > 0 || (item.credit_balance ?? 0) > 0) && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                          fontSize: 12,
+                          marginTop: 6,
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        {item.credit_limit > 0 ? (
+                          <span>
+                            Hạn mức khả dụng:{' '}
+                            <strong
+                              className="mono"
+                              style={{ color: (item.credit_balance ?? 0) > 0 ? 'var(--success)' : 'var(--ink-primary)' }}
+                            >
+                              {formatVND(item.available_credit)}
+                            </strong>
+                          </span>
+                        ) : <span />}
+                        {(item.credit_balance ?? 0) > 0 && (
+                          <span
+                            className="pill"
+                            style={{
+                              background: 'rgba(16, 185, 129, 0.14)',
+                              color: 'var(--success)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            Dư có: +{formatVND(item.credit_balance ?? 0)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div

@@ -100,12 +100,33 @@ describe('Credit card billing cycle, installments & cashback', () => {
     expect(summary.billed_amount).toBe(1_800_000);
     expect(summary.unbilled_amount).toBe(15_000_000);
     expect(summary.total_debt).toBe(16_800_000);
+    expect(summary.credit_balance).toBe(0);
     expect(summary.available_credit).toBe(33_200_000);
     expect(summary.utilization_pct).toBe(33.6);
     // 2% of 15,000,000 = 300,000, capped at 200,000
     expect(summary.estimated_cashback).toBe(200_000);
     expect(summary.installment_monthly_due).toBe(2_000_000);
     expect(summary.installment_remaining_total).toBe(8_000_000);
+  });
+
+  it('tracks credit_balance and adds overpayment/excess refund to available_credit', () => {
+    const now = new Date('2026-12-05T03:00:00.000Z');
+    const txs: TransactionRecord[] = [
+      makeTx({ id: 1, amount: 1_000_000, transaction_type: 'debit', transaction_date: '2026-12-01T05:00:00.000Z' }),
+      makeTx({
+        id: 2,
+        amount: 3_000_000,
+        transaction_type: 'credit',
+        transaction_date: '2026-12-02T05:00:00.000Z',
+        description: 'Hoan tien + chuyen du',
+      }),
+    ];
+
+    const summary = computeCreditCardSummary(sampleCard, txs, now, []);
+    expect(summary.total_debt).toBe(0);
+    expect(summary.credit_balance).toBe(2_000_000);
+    expect(summary.available_credit).toBe(52_000_000);
+    expect(summary.utilization_pct).toBe(0);
   });
 });
 

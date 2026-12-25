@@ -229,6 +229,7 @@ export interface CreditCardSummary {
   billed_amount: number;
   unbilled_amount: number;
   total_debt: number;
+  credit_balance?: number;
   available_credit: number;
   utilization_pct: number;
   installment_monthly_due: number;

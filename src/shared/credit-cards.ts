@@ -197,11 +197,12 @@ export function computeCreditCardSummary(
   }
 
   const totalDebt = Math.max(0, totalDebit - totalCredit);
+  const creditBalance = Math.max(0, totalCredit - totalDebit);
   const rawBilled = Math.max(0, prevCycleDebit - prevCycleRefunds);
   const billedAmount = Math.max(0, rawBilled - postStatementCredits);
   const unbilledAmount = Math.max(0, currentCycleDebit - currentCycleCredits);
   const creditLimit = Math.max(0, Math.round(Number(card.credit_limit || 0)));
-  const availableCredit = creditLimit > 0 ? Math.max(0, creditLimit - totalDebt) : 0;
+  const availableCredit = creditLimit > 0 ? Math.max(0, creditLimit - totalDebt + creditBalance) : 0;
   const utilizationPct =
     creditLimit > 0 ? Math.min(100, Math.round((totalDebt / creditLimit) * 1000) / 10) : 0;
 
@@ -234,6 +235,7 @@ export function computeCreditCardSummary(
     billed_amount: billedAmount,
     unbilled_amount: unbilledAmount,
     total_debt: totalDebt,
+    credit_balance: creditBalance,
     available_credit: availableCredit,
     utilization_pct: utilizationPct,
     installment_monthly_due: installmentMonthlyDue,
