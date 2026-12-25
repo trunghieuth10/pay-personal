@@ -170,4 +170,28 @@ describe('P0 Governance — Audit Logs & Integrity', () => {
     );
     expect(staffRes.status).toBe(403);
   });
+
+  it('self-heals when audit_logs table is missing on an older database', async () => {
+    await env.DB.prepare('DROP TABLE IF EXISTS audit_logs').run();
+
+    // Read on missing table should auto-create and return empty array instead of throwing 500
+    const empty = await listAuditLogs(env.DB, { limit: 10 });
+    expect(empty).toEqual([]);
+
+    // Drop again and verify write also self-heals
+    await env.DB.prepare('DROP TABLE IF EXISTS audit_logs').run();
+    await recordAuditLog({
+      db: env.DB,
+      actor: null,
+      action: 'system.heal_test',
+      targetType: 'db',
+      targetId: 'prod',
+      detail: { healed: true },
+      ipAddress: '127.0.0.1',
+    });
+
+    const rows = await listAuditLogs(env.DB, { action: 'system.heal_test' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target_id).toBe('prod');
+  });
 });

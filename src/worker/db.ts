@@ -351,7 +351,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   await promise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-23-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-25-v1';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;

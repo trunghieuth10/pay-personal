@@ -59,26 +59,42 @@ export async function recordAuditLog(input: RecordAuditLogInput): Promise<void> 
     const actorUsername = input.actor?.username || (input.actor?.is_owner === false ? 'unknown' : 'owner');
     const targetId =
       input.targetId === null || input.targetId === undefined ? null : String(input.targetId).slice(0, 128);
-    await input.db
-      .prepare(
-        `INSERT INTO audit_logs (
-          actor_user_id, actor_username, action, target_type, target_id, detail_json, ip_address, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        actorUserId,
-        actorUsername.slice(0, 80),
-        input.action.slice(0, 80),
-        (input.targetType || '').slice(0, 64),
-        targetId,
-        serializeSafeDetail(input.detail),
-        input.ipAddress ? input.ipAddress.slice(0, 64) : null,
-        new Date().toISOString(),
-      )
-      .run();
+    const runInsert = () =>
+      input.db
+        .prepare(
+          `INSERT INTO audit_logs (
+            actor_user_id, actor_username, action, target_type, target_id, detail_json, ip_address, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          actorUserId,
+          actorUsername.slice(0, 80),
+          input.action.slice(0, 80),
+          (input.targetType || '').slice(0, 64),
+          targetId,
+          serializeSafeDetail(input.detail),
+          input.ipAddress ? input.ipAddress.slice(0, 64) : null,
+          new Date().toISOString(),
+        )
+        .run();
+    try {
+      await runInsert();
+    } catch (innerErr) {
+      const msg = innerErr instanceof Error ? innerErr.message : String(innerErr);
+      if (/no such table:\s*audit_logs/i.test(msg)) {
+        await ensureAuditLogsSchema(input.db);
+        await runInsert();
+      } else {
+        throw innerErr;
+      }
+    }
   } catch (err) {
     console.warn('[audit-log] Failed to record audit entry:', err instanceof Error ? err.message : String(err));
   }
+}
+
+export async function ensureAuditLogsSchema(db: D1Database): Promise<void> {
+  await db.batch(AUDIT_LOGS_SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
 }
 
 export async function listAuditLogs(
@@ -87,12 +103,26 @@ export async function listAuditLogs(
 ): Promise<AuditLogRecord[]> {
   const limit = Math.min(200, Math.max(1, Math.trunc(options.limit || 50)));
   const action = (options.action || '').trim();
-  const stmt = action
-    ? db
-        .prepare('SELECT * FROM audit_logs WHERE action = ? ORDER BY id DESC LIMIT ?')
-        .bind(action, limit)
-    : db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').bind(limit);
-  const { results } = await stmt.all<Record<string, unknown>>();
+  const query = () =>
+    action
+      ? db
+          .prepare('SELECT * FROM audit_logs WHERE action = ? ORDER BY id DESC LIMIT ?')
+          .bind(action, limit)
+      : db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').bind(limit);
+
+  let results: Record<string, unknown>[] | undefined;
+  try {
+    ({ results } = await query().all<Record<string, unknown>>());
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such table:\s*audit_logs/i.test(msg)) {
+      await ensureAuditLogsSchema(db);
+      ({ results } = await query().all<Record<string, unknown>>());
+    } else {
+      throw err;
+    }
+  }
+
   return (results || []).map((r) => ({
     id: Number(r.id),
     actor_user_id: r.actor_user_id == null ? null : Number(r.actor_user_id),
