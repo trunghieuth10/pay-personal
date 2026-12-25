@@ -196,6 +196,11 @@ import {
   type OpenAiProviderPreset,
 } from '../components/settings/constants';
 import { AuditLogsPanel } from '../components/settings/AuditLogsPanel';
+import { StaffSettingsSection } from '../components/settings/StaffSettingsSection';
+import { TelegramSettingsSection } from '../components/settings/TelegramSettingsSection';
+import { AiSettingsSection } from '../components/settings/AiSettingsSection';
+import { BackupSettingsSection } from '../components/settings/BackupSettingsSection';
+import { VoiceSettingsSection } from '../components/settings/VoiceSettingsSection';
 
 export function SettingsView({
   refreshTrigger = 0,
@@ -3761,576 +3766,55 @@ export function SettingsView({
         )}
 
         {subTab === 'telegram' && (
-          <>
-            <section className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2>Nhận tin báo thu chi qua Telegram</h2>
-                  <p className="panel-sub">
-                    Mỗi khi có tiền vào hoặc tiền ra, Bot sẽ nhắn ngay vào Telegram cá nhân hoặc nhóm làm việc của bạn.
-                  </p>
-                </div>
-                <span className={teleEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
-                  {teleEnabled ? 'Đang bật' : 'Đang tắt'}
-                </span>
-              </div>
-
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-                <div className="flat-well" style={{ fontSize: '13px', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
-                  <strong>Cách lấy thông số trong 1 phút:</strong> Mở Telegram tìm{' '}
-                  <code className="mono">@BotFather</code> → gõ <code className="mono">/newbot</code> để nhận{' '}
-                  <strong>Mã bot (Bot Token)</strong> (nhớ bấm <em>Start</em> với bot vừa tạo). Sau đó mở{' '}
-                  <code className="mono">@userinfobot</code> để lấy dãy số <strong>Chat ID</strong> của bạn.
-                </div>
-
-                <label className="switch-row" style={{ cursor: 'pointer' }}>
-                  <div className="switch-copy">
-                    <strong>Bật gửi tin nhắn báo biến động qua Telegram</strong>
-                    <span>Tự động gửi tóm tắt số tiền, ngân hàng, mã đơn và nội dung ngay khi ghi sổ.</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={teleEnabled}
-                    onChange={(e) => setTeleEnabled(e.target.checked)}
-                  />
-                </label>
-
-                <div className="form-grid">
-                  <div className="field">
-                    <label htmlFor="tele-token-input" className="field-label">
-                      Mã bot Telegram (Bot Token lấy từ @BotFather)
-                    </label>
-                    <div className="input-with-action">
-                      <input
-                        id="tele-token-input"
-                        type={showTeleToken ? 'text' : 'password'}
-                        className="input mono"
-                        style={{ paddingRight: 36 }}
-                        placeholder="VD: 7123456789:AAH..."
-                        value={teleToken}
-                        onChange={(e) => setTeleToken(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="input-trailing-btn"
-                        onClick={() => setShowTeleToken((v) => !v)}
-                        aria-label={showTeleToken ? 'Ẩn mã bot' : 'Hiện mã bot'}
-                      >
-                        {showTeleToken ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="tele-chatid-input" className="field-label">
-                      Danh sách Chat ID nhận báo đơn (Cá nhân &amp; Nhóm)
-                    </label>
-                    <input
-                      id="tele-chatid-input"
-                      className="input mono"
-                      placeholder="-1001234567890, 123456789 (ngăn cách bằng dấu phẩy)"
-                      value={teleChatId}
-                      onChange={(e) => setTeleChatId(e.target.value)}
-                    />
-                    <span className="field-hint">
-                      Nhập nhiều ID cá nhân hoặc ID nhóm (bắt đầu bằng -100...) cách nhau bởi dấu phẩy hoặc khoảng trắng để báo đơn đồng thời.
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div>
-                    <strong style={{ fontSize: '13.5px' }}>Định tuyến riêng cho giao dịch ẩn khỏi báo cáo</strong>
-                    <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-                      Khi giao dịch được đánh dấu <strong>Ẩn khỏi báo cáo</strong> (thủ công hoặc tự động khớp quy tắc), bạn có thể đẩy tin sang kênh/cá nhân khác thay vì làm trôi nhóm chính.
-                    </div>
-                  </div>
-                  <div className="form-grid">
-                    <div className="field">
-                      <label htmlFor="tele-hidden-chatid-input" className="field-label">
-                        Channel / Chat ID nhận giao dịch ẩn báo cáo
-                      </label>
-                      <input
-                        id="tele-hidden-chatid-input"
-                        className="input mono"
-                        placeholder="VD: -1001234567890, @kenh_rieng, 123456789"
-                        value={teleHiddenChatId}
-                        onChange={(e) => setTeleHiddenChatId(e.target.value)}
-                      />
-                      <span className="field-hint">
-                        Để trống nếu không cần tách kênh riêng. Hỗ trợ nhiều ID hoặc @channel cách nhau bằng dấu phẩy.
-                      </span>
-                    </div>
-
-                    <div className="field">
-                      <span className="field-label">Chế độ gửi khi giao dịch bị ẩn báo cáo</span>
-                      <div className="segmented" role="group" aria-label="Chế độ gửi giao dịch ẩn báo cáo">
-                        <button
-                          type="button"
-                          aria-pressed={teleHiddenMode === 'same'}
-                          className={teleHiddenMode === 'same' ? 'is-active' : ''}
-                          onClick={() => setTeleHiddenMode('same')}
-                        >
-                          Kênh chính
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={teleHiddenMode === 'parallel'}
-                          className={teleHiddenMode === 'parallel' ? 'is-active' : ''}
-                          onClick={() => setTeleHiddenMode('parallel')}
-                        >
-                          Gửi song song
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={teleHiddenMode === 'only_hidden'}
-                          className={teleHiddenMode === 'only_hidden' ? 'is-active' : ''}
-                          onClick={() => setTeleHiddenMode('only_hidden')}
-                        >
-                          Chỉ gửi kênh ẩn giao dịch
-                        </button>
-                      </div>
-                      <span className="field-hint">
-                        {teleHiddenMode === 'only_hidden'
-                          ? 'Chỉ gửi vào Channel / Chat ID ẩn báo cáo đã nhập, không gửi vào Chat ID chính.'
-                          : teleHiddenMode === 'parallel'
-                            ? 'Gửi đồng thời vào cả Chat ID chính và Channel / Chat ID ẩn báo cáo.'
-                            : 'Gửi như bình thường vào Chat ID chính.'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="tele-qr-ttl-input" className="field-label">
-                    Thời gian chờ tự xóa mã VietQR trên Telegram (phút)
-                  </label>
-                  <input
-                    id="tele-qr-ttl-input"
-                    type="number"
-                    min={1}
-                    max={1440}
-                    className="input mono"
-                    value={teleQrTtl}
-                    onChange={(e) => setTeleQrTtl(e.target.value)}
-                    style={{ maxWidth: 160 }}
-                  />
-                  <span className="field-hint">
-                    Mặc định 10 phút. Bot tự xóa ảnh QR và báo kết quả khi có thanh toán khớp hoặc hết thời gian chờ.
-                  </span>
-                </div>
-
-                <TelegramMenuCustomizer
-                  buttons={teleMenuButtons}
-                  columns={teleMenuColumns}
-                  onChangeButtons={setTeleMenuButtons}
-                  onChangeColumns={setTeleMenuColumns}
-                />
-
-                <div className="field">
-                  <label htmlFor="tele-chart-scale-input" className="field-label">
-                    Chất lượng ảnh biểu đồ báo cáo gửi ra
-                  </label>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                    {CHART_IMAGE_PRESETS.map((preset) => {
-                      const activeScale = parseChartImageQualityInput(chartImageScale);
-                      const isActive = activeScale === preset.scale;
-                      return (
-                        <button
-                          key={preset.scale}
-                          type="button"
-                          className={isActive ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
-                          onClick={() => setChartImageScale(String(preset.scale))}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <input
-                      id="tele-chart-scale-input"
-                      type="text"
-                      className="input mono"
-                      placeholder="VD: 1.5, 2.5 hoặc 1280, 1920"
-                      value={chartImageScale}
-                      onChange={(e) => setChartImageScale(e.target.value)}
-                      style={{ maxWidth: 220 }}
-                    />
-                    {(() => {
-                      const parsed = parseChartImageQualityInput(chartImageScale);
-                      if (parsed === null) {
-                        return (
-                          <span className="badge badge-danger">
-                            Nhập 1–4 (hệ số) hoặc 640–2560 (px)
-                          </span>
-                        );
-                      }
-                      const dim = getChartImageDimensions(parsed);
-                      return (
-                        <span className="badge badge-neutral mono">
-                          {dim.scale}× · {dim.width} × {dim.height} px
-                        </span>
-                      );
-                    })()}
-                  </div>
-                  <span className="field-hint">
-                    Chọn nhanh mức có sẵn hoặc nhập tuỳ chỉnh hệ số phóng đại (1–4, VD: <code>2.5</code>) hoặc chiều rộng px (640–2560, VD: <code>1600</code>). Mặc định 2× HD (1280×720 px).
-                  </span>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="tele-allowed-input" className="field-label">
-                    User ID được phép điều khiển Bot (Ghi GD, lọc, xem báo cáo)
-                  </label>
-                  <input
-                    id="tele-allowed-input"
-                    className="input mono"
-                    placeholder="123456789, 987654321 (bỏ trống sẽ dùng các ID ở ô trên)"
-                    value={teleAllowedUsers}
-                    onChange={(e) => setTeleAllowedUsers(e.target.value)}
-                  />
-                  <span className="field-hint">
-                    Thành viên nhắn <code>/id</code> cho Bot để lấy User ID, sau đó dán vào đây để cấp quyền dùng phím tắt &amp; lệnh.
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={saving}
-                    onClick={() => void handleSaveTelegram()}
-                  >
-                    <Save size={13} aria-hidden="true" />
-                    <span>{saving ? 'Đang lưu...' : 'Lưu cấu hình Telegram'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={testingTele || !teleToken.trim() || !teleChatId.trim()}
-                    onClick={() => void handleTestTelegram()}
-                  >
-                    <Send size={13} aria-hidden="true" />
-                    <span>{testingTele ? 'Đang gửi thử...' : 'Lưu & Gửi tin nhắn thử vào Telegram'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={settingUpBot || !teleToken.trim()}
-                    onClick={() => void handleSetupTelegramBot()}
-                  >
-                    <Zap size={13} aria-hidden="true" />
-                    <span>{settingUpBot ? 'Đang kích hoạt...' : 'Kích hoạt Bot & Menu lệnh'}</span>
-                  </button>
-                </div>
-
-                {teleWebhookInfo ? (
-                  <div className="flat-well" style={{ fontSize: '12.5px', lineHeight: 1.5 }}>
-                    <div>
-                      <strong>Webhook Bot:</strong>{' '}
-                      <code className="mono">{teleWebhookInfo.url || '(Chưa gắn)'}</code> · Chờ xử lý:{' '}
-                      <strong>{teleWebhookInfo.pending_update_count}</strong>
-                    </div>
-                    {teleWebhookInfo.last_error_message ? (
-                      <div style={{ color: 'var(--danger, #dc2626)', marginTop: 4 }}>
-                        <strong>Lỗi từ Telegram:</strong> {teleWebhookInfo.last_error_message}
-                        {/403/.test(teleWebhookInfo.last_error_message)
-                          ? ' — Do Cloudflare WAF/Bot Fight Mode đang chặn đường dẫn /api/telegram/webhook. Hãy tạo WAF Skip rule cho URI Path chứa /api/telegram/webhook.'
-                          : ''}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                <div className="flat-well" style={{ fontSize: '12.5px', lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <strong>Webhook Secret Token (cấu hình Cloudflare WAF Bypass)</strong>
-                    <span className="badge badge-neutral mono" style={{ fontSize: '11px' }}>
-                      Header: X-Telegram-Bot-Api-Secret-Token
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <input
-                      type={showTeleWebhookSecret ? 'text' : 'password'}
-                      readOnly
-                      className="input mono"
-                      style={{ flex: '1 1 220px', fontSize: '12px' }}
-                      value={showTeleWebhookSecret && teleWebhookSecret ? teleWebhookSecret : '••••••••••••••••••••••••'}
-                      aria-label="Telegram Webhook Secret Token"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={revealingTeleWebhookSecret}
-                      onClick={async () => {
-                        if (showTeleWebhookSecret) {
-                          setShowTeleWebhookSecret(false);
-                          return;
-                        }
-                        if (!teleWebhookSecret) {
-                          setRevealingTeleWebhookSecret(true);
-                          try {
-                            const r = await api.revealTelegramWebhookSecret();
-                            setTeleWebhookSecret(r.data.telegram_webhook_secret || '');
-                          } catch (err) {
-                            notify(err instanceof Error ? err.message : 'Không lấy được Webhook Secret', 'error');
-                            setRevealingTeleWebhookSecret(false);
-                            return;
-                          } finally {
-                            setRevealingTeleWebhookSecret(false);
-                          }
-                        }
-                        setShowTeleWebhookSecret(true);
-                      }}
-                    >
-                      {showTeleWebhookSecret ? <EyeOff size={13} /> : <Eye size={13} />}
-                      <span>{revealingTeleWebhookSecret ? 'Đang lấy...' : showTeleWebhookSecret ? 'Ẩn' : 'Hiện'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={revealingTeleWebhookSecret}
-                      onClick={async () => {
-                        let sec = teleWebhookSecret;
-                        if (!sec) {
-                          setRevealingTeleWebhookSecret(true);
-                          try {
-                            const r = await api.revealTelegramWebhookSecret();
-                            sec = r.data.telegram_webhook_secret || '';
-                            setTeleWebhookSecret(sec);
-                          } catch (err) {
-                            notify(err instanceof Error ? err.message : 'Không lấy được Webhook Secret', 'error');
-                            setRevealingTeleWebhookSecret(false);
-                            return;
-                          } finally {
-                            setRevealingTeleWebhookSecret(false);
-                          }
-                        }
-                        if (sec && navigator.clipboard?.writeText) {
-                          try {
-                            await navigator.clipboard.writeText(sec);
-                            notify('Đã copy Webhook Secret Token!');
-                          } catch {
-                            notify('Không thể sao chép Webhook Secret Token', 'error');
-                          }
-                        } else if (sec) {
-                          notify('Trình duyệt không hỗ trợ sao chép tự động', 'error');
-                        }
-                      }}
-                    >
-                      <Copy size={13} />
-                      <span>Copy</span>
-                    </button>
-                  </div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
-                    Trên Cloudflare → <strong>Security → WAF → Custom rules</strong>, tạo rule <strong>Skip</strong> (bỏ qua Bot Fight Mode / Managed Rules) khi:{' '}
-                    <code>URI Path equals /api/telegram/webhook</code> và Header <code>X-Telegram-Bot-Api-Secret-Token</code> bằng giá trị Secret trên.
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* Voice Announcer Settings (per-device, synced live) */}
-          </>
+          <TelegramSettingsSection
+            saving={saving}
+            settingUpBot={settingUpBot}
+            testingTele={testingTele}
+            teleEnabled={teleEnabled}
+            setTeleEnabled={setTeleEnabled}
+            teleToken={teleToken}
+            setTeleToken={setTeleToken}
+            showTeleToken={showTeleToken}
+            setShowTeleToken={setShowTeleToken}
+            teleChatId={teleChatId}
+            setTeleChatId={setTeleChatId}
+            teleHiddenMode={teleHiddenMode}
+            setTeleHiddenMode={setTeleHiddenMode}
+            teleHiddenChatId={teleHiddenChatId}
+            setTeleHiddenChatId={setTeleHiddenChatId}
+            teleAllowedUsers={teleAllowedUsers}
+            setTeleAllowedUsers={setTeleAllowedUsers}
+            teleQrTtl={teleQrTtl}
+            setTeleQrTtl={setTeleQrTtl}
+            teleWebhookSecret={teleWebhookSecret}
+            setTeleWebhookSecret={setTeleWebhookSecret}
+            showTeleWebhookSecret={showTeleWebhookSecret}
+            setShowTeleWebhookSecret={setShowTeleWebhookSecret}
+            revealingTeleWebhookSecret={revealingTeleWebhookSecret}
+            setRevealingTeleWebhookSecret={setRevealingTeleWebhookSecret}
+            teleWebhookInfo={teleWebhookInfo}
+            teleMenuButtons={teleMenuButtons}
+            setTeleMenuButtons={setTeleMenuButtons}
+            teleMenuColumns={teleMenuColumns}
+            setTeleMenuColumns={setTeleMenuColumns}
+            chartImageScale={chartImageScale}
+            setChartImageScale={setChartImageScale}
+            handleSaveTelegram={handleSaveTelegram}
+            handleSetupTelegramBot={handleSetupTelegramBot}
+            handleTestTelegram={handleTestTelegram}
+            notify={notify}
+          />
         )}
 
         {subTab === 'voice' && (
-          <>
-            <section className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2>Cấu hình Loa đọc tiền về &amp; Chuông Ting Ting (Trên thiết bị này)</h2>
-                  <p className="panel-sub">
-                    Thay đổi có hiệu lực ngay lập tức trên tab Loa đọc tiền về, Màn hình QR Quầy và Cổng Thu Ngân trên thiết bị đang mở.
-                  </p>
-                </div>
-                <span className="badge badge-brand">Lưu tự động</span>
-              </div>
-
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <label className="switch-row" style={{ cursor: 'pointer' }}>
-                  <div className="switch-copy">
-                    <strong>Phát chuông "Ting ting" khi có tiền về</strong>
-                    <span>Âm báo ngân hàng rõ ràng, không cần file MP3 ngoài.</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={voicePrefs.chimeEnabled}
-                    onChange={(e) => updateVoicePrefs({ chimeEnabled: e.target.checked })}
-                  />
-                </label>
-
-                <label className="switch-row" style={{ cursor: 'pointer' }}>
-                  <div className="switch-copy">
-                    <strong>Đọc thành tiếng số tiền bằng giọng Google Tiếng Việt</strong>
-                    <span>Ví dụ: "Đã nhận hai trăm năm mươi nghìn đồng".</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={voicePrefs.voiceEnabled}
-                    onChange={(e) => updateVoicePrefs({ voiceEnabled: e.target.checked })}
-                  />
-                </label>
-
-                <label className="switch-row" style={{ cursor: 'pointer' }}>
-                  <div className="switch-copy">
-                    <strong>Chỉ đọc giao dịch tiền vào (+)</strong>
-                    <span>Bỏ qua tiếng báo với các khoản chuyển đi / thanh toán ra.</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={voicePrefs.creditOnly}
-                    onChange={(e) => updateVoicePrefs({ creditOnly: e.target.checked })}
-                  />
-                </label>
-
-                <div className="form-grid">
-                  <label className="switch-row" style={{ cursor: 'pointer' }}>
-                    <div className="switch-copy">
-                      <strong>Đọc tên ngân hàng</strong>
-                      <span>VD: "...vào Vietcombank"</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={voicePrefs.includeBank}
-                      onChange={(e) => updateVoicePrefs({ includeBank: e.target.checked })}
-                    />
-                  </label>
-
-                  <label className="switch-row" style={{ cursor: 'pointer' }}>
-                    <div className="switch-copy">
-                      <strong>Đọc mã đơn hàng</strong>
-                      <span>VD: "...mã đơn DH1024"</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={voicePrefs.includeOrder}
-                      onChange={(e) => updateVoicePrefs({ includeOrder: e.target.checked })}
-                    />
-                  </label>
-                </div>
-
-                <label className="field">
-                  <span className="field-label">Cách phát giọng đọc</span>
-                  <select
-                    className="select"
-                    value={voicePrefs.engineMode}
-                    onChange={(e) => updateVoicePrefs({ engineMode: e.target.value as SpeechEngineMode })}
-                  >
-                    <option value="hybrid">
-                      Tự động kết hợp (ưu tiên giọng rõ nhất, mất mạng vẫn đọc được)
-                    </option>
-                    <option value="native">
-                      Giọng có sẵn trên máy (phát ngay, không cần mạng)
-                    </option>
-                    <option value="cloud">
-                      Giọng đọc Google trực tuyến (đồng nhất mọi thiết bị)
-                    </option>
-                  </select>
-                </label>
-
-                <div className="form-grid">
-                  <label className="field">
-                    <span className="field-label">Kiểu giọng đọc Google</span>
-                    <select
-                      className="select"
-                      value={voicePrefs.voicePreset}
-                      onChange={(e) => updateVoicePrefs({ voicePreset: e.target.value })}
-                    >
-                      <option value="google-vi">Giọng Nữ Google chuẩn (Mặc định · Miễn phí)</option>
-                      <option value="google-vi-slow">Giọng Nữ đọc chậm rõ từng số (Miễn phí)</option>
-                      {edgeCapabilities?.google_tts_configured && (
-                        <>
-                          <option value="vi-VN-Neural2-A">Giọng Nữ tự nhiên cao cấp 1</option>
-                          <option value="vi-VN-Neural2-D">Giọng Nam tự nhiên cao cấp 1</option>
-                          <option value="vi-VN-Wavenet-A">Giọng Nữ truyền cảm 2</option>
-                          <option value="vi-VN-Wavenet-B">Giọng Nam truyền cảm 2</option>
-                        </>
-                      )}
-                    </select>
-                  </label>
-
-                  {(voicePrefs.engineMode === 'native' || voicePrefs.engineMode === 'hybrid') && (
-                    <label className="field">
-                      <span className="field-label">
-                        Giọng đọc có sẵn trên máy này ({nativeVoices.length} giọng tiếng Việt)
-                      </span>
-                      <select
-                        className="select"
-                        value={voicePrefs.nativeVoiceURI}
-                        onChange={(e) => updateVoicePrefs({ nativeVoiceURI: e.target.value })}
-                        disabled={nativeVoices.length === 0}
-                      >
-                        {nativeVoices.length === 0 ? (
-                          <option value="">Không tìm thấy giọng trên máy (tự dùng giọng Google)</option>
-                        ) : (
-                          <>
-                            <option value="">Tự chọn giọng rõ nhất ({nativeVoices[0].name})</option>
-                            {nativeVoices.map((v) => (
-                              <option key={v.voiceURI} value={v.voiceURI}>
-                                {v.name} {v.isNatural ? '★ Tự nhiên' : ''}
-                              </option>
-                            ))}
-                          </>
-                        )}
-                      </select>
-                    </label>
-                  )}
-                </div>
-
-                <div className="form-grid">
-                  <label className="field">
-                    <span className="field-label">Tốc độ đọc ({voicePrefs.rate.toFixed(2)}x)</span>
-                    <input
-                      type="range"
-                      min={0.75}
-                      max={1.35}
-                      step={0.05}
-                      value={voicePrefs.rate}
-                      onChange={(e) => updateVoicePrefs({ rate: Number(e.target.value) })}
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span className="field-label">Cao độ giọng ({voicePrefs.pitch.toFixed(2)})</span>
-                    <input
-                      type="range"
-                      min={0.7}
-                      max={1.3}
-                      step={0.05}
-                      value={voicePrefs.pitch}
-                      onChange={(e) => updateVoicePrefs({ pitch: Number(e.target.value) })}
-                    />
-                  </label>
-
-                  <label className="field">
-                    <span className="field-label">Âm lượng ({Math.round(voicePrefs.volume * 100)}%)</span>
-                    <input
-                      type="range"
-                      min={0.2}
-                      max={1}
-                      step={0.05}
-                      value={voicePrefs.volume}
-                      onChange={(e) => updateVoicePrefs({ volume: Number(e.target.value) })}
-                    />
-                  </label>
-                </div>
-
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={testingVoice}
-                    onClick={() => void handleTestVoice()}
-                  >
-                    <Play size={13} aria-hidden="true" />
-                    <span>{testingVoice ? 'Đang phát...' : 'Nghe thử giọng đọc hiện tại'}</span>
-                  </button>
-                </div>
-              </div>
-            </section>
-          </>
+          <VoiceSettingsSection
+            voicePrefs={voicePrefs}
+            updateVoicePrefs={updateVoicePrefs}
+            nativeVoices={nativeVoices}
+            edgeCapabilities={edgeCapabilities}
+            testingVoice={testingVoice}
+            handleTestVoice={handleTestVoice}
+          />
         )}
 
         {subTab === 'inbound' && (
@@ -4587,568 +4071,55 @@ export function SettingsView({
         )}
 
         {subTab === 'ai' && (
-          <>
-            {(() => {
-              const filterCfg = parseInboundFilterConfig(settings?.inbound_filter_rules_json);
-              const enabledFilterCount = filterCfg.rules.filter((r) => r.enabled).length;
-              return (
-                <div
-                  className="panel"
-                  style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
-                >
-                  <div style={{ fontSize: 13 }}>
-                    <strong>Quy tắc lọc tin chạy trước AI:</strong>{' '}
-                    <span style={{ color: 'var(--ink-secondary)' }}>
-                      {filterCfg.enabled
-                        ? `Đang bật ${enabledFilterCount}/${filterCfg.rules.length} quy tắc chặn rác & tiết kiệm token.`
-                        : 'Đang tắt — mọi tin lạ đều đi thẳng vào Regex / AI.'}
-                    </span>
-                  </div>
-                  {onNavigate && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => {
-                        try {
-                          window.sessionStorage.setItem('pp_inbound_subtab', 'filter_rules');
-                        } catch {
-                          // ignore
-                        }
-                        window.dispatchEvent(new CustomEvent('pp:open-inbound-subtab', { detail: 'filter_rules' }));
-                        onNavigate('inbound');
-                      }}
-                    >
-                      Quản lý quy tắc lọc →
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
-            <section className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2>Trí tuệ nhân tạo (Lọc tin rác &amp; Soi ảnh Bill / Menu)</h2>
-                  <p className="panel-sub">
-                    Dùng Workers AI miễn phí sẵn có của Cloudflare hoặc gắn API AI riêng chuẩn OpenAI-compatible (Gemini, OpenAI, OpenRouter, Groq, Proxy...).
-                  </p>
-                </div>
-                <span className={aiFallbackEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
-                  {!aiFallbackEnabled
-                    ? 'Đang tắt'
-                    : aiProvider === 'openai_compatible'
-                      ? 'API riêng (OpenAI-compatible)'
-                      : 'Cloudflare AI Free'}
-                </span>
-              </div>
-
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-                <label className="switch-row" style={{ cursor: 'pointer' }}>
-                  <div className="switch-copy">
-                    <strong>Bật AI chống nhận nhầm thông báo rác / nhắc hoá đơn</strong>
-                    <span>Chỉ kích hoạt khi gặp tin nhắn lạ hoặc mập mờ; tin ngân hàng chuẩn vẫn chạy tức thì 0ms.</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={aiFallbackEnabled}
-                    onChange={(e) => setAiFallbackEnabled(e.target.checked)}
-                  />
-                </label>
-
-                <div className="field">
-                  <span className="field-label">Nguồn xử lý AI (cho cả Lọc tin nhắn &amp; Soi ảnh Bill / Quét Menu)</span>
-                  <div className="segmented" role="radiogroup" aria-label="Nguồn xử lý AI">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={aiProvider === 'workers_ai'}
-                      className={aiProvider === 'workers_ai' ? 'is-active' : ''}
-                      onClick={() => setAiProvider('workers_ai')}
-                    >
-                      Cloudflare Workers AI (Miễn phí 10k Neurons/ngày)
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={aiProvider === 'openai_compatible'}
-                      className={aiProvider === 'openai_compatible' ? 'is-active' : ''}
-                      onClick={() => setAiProvider('openai_compatible')}
-                    >
-                      API AI Riêng (OpenAI-compatible)
-                    </button>
-                  </div>
-                </div>
-
-                {aiProvider === 'workers_ai' ? (
-                  <div className="form-grid">
-                    <label className="field">
-                      <span className="field-label">Model Cloudflare Workers AI</span>
-                      <select
-                        className="select"
-                        value={aiModel}
-                        onChange={(e) => setAiModel(e.target.value)}
-                      >
-                        {AI_MODEL_OPTIONS.map((m) => (
-                          <option key={m.value} value={m.value}>
-                            {m.label}
-                          </option>
-                        ))}
-                        {!AI_MODEL_OPTIONS.some((m) => m.value === aiModel) && (
-                          <option value={aiModel}>{aiModel}</option>
-                        )}
-                      </select>
-                    </label>
-
-                    <div className="field">
-                      <span className="field-label">Trạng thái binding trên Worker</span>
-                      <div className="flat-well" style={{ padding: '9px 12px', fontSize: '13px' }}>
-                        {edgeCapabilities?.ai_bound
-                          ? 'Đã sẵn sàng (miễn phí 10.000 Neurons/ngày)'
-                          : 'Chưa gắn binding AI (bạn có thể chuyển sang API AI Riêng)'}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div className="field">
-                      <span className="field-label">Chọn nhanh nhà cung cấp (tự điền Base URL &amp; Model gợi ý)</span>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {OPENAI_PROVIDER_PRESETS.map((preset) => {
-                          const isSelected =
-                            preset.id === 'custom'
-                              ? activeAiPreset.id === 'custom'
-                              : sameOriginLoose(preset.baseUrl, aiCustomBaseUrl);
-                          return (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              className={isSelected ? 'btn btn-sm btn-primary' : 'btn btn-sm'}
-                              onClick={() => handleApplyAiPreset(preset)}
-                            >
-                              <span>{preset.label}</span>
-                              {preset.badge && (
-                                <span
-                                  style={{
-                                    fontSize: '10.5px',
-                                    opacity: 0.85,
-                                    marginLeft: 2,
-                                  }}
-                                >
-                                  · {preset.badge}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <span className="field-hint">{activeAiPreset.keyHint}</span>
-                    </div>
-
-                    <div className="form-grid">
-                      <label className="field">
-                        <span className="field-label">Base URL (chuẩn OpenAI-compatible)</span>
-                        <input
-                          type="url"
-                          className="input mono"
-                          placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
-                          value={aiCustomBaseUrl}
-                          onChange={(e) => setAiCustomBaseUrl(e.target.value)}
-                        />
-                        <span className="field-hint mono" style={{ wordBreak: 'break-all' }}>
-                          {resolvedPreviewEndpoint
-                            ? `→ Tự gọi tới: ${resolvedPreviewEndpoint}`
-                            : 'Nhập URL gốc (tự động gắn /v1/chat/completions nếu chưa có)'}
-                        </span>
-                      </label>
-
-                      <div className="field">
-                        <span className="field-label">
-                          API Key {settings?.ai_custom_has_key && aiCustomApiKey.includes('••••') ? '(đang dùng khoá đã lưu)' : ''}
-                        </span>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <input
-                            type={showCustomAiKey || aiCustomApiKey.includes('••••') ? 'text' : 'password'}
-                            className="input mono"
-                            placeholder="sk-... / AIza... / gsk_... (để trống nếu proxy không cần key)"
-                            value={aiCustomApiKey}
-                            onChange={(e) => setAiCustomApiKey(e.target.value)}
-                            autoComplete="new-password"
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={revealingAiKey}
-                            onClick={async () => {
-                              if (aiCustomApiKey.includes('••••')) {
-                                setRevealingAiKey(true);
-                                try {
-                                  const res = await api.revealAiKey();
-                                  const raw = res.data.ai_custom_api_key || '';
-                                  setRevealedAiKeyValue(raw);
-                                  setAiCustomApiKey(raw);
-                                  setShowCustomAiKey(true);
-                                } catch (err) {
-                                  notify(err instanceof Error ? err.message : 'Không lấy được API Key đã lưu', 'error');
-                                } finally {
-                                  setRevealingAiKey(false);
-                                }
-                              } else {
-                                setShowCustomAiKey((prev) => !prev);
-                              }
-                            }}
-                            title={showCustomAiKey ? 'Ẩn khoá' : 'Hiện khoá'}
-                            aria-label={showCustomAiKey ? 'Ẩn API Key' : 'Hiện API Key'}
-                          >
-                            {showCustomAiKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                          </button>
-                          {aiCustomApiKey && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => {
-                                setAiCustomApiKey('');
-                                setShowCustomAiKey(false);
-                              }}
-                              title="Xoá API Key"
-                            >
-                              Xoá
-                            </button>
-                          )}
-                        </div>
-                        <span className="field-hint">
-                          Khoá được lưu an toàn trong D1 và tự động che bớt khi hiển thị lại trên trình duyệt.
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="form-grid">
-                      <div className="field">
-                        <span className="field-label">Tên Model chính (Lọc tin nhắn &amp; chữ)</span>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <input
-                            type="text"
-                            list="openai-compat-model-list"
-                            className="input mono"
-                            placeholder="VD: gemini-2.5-flash, gpt-4o-mini..."
-                            value={aiCustomTextModel}
-                            onChange={(e) => setAiCustomTextModel(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={loadingAiModels || !aiCustomBaseUrl.trim()}
-                            onClick={() => void handleFetchAiModels()}
-                            title="Gọi GET /models để lấy danh sách model thật từ API của bạn"
-                          >
-                            <RefreshCw size={13} className={loadingAiModels ? 'spin-icon' : undefined} aria-hidden="true" />
-                            <span>{loadingAiModels ? 'Đang lấy...' : 'Lấy DS Model'}</span>
-                          </button>
-                        </div>
-                        <datalist id="openai-compat-model-list">
-                          {modelSuggestions.map((m) => (
-                            <option key={m} value={m} />
-                          ))}
-                        </datalist>
-                        {fetchedAiModels.length > 0 && (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
-                            {fetchedAiModels.slice(0, 8).map((m) => (
-                              <button
-                                key={m}
-                                type="button"
-                                className={aiCustomTextModel === m ? 'btn btn-sm btn-primary mono' : 'btn btn-sm mono'}
-                                onClick={() => setAiCustomTextModel(m)}
-                              >
-                                {m}
-                              </button>
-                            ))}
-                            {fetchedAiModels.length > 8 && (
-                              <span className="field-hint">+{fetchedAiModels.length - 8} model khác trong ô gợi ý</span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <label className="field">
-                        <span className="field-label">Model Vision đọc ảnh Bill &amp; Menu (tuỳ chọn)</span>
-                        <input
-                          type="text"
-                          list="openai-compat-model-list"
-                          className="input mono"
-                          placeholder="Để trống = dùng chung Model chính ở bên trái"
-                          value={aiCustomVisionModel}
-                          onChange={(e) => setAiCustomVisionModel(e.target.value)}
-                        />
-                        <span className="field-hint">
-                          Gemini / GPT-4o-mini đã hỗ trợ sẵn ảnh nên có thể để trống; chỉ điền nếu model chính không đọc được ảnh.
-                        </span>
-                      </label>
-                    </div>
-
-                    <label className="switch-row" style={{ cursor: 'pointer' }}>
-                      <div className="switch-copy">
-                        <strong>Tự động dự phòng bằng Cloudflare Workers AI miễn phí khi API riêng lỗi</strong>
-                        <span>Nếu API riêng hết hạn mức hoặc chậm quá 6.5s, hệ thống tự chuyển qua Workers AI để không gián đoạn đơn hàng.</span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={aiWorkersFallback}
-                        onChange={(e) => setAiWorkersFallback(e.target.checked)}
-                      />
-                    </label>
-
-                    <label className="switch-row" style={{ cursor: 'pointer' }}>
-                      <div className="switch-copy">
-                        <strong>Gửi cảnh báo qua Telegram đã cài khi Gemini / AI riêng lỗi cần fallback</strong>
-                        <span>Mặc định tắt. Khi bật, hệ thống gửi thông báo qua Telegram Bot đã cấu hình (tối đa 1 tin/phút) mỗi lần API riêng gặp lỗi hoặc hết hạn mức.</span>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={aiFallbackTelegramNotify}
-                        onChange={(e) => setAiFallbackTelegramNotify(e.target.checked)}
-                      />
-                    </label>
-                  </div>
-                )}
-
-                <hr className="section-divider" />
-
-                {(() => {
-                  const customCount = AI_PROMPT_DEFINITIONS.filter((d) =>
-                    Boolean(sanitizeAiPromptByKey(d.key, aiSystemPrompts[d.key])),
-                  ).length;
-                  const activeDef =
-                    AI_PROMPT_DEFINITIONS.find((d) => d.key === activeAiPromptKey) || AI_PROMPT_DEFINITIONS[0];
-                  const groups: Array<{ id: 'system' | 'user' | 'template' | 'mcp'; title: string; subtitle: string }> = [
-                    {
-                      id: 'system',
-                      title: 'System Prompt (lõi AI & OCR)',
-                      subtitle: 'Quy định vai trò, schema JSON và quy tắc trích xuất cho từng tác vụ AI.',
-                    },
-                    {
-                      id: 'user',
-                      title: 'User Prompt (lời nhắc kèm ảnh / nội dung)',
-                      subtitle: 'Tin nhắn gửi trực tiếp cùng ảnh hoặc nội dung thông báo tới mô hình AI.',
-                    },
-                    {
-                      id: 'template',
-                      title: 'Mẫu Prompt sinh quy tắc & sao chép bảng giá',
-                      subtitle: 'Dùng cho Universal Parser và các nút sao chép prompt bảng giá cho AI bên ngoài.',
-                    },
-                    {
-                      id: 'mcp',
-                      title: 'MCP Prompts (trợ lý kết nối /api/mcp)',
-                      subtitle: 'Nội dung trả về khi AI client (ChatGPT, Claude, Cursor) gọi prompts/get.',
-                    },
-                  ];
-                  return (
-                    <div className="field">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <span>Tuỳ chỉnh toàn bộ Prompt AI ({AI_PROMPT_DEFINITIONS.length} prompt)</span>
-                          <span className={`pill ${customCount > 0 ? 'pill-info' : 'pill-muted'}`} style={{ fontSize: 11 }}>
-                            {customCount > 0 ? `${customCount}/${AI_PROMPT_DEFINITIONS.length} tuỳ chỉnh` : 'Tất cả mặc định'}
-                          </span>
-                        </span>
-                        {customCount > 0 && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() =>
-                              setAiSystemPrompts(
-                                Object.fromEntries(
-                                  AI_PROMPT_DEFINITIONS.map((def) => [def.key, resolveAiPrompt(def.key)]),
-                                ) as Record<AiPromptKey, string>,
-                              )
-                            }
-                          >
-                            <RotateCcw size={13} /> Khôi phục tất cả mặc định
-                          </button>
-                        )}
-                      </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 10 }}>
-                        {groups.map((grp) => {
-                          const grpDefs = AI_PROMPT_DEFINITIONS.filter((d) => d.group === grp.id);
-                          if (grpDefs.length === 0) return null;
-                          return (
-                            <div key={grp.id} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                              <div>
-                                <div style={{ fontSize: 13, fontWeight: 600 }}>{grp.title} ({grpDefs.length})</div>
-                                <div className="field-hint">{grp.subtitle}</div>
-                              </div>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                {grpDefs.map((def) => {
-                                  const val = aiSystemPrompts[def.key] ?? def.defaultPrompt;
-                                  const isCustom = Boolean(sanitizeAiPromptByKey(def.key, val));
-                                  const isFocused = def.key === activeDef.key;
-                                  return (
-                                    <div
-                                      key={def.key}
-                                      onClick={() => setActiveAiPromptKey(def.key)}
-                                      style={{
-                                        padding: '12px',
-                                        borderRadius: 10,
-                                        border: isFocused ? '1px solid var(--brand-border)' : '1px solid var(--border-subtle)',
-                                        background: 'var(--bg-subtle)',
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        gap: 8,
-                                      }}
-                                    >
-                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                          <strong style={{ fontSize: 13.5 }}>{def.label}</strong>
-                                          <span
-                                            className={`pill ${isCustom ? 'pill-info' : 'pill-muted'}`}
-                                            style={{ fontSize: 11 }}
-                                          >
-                                            {isCustom ? 'Tuỳ chỉnh' : 'Mặc định'}
-                                          </span>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          className="btn btn-sm"
-                                          disabled={!isCustom}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setAiSystemPrompts((prev) => ({
-                                              ...prev,
-                                              [def.key]: def.defaultPrompt,
-                                            }));
-                                          }}
-                                        >
-                                          <RotateCcw size={13} /> Khôi phục mặc định
-                                        </button>
-                                      </div>
-
-                                      <textarea
-                                        className="input mono"
-                                        rows={def.rows}
-                                        maxLength={def.maxLen}
-                                        placeholder={def.defaultPrompt}
-                                        value={val}
-                                        onChange={(e) => {
-                                          const nextVal = e.target.value;
-                                          setActiveAiPromptKey(def.key);
-                                          setAiSystemPrompts((prev) => ({
-                                            ...prev,
-                                            [def.key]: nextVal,
-                                          }));
-                                        }}
-                                        style={{ fontSize: 12.5, lineHeight: 1.5, resize: 'vertical' }}
-                                      />
-
-                                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-                                        <span className="field-hint" style={{ flex: 1 }}>
-                                          {def.description} Lưu ý biến/khoá: <code>{def.jsonKeysHint}</code>. Bấm <strong>Lưu cấu hình AI</strong> hoặc <strong>Lưu cài đặt</strong> để áp dụng.
-                                        </span>
-                                        <span className="field-hint mono" style={{ whiteSpace: 'nowrap' }}>
-                                          {val.length}/{def.maxLen}
-                                        </span>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                <hr className="section-divider" />
-
-                <div className="field">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="field-label">Chạy thử AI với dữ liệu đang nhập (không cần lưu trước)</span>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {AI_SAMPLE_MESSAGES.map((sample) => (
-                        <button
-                          key={sample.label}
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => {
-                            setAiTestSender(sample.sender);
-                            setAiTestText(sample.text);
-                          }}
-                        >
-                          {sample.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Người gửi (VD: TPBank)"
-                      value={aiTestSender}
-                      onChange={(e) => setAiTestSender(e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="Nội dung thông báo cần kiểm tra..."
-                      value={aiTestText}
-                      onChange={(e) => setAiTestText(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={testingAi || !aiTestText.trim()}
-                      onClick={() => void handleTestAi()}
-                    >
-                      <Sparkles size={13} aria-hidden="true" />
-                      <span>{testingAi ? 'Đang phân tích...' : 'Chạy thử AI ngay'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      disabled={savingAiConfig}
-                      onClick={() => void handleSaveAiConfig()}
-                    >
-                      <Save size={13} aria-hidden="true" />
-                      <span>{savingAiConfig ? 'Đang lưu...' : 'Lưu cấu hình AI'}</span>
-                    </button>
-                  </div>
-                  {aiTestResult && (
-                    <div className="flat-well" style={{ marginTop: 8, fontSize: '13px', lineHeight: 1.55 }}>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <strong>Kết quả:</strong>
-                        {aiTestResult.parsed.is_transaction ? (
-                          <span className="amount-credit">
-                            Giao dịch ({aiTestResult.parsed.transaction_type}) · {formatVND(aiTestResult.parsed.amount)} ·{' '}
-                            {aiTestResult.parsed.bank_name}
-                          </span>
-                        ) : (
-                          <span className="badge badge-neutral">Bỏ qua (không phải biến động số dư)</span>
-                        )}
-                        <span className="badge badge-brand">{aiProviderLabel(aiTestResult.provider)}</span>
-                        {aiTestResult.model && <span className="badge badge-neutral mono">{aiTestResult.model}</span>}
-                        {typeof aiTestResult.latency_ms === 'number' && (
-                          <span className="badge badge-neutral mono">{aiTestResult.latency_ms}ms</span>
-                        )}
-                      </div>
-                      {aiTestResult.ai_reason && (
-                        <div style={{ color: 'var(--ink-secondary)', marginTop: 4 }}>
-                          Giải thích AI: {aiTestResult.ai_reason}
-                        </div>
-                      )}
-                      {aiTestResult.ai_error && (
-                        <div style={{ color: 'var(--danger, #b91c1c)', marginTop: 4 }}>
-                          Chi tiết lỗi API: {aiTestResult.ai_error}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
-
-          </>
+          <AiSettingsSection
+            settings={settings}
+            edgeCapabilities={edgeCapabilities}
+            aiProvider={aiProvider}
+            setAiProvider={setAiProvider}
+            aiModel={aiModel}
+            setAiModel={setAiModel}
+            aiFallbackEnabled={aiFallbackEnabled}
+            setAiFallbackEnabled={setAiFallbackEnabled}
+            aiWorkersFallback={aiWorkersFallback}
+            setAiWorkersFallback={setAiWorkersFallback}
+            aiFallbackTelegramNotify={aiFallbackTelegramNotify}
+            setAiFallbackTelegramNotify={setAiFallbackTelegramNotify}
+            aiCustomBaseUrl={aiCustomBaseUrl}
+            setAiCustomBaseUrl={setAiCustomBaseUrl}
+            aiCustomApiKey={aiCustomApiKey}
+            setAiCustomApiKey={setAiCustomApiKey}
+            aiCustomTextModel={aiCustomTextModel}
+            setAiCustomTextModel={setAiCustomTextModel}
+            aiCustomVisionModel={aiCustomVisionModel}
+            setAiCustomVisionModel={setAiCustomVisionModel}
+            showCustomAiKey={showCustomAiKey}
+            setShowCustomAiKey={setShowCustomAiKey}
+            revealingAiKey={revealingAiKey}
+            setRevealingAiKey={setRevealingAiKey}
+            setRevealedAiKeyValue={setRevealedAiKeyValue}
+            fetchedAiModels={fetchedAiModels}
+            loadingAiModels={loadingAiModels}
+            savingAiConfig={savingAiConfig}
+            activeAiPreset={activeAiPreset}
+            resolvedPreviewEndpoint={resolvedPreviewEndpoint}
+            modelSuggestions={modelSuggestions}
+            activeAiPromptKey={activeAiPromptKey}
+            setActiveAiPromptKey={setActiveAiPromptKey}
+            aiSystemPrompts={aiSystemPrompts}
+            setAiSystemPrompts={setAiSystemPrompts}
+            aiTestSender={aiTestSender}
+            setAiTestSender={setAiTestSender}
+            aiTestText={aiTestText}
+            setAiTestText={setAiTestText}
+            testingAi={testingAi}
+            aiTestResult={aiTestResult}
+            handleApplyAiPreset={handleApplyAiPreset}
+            handleFetchAiModels={handleFetchAiModels}
+            handleSaveAiConfig={handleSaveAiConfig}
+            handleTestAi={handleTestAi}
+            notify={notify}
+            onNavigate={onNavigate}
+          />
         )}
 
         {subTab === 'inbound' && (
@@ -5780,113 +4751,18 @@ export function SettingsView({
         )}
 
         {subTab === 'staff' && (
-          <>
-            {hasPermission(currentUser, 'users.manage') && (
-              <UsersManagerPanel currentUser={currentUser} />
-            )}
-            <section className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2>Chia sẻ biến động cho Nhân viên / Thu ngân (Ẩn số dư gốc)</h2>
-                  <p className="panel-sub">
-                    Cấp riêng 1 link cho nhân viên xem tiền vào (+) theo thời gian thực, bật loa đọc tiền và tạo QR quầy mà không lộ số dư tài khoản hay chi tiêu cá nhân.
-                  </p>
-                </div>
-                <span className={staffViewerEnabled ? 'badge badge-success' : 'badge badge-neutral'}>
-                  {staffViewerEnabled ? 'Đang bật' : 'Đang tắt'}
-                </span>
-              </div>
-
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <label className="switch-row" style={{ cursor: 'pointer' }}>
-                  <div className="switch-copy">
-                    <strong>Bật cổng Thu Ngân riêng (/staff/...)</strong>
-                    <span>Chống giả mạo bill chuyển khoản: thu ngân chỉ thấy tiền vào và không thể sửa hay xoá sổ.</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={staffViewerEnabled}
-                    onChange={(e) => setStaffViewerEnabled(e.target.checked)}
-                  />
-                </label>
-
-                <div className="field">
-                  <span className="field-label">Đường dẫn mở trên máy Thu ngân / Quầy</span>
-                  <div className="copy-row">
-                    <input
-                      readOnly
-                      className="input mono"
-                      value={
-                        settings?.staff_viewer_token
-                          ? `${typeof window !== 'undefined' ? window.location.origin : ''}/staff/${settings.staff_viewer_token}`
-                          : ''
-                      }
-                    />
-                    <CopyButton
-                      value={
-                        settings?.staff_viewer_token
-                          ? `${typeof window !== 'undefined' ? window.location.origin : ''}/staff/${settings.staff_viewer_token}`
-                          : ''
-                      }
-                      label="Link Thu Ngân"
-                      text="Chép Link"
-                    />
-                    {confirmRotate !== 'staff_token' ? (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => setConfirmRotate('staff_token')}
-                        title="Đổi link thu ngân mới"
-                      >
-                        <RotateCw size={14} aria-hidden="true" />
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          disabled={rotating}
-                          onClick={() => void handleRotate('staff_token')}
-                        >
-                          Đổi link?
-                        </button>
-                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRotate(null)}>
-                          Huỷ
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                <div className="field">
-                  <span className="field-label">
-                    Lọc ngân hàng cho Thu ngân xem (bỏ chọn hết = xem tất cả ngân hàng)
-                  </span>
-                  <div className="chip-group">
-                    {VIETQR_BANKS.slice(0, 12).map((b) => {
-                      const active = staffAllowedBanks.includes(b.code);
-                      return (
-                        <button
-                          key={b.code}
-                          type="button"
-                          className={`filter-chip${active ? ' is-active' : ''}`}
-                          onClick={() =>
-                            setStaffAllowedBanks((prev) =>
-                              prev.includes(b.code) ? prev.filter((c) => c !== b.code) : [...prev, b.code],
-                            )
-                          }
-                        >
-                          <Users size={11} aria-hidden="true" />
-                          <span>{b.shortName}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </section>
-
-          </>
+          <StaffSettingsSection
+            currentUser={currentUser}
+            settings={settings}
+            staffViewerEnabled={staffViewerEnabled}
+            setStaffViewerEnabled={setStaffViewerEnabled}
+            staffAllowedBanks={staffAllowedBanks}
+            setStaffAllowedBanks={setStaffAllowedBanks}
+            confirmRotate={confirmRotate}
+            setConfirmRotate={setConfirmRotate}
+            rotating={rotating}
+            handleRotate={handleRotate}
+          />
         )}
 
         {subTab === 'security' && (
@@ -6279,741 +5155,104 @@ export function SettingsView({
         )}
 
         {subTab === 'backup' && (
-          <>
-            <section className="panel">
-              <div className="panel-header">
-                <div>
-                  <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <Database size={17} aria-hidden="true" />
-                    <span>Sao lưu &amp; Khôi phục toàn bộ dữ liệu</span>
-                  </h2>
-                  <p className="panel-sub">
-                    Xuất toàn bộ giao dịch, tài khoản ngân hàng, thẻ tín dụng, trả góp, vay nợ, nhãn, webhook và cấu hình hệ thống ra file JSON để dự phòng hoặc chuyển sang máy chủ mới.
-                  </p>
-                </div>
-              </div>
-              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <label className="checkbox-row" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={backupIncludeSecrets}
-                    onChange={(e) => setBackupIncludeSecrets(e.target.checked)}
-                  />
-                  <span>Bao gồm khoá bảo mật (Bot Token, API Key, HMAC, Webhook Secret) trong file sao lưu</span>
-                </label>
-
-                <label className="field" style={{ maxWidth: 460 }}>
-                  <span className="field-label">Mật khẩu mã hoá / giải mã file sao lưu (tùy chọn — AES-256-GCM)</span>
-                  <div className="input-with-action">
-                    <input
-                      type={showBackupPassword ? 'text' : 'password'}
-                      className="input"
-                      style={{ paddingRight: 34 }}
-                      placeholder="Để trống nếu xuất JSON thường; nhập pass để mã hoá (.enc.json)"
-                      value={backupPassword}
-                      onChange={(e) => setBackupPassword(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="input-trailing-btn"
-                      onClick={() => setShowBackupPassword((v) => !v)}
-                      aria-label={showBackupPassword ? 'Ẩn mật khẩu sao lưu' : 'Hiện mật khẩu sao lưu'}
-                    >
-                      {showBackupPassword ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-                    </button>
-                  </div>
-                </label>
-
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={backupBusy || restoring}
-                    onClick={() => void handleDownloadBackup()}
-                  >
-                    <Download size={15} aria-hidden="true" />
-                    <span>{backupBusy ? 'Đang đóng gói...' : 'Tải file sao lưu (.json)'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={backupBusy || restoring}
-                    onClick={() => void handleDownloadSqlBackup(false)}
-                    title="Xuất file .sql chuẩn SQLite / Cloudflare D1 (có thể khôi phục qua web hoặc chạy trực tiếp bằng wrangler d1 execute)"
-                  >
-                    <Download size={15} aria-hidden="true" />
-                    <span>Tải sao lưu (.sql)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={backupBusy || restoring}
-                    onClick={() => void handleDownloadSqlBackup(true)}
-                    title="Xuất file .sql nén Gzip (.sql.gz) giảm ~80% dung lượng, khôi phục trực tiếp qua web"
-                  >
-                    <Download size={15} aria-hidden="true" />
-                    <span>Tải SQL nén (.sql.gz)</span>
-                  </button>
-
-                  <input
-                    ref={restoreFileInputRef}
-                    type="file"
-                    accept=".json,.sql,.gz,application/json,application/sql,application/gzip,text/plain"
-                    style={{ display: 'none' }}
-                    onChange={(e) => void handleSelectRestoreFile(e)}
-                  />
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={backupBusy || restoring}
-                    onClick={() => restoreFileInputRef.current?.click()}
-                  >
-                    <Upload size={15} aria-hidden="true" />
-                    <span>Chọn file .json / .sql / .gz để khôi phục...</span>
-                  </button>
-                </div>
-
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                    <Cloud size={16} aria-hidden="true" />
-                    <strong style={{ fontSize: '13.5px' }}>Sao lưu &amp; Khôi phục qua S3 / Cloudflare R2</strong>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
-                    Hỗ trợ Cloudflare R2 (<code className="mono">https://&lt;account_id&gt;.r2.cloudflarestorage.com</code>, region <code className="mono">auto</code>), AWS S3, MinIO hoặc dịch vụ chuẩn S3.
-                  </p>
-
-                  <div
-                    style={{
-                      padding: 12,
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--bg-well)',
-                      border: '1px solid var(--border)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '12.5px' }}>⚡ Tự động cấu hình Cloudflare R2 (chỉ cần 1 API Token)</strong>
-                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                        Tự lấy Account ID, Endpoint, tạo Bucket &amp; S3 Key
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <input
-                        type="password"
-                        className="input mono"
-                        style={{ flex: '2 1 220px' }}
-                        placeholder="Dán Cloudflare User API Token (quyền Workers R2 Storage:Edit)..."
-                        value={r2ApiToken}
-                        onChange={(e) => setR2ApiToken(e.target.value)}
-                      />
-                      <input
-                        className="input mono"
-                        style={{ flex: '1 1 150px' }}
-                        placeholder="Tên bucket (VD: finmark-backups)"
-                        value={r2AutoBucket}
-                        onChange={(e) => setR2AutoBucket(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={r2AutoBusy || !r2ApiToken.trim()}
-                        onClick={() => void handleAutoSetupR2()}
-                      >
-                        <Cloud size={14} aria-hidden="true" />
-                        <span>{r2AutoBusy ? 'Đang cấu hình...' : 'Tự động cấu hình R2'}</span>
-                      </button>
-                    </div>
-                    <details style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--brand-ink)' }}>
-                        Hướng dẫn chi tiết cách lấy Cloudflare API Token &amp; S3 Key
-                      </summary>
-                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, lineHeight: 1.55 }}>
-                        <div>
-                          <strong>Cách 1 — Tự động (1 API Token):</strong>
-                          <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
-                            <li>Mở <strong>Cloudflare Dashboard</strong> → biểu tượng hồ sơ (góc trên phải) → <strong>My Profile</strong> → <strong>API Tokens</strong> → <strong>Create Token</strong> → <strong>Create Custom Token</strong>.</li>
-                            <li>Ở mục <strong>Permissions</strong>, thêm 2 quyền: <code className="mono">Account · Workers R2 Storage · Edit</code> và <code className="mono">Account · Account Settings · Read</code>.</li>
-                            <li>Ở mục <strong>Account Resources</strong>, chọn <strong>Include</strong> → chọn đúng tài khoản đã bật R2 (nếu có nhiều tài khoản).</li>
-                            <li>Bấm <strong>Continue to summary</strong> → <strong>Create Token</strong>, copy token dán vào ô trên và bấm <strong>Tự động cấu hình R2</strong>.</li>
-                          </ol>
-                        </div>
-                        <div>
-                          <strong>Cách 2 — Nhập thủ công S3 / R2 Access Key:</strong>
-                          <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
-                            <li>Vào <strong>R2 Object Storage</strong> → <strong>Manage R2 API Tokens</strong> → <strong>Create API Token</strong> (quyền <strong>Object Read &amp; Write</strong>).</li>
-                            <li>Copy <strong>Access Key ID</strong>, <strong>Secret Access Key</strong> và Endpoint <code className="mono">https://&lt;account_id&gt;.r2.cloudflarestorage.com</code> dán xuống phần cấu hình thủ công bên dưới, Region nhập <code className="mono">auto</code>.</li>
-                          </ol>
-                        </div>
-                      </div>
-                    </details>
-                  </div>
-
-                  <div className="form-grid">
-                    <label className="field">
-                      <span className="field-label">S3 / R2 Endpoint URL</span>
-                      <input
-                        className="input mono"
-                        placeholder="https://<account_id>.r2.cloudflarestorage.com"
-                        value={s3Endpoint}
-                        onChange={(e) => setS3Endpoint(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Region (R2 dùng &quot;auto&quot;)</span>
-                      <input
-                        className="input mono"
-                        placeholder="auto"
-                        value={s3Region}
-                        onChange={(e) => setS3Region(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Tên Bucket</span>
-                      <input
-                        className="input mono"
-                        placeholder="finmark-backups"
-                        value={s3Bucket}
-                        onChange={(e) => setS3Bucket(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Thư mục / Prefix (tùy chọn)</span>
-                      <input
-                        className="input mono"
-                        placeholder="finmark/"
-                        value={s3Prefix}
-                        onChange={(e) => setS3Prefix(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Access Key ID</span>
-                      <input
-                        className="input mono"
-                        placeholder="Access Key ID"
-                        value={s3AccessKey}
-                        onChange={(e) => setS3AccessKey(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">
-                        Secret Access Key {s3HasSecret ? '(đã lưu)' : ''}
-                      </span>
-                      <div className="input-with-action">
-                        <input
-                          type={showS3Secret ? 'text' : 'password'}
-                          className="input mono"
-                          style={{ paddingRight: 34 }}
-                          placeholder={s3HasSecret ? 'Để nguyên nếu không đổi' : 'Nhập Secret Access Key'}
-                          value={s3SecretKey}
-                          onChange={(e) => setS3SecretKey(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="input-trailing-btn"
-                          onClick={() => setShowS3Secret((v) => !v)}
-                          aria-label={showS3Secret ? 'Ẩn Secret Key' : 'Hiện Secret Key'}
-                        >
-                          {showS3Secret ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-                        </button>
-                      </div>
-                    </label>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={s3Saving}
-                      onClick={() => void handleSaveS3Config()}
-                    >
-                      <Save size={14} aria-hidden="true" />
-                      <span>{s3Saving ? 'Đang lưu...' : 'Lưu cấu hình S3 / R2'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={s3Uploading || s3Saving}
-                      onClick={() => void handleUploadS3Backup()}
-                    >
-                      <Cloud size={14} aria-hidden="true" />
-                      <span>{s3Uploading ? 'Đang đẩy lên S3/R2...' : 'Sao lưu lên S3 / R2 ngay'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={s3LoadingList || s3Saving}
-                      onClick={() => void handleLoadS3List()}
-                    >
-                      <RefreshCw size={14} className={s3LoadingList ? 'spin-icon' : ''} aria-hidden="true" />
-                      <span>{s3LoadingList ? 'Đang tải...' : 'Tải danh sách trên S3 / R2'}</span>
-                    </button>
-                  </div>
-
-                  {s3Items.length > 0 && (
-                    <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <strong style={{ fontSize: '12.5px' }}>Bản sao lưu trên S3 / R2 ({s3Items.length} file gần nhất)</strong>
-                      {s3Items.map((item) => (
-                        <div
-                          key={item.key}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            flexWrap: 'wrap',
-                            paddingTop: 6,
-                            borderTop: '1px solid var(--border)',
-                          }}
-                        >
-                          <div style={{ minWidth: 0 }}>
-                            <div className="mono" style={{ fontSize: '12px', wordBreak: 'break-all' }}>{item.key}</div>
-                            <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
-                              {item.lastModified ? new Date(item.lastModified).toLocaleString('vi-VN') : '—'} · {Math.max(1, Math.round(item.size / 1024))} KB
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            disabled={s3RestoringKey !== null}
-                            onClick={() => void handleRestoreFromS3(item.key)}
-                          >
-                            <RotateCw size={13} aria-hidden="true" />
-                            <span>{s3RestoringKey === item.key ? 'Đang khôi phục...' : 'Khôi phục'}</span>
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="field-hint" style={{ marginTop: 2 }}>
-                  Lưu ý: Các bản ghi gắn với thiết bị/tên miền (Passkey, đăng ký thông báo Push, phiên MCP OAuth) không nằm trong file sao lưu — bạn cần đăng ký lại sau khi khôi phục sang tên miền mới.
-                </div>
-                {edgeCapabilities?.r2_backup && (
-                  <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '13.5px' }}>Cloudflare R2 Binding (BACKUP_BUCKET)</strong>
-                      <span className="badge badge-success">Đã gắn trực tiếp trên Worker</span>
-                    </div>
-                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--ink-secondary)' }}>
-                      Sao lưu và khôi phục trực tiếp vào R2 Bucket được khai báo trong <code className="mono">wrangler.toml</code> mà không cần nhập Access Key / Secret Key.
-                    </p>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        disabled={r2Uploading}
-                        onClick={() => void handleUploadR2Backup()}
-                      >
-                        <Cloud size={14} aria-hidden="true" />
-                        <span>{r2Uploading ? 'Đang đẩy lên R2...' : 'Sao lưu lên R2 ngay'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={r2LoadingList}
-                        onClick={() => void handleLoadR2List()}
-                      >
-                        <RefreshCw size={14} className={r2LoadingList ? 'spin-icon' : ''} aria-hidden="true" />
-                        <span>{r2LoadingList ? 'Đang tải...' : 'Tải danh sách R2'}</span>
-                      </button>
-                    </div>
-                    {r2Items.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        {r2Items.map((item) => (
-                          <div
-                            key={item.key}
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: 8,
-                              flexWrap: 'wrap',
-                              paddingTop: 6,
-                              borderTop: '1px solid var(--border)',
-                            }}
-                          >
-                            <div style={{ minWidth: 0 }}>
-                              <div className="mono" style={{ fontSize: '12px', wordBreak: 'break-all' }}>{item.key}</div>
-                              <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
-                                {item.lastModified ? new Date(item.lastModified).toLocaleString('vi-VN') : '—'} · {Math.max(1, Math.round(item.size / 1024))} KB
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-sm"
-                              disabled={r2RestoringKey !== null}
-                              onClick={() => void handleRestoreFromR2(item.key)}
-                            >
-                              <RotateCw size={13} aria-hidden="true" />
-                              <span>{r2RestoringKey === item.key ? 'Đang khôi phục...' : 'Khôi phục'}</span>
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <div>
-                      <strong style={{ fontSize: '13.5px' }}>Lịch sao lưu tự động lên S3 / Cloudflare R2</strong>
-                      <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-                        {describeBackupSchedule({
-                          enabled: autoBackupEnabled,
-                          target: autoBackupTarget,
-                          mode: autoBackupMode,
-                          interval: Math.max(1, Number(autoBackupInterval) || 1),
-                          timeHm: autoBackupTime,
-                          dayOfWeek: autoBackupDow,
-                          dayOfMonth: autoBackupDom,
-                          cronExpr: autoBackupCron,
-                        })}
-                      </div>
-                    </div>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
-                      <input
-                        type="checkbox"
-                        checked={autoBackupEnabled}
-                        onChange={(e) => setAutoBackupEnabled(e.target.checked)}
-                      />
-                      <span>{autoBackupEnabled ? 'Đang BẬT' : 'Đang TẮT'}</span>
-                    </label>
-                  </div>
-
-                  <div className="form-grid">
-                    <label className="field">
-                      <span className="field-label">Đích sao lưu</span>
-                      <select
-                        className="select"
-                        value={autoBackupTarget}
-                        onChange={(e) => setAutoBackupTarget(e.target.value as BackupAutoTarget)}
-                      >
-                        <option value="s3">S3 / R2 (qua Access Key)</option>
-                        <option value="r2">Cloudflare R2 Binding (BACKUP_BUCKET)</option>
-                        <option value="both">Cả hai (S3 + R2 Binding)</option>
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Chu kỳ tự động</span>
-                      <select
-                        className="select"
-                        value={autoBackupMode}
-                        onChange={(e) => setAutoBackupMode(e.target.value as BackupScheduleMode)}
-                      >
-                        <option value="every_minute">Mỗi X phút</option>
-                        <option value="hourly">Mỗi X giờ</option>
-                        <option value="daily">Hàng ngày</option>
-                        <option value="weekly">Hàng tuần</option>
-                        <option value="monthly">Hàng tháng</option>
-                        <option value="cron">Cron tùy chỉnh (5 trường)</option>
-                      </select>
-                    </label>
-                  </div>
-
-                  {(autoBackupMode === 'every_minute' || autoBackupMode === 'hourly') && (
-                    <div className="form-grid">
-                      <label className="field">
-                        <span className="field-label">
-                          {autoBackupMode === 'every_minute' ? 'Khoảng cách (phút)' : 'Khoảng cách (giờ)'}
-                        </span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={autoBackupMode === 'every_minute' ? 1440 : 24}
-                          className="input mono"
-                          value={autoBackupInterval}
-                          onChange={(e) => setAutoBackupInterval(e.target.value)}
-                        />
-                      </label>
-                      {autoBackupMode === 'hourly' && (
-                        <label className="field">
-                          <span className="field-label">Phút chạy trong giờ (lấy phần :mm)</span>
-                          <input
-                            type="time"
-                            className="input mono"
-                            value={autoBackupTime}
-                            onChange={(e) => setAutoBackupTime(e.target.value)}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  )}
-
-                  {(autoBackupMode === 'daily' || autoBackupMode === 'weekly' || autoBackupMode === 'monthly') && (
-                    <div className="form-grid">
-                      {autoBackupMode === 'weekly' && (
-                        <label className="field">
-                          <span className="field-label">Thứ trong tuần</span>
-                          <select
-                            className="select"
-                            value={autoBackupDow}
-                            onChange={(e) => setAutoBackupDow(Number(e.target.value))}
-                          >
-                            <option value={1}>Thứ 2</option>
-                            <option value={2}>Thứ 3</option>
-                            <option value={3}>Thứ 4</option>
-                            <option value={4}>Thứ 5</option>
-                            <option value={5}>Thứ 6</option>
-                            <option value={6}>Thứ 7</option>
-                            <option value={0}>Chủ nhật</option>
-                          </select>
-                        </label>
-                      )}
-                      {autoBackupMode === 'monthly' && (
-                        <label className="field">
-                          <span className="field-label">Ngày trong tháng (1–31)</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={31}
-                            className="input mono"
-                            value={autoBackupDom}
-                            onChange={(e) => setAutoBackupDom(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
-                          />
-                        </label>
-                      )}
-                      <label className="field">
-                        <span className="field-label">Giờ chạy (Giờ Việt Nam UTC+7)</span>
-                        <input
-                          type="time"
-                          className="input mono"
-                          value={autoBackupTime}
-                          onChange={(e) => setAutoBackupTime(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                  )}
-
-                  {autoBackupMode === 'cron' && (
-                    <label className="field">
-                      <span className="field-label">Biểu thức Cron (5 trường theo giờ VN: phút giờ ngày tháng thứ)</span>
-                      <input
-                        className="input mono"
-                        placeholder="0 2 * * *"
-                        value={autoBackupCron}
-                        onChange={(e) => setAutoBackupCron(e.target.value)}
-                      />
-                      <span className="field-hint">
-                        Ví dụ: <code className="mono">*/5 * * * *</code> (mỗi 5 phút) · <code className="mono">0 */6 * * *</code> (mỗi 6 giờ) · <code className="mono">30 23 * * 0</code> (23:30 Chủ nhật)
-                      </span>
-                    </label>
-                  )}
-
-                  <div className="form-grid" style={{ borderTop: '1px dashed var(--border)', paddingTop: 10 }}>
-                    <label className="field">
-                      <span className="field-label">Giữ tối đa (số bản, 0 = không giới hạn)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={500}
-                        className="input mono"
-                        value={retentionCount}
-                        onChange={(e) => setRetentionCount(e.target.value)}
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Tự xóa bản cũ hơn (ngày, 0 = không giới hạn)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={3650}
-                        className="input mono"
-                        value={retentionDays}
-                        onChange={(e) => setRetentionDays(e.target.value)}
-                      />
-                    </label>
-                    <span className="field-hint" style={{ gridColumn: '1 / -1' }}>
-                      {Number(retentionCount) > 0 || Number(retentionDays) > 0
-                        ? `Tự động dọn bản cũ sau mỗi lần sao lưu${Number(retentionCount) > 0 ? ` · Giữ tối đa ${Number(retentionCount)} bản mới nhất` : ''}${Number(retentionDays) > 0 ? ` · Xóa bản cũ hơn ${Number(retentionDays)} ngày` : ''} (luôn giữ lại ít nhất 1 bản mới nhất).`
-                        : 'Đang đặt 0 — giữ toàn bộ bản sao lưu, không tự động xóa.'}
-                    </span>
-                  </div>
-
-                  <label className="field">
-                    <span className="field-label">
-                      Mật khẩu mã hoá bản sao lưu tự động (AES-256-GCM, tùy chọn) {autoBackupHasPassword ? '· đã đặt' : ''}
-                    </span>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <div className="input-with-action" style={{ flex: 1 }}>
-                        <input
-                          type={showAutoBackupPassword ? 'text' : 'password'}
-                          className="input mono"
-                          style={{ paddingRight: 34 }}
-                          placeholder={autoBackupHasPassword ? 'Để trống nếu giữ nguyên mật khẩu hiện tại' : 'Nhập mật khẩu để mã hoá .enc.json (tối thiểu 4 ký tự)'}
-                          value={autoBackupPassword}
-                          onChange={(e) => setAutoBackupPassword(e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="input-trailing-btn"
-                          onClick={() => setShowAutoBackupPassword((v) => !v)}
-                          aria-label={showAutoBackupPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                        >
-                          {showAutoBackupPassword ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-                        </button>
-                      </div>
-                      {autoBackupHasPassword && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={autoBackupSaving}
-                          onClick={async () => {
-                            setAutoBackupSaving(true);
-                            try {
-                              const res = await api.updateSettings({ backup_auto_password: '' });
-                              applyLoaded(res.data);
-                              notify('Đã gỡ mật khẩu mã hoá sao lưu tự động');
-                            } catch (err) {
-                              notify(err instanceof Error ? err.message : 'Gỡ mật khẩu thất bại', 'error');
-                            } finally {
-                              setAutoBackupSaving(false);
-                            }
-                          }}
-                        >
-                          Gỡ mật khẩu
-                        </button>
-                      )}
-                    </div>
-                  </label>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
-                    <label className="field" style={{ gap: 4 }}>
-                      <span className="field-label">Định dạng lưu trữ (khi không đặt mật khẩu)</span>
-                      <select
-                        className="input"
-                        value={autoBackupFormat}
-                        onChange={(e) => setAutoBackupFormat(e.target.value === 'sql' ? 'sql' : 'json')}
-                      >
-                        <option value="json">JSON chuẩn (.json / .json.gz)</option>
-                        <option value="sql">SQL chuẩn D1 (.sql / .sql.gz)</option>
-                      </select>
-                    </label>
-                    <div style={{ display: 'flex', alignItems: 'center', paddingTop: 18 }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={autoBackupCompress}
-                          onChange={(e) => setAutoBackupCompress(e.target.checked)}
-                        />
-                        <span>Nén Gzip (.gz) giảm dung lượng</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={autoBackupIncludeSecrets}
-                        onChange={(e) => setAutoBackupIncludeSecrets(e.target.checked)}
-                      />
-                      <span>Bao gồm secret (token, API key)</span>
-                    </label>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={autoBackupSaving}
-                      onClick={() => void handleSaveAutoBackup()}
-                    >
-                      <Save size={14} aria-hidden="true" />
-                      <span>{autoBackupSaving ? 'Đang lưu...' : 'Lưu lịch sao lưu tự động'}</span>
-                    </button>
-                  </div>
-
-                  {autoBackupLastRunAt && (
-                    <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
-                      Lần chạy tự động gần nhất: <strong>{new Date(autoBackupLastRunAt).toLocaleString('vi-VN')}</strong>
-                      {autoBackupLastStatus ? ` — ${autoBackupLastStatus}` : ''}
-                    </div>
-                  )}
-                </div>
-
-                {restorePreview && (
-                  <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--accent)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '13.5px' }}>
-                        Xem trước bản sao lưu: <code className="mono">{restorePreview.fileName}</code>
-                      </strong>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        {restorePreview.encrypted && (
-                          <span className="badge badge-warning">🔒 Đã mã hoá AES-256-GCM</span>
-                        )}
-                        <span className="badge badge-info">
-                          Xuất lúc: {new Date(restorePreview.exported_at).toLocaleString('vi-VN')}
-                        </span>
-                      </div>
-                    </div>
-                    <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                      <span>Giao dịch: <strong>{restorePreview.counts?.transactions ?? 0}</strong></span>
-                      <span>Tài khoản / Thẻ: <strong>{restorePreview.counts?.bank_accounts ?? 0}</strong></span>
-                      <span>Vay / Nợ: <strong>{restorePreview.counts?.debts ?? 0}</strong></span>
-                      <span>Trả góp: <strong>{restorePreview.counts?.credit_card_installments ?? 0}</strong></span>
-                      <span>Webhook: <strong>{restorePreview.counts?.webhooks ?? 0}</strong></span>
-                      <span>Cài đặt: <strong>{restorePreview.counts?.settings ?? 0}</strong></span>
-                    </div>
-                    {!restorePreview.encrypted && (
-                      <div style={{ fontSize: '12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                        {validatingRestore && (
-                          <span className="badge badge-info">Đang kiểm tra toàn vẹn SHA-256...</span>
-                        )}
-                        {!validatingRestore && restoreValidation?.checksum_status === 'verified' && (
-                          <span className="badge badge-success">✓ Khớp chữ ký toàn vẹn SHA-256</span>
-                        )}
-                        {!validatingRestore && restoreValidation?.checksum_status === 'mismatch' && (
-                          <span className="badge badge-danger">✕ Sai chữ ký toàn vẹn SHA-256</span>
-                        )}
-                        {!validatingRestore && restoreValidation?.checksum_status === 'missing' && (
-                          <span className="badge badge-warning">⚠ File cũ không có chữ ký SHA-256</span>
-                        )}
-                        {!validatingRestore && restoreValidation?.warnings?.length ? (
-                          <span style={{ color: 'var(--ink-secondary)' }}>
-                            {restoreValidation.warnings.join(' · ')}
-                          </span>
-                        ) : null}
-                      </div>
-                    )}
-                    {restorePreview.encrypted && (
-                      <label className="field" style={{ maxWidth: 380 }}>
-                        <span className="field-label">Mật khẩu giải mã file sao lưu</span>
-                        <input
-                          type="password"
-                          className="input"
-                          placeholder="Nhập mật khẩu đã dùng khi mã hoá..."
-                          value={restorePassword}
-                          onChange={(e) => setRestorePassword(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        disabled={restoring || validatingRestore || Boolean(restoreValidation && !restoreValidation.valid)}
-                        onClick={() => void handleConfirmRestore()}
-                      >
-                        <RotateCw size={14} aria-hidden="true" />
-                        <span>{restoring ? 'Đang khôi phục...' : 'Xác nhận khôi phục toàn bộ dữ liệu'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={restoring}
-                        onClick={() => { setRestorePreview(null); setRestoreValidation(null); }}
-                      >
-                        Huỷ
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
-          </>
+          <BackupSettingsSection
+            edgeCapabilities={edgeCapabilities}
+            backupIncludeSecrets={backupIncludeSecrets}
+            setBackupIncludeSecrets={setBackupIncludeSecrets}
+            backupPassword={backupPassword}
+            setBackupPassword={setBackupPassword}
+            showBackupPassword={showBackupPassword}
+            setShowBackupPassword={setShowBackupPassword}
+            restorePassword={restorePassword}
+            setRestorePassword={setRestorePassword}
+            backupBusy={backupBusy}
+            restorePreview={restorePreview}
+            setRestorePreview={setRestorePreview}
+            restoring={restoring}
+            restoreValidation={restoreValidation}
+            setRestoreValidation={setRestoreValidation}
+            validatingRestore={validatingRestore}
+            restoreFileInputRef={restoreFileInputRef}
+            s3Endpoint={s3Endpoint}
+            setS3Endpoint={setS3Endpoint}
+            s3Region={s3Region}
+            setS3Region={setS3Region}
+            s3Bucket={s3Bucket}
+            setS3Bucket={setS3Bucket}
+            s3Prefix={s3Prefix}
+            setS3Prefix={setS3Prefix}
+            s3AccessKey={s3AccessKey}
+            setS3AccessKey={setS3AccessKey}
+            s3SecretKey={s3SecretKey}
+            setS3SecretKey={setS3SecretKey}
+            s3HasSecret={s3HasSecret}
+            showS3Secret={showS3Secret}
+            setShowS3Secret={setShowS3Secret}
+            s3Saving={s3Saving}
+            s3Uploading={s3Uploading}
+            s3LoadingList={s3LoadingList}
+            s3Items={s3Items}
+            s3RestoringKey={s3RestoringKey}
+            r2ApiToken={r2ApiToken}
+            setR2ApiToken={setR2ApiToken}
+            r2AutoBucket={r2AutoBucket}
+            setR2AutoBucket={setR2AutoBucket}
+            r2AutoBusy={r2AutoBusy}
+            r2Uploading={r2Uploading}
+            r2LoadingList={r2LoadingList}
+            r2Items={r2Items}
+            r2RestoringKey={r2RestoringKey}
+            autoBackupEnabled={autoBackupEnabled}
+            setAutoBackupEnabled={setAutoBackupEnabled}
+            autoBackupTarget={autoBackupTarget}
+            setAutoBackupTarget={setAutoBackupTarget}
+            autoBackupMode={autoBackupMode}
+            setAutoBackupMode={setAutoBackupMode}
+            autoBackupInterval={autoBackupInterval}
+            setAutoBackupInterval={setAutoBackupInterval}
+            autoBackupTime={autoBackupTime}
+            setAutoBackupTime={setAutoBackupTime}
+            autoBackupDow={autoBackupDow}
+            setAutoBackupDow={setAutoBackupDow}
+            autoBackupDom={autoBackupDom}
+            setAutoBackupDom={setAutoBackupDom}
+            autoBackupCron={autoBackupCron}
+            setAutoBackupCron={setAutoBackupCron}
+            autoBackupIncludeSecrets={autoBackupIncludeSecrets}
+            setAutoBackupIncludeSecrets={setAutoBackupIncludeSecrets}
+            autoBackupFormat={autoBackupFormat}
+            setAutoBackupFormat={setAutoBackupFormat}
+            autoBackupCompress={autoBackupCompress}
+            setAutoBackupCompress={setAutoBackupCompress}
+            autoBackupLastRunAt={autoBackupLastRunAt}
+            autoBackupLastStatus={autoBackupLastStatus}
+            autoBackupSaving={autoBackupSaving}
+            setAutoBackupSaving={setAutoBackupSaving}
+            retentionCount={retentionCount}
+            setRetentionCount={setRetentionCount}
+            retentionDays={retentionDays}
+            setRetentionDays={setRetentionDays}
+            autoBackupPassword={autoBackupPassword}
+            setAutoBackupPassword={setAutoBackupPassword}
+            autoBackupHasPassword={autoBackupHasPassword}
+            showAutoBackupPassword={showAutoBackupPassword}
+            setShowAutoBackupPassword={setShowAutoBackupPassword}
+            handleDownloadBackup={handleDownloadBackup}
+            handleDownloadSqlBackup={handleDownloadSqlBackup}
+            handleSelectRestoreFile={handleSelectRestoreFile}
+            handleConfirmRestore={handleConfirmRestore}
+            handleSaveAutoBackup={handleSaveAutoBackup}
+            handleSaveS3Config={handleSaveS3Config}
+            handleAutoSetupR2={handleAutoSetupR2}
+            handleLoadS3List={handleLoadS3List}
+            handleUploadS3Backup={handleUploadS3Backup}
+            handleRestoreFromS3={handleRestoreFromS3}
+            handleLoadR2List={handleLoadR2List}
+            handleUploadR2Backup={handleUploadR2Backup}
+            handleRestoreFromR2={handleRestoreFromR2}
+            applyLoaded={applyLoaded}
+            notify={notify}
+          />
         )}
 
         {subTab === 'reset' && (

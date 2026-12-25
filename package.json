@@ -20,6 +20,7 @@
     "build": "node scripts/gen-bootstrap-password.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "db:check": "node scripts/check-db-integrity.mjs",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
@@ -38,6 +39,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260416.2",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^20.12.11",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^18.3.2",

@@ -22,3 +22,7 @@ Thumbs.db
 # Rust & worker-build artifacts
 target/
 build/
+
+# Playwright
+test-results/
+playwright-report/
