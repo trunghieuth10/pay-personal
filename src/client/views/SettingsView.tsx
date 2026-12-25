@@ -34,6 +34,9 @@ import {
   Shield,
   SlidersHorizontal,
   ShoppingBag,
+  Activity,
+  Coins,
+  ShieldAlert,
   Sparkles,
   Star,
   Store,
@@ -166,11 +169,51 @@ export type SettingsSection =
   | 'backup'
   | 'reset'
   | 'security'
+  | 'report_rules'
+  | 'precious'
+  | 'devices'
+  | 'audit'
+  | 'status'
   | 'accounts'
   | 'alerts'
   | 'parser';
 
-type NormalizedSettingsTab = 'store' | 'navigation' | 'receipt' | 'telegram' | 'voice' | 'inbound' | 'ai' | 'staff' | 'backup' | 'reset' | 'security';
+type NormalizedSettingsTab =
+  | 'store'
+  | 'receipt'
+  | 'navigation'
+  | 'voice'
+  | 'telegram'
+  | 'inbound'
+  | 'ai'
+  | 'report_rules'
+  | 'precious'
+  | 'staff'
+  | 'security'
+  | 'devices'
+  | 'audit'
+  | 'backup'
+  | 'status'
+  | 'reset';
+
+const SETTINGS_TAB_TITLES: Record<NormalizedSettingsTab, { title: string; subtitle: string }> = {
+  store: { title: 'Cửa hàng & QR', subtitle: 'Thương hiệu, thông tin hộ kinh doanh, pháp lý /pay/:slug và lời nhắc dưới mã QR quầy.' },
+  receipt: { title: 'Hoá đơn & Thực đơn', subtitle: 'Số hoá đơn mặc định, danh mục món, mẫu in K80, logo và ghi chú hoá đơn.' },
+  navigation: { title: 'Điều hướng & Giao diện', subtitle: 'Tùy chỉnh Sidebar máy tính, thanh điều hướng nhanh điện thoại và nút nổi.' },
+  voice: { title: 'Loa & Chuông', subtitle: 'Âm báo ting ting và giọng đọc số tiền về (tự lưu riêng trên thiết bị này).' },
+  telegram: { title: 'Telegram Bot', subtitle: 'Kết nối Bot báo thu chi, phân luồng giao dịch ẩn, menu bot và chất lượng ảnh biểu đồ.' },
+  inbound: { title: 'Email & Mã đơn', subtitle: 'Từ khoá nhận diện mã đơn hàng, lọc email ngân hàng và danh sách người gửi hợp lệ.' },
+  ai: { title: 'AI & Prompts', subtitle: 'Nhà cung cấp AI, API key, chọn model, system prompts và thử nghiệm nhận diện.' },
+  report_rules: { title: 'Ẩn khỏi báo cáo', subtitle: 'Quy tắc loại trừ giao dịch nội bộ/không tính doanh thu khỏi thống kê.' },
+  precious: { title: 'Vàng & Ngoại tệ', subtitle: 'Tần suất cập nhật giá tự động và liên kết cấu hình báo giá Telegram.' },
+  staff: { title: 'Nhân viên & Quyền', subtitle: 'Quản lý nhiều tài khoản đăng nhập (RBAC) và cổng Thu ngân /staff/...' },
+  security: { title: 'Đăng nhập & 2FA', subtitle: 'Mật khẩu quản trị, Passkey, xác thực TOTP 6 số và đăng nhập Google.' },
+  devices: { title: 'Thiết bị & Khoá', subtitle: 'Phiên trình duyệt đang đăng nhập, khoá tên miền và khoá API/HMAC kết nối điện thoại.' },
+  audit: { title: 'Nhật ký kiểm toán', subtitle: 'Lịch sử bất biến các thao tác bảo mật và tài chính nhạy cảm.' },
+  backup: { title: 'Sao lưu & Khôi phục', subtitle: 'Xuất/nhập JSON & SQL, kết nối S3/R2 và lịch sao lưu tự động.' },
+  status: { title: 'Trạng thái hệ thống', subtitle: 'Theo dõi Cache Edge, RealtimeHub, Turnstile, Zero Trust và Trợ lý AI.' },
+  reset: { title: 'Reset dữ liệu', subtitle: 'Vùng nguy hiểm — chỉ sử dụng khi cần xoá trắng dữ liệu để khởi tạo lại.' },
+};
 
 function normalizeSettingsSection(sec?: SettingsSection): NormalizedSettingsTab {
   if (sec === 'accounts' || sec === 'store' || !sec) return 'store';
@@ -727,7 +770,7 @@ export function SettingsView({
   }, [load, refreshTrigger]);
 
   useEffect(() => {
-    if (subTab === 'security') {
+    if (subTab === 'security' || subTab === 'devices') {
       void loadAdminSessions();
     }
   }, [subTab, loadAdminSessions, refreshTrigger]);
@@ -2222,7 +2265,7 @@ export function SettingsView({
     <div>
       <header className="page-header">
         <div>
-          <h1>Cài đặt cửa hàng</h1>
+          <h1>{SETTINGS_TAB_TITLES[subTab].title}</h1>
           <p>
             Thiết lập 1 lần duy nhất tài khoản ngân hàng, thông tin quán, loa đọc tiền và bảo mật — tự động áp dụng cho mọi màn hình thu tiền.
           </p>
@@ -2274,128 +2317,49 @@ export function SettingsView({
       {/* Sub-tabs navigation (8 focused tabs) */}
       <div style={{ marginBottom: 18 }}>
         <div className="segmented" role="tablist" aria-label="Nhóm cấu hình" style={{ flexWrap: 'wrap', gap: 4 }}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'store'}
-            className={subTab === 'store' ? 'is-active' : ''}
-            onClick={() => setSubTab('store')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Store size={14} aria-hidden="true" />
-            <span>Cửa hàng &amp; QR</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'navigation'}
-            className={subTab === 'navigation' ? 'is-active' : ''}
-            onClick={() => setSubTab('navigation')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            <span>Sidebar &amp; Điều hướng</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'receipt'}
-            className={subTab === 'receipt' ? 'is-active' : ''}
-            onClick={() => setSubTab('receipt')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Palette size={14} aria-hidden="true" />
-            <span>Hoá đơn &amp; Món</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'telegram'}
-            className={subTab === 'telegram' ? 'is-active' : ''}
-            onClick={() => setSubTab('telegram')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Send size={14} aria-hidden="true" />
-            <span>Telegram Bot</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'voice'}
-            className={subTab === 'voice' ? 'is-active' : ''}
-            onClick={() => setSubTab('voice')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Volume2 size={14} aria-hidden="true" />
-            <span>Loa &amp; Chuông</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'inbound'}
-            className={subTab === 'inbound' ? 'is-active' : ''}
-            onClick={() => setSubTab('inbound')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Mail size={14} aria-hidden="true" />
-            <span>Email &amp; Ẩn BC</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'ai'}
-            className={subTab === 'ai' ? 'is-active' : ''}
-            onClick={() => setSubTab('ai')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Sparkles size={14} aria-hidden="true" />
-            <span>AI &amp; Lọc rác</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'staff'}
-            className={subTab === 'staff' ? 'is-active' : ''}
-            onClick={() => setSubTab('staff')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Users size={14} aria-hidden="true" />
-            <span>Nhân viên &amp; Phân quyền</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'backup'}
-            className={subTab === 'backup' ? 'is-active' : ''}
-            onClick={() => setSubTab('backup')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Database size={14} aria-hidden="true" />
-            <span>Sao lưu &amp; Khôi phục</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'reset'}
-            className={subTab === 'reset' ? 'is-active' : ''}
-            onClick={() => setSubTab('reset')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <RotateCcw size={14} aria-hidden="true" />
-            <span>Reset dữ liệu</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'security'}
-            className={subTab === 'security' ? 'is-active' : ''}
-            onClick={() => setSubTab('security')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <Shield size={14} aria-hidden="true" />
-            <span>Bảo mật &amp; Thiết bị</span>
-          </button>
+          {[
+            { id: 'store', label: 'Cửa hàng & QR', Icon: Store },
+            { id: 'receipt', label: 'Hoá đơn & Món', Icon: Palette },
+            { id: 'navigation', label: 'Điều hướng', Icon: SlidersHorizontal },
+            { id: 'voice', label: 'Loa & Chuông', Icon: Volume2 },
+            { id: 'telegram', label: 'Telegram Bot', Icon: Send },
+            { id: 'inbound', label: 'Email & Mã đơn', Icon: Mail },
+            { id: 'ai', label: 'AI & Prompts', Icon: Sparkles },
+            { id: 'report_rules', label: 'Ẩn báo cáo', Icon: EyeOff },
+            { id: 'precious', label: 'Vàng & Ngoại tệ', Icon: Coins },
+            { id: 'staff', label: 'Nhân viên & Quyền', Icon: Users },
+            { id: 'security', label: 'Đăng nhập & 2FA', Icon: Shield },
+            { id: 'devices', label: 'Thiết bị & Khoá', Icon: Laptop },
+            { id: 'audit', label: 'Nhật ký', Icon: ShieldAlert },
+            { id: 'backup', label: 'Sao lưu', Icon: Database },
+            { id: 'status', label: 'Trạng thái HT', Icon: Activity },
+            { id: 'reset', label: 'Reset dữ liệu', Icon: RotateCcw, danger: true },
+          ].map(({ id, label, Icon, danger }) => {
+            const active = subTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={active ? 'is-active' : ''}
+                onClick={() => setSubTab(id as NormalizedSettingsTab)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  ...(danger && !active ? { color: 'var(--danger, #c62828)' } : {}),
+                }}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
+        <p style={{ margin: '8px 2px 0', fontSize: '12.5px', color: 'var(--ink-muted)' }}>
+          {SETTINGS_TAB_TITLES[subTab].subtitle}
+        </p>
       </div>
 
       {subTab === 'navigation' && (
@@ -4011,6 +3975,11 @@ export function SettingsView({
               </div>
             </section>
 
+          </>
+        )}
+
+        {subTab === 'precious' && (
+          <>
             <section className="panel">
               <div className="panel-header">
                 <div>
@@ -4122,9 +4091,9 @@ export function SettingsView({
           />
         )}
 
-        {subTab === 'inbound' && (
+        {subTab === 'report_rules' && (
           <>
-            <section className="panel" style={{ marginTop: 18 }}>
+            <section className="panel">
               <div className="panel-header">
                 <div>
                   <h2 style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
@@ -4640,6 +4609,11 @@ export function SettingsView({
               </div>
             </section>
 
+          </>
+        )}
+
+        {subTab === 'devices' && (
+          <>
             <section className="panel">
               <div className="panel-header">
                 <div>
@@ -4765,7 +4739,7 @@ export function SettingsView({
           />
         )}
 
-        {subTab === 'security' && (
+        {subTab === 'devices' && (
           <>
             <section className="panel">
               <div className="panel-header">
@@ -5063,6 +5037,11 @@ export function SettingsView({
               </div>
             </section>
 
+          </>
+        )}
+
+        {subTab === 'status' && (
+          <>
             <section className="panel">
               <div className="panel-header">
                 <div>
@@ -5150,8 +5129,11 @@ export function SettingsView({
               </div>
             </section>
 
-            <AuditLogsPanel />
           </>
+        )}
+
+        {subTab === 'audit' && (
+          <AuditLogsPanel />
         )}
 
         {subTab === 'backup' && (
@@ -5265,7 +5247,7 @@ export function SettingsView({
         )}
 
         {/* Save Bar (Sticky when dirty, works across all D1 settings tabs except Reset!) */}
-        {subTab !== 'reset' && (
+        {subTab !== 'reset' && subTab !== 'voice' && subTab !== 'audit' && subTab !== 'status' && (
         <div
           className={isDirty ? 'sticky-save-bar' : 'panel'}
           style={
