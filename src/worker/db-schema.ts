@@ -221,6 +221,20 @@ export const BOOTSTRAP_STATEMENTS = [
     last_login_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_users_active_role ON users(is_active, role)`,
+  `CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_user_id INTEGER,
+    actor_username TEXT NOT NULL DEFAULT 'owner',
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT '',
+    target_id TEXT,
+    detail_json TEXT,
+    ip_address TEXT,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_user_id, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(transaction_date DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_order_id ON transactions(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_type_date_id ON transactions(transaction_type, transaction_date DESC, id DESC)`,

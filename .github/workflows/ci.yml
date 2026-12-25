@@ -35,6 +35,9 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
+      - name: Verify DB migrations & FK integrity
+        run: pnpm run db:check
+
       - name: Run unit & integration tests
         run: pnpm test
 

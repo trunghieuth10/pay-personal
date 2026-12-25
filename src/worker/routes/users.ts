@@ -6,6 +6,7 @@ import {
   type AuthUserProfile,
   type PermissionKey,
 } from '../../shared/rbac';
+import { recordAuditLog } from '../audit-log';
 import type { Env } from '../env';
 import { revokeAdminRealtimeSockets } from '../realtime';
 import {
@@ -153,6 +154,14 @@ export async function handleUsersRoutes(ctx: UsersRouteContext): Promise<Respons
         const sids = await listUserSessionIds(targetId);
         await updateUserPassword(env.DB, targetId, String(body.password || ''), true);
         if (sids.length > 0) await revokeAdminRealtimeSockets(env, { onlySessionIds: sids });
+        await recordAuditLog({
+          db: env.DB,
+          actor: user,
+          action: 'user.reset_password',
+          targetType: 'user',
+          targetId,
+          ipAddress: request.headers.get('CF-Connecting-IP'),
+        });
         return json({ ok: true });
       } catch (err) {
         return json({ error: err instanceof Error ? err.message : 'Không thể đặt lại mật khẩu' }, 400);
@@ -164,6 +173,15 @@ export async function handleUsersRoutes(ctx: UsersRouteContext): Promise<Respons
       const sids = await listUserSessionIds(targetId);
       await revokeAllSessionsForUser(env.DB, targetId);
       if (sids.length > 0) await revokeAdminRealtimeSockets(env, { onlySessionIds: sids });
+      await recordAuditLog({
+        db: env.DB,
+        actor: user,
+        action: 'user.revoke_sessions',
+        targetType: 'user',
+        targetId,
+        detail: { revoked_count: sids.length },
+        ipAddress: request.headers.get('CF-Connecting-IP'),
+      });
       return json({ ok: true });
     }
     if (!subAction && (method === 'PATCH' || method === 'PUT')) {
@@ -204,6 +222,18 @@ export async function handleUsersRoutes(ctx: UsersRouteContext): Promise<Respons
         if (willDisable && sids.length > 0) {
           await revokeAdminRealtimeSockets(env, { onlySessionIds: sids });
         }
+        await recordAuditLog({
+          db: env.DB,
+          actor: user,
+          action: 'user.update',
+          targetType: 'user',
+          targetId,
+          detail: {
+            fields: Object.keys(body || {}),
+            disabled: willDisable || undefined,
+          },
+          ipAddress: request.headers.get('CF-Connecting-IP'),
+        });
         return json({ data: updated });
       } catch (err) {
         return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật tài khoản' }, 400);
@@ -219,6 +249,14 @@ export async function handleUsersRoutes(ctx: UsersRouteContext): Promise<Respons
       const deleted = await deleteUser(env.DB, targetId);
       if (!deleted) return json({ error: 'Không tìm thấy tài khoản người dùng' }, 404);
       if (sids.length > 0) await revokeAdminRealtimeSockets(env, { onlySessionIds: sids });
+      await recordAuditLog({
+        db: env.DB,
+        actor: user,
+        action: 'user.delete',
+        targetType: 'user',
+        targetId,
+        ipAddress: request.headers.get('CF-Connecting-IP'),
+      });
       return json({ ok: true });
     }
   }

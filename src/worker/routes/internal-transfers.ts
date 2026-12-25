@@ -1,4 +1,5 @@
 import { canViewBankAccount, type AuthUserProfile } from '../../shared/rbac';
+import { recordAuditLog } from '../audit-log';
 import {
   bulkTagTransactions,
   createTransactionTag,
@@ -171,6 +172,20 @@ export async function handleInternalTransfersRoutes(
       tag.id,
       'add',
     );
+
+    await recordAuditLog({
+      db: env.DB,
+      actor: user,
+      action: isPair ? 'transaction.internal_transfer_pair' : 'transaction.internal_transfer_mark',
+      targetType: 'transaction',
+      targetId: found.map((t) => t.id).join(','),
+      detail: {
+        ids: found.map((t) => t.id),
+        paired: isPair,
+        amount_match: amountMatch,
+      },
+      ipAddress: request.headers.get('CF-Connecting-IP'),
+    });
 
     return json({
       ok: true,
