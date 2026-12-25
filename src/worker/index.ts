@@ -8,6 +8,8 @@ import {
 import { handleAuthSessionsRoutes } from './routes/auth-sessions';
 import { handleCategoriesRoutes } from './routes/categories';
 import { handleInternalTransfersRoutes } from './routes/internal-transfers';
+import { handlePaymentLinksRoutes } from './routes/payment-links';
+import { handleWebhooksRoutes } from './routes/webhooks';
 import { handleUsersRoutes } from './routes/users';
 import {
   getUserById,
@@ -3723,134 +3725,18 @@ async function handleVisionVerifyReceipt(params: {
     return json({ ok: true });
   }
 
-  // Outbound Webhooks CRUD & Live Test
-  if (path === '/api/webhooks') {
-    if (method === 'GET') {
-      const rules = (await listWebhooks(env.DB)).map((w) => ({
-        ...w,
-        secret_key: w.secret_key?.trim() ? maskSecretPreview(w.secret_key) : w.secret_key,
-        api_key: w.api_key?.trim() ? maskSecretPreview(w.api_key) : w.api_key,
-      }));
-      return json({ data: rules });
-    }
-    if (method === 'POST') {
-      const body = await readJsonBody<Record<string, unknown>>(request);
-      if (!body.name || !body.url) return json({ error: 'Tên và URL là bắt buộc' }, 400);
-      try {
-        assertAllowedWebhookUrl(String(body.url), allowLocal);
-        body.http_method = normalizeWebhookMethod(body.http_method as string | undefined);
-        const created = await createWebhook(env.DB, body);
-        return json(
-          {
-            data: {
-              ...created,
-              secret_key: created.secret_key?.trim() ? maskSecretPreview(created.secret_key) : created.secret_key,
-              api_key: created.api_key?.trim() ? maskSecretPreview(created.api_key) : created.api_key,
-            },
-          },
-          201,
-        );
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Cấu hình Webhook không hợp lệ' }, 400);
-      }
-    }
-  }
-
-  const whMatch = path.match(/^\/api\/webhooks\/(\d+)(?:\/(test))?$/);
-  if (whMatch) {
-    const whId = Number(whMatch[1]);
-    const sub = whMatch[2];
-    if (method === 'PUT' && !sub) {
-      const body = await readJsonBody<Record<string, unknown>>(request);
-      try {
-        if (body.url !== undefined) assertAllowedWebhookUrl(String(body.url), allowLocal);
-        if (body.http_method !== undefined) {
-          body.http_method = normalizeWebhookMethod(body.http_method as string | undefined);
-        }
-        const updated = await updateWebhook(env.DB, whId, body, allowLocal);
-        if (!updated) return json({ error: 'Webhook không tồn tại' }, 404);
-        return json({
-          data: {
-            ...updated,
-            secret_key: updated.secret_key?.trim() ? maskSecretPreview(updated.secret_key) : updated.secret_key,
-            api_key: updated.api_key?.trim() ? maskSecretPreview(updated.api_key) : updated.api_key,
-          },
-        });
-      } catch (err) {
-        return json({ error: err instanceof Error ? err.message : 'Cấu hình Webhook không hợp lệ' }, 400);
-      }
-    }
-    if (method === 'DELETE' && !sub) {
-      const affected = await env.DB.prepare(
-        'SELECT DISTINCT transaction_id FROM webhook_deliveries WHERE webhook_id = ?',
-      )
-        .bind(whId)
-        .all<{ transaction_id: number }>();
-      await env.DB.batch([
-        env.DB.prepare('DELETE FROM webhook_deliveries WHERE webhook_id = ?').bind(whId),
-        env.DB.prepare('DELETE FROM webhooks WHERE id = ?').bind(whId),
-      ]);
-      for (const row of affected.results || []) {
-        await recomputeTransactionWebhookStatus(env.DB, Number(row.transaction_id));
-      }
-      return json({ ok: true });
-    }
-    if (method === 'POST' && sub === 'test') {
-      const rule = await getWebhookById(env.DB, whId);
-      if (!rule) return json({ error: 'Webhook không tồn tại' }, 404);
-      const overrides = await readJsonBody<Record<string, unknown>>(request);
-      const result = await sendTestWebhook(rule, overrides, allowLocal);
-      return json({ data: result });
-    }
-  }
-
-  // Deliveries
-  if (method === 'GET' && path === '/api/deliveries') {
-    const data = await listDeliveries(
-      env.DB,
-      Number(url.searchParams.get('limit') || 60),
-      url.searchParams.get('status') || undefined,
-    );
-    return json({ data });
-  }
-
-  const delivMatch = path.match(/^\/api\/deliveries\/(\d+)\/retry$/);
-  if (method === 'POST' && delivMatch) {
-    const delivId = Number(delivMatch[1]);
-    const existingRow = await env.DB
-      .prepare('SELECT * FROM webhook_deliveries WHERE id = ?')
-      .bind(delivId)
-      .first<Record<string, unknown>>();
-    if (!existingRow) return json({ error: 'Không tìm thấy bản ghi gửi Webhook' }, 404);
-    const existingDelivery = mapDeliveryRow(existingRow);
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    if (
-      existingDelivery.status === 'pending' &&
-      existingDelivery.attempt_number === 0 &&
-      existingDelivery.next_attempt_at > nowIso
-    ) {
-      return json({ data: existingDelivery });
-    }
-    const leaseIso = new Date(nowMs + 30_000).toISOString();
-    await env.DB
-      .prepare("UPDATE webhook_deliveries SET status = 'pending', attempt_number = 0, next_attempt_at = ? WHERE id = ?")
-      .bind(leaseIso, delivId)
-      .run();
-    const updated = await executeDeliveryById(env.DB, delivId, allowLocal);
-    if (!updated) return json({ error: 'Không tìm thấy bản ghi gửi Webhook' }, 404);
-    await syncRealtimeAlarmFromDb(env);
-    if (updated.transaction_id) {
-      const txRow = await env.DB
-        .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
-        .bind(updated.transaction_id)
-        .first<Record<string, unknown>>();
-      if (txRow) {
-        await broadcastRealtimeTransactionUpdate(env, { ...mapTransactionRow(txRow), deliveries: [] });
-      }
-    }
-    return json({ data: updated });
-  }
+  // Outbound Webhooks CRUD, Live Test & Deliveries
+  const webhooksRes = await handleWebhooksRoutes({
+    request,
+    env,
+    url,
+    method,
+    path,
+    allowLocal,
+    json,
+    readJsonBody,
+  });
+  if (webhooksRes) return webhooksRes;
 
   // Bank Accounts (for VietQR)
   if (method === 'GET' && path === '/api/precious/overview') {
@@ -4586,60 +4472,17 @@ async function handleVisionVerifyReceipt(params: {
   }
 
   // Payment Links & Order Reconciliation
-  if (path === '/api/payment-links') {
-    if (method === 'GET') {
-      const status = url.searchParams.get('status') || undefined;
-      const limit = Number(url.searchParams.get('limit') || 60);
-      const links = await listPaymentLinks(env.DB, { status, limit });
-      const filtered = adminAuth.user?.allowed_banks?.length
-        ? links.filter((l) => canViewBankAccount(adminAuth.user, l.bank_code, l.account_number))
-        : links;
-      return json({ data: filtered });
-    }
-    if (method === 'POST') {
-      const body = await readJsonBody<{
-        title?: string;
-        order_code?: string;
-        customer_name?: string;
-        expected_amount?: number;
-        discount?: number;
-        items?: OrderLineItem[];
-        bank_code?: string;
-        account_number?: string;
-        account_holder?: string;
-        expires_in_minutes?: number | null;
-      }>(request);
-      if (
-        adminAuth.user?.allowed_banks?.length &&
-        !canViewBankAccount(adminAuth.user, String(body.bank_code || ''), normalizeAccountNumber(body.account_number))
-      ) {
-        return json({ error: 'Bạn không có quyền tạo link thanh toán cho tài khoản ngân hàng này' }, 403);
-      }
-      try {
-        const created = await createPaymentLink(env.DB, {
-          title: String(body.title || ''),
-          order_code: body.order_code,
-          customer_name: body.customer_name,
-          expected_amount: body.expected_amount,
-          discount: body.discount,
-          items: body.items,
-          bank_code: String(body.bank_code || ''),
-          account_number: normalizeAccountNumber(body.account_number),
-          account_holder: String(body.account_holder || ''),
-          expires_in_minutes: body.expires_in_minutes,
-        });
-        if (created.expires_at) {
-          await scheduleRealtimeWakeup(env, Date.parse(created.expires_at));
-        }
-        return json({ data: created }, 201);
-      } catch (err) {
-        return json(
-          { error: err instanceof Error ? err.message : 'Không thể tạo link thanh toán' },
-          400,
-        );
-      }
-    }
-  }
+  const paymentLinksRes = await handlePaymentLinksRoutes({
+    request,
+    env,
+    url,
+    method,
+    path,
+    user: adminAuth.user,
+    json,
+    readJsonBody,
+  });
+  if (paymentLinksRes) return paymentLinksRes;
 
   if (method === 'POST' && path === '/api/halftone/preset') {
     const body = await readJsonBody<Record<string, unknown>>(request);
@@ -4663,32 +4506,6 @@ async function handleVisionVerifyReceipt(params: {
     const nextList = settings.halftone_presets.filter((p) => p.preset_id !== id);
     const updated = await updateSettings(env.DB, { halftone_presets: nextList }, env);
     return json({ ok: true, presets: updated.halftone_presets });
-  }
-
-  const payLinkMatch = path.match(/^\/api\/payment-links\/(\d+)(?:\/(cancel))?$/);
-  if (payLinkMatch) {
-    const linkId = Number(payLinkMatch[1]);
-    const action = payLinkMatch[2];
-    if (adminAuth.user?.allowed_banks?.length) {
-      const existingLink = await env.DB
-        .prepare('SELECT bank_code, account_number FROM payment_links WHERE id = ? LIMIT 1')
-        .bind(linkId)
-        .first<{ bank_code: string; account_number: string | null }>();
-      if (!existingLink) return json({ error: 'Không tìm thấy link thanh toán' }, 404);
-      if (!canViewBankAccount(adminAuth.user, existingLink.bank_code, existingLink.account_number)) {
-        return json({ error: 'Bạn không có quyền thao tác link thanh toán của tài khoản ngân hàng này' }, 403);
-      }
-    }
-    if (method === 'POST' && action === 'cancel') {
-      const updated = await cancelPaymentLink(env.DB, linkId);
-      if (!updated) return json({ error: 'Không tìm thấy link thanh toán' }, 404);
-      await broadcastRealtimePaymentLink(env, updated);
-      return json({ data: updated });
-    }
-    if (method === 'DELETE' && !action) {
-      await env.DB.prepare('DELETE FROM payment_links WHERE id = ?').bind(linkId).run();
-      return json({ ok: true });
-    }
   }
 
   // Settings

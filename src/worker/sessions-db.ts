@@ -1,6 +1,7 @@
 import type { AdminAuthMethod, AdminSessionRecord } from '../shared/types';
 import { sha256Hex } from './crypto';
-import { ensureSchema, LOGIN_WINDOW_SEC } from './db';
+import { ensureSchema } from './db';
+import { LOGIN_WINDOW_SEC } from './db-mappers';
 
 function mapAdminSessionRow(
   row: Record<string, unknown>,

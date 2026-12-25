@@ -1,5 +1,6 @@
 import type { WebhookDeliveryRecord, WebhookRule } from '../shared/types';
-import { ensureSchema, mapDeliveryRow, mapWebhookRow } from './db';
+import { ensureSchema } from './db';
+import { mapDeliveryRow, mapWebhookRow } from './db-mappers';
 import { assertAllowedWebhookUrl } from './dispatcher';
 import { isMaskedSecretPlaceholder } from './openai-compat';
 
