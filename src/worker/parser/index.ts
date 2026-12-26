@@ -743,8 +743,8 @@ const NON_TRANSACTION_NOTICE_RE = new RegExp(
     'tang ban|nhan ngay|giam ngay|nhan qua|vao app|starpoint|tich diem|doi qua|\\bvoucher\\b|the qua|ma giam gia|co hoi trung|han muc vay|vay nhanh|mo vi tra sau',
     'nang\\s+cap\\s+he\\s+thong|bao\\s+tri(?:\\s+he\\s+thong)?|gian\\s+doan\\s+giao\\s+dich',
     // Bill-due reminders, unpaid call-to-action notices, payment requests, statements
-    'den (?:ky|han) thanh toan|(?:sap|qua) (?:den )?han(?: thanh toan)?|han thanh toan',
-    'chua thanh toan|(?:cham|nhan|bam|click) de thanh toan|thanh toan ngay|dong tien ngay|vui long thanh toan|hay thanh toan',
+    '\\bden (?:ky|han) thanh toan\\b|\\b(?:sap|qua) (?:den )?han(?: thanh toan)?\\b|\\bhan thanh toan\\b',
+    '\\bchua thanh toan\\b|\\b(?:cham|nhan|bam|click) de thanh toan\\b|\\bthanh toan ngay\\b|\\bdong tien ngay\\b|\\bvui long thanh toan\\b|\\bhay thanh toan\\b',
     'nhac (?:nho )?(?:thanh toan|dong tien|tra no|lich thanh toan|ban tra)|(?:yeu cau|de nghi) (?:chuyen tien|thanh toan)',
     'thong bao (?:hoa don|cuoc|tien (?:dien|nuoc|mang|internet))',
     'hoa don\\b[^.\\n]{0,80}\\b(?:thang nay|ky nay|da co|can thanh toan|phai thanh toan|cua ban la)',

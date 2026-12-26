@@ -873,4 +873,25 @@ describe('Flexible credit card number extraction', () => {
     expect(extractCardNumberFromText('Thẻ đuôi 3324 thanh toán 150.000đ')).toBe('****3324');
     expect(extractCardNumberFromText('Card ...9988 charged 200,000 VND')).toBe('****9988');
   });
+
+  it('parses HSBC credit card payment received notification without falsely matching han thanh toan', () => {
+    const res = parseBankNotification({
+      sender: 'HSBC Vietnam',
+      subject: 'Ghi nhận thanh toán thẻ tín dụng',
+      text: 'Thẻ tín dụng X1459 vừa nhận một khoản thanh toán với số tiền 48,049,070 VND ngày 25/12/2026. Dư nợ hiện tại: 1- VND.',
+    });
+    expect(res.is_transaction).toBe(true);
+    expect(res.bank_code).toBe('HSBC');
+    expect(res.transaction_type).toBe('credit');
+    expect(res.amount).toBe(48049070);
+    expect(res.account_number).toBe('X1459');
+
+    // Still skips actual due-date reminders
+    expect(
+      isExplicitNonTransactionNotice(
+        'Nhắc hạn thanh toán',
+        'Thẻ tín dụng X1459 đến hạn thanh toán ngày 10/01/2027.',
+      ),
+    ).toBe(true);
+  });
 });
