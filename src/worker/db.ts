@@ -1367,6 +1367,7 @@ export async function getSettings(
     telegram_webhook_secret: map.get('telegram_webhook_secret') || '',
     telegram_webhook_has_secret: Boolean(map.get('telegram_webhook_secret')),
     telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(map.get('telegram_qr_ttl_minutes') || 10) || 10)),
+    telegram_miniapp_enabled: map.get('telegram_miniapp_enabled') !== '0',
     telegram_hidden_chat_id: map.get('telegram_hidden_chat_id') || '',
     telegram_hidden_mode:
       map.get('telegram_hidden_mode') === 'parallel' || map.get('telegram_hidden_mode') === 'only_hidden'
@@ -1698,6 +1699,9 @@ export async function updateSettings(
   if (patch.telegram_qr_ttl_minutes !== undefined) {
     const ttl = Math.min(1440, Math.max(1, Math.round(Number(patch.telegram_qr_ttl_minutes) || 10)));
     entries.push(['telegram_qr_ttl_minutes', String(ttl)]);
+  }
+  if (patch.telegram_miniapp_enabled !== undefined) {
+    entries.push(['telegram_miniapp_enabled', patch.telegram_miniapp_enabled ? '1' : '0']);
   }
   if (patch.telegram_hidden_chat_id !== undefined) {
     entries.push(['telegram_hidden_chat_id', String(patch.telegram_hidden_chat_id || '').trim()]);

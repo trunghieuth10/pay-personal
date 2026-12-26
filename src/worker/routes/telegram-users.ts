@@ -110,9 +110,10 @@ export async function handleTelegramUsersRoutes(ctx: {
           const origin = new URL(request.url).origin;
           await telegramApiCall(botToken, 'setChatMenuButton', {
             chat_id: tgChatId,
-            menu_button: updated.is_blocked_web
-              ? { type: 'commands' }
-              : { type: 'web_app', text: 'Mở Web', web_app: { url: origin } },
+            menu_button:
+              updated.is_blocked_web || settings.telegram_miniapp_enabled === false
+                ? { type: 'commands' }
+                : { type: 'web_app', text: 'Mở Web', web_app: { url: origin } },
           });
         }
       } catch (err) {

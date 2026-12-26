@@ -67,11 +67,14 @@ export async function setupTelegramBotWebhook(params: {
       commands: TELEGRAM_BOT_COMMANDS,
     }),
     telegramApiCall(token, 'setChatMenuButton', {
-      menu_button: {
-        type: 'web_app',
-        text: 'Mở Web',
-        web_app: { url: origin },
-      },
+      menu_button:
+        settings.telegram_miniapp_enabled === false
+          ? { type: 'commands' }
+          : {
+              type: 'web_app',
+              text: 'Mở Web',
+              web_app: { url: origin },
+            },
     }),
   ]);
 

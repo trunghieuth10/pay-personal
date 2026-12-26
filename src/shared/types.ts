@@ -476,6 +476,7 @@ export interface AppSettings {
   telegram_webhook_secret?: string;
   telegram_webhook_has_secret?: boolean;
   telegram_qr_ttl_minutes: number;
+  telegram_miniapp_enabled?: boolean;
   telegram_hidden_chat_id?: string;
   telegram_hidden_mode?: TelegramHiddenRoutingMode;
   report_exclude_rules?: ReportExcludeRule[];

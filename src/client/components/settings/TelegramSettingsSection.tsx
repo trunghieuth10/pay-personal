@@ -26,6 +26,8 @@ export interface TelegramSettingsSectionProps {
   testingTele: boolean;
   teleEnabled: boolean;
   setTeleEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+  teleMiniAppEnabled: boolean;
+  setTeleMiniAppEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   teleToken: string;
   setTeleToken: React.Dispatch<React.SetStateAction<string>>;
   showTeleToken: boolean;
@@ -65,6 +67,8 @@ export function TelegramSettingsSection({
   testingTele,
   teleEnabled,
   setTeleEnabled,
+  teleMiniAppEnabled,
+  setTeleMiniAppEnabled,
   teleToken,
   setTeleToken,
   showTeleToken,
@@ -129,6 +133,18 @@ export function TelegramSettingsSection({
                 type="checkbox"
                 checked={teleEnabled}
                 onChange={(e) => setTeleEnabled(e.target.checked)}
+              />
+            </label>
+
+            <label className="switch-row" style={{ cursor: 'pointer' }}>
+              <div className="switch-copy">
+                <strong>Bật Telegram Mini App (nút "Mở Web" trong Bot)</strong>
+                <span>Tắt để ẩn nút Mở Web cạnh ô chat và chặn mở Mini App từ bên trong Telegram (trình duyệt thường vẫn vào bình thường).</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={teleMiniAppEnabled}
+                onChange={(e) => setTeleMiniAppEnabled(e.target.checked)}
               />
             </label>
 

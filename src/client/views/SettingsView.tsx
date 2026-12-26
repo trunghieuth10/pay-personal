@@ -415,6 +415,7 @@ export function SettingsView({
   const [applyingExcludeRules, setApplyingExcludeRules] = useState(false);
   const [allowedSendersText, setAllowedSendersText] = useState('');
   const [teleEnabled, setTeleEnabled] = useState(false);
+  const [teleMiniAppEnabled, setTeleMiniAppEnabled] = useState(true);
   const [teleToken, setTeleToken] = useState('');
   const [teleChatId, setTeleChatId] = useState('');
   const [teleHiddenChatId, setTeleHiddenChatId] = useState('');
@@ -910,6 +911,7 @@ export function SettingsView({
       reportExcludeRulesJson !== savedReportExcludeRulesJson ||
       parsedSenders.join('\n') !== settings.allowed_email_senders.join('\n') ||
       teleEnabled !== settings.telegram_enabled ||
+      teleMiniAppEnabled !== (settings.telegram_miniapp_enabled !== false) ||
       teleToken.trim() !== settings.telegram_bot_token ||
       teleChatId.trim() !== settings.telegram_chat_id ||
       teleHiddenChatId.trim() !== (settings.telegram_hidden_chat_id || '') ||
@@ -1758,6 +1760,7 @@ export function SettingsView({
           .map((v) => v.trim())
           .filter((v) => /^-?\d{4,20}$/.test(v)),
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_miniapp_enabled: teleMiniAppEnabled,
         telegram_menu_buttons: teleMenuButtons,
         telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
@@ -2115,6 +2118,7 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_miniapp_enabled: teleMiniAppEnabled,
         telegram_menu_buttons: teleMenuButtons,
         telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
@@ -2143,6 +2147,7 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_miniapp_enabled: teleMiniAppEnabled,
         telegram_menu_buttons: teleMenuButtons,
         telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
@@ -2173,6 +2178,7 @@ export function SettingsView({
         telegram_hidden_mode: teleHiddenMode,
         telegram_allowed_users: parsedAllowed,
         telegram_qr_ttl_minutes: Math.min(1440, Math.max(1, Number(teleQrTtl) || 10)),
+        telegram_miniapp_enabled: teleMiniAppEnabled,
         telegram_menu_buttons: teleMenuButtons,
         telegram_menu_columns: teleMenuColumns,
         chart_image_scale: parseChartImageQualityInput(chartImageScale) ?? DEFAULT_CHART_IMAGE_SCALE,
@@ -3744,6 +3750,8 @@ export function SettingsView({
               testingTele={testingTele}
               teleEnabled={teleEnabled}
               setTeleEnabled={setTeleEnabled}
+              teleMiniAppEnabled={teleMiniAppEnabled}
+              setTeleMiniAppEnabled={setTeleMiniAppEnabled}
               teleToken={teleToken}
               setTeleToken={setTeleToken}
               showTeleToken={showTeleToken}

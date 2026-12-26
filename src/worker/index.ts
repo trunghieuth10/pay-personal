@@ -289,6 +289,7 @@ import {
   parseTelegramChatIds,
   sendTelegramMessage,
   sendTelegramTransactionAlert,
+  telegramApiCall,
   sendTestWebhook,
 } from './dispatcher';
 import { parseStoredMail } from '../shared/mail';
@@ -1306,6 +1307,14 @@ async function handleApiRequest(
     const verified = await verifyTelegramMiniAppInitData(initData, botToken);
     if (!verified) {
       return json({ blocked: false, verified: false });
+    }
+    if (settings.telegram_miniapp_enabled === false) {
+      return json({
+        blocked: true,
+        verified: true,
+        telegram_user_id: verified.userId,
+        reason: 'Telegram Mini App hiện đang được quản trị viên tắt.',
+      });
     }
     const tgUser = await getTelegramUserByTelegramId(env.DB, verified.userId);
     if (tgUser && tgUser.is_blocked_web) {
@@ -4610,6 +4619,14 @@ async function handleVisionVerifyReceipt(params: {
           }
         }
         const updated = await updateSettings(env.DB, body, env);
+        if (body.telegram_miniapp_enabled !== undefined && updated.telegram_bot_token.trim()) {
+          await telegramApiCall(updated.telegram_bot_token.trim(), 'setChatMenuButton', {
+            menu_button:
+              updated.telegram_miniapp_enabled === false
+                ? { type: 'commands' }
+                : { type: 'web_app', text: 'Mở Web', web_app: { url: url.origin } },
+          }).catch(() => {});
+        }
         if (
           body.staff_viewer_enabled === false ||
           body.staff_viewer_token !== undefined ||
