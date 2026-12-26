@@ -688,6 +688,7 @@ export function SettingsView({
     setReportExcludeRules(Array.isArray(s.report_exclude_rules) ? s.report_exclude_rules : []);
     setAllowedSendersText(s.allowed_email_senders.join('\n'));
     setTeleEnabled(s.telegram_enabled);
+    setTeleMiniAppEnabled(s.telegram_miniapp_enabled !== false);
     setTeleToken(s.telegram_bot_token);
     setTeleChatId(s.telegram_chat_id);
     setTeleHiddenChatId(s.telegram_hidden_chat_id || '');

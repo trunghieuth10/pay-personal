@@ -36,6 +36,7 @@ interface TelegramUserItem {
     can_create_tx?: boolean;
     can_manage_qr?: boolean;
     can_manage_settings?: boolean;
+    can_use_miniapp?: boolean;
   };
   updated_at: string;
 }
@@ -53,18 +54,19 @@ const ROLE_LABELS: Record<TelegramUserRole, { label: string; badge: string }> = 
   blocked: { label: 'Đã chặn', badge: 'badge-danger' },
 };
 
-const PERM_ITEMS: Array<{ key: 'can_view' | 'can_create_tx' | 'can_manage_qr' | 'can_manage_settings'; label: string }> = [
+const PERM_ITEMS: Array<{ key: 'can_view' | 'can_create_tx' | 'can_manage_qr' | 'can_manage_settings' | 'can_use_miniapp'; label: string }> = [
   { key: 'can_view', label: 'Xem báo cáo' },
   { key: 'can_create_tx', label: 'Tạo/sửa GD' },
   { key: 'can_manage_qr', label: 'Tạo/hủy QR' },
   { key: 'can_manage_settings', label: 'Cấu hình Bot' },
+  { key: 'can_use_miniapp', label: 'Mở Mini App' },
 ];
 
-const DEFAULT_ROLE_PERMS: Record<TelegramUserRole, Record<'can_view' | 'can_create_tx' | 'can_manage_qr' | 'can_manage_settings', boolean>> = {
-  admin: { can_view: true, can_create_tx: true, can_manage_qr: true, can_manage_settings: true },
-  operator: { can_view: true, can_create_tx: true, can_manage_qr: true, can_manage_settings: false },
-  viewer: { can_view: true, can_create_tx: false, can_manage_qr: false, can_manage_settings: false },
-  blocked: { can_view: false, can_create_tx: false, can_manage_qr: false, can_manage_settings: false },
+const DEFAULT_ROLE_PERMS: Record<TelegramUserRole, Record<'can_view' | 'can_create_tx' | 'can_manage_qr' | 'can_manage_settings' | 'can_use_miniapp', boolean>> = {
+  admin: { can_view: true, can_create_tx: true, can_manage_qr: true, can_manage_settings: true, can_use_miniapp: true },
+  operator: { can_view: true, can_create_tx: true, can_manage_qr: true, can_manage_settings: false, can_use_miniapp: true },
+  viewer: { can_view: true, can_create_tx: false, can_manage_qr: false, can_manage_settings: false, can_use_miniapp: true },
+  blocked: { can_view: false, can_create_tx: false, can_manage_qr: false, can_manage_settings: false, can_use_miniapp: false },
 };
 
 function formatDateTime(iso: string): string {

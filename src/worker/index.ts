@@ -1317,12 +1317,14 @@ async function handleApiRequest(
       });
     }
     const tgUser = await getTelegramUserByTelegramId(env.DB, verified.userId);
-    if (tgUser && tgUser.is_blocked_web) {
+    if (tgUser && (tgUser.is_blocked_web || tgUser.permissions.can_use_miniapp === false)) {
       return json({
         blocked: true,
         verified: true,
         telegram_user_id: verified.userId,
-        reason: 'Tài khoản Telegram của bạn đã bị quản trị viên chặn truy cập Web / Mini App.',
+        reason: tgUser.is_blocked_web
+          ? 'Tài khoản Telegram của bạn đã bị quản trị viên chặn truy cập Web / Mini App.'
+          : 'Quản trị viên đã tắt quyền mở Telegram Mini App cho tài khoản của bạn.',
       });
     }
     return json({ blocked: false, verified: true, telegram_user_id: verified.userId });

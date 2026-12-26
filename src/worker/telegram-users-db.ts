@@ -5,6 +5,7 @@ export interface TelegramUserPermissions {
   can_create_tx?: boolean;
   can_manage_qr?: boolean;
   can_manage_settings?: boolean;
+  can_use_miniapp?: boolean;
 }
 
 export interface TelegramUserRecord {
@@ -66,24 +67,28 @@ export const DEFAULT_PERMISSIONS_BY_ROLE: Record<TelegramUserRole, Required<Tele
     can_create_tx: true,
     can_manage_qr: true,
     can_manage_settings: true,
+    can_use_miniapp: true,
   },
   operator: {
     can_view: true,
     can_create_tx: true,
     can_manage_qr: true,
     can_manage_settings: false,
+    can_use_miniapp: true,
   },
   viewer: {
     can_view: true,
     can_create_tx: false,
     can_manage_qr: false,
     can_manage_settings: false,
+    can_use_miniapp: true,
   },
   blocked: {
     can_view: false,
     can_create_tx: false,
     can_manage_qr: false,
     can_manage_settings: false,
+    can_use_miniapp: false,
   },
 };
 
@@ -103,6 +108,7 @@ function parsePermissionsJson(raw: unknown): TelegramUserPermissions {
     if (typeof parsed.can_create_tx === 'boolean') out.can_create_tx = parsed.can_create_tx;
     if (typeof parsed.can_manage_qr === 'boolean') out.can_manage_qr = parsed.can_manage_qr;
     if (typeof parsed.can_manage_settings === 'boolean') out.can_manage_settings = parsed.can_manage_settings;
+    if (typeof parsed.can_use_miniapp === 'boolean') out.can_use_miniapp = parsed.can_use_miniapp;
     return out;
   } catch {
     return {};
@@ -121,6 +127,7 @@ export function resolveEffectiveTelegramPermissions(
     can_create_tx: user.permissions.can_create_tx ?? base.can_create_tx,
     can_manage_qr: user.permissions.can_manage_qr ?? base.can_manage_qr,
     can_manage_settings: user.permissions.can_manage_settings ?? base.can_manage_settings,
+    can_use_miniapp: user.permissions.can_use_miniapp ?? base.can_use_miniapp,
   };
 }
 
@@ -327,6 +334,9 @@ export async function updateTelegramUser(
             : {}),
           ...(typeof patch.permissions.can_manage_settings === 'boolean'
             ? { can_manage_settings: patch.permissions.can_manage_settings }
+            : {}),
+          ...(typeof patch.permissions.can_use_miniapp === 'boolean'
+            ? { can_use_miniapp: patch.permissions.can_use_miniapp }
             : {}),
         }
       : existing.permissions;

@@ -243,6 +243,7 @@ export const api = {
           can_create_tx?: boolean;
           can_manage_qr?: boolean;
           can_manage_settings?: boolean;
+          can_use_miniapp?: boolean;
         };
         updated_at: string;
       }>;
@@ -261,6 +262,7 @@ export const api = {
         can_create_tx?: boolean;
         can_manage_qr?: boolean;
         can_manage_settings?: boolean;
+        can_use_miniapp?: boolean;
       };
       sync_allowed_list?: boolean;
     },

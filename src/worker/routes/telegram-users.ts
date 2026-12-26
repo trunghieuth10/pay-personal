@@ -100,20 +100,25 @@ export async function handleTelegramUsersRoutes(ctx: {
       }
     }
 
-    // Update per-user Telegram menu button (hide "Mở Web" when blocked from web, restore when unblocked)
-    if (body.is_blocked_web !== undefined) {
+    // Update per-user Telegram menu button (hide "Mở Web" when blocked from web, miniapp disabled globally, or can_use_miniapp=false)
+    if (body.is_blocked_web !== undefined || body.permissions?.can_use_miniapp !== undefined || body.role !== undefined) {
       try {
         const settings = await getSettings(env.DB, env);
         const botToken = settings.telegram_bot_token.trim();
         const tgChatId = Number(updated.telegram_user_id);
         if (botToken && Number.isFinite(tgChatId) && tgChatId > 0) {
           const origin = new URL(request.url).origin;
+          const allowUserMiniApp = updated.permissions.can_use_miniapp !== false;
+          const hideButton =
+            updated.is_blocked_web ||
+            updated.role === 'blocked' ||
+            settings.telegram_miniapp_enabled === false ||
+            !allowUserMiniApp;
           await telegramApiCall(botToken, 'setChatMenuButton', {
             chat_id: tgChatId,
-            menu_button:
-              updated.is_blocked_web || settings.telegram_miniapp_enabled === false
-                ? { type: 'commands' }
-                : { type: 'web_app', text: 'Mở Web', web_app: { url: origin } },
+            menu_button: hideButton
+              ? { type: 'commands' }
+              : { type: 'web_app', text: 'Mở Web', web_app: { url: origin } },
           });
         }
       } catch (err) {
