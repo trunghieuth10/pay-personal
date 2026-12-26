@@ -5269,8 +5269,13 @@ export function SettingsView({
           />
         )}
 
-        {/* Save Bar (Sticky when dirty, works across all D1 settings tabs except Reset!) */}
-        {subTab !== 'reset' && subTab !== 'voice' && subTab !== 'categories' && subTab !== 'audit' && subTab !== 'status' && (
+        {/* Save Bar (Sticky when dirty; hide idle duplicate bar on tabs with dedicated Save or auto-save panels) */}
+        {subTab !== 'reset' &&
+          subTab !== 'voice' &&
+          subTab !== 'categories' &&
+          subTab !== 'audit' &&
+          subTab !== 'status' &&
+          (isDirty || (subTab !== 'telegram' && subTab !== 'ai' && subTab !== 'backup')) && (
         <div
           className={isDirty ? 'sticky-save-bar' : 'panel'}
           style={

@@ -199,10 +199,13 @@ export function TelegramUsersPanel() {
             Tự động ghi nhận mọi người dùng từng tương tác với Bot (chat riêng, nhóm, bấm nút). Cấp quyền chi tiết, chặn dùng Bot hoặc khoá luôn tài khoản Web liên kết.
           </p>
         </div>
-        <button type="button" className="btn btn-sm" disabled={loading} onClick={() => void load()}>
-          <RefreshCw size={13} aria-hidden="true" />
-          <span>{loading ? 'Đang tải...' : 'Làm mới'}</span>
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="badge badge-success">Tự lưu ngay</span>
+          <button type="button" className="btn btn-sm" disabled={loading} onClick={() => void load()}>
+            <RefreshCw size={13} aria-hidden="true" />
+            <span>{loading ? 'Đang tải...' : 'Làm mới'}</span>
+          </button>
+        </div>
       </div>
 
       <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
