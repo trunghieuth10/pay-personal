@@ -301,6 +301,36 @@ function WorkspaceShell() {
   const [passwordConfigured, setPasswordConfigured] = useState(true);
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
   const [runtimeOnline, setRuntimeOnline] = useState(true);
+  const [miniAppBlockedReason, setMiniAppBlockedReason] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const fromGlobal = (window as unknown as { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp?.initData;
+      const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+      const searchParams = new URLSearchParams(window.location.search || '');
+      const initData = (fromGlobal || hashParams.get('tgWebAppData') || searchParams.get('tgWebAppData') || '').trim();
+      if (!initData) return;
+
+      void fetch('/api/auth/telegram-miniapp-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: initData }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { blocked?: boolean; reason?: string } | null) => {
+          if (data?.blocked) {
+            setMiniAppBlockedReason(
+              data.reason || 'Tài khoản Telegram của bạn đã bị chặn truy cập Web / Mini App.',
+            );
+          }
+        })
+        .catch(() => {
+          // Fail open only if network probe fails; server login & RBAC still enforce security
+        });
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const [tab, setTab] = useState<ActiveTab>(() => {
     const t = readLocationHash().tab;
@@ -830,6 +860,28 @@ function WorkspaceShell() {
           }}
         />
       </Suspense>
+    );
+  }
+
+  if (miniAppBlockedReason) {
+    return (
+      <main className="login-screen" aria-label="Truy cập bị chặn">
+        <div
+          className="auth-loading-card"
+          role="alert"
+          style={{ display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center', maxWidth: 420 }}
+        >
+          <strong style={{ fontSize: 18, color: 'var(--danger, #c62828)' }}>
+            Truy cập bị chặn
+          </strong>
+          <p className="panel-sub" style={{ margin: 0, lineHeight: 1.55 }}>
+            {miniAppBlockedReason}
+          </p>
+          <p style={{ margin: 0, fontSize: 12, color: 'var(--ink-muted)' }}>
+            Vui lòng liên hệ quản trị viên nếu bạn cần mở lại quyền truy cập.
+          </p>
+        </div>
+      </main>
     );
   }
 

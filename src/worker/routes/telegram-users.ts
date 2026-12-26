@@ -1,5 +1,6 @@
 import { recordAuditLog } from '../audit-log';
 import { getSettings, updateSettings } from '../db';
+import { telegramApiCall } from '../dispatcher';
 import type { Env } from '../env';
 import type { AuthUserProfile } from '../../shared/rbac';
 import {
@@ -96,6 +97,26 @@ export async function handleTelegramUsersRoutes(ctx: {
         ]);
       } catch (err) {
         console.warn('[telegram-users] Failed to revoke web sessions:', err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    // Update per-user Telegram menu button (hide "Mở Web" when blocked from web, restore when unblocked)
+    if (body.is_blocked_web !== undefined) {
+      try {
+        const settings = await getSettings(env.DB, env);
+        const botToken = settings.telegram_bot_token.trim();
+        const tgChatId = Number(updated.telegram_user_id);
+        if (botToken && Number.isFinite(tgChatId) && tgChatId > 0) {
+          const origin = new URL(request.url).origin;
+          await telegramApiCall(botToken, 'setChatMenuButton', {
+            chat_id: tgChatId,
+            menu_button: updated.is_blocked_web
+              ? { type: 'commands' }
+              : { type: 'web_app', text: 'Mở Web', web_app: { url: origin } },
+          });
+        }
+      } catch (err) {
+        console.warn('[telegram-users] Failed to sync chat menu button:', err instanceof Error ? err.message : String(err));
       }
     }
 

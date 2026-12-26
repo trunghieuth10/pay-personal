@@ -12,7 +12,11 @@ import { handlePaymentLinksRoutes } from './routes/payment-links';
 import { handleWebhooksRoutes } from './routes/webhooks';
 import { handleUsersRoutes } from './routes/users';
 import { handleTelegramUsersRoutes } from './routes/telegram-users';
-import { isWebUserBlockedByTelegram } from './telegram-users-db';
+import {
+  getTelegramUserByTelegramId,
+  isWebUserBlockedByTelegram,
+  verifyTelegramMiniAppInitData,
+} from './telegram-users-db';
 import { listAuditLogs } from './audit-log';
 import {
   getUserById,
@@ -1286,6 +1290,33 @@ async function handleApiRequest(
       await markGeneratedAdminPasswordClaimed(env.DB);
     }
     return json({ ok: true, claimed: true });
+  }
+
+  if (method === 'POST' && path === '/api/auth/telegram-miniapp-check') {
+    const body = await readJsonBody<{ init_data?: string }>(request, 16 * 1024);
+    const initData = String(body.init_data || '').trim();
+    if (!initData) {
+      return json({ blocked: false, verified: false });
+    }
+    const settings = await getSettings(env.DB, env);
+    const botToken = settings.telegram_bot_token.trim();
+    if (!botToken) {
+      return json({ blocked: false, verified: false });
+    }
+    const verified = await verifyTelegramMiniAppInitData(initData, botToken);
+    if (!verified) {
+      return json({ blocked: false, verified: false });
+    }
+    const tgUser = await getTelegramUserByTelegramId(env.DB, verified.userId);
+    if (tgUser && tgUser.is_blocked_web) {
+      return json({
+        blocked: true,
+        verified: true,
+        telegram_user_id: verified.userId,
+        reason: 'Tài khoản Telegram của bạn đã bị quản trị viên chặn truy cập Web / Mini App.',
+      });
+    }
+    return json({ blocked: false, verified: true, telegram_user_id: verified.userId });
   }
 
   const passkeyOptions = path === '/api/auth/passkeys/login/options';

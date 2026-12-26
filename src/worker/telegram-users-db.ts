@@ -366,3 +366,77 @@ export async function deleteTelegramUser(db: D1Database, id: number): Promise<bo
     throw err;
   }
 }
+
+async function hmacSha256Raw(key: ArrayBuffer | Uint8Array, message: string): Promise<ArrayBuffer> {
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    key,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  return crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(message));
+}
+
+function bytesToHex(buf: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function timingSafeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Verifies Telegram Mini App `initData` HMAC-SHA256 signature per official Telegram spec
+ * and returns the verified Telegram user ID (or null if invalid/tampered).
+ */
+export async function verifyTelegramMiniAppInitData(
+  initData: string,
+  botToken: string,
+): Promise<{ userId: string; username?: string } | null> {
+  const raw = String(initData || '').trim();
+  const token = String(botToken || '').trim();
+  if (!raw || !token) return null;
+
+  const params = new URLSearchParams(raw);
+  const hash = (params.get('hash') || '').trim().toLowerCase();
+  if (!hash) return null;
+
+  const pairs: string[] = [];
+  params.forEach((value, key) => {
+    if (key !== 'hash') {
+      pairs.push(`${key}=${value}`);
+    }
+  });
+  pairs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const dataCheckString = pairs.join('\n');
+
+  const secretKey = await hmacSha256Raw(new TextEncoder().encode('WebAppData'), token);
+  const signature = await hmacSha256Raw(secretKey, dataCheckString);
+  const expectedHex = bytesToHex(signature).toLowerCase();
+  if (!timingSafeHexEqual(expectedHex, hash)) {
+    return null;
+  }
+
+  const userJson = params.get('user');
+  if (!userJson) return null;
+  try {
+    const userObj = JSON.parse(userJson) as { id?: number | string; username?: string };
+    if (userObj?.id == null) return null;
+    const userId = String(userObj.id).trim();
+    if (!/^-?\d+$/.test(userId)) return null;
+    return {
+      userId,
+      username: typeof userObj.username === 'string' ? userObj.username : undefined,
+    };
+  } catch {
+    return null;
+  }
+}

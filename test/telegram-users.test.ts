@@ -194,4 +194,70 @@ describe('Telegram Users Management, Permissions & Bot/Web Blocking', () => {
     );
     expect(delRes.status).toBe(200);
   });
+
+  it('verifies Telegram Mini App initData HMAC and blocks banned web users immediately', async () => {
+    const botToken = '123456789:ABCDEF_abcdefghijklmnopqrstuvwxyz1234';
+    const userPayload = JSON.stringify({ id: 9286864435, username: 'hieusilentsoft', first_name: 'Nguyen' });
+    const params = new URLSearchParams({
+      auth_date: String(Math.floor(Date.now() / 1000)),
+      query_id: 'AAHdF6IQAAAAAN0XohDhrOrc',
+      user: userPayload,
+    });
+    const dataCheck = Array.from(params.entries())
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${k}=${v}`)
+      .join('\n');
+
+    const enc = new TextEncoder();
+    const secretKey = await crypto.subtle.sign(
+      'HMAC',
+      await crypto.subtle.importKey('raw', enc.encode('WebAppData'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
+      enc.encode(botToken),
+    );
+    const sigBuf = await crypto.subtle.sign(
+      'HMAC',
+      await crypto.subtle.importKey('raw', secretKey, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
+      enc.encode(dataCheck),
+    );
+    const hash = Array.from(new Uint8Array(sigBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    params.set('hash', hash);
+    const signedInitData = params.toString();
+
+    await recordTelegramUserInteraction(
+      env.DB,
+      { id: 9286864435, username: 'hieusilentsoft', first_name: 'Nguyen' },
+      '9286864435',
+      'private',
+    );
+    const row = await getTelegramUserByTelegramId(env.DB, '9286864435');
+    await updateTelegramUser(env.DB, row!.id, { is_blocked_bot: true, is_blocked_web: true, role: 'blocked' });
+
+    const resBlocked = await worker.fetch(
+      new Request('http://localhost/api/auth/telegram-miniapp-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: signedInitData }),
+      }),
+      env,
+    );
+    expect(resBlocked.status).toBe(200);
+    const bodyBlocked = (await resBlocked.json()) as { blocked: boolean; verified: boolean };
+    expect(bodyBlocked.verified).toBe(true);
+    expect(bodyBlocked.blocked).toBe(true);
+
+    // Tampered hash must NOT be trusted
+    const resTampered = await worker.fetch(
+      new Request('http://localhost/api/auth/telegram-miniapp-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: signedInitData.replace(hash, '0'.repeat(hash.length)) }),
+      }),
+      env,
+    );
+    const bodyTampered = (await resTampered.json()) as { blocked: boolean; verified: boolean };
+    expect(bodyTampered.verified).toBe(false);
+    expect(bodyTampered.blocked).toBe(false);
+  });
 });
