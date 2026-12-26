@@ -74,6 +74,7 @@ import {
   broadcastRealtimeTransactionUpdate,
   syncRealtimeAlarmFromDb,
 } from './realtime';
+import { handlePaidTelegramQrSessions } from './telegram/qr-sessions';
 import { dispatchTransactionWebPush } from './web-push';
 
 export async function resolveMergedOrderPrefixes(db: D1Database, settings: AppSettings): Promise<string[]> {
@@ -1032,10 +1033,15 @@ async function commitParsedTransaction(params: {
     const linkBroadcastPromise = matchedLink
       ? broadcastRealtimePaymentLink(env, matchedLink)
       : Promise.resolve();
+    const qrPaidPromise = handlePaidTelegramQrSessions(db, env, createdTx, matchedLink).catch((err) => {
+      console.warn('[finmark] Telegram QR session settle error:', err instanceof Error ? err.message : err);
+      return 0;
+    });
     if (waitUntil) {
       waitUntil(dispatchAndSchedule);
       waitUntil(pushPromise);
       waitUntil(linkBroadcastPromise);
+      waitUntil(qrPaidPromise);
       const fastTx: TransactionRecord = { ...createdTx, deliveries: [] };
       const initialBroadcastPromise = broadcastRealtimeTransaction(
         env,
@@ -1078,7 +1084,7 @@ async function commitParsedTransaction(params: {
         parsed,
       };
     }
-    await Promise.all([dispatchAndSchedule, pushPromise, linkBroadcastPromise]);
+    await Promise.all([dispatchAndSchedule, pushPromise, linkBroadcastPromise, qrPaidPromise]);
   }
 
   const refreshedTx = await getTransactionDetail(db, txId);
