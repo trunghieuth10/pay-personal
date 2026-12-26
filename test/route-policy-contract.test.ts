@@ -11,6 +11,9 @@ describe('Declarative Route Policy Contract', () => {
       ['DELETE', '/api/users/2', 'users.manage'],
       ['POST', '/api/users/2/reset-password', 'users.manage'],
       ['POST', '/api/users/2/revoke-sessions', 'users.manage'],
+      ['GET', '/api/telegram-users', 'users.manage'],
+      ['PATCH', '/api/telegram-users/1', 'users.manage'],
+      ['DELETE', '/api/telegram-users/1', 'users.manage'],
       // Auth passkeys / MFA (global owner/admin controls)
       ['GET', '/api/auth/passkeys', 'settings.manage'],
       ['POST', '/api/auth/mfa/enable', 'settings.manage'],

@@ -118,6 +118,11 @@ import {
   expireDueTelegramQrSessions,
   type TelegramWebhookStatusInfo,
 } from './telegram/qr-sessions';
+import {
+  getTelegramUserByTelegramId,
+  recordTelegramUserInteraction,
+  resolveEffectiveTelegramPermissions,
+} from './telegram-users-db';
 
 export {
   TELEGRAM_BOT_COMMANDS,
@@ -3292,6 +3297,9 @@ export async function handleTelegramWebhookUpdate(
     if ((chatType === 'group' || chatType === 'supergroup') && myChatMember.from?.id) {
       await recordGroupMembersSeen(env.DB, chatId, [myChatMember.from]);
     }
+    if (myChatMember.from?.id) {
+      await recordTelegramUserInteraction(env.DB, myChatMember.from, chatId, chatType);
+    }
 
     if (isGroupOrChannel && isAdmin) {
       const existingIds = parseTelegramChatIds(settings.telegram_chat_id);
@@ -3333,8 +3341,24 @@ export async function handleTelegramWebhookUpdate(
     if ((chatType === 'group' || chatType === 'supergroup') && cb.from?.id) {
       await recordGroupMembersSeen(env.DB, chatId, [cb.from]);
     }
+    if (cb.from?.id) {
+      const initRole = isTelegramAdminActor(settings, fromId) ? 'admin' : 'viewer';
+      await recordTelegramUserInteraction(env.DB, cb.from, chatId, chatType, initRole);
+    }
 
-    if (!isAuthorizedTelegramActor(settings, fromId, chatId)) {
+    const tgUserRow = await getTelegramUserByTelegramId(env.DB, fromId);
+    if (tgUserRow && (tgUserRow.is_blocked_bot || tgUserRow.role === 'blocked')) {
+      await telegramApiCall(token, 'answerCallbackQuery', {
+        callback_query_id: cb.id,
+        text: 'Tài khoản Telegram của bạn đã bị chặn sử dụng bot.',
+        show_alert: true,
+      });
+      return;
+    }
+
+    const isAllowedActor = isAuthorizedTelegramActor(settings, fromId, chatId);
+    const hasExplicitGrant = Boolean(tgUserRow && (tgUserRow.role === 'admin' || tgUserRow.role === 'operator'));
+    if (!isAllowedActor && !hasExplicitGrant) {
       await telegramApiCall(token, 'answerCallbackQuery', {
         callback_query_id: cb.id,
         text: `Bạn chưa được cấp quyền điều khiển bot (ID: ${fromId}).`,
@@ -3342,11 +3366,23 @@ export async function handleTelegramWebhookUpdate(
       });
       return;
     }
+    const effectivePerms = tgUserRow ? resolveEffectiveTelegramPermissions(tgUserRow) : null;
     const data = String(cb.data || '');
-    if (data.startsWith('cfg:') && !isTelegramAdminActor(settings, fromId)) {
+    if (
+      data.startsWith('cfg:') &&
+      (effectivePerms ? !effectivePerms.can_manage_settings : !isTelegramAdminActor(settings, fromId))
+    ) {
       await telegramApiCall(token, 'answerCallbackQuery', {
         callback_query_id: cb.id,
         text: 'Chỉ người dùng được cấp quyền quản trị Bot mới được thay đổi cấu hình.',
+        show_alert: true,
+      });
+      return;
+    }
+    if (data.startsWith('qr:') && effectivePerms && !effectivePerms.can_manage_qr) {
+      await telegramApiCall(token, 'answerCallbackQuery', {
+        callback_query_id: cb.id,
+        text: 'Tài khoản của bạn chưa được cấp quyền tạo/hủy mã QR.',
         show_alert: true,
       });
       return;
@@ -5919,6 +5955,10 @@ export async function handleTelegramWebhookUpdate(
       message.left_chat_member?.id ? String(message.left_chat_member.id) : undefined,
     );
   }
+  if (message.from?.id) {
+    const initRole = isTelegramAdminActor(settings, fromId) ? 'admin' : 'viewer';
+    await recordTelegramUserInteraction(env.DB, message.from, chatId, chatType, initRole);
+  }
 
   if (message.migrate_to_chat_id) {
     const newChatId = String(message.migrate_to_chat_id);
@@ -5939,7 +5979,14 @@ export async function handleTelegramWebhookUpdate(
   const hasMedia = Boolean((message.photo && message.photo.length > 0) || message.document);
   if (!rawText && !hasMedia) return;
 
-  if (!isAuthorizedTelegramActor(settings, fromId, chatId)) {
+  const msgTgUser = await getTelegramUserByTelegramId(env.DB, fromId);
+  if (msgTgUser && (msgTgUser.is_blocked_bot || msgTgUser.role === 'blocked')) {
+    return;
+  }
+
+  const isAllowedMsgActor = isAuthorizedTelegramActor(settings, fromId, chatId);
+  const hasExplicitMsgGrant = Boolean(msgTgUser && (msgTgUser.role === 'admin' || msgTgUser.role === 'operator'));
+  if (!isAllowedMsgActor && !hasExplicitMsgGrant) {
     // Chỉ user đã được cấu hình mới được thao tác — bỏ qua im lặng để tránh rác chat
     return;
   }

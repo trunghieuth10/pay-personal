@@ -11,6 +11,8 @@ import { handleInternalTransfersRoutes } from './routes/internal-transfers';
 import { handlePaymentLinksRoutes } from './routes/payment-links';
 import { handleWebhooksRoutes } from './routes/webhooks';
 import { handleUsersRoutes } from './routes/users';
+import { handleTelegramUsersRoutes } from './routes/telegram-users';
+import { isWebUserBlockedByTelegram } from './telegram-users-db';
 import { listAuditLogs } from './audit-log';
 import {
   getUserById,
@@ -1354,6 +1356,12 @@ async function handleApiRequest(
           if (!ok) {
             return json({ error: 'Tên đăng nhập hoặc mật khẩu không chính xác' }, 401);
           }
+          if (await isWebUserBlockedByTelegram(env.DB, dbUser.id)) {
+            return json(
+              { error: 'Tài khoản Web của bạn đang bị chặn từ quản lý người dùng Telegram.' },
+              403,
+            );
+          }
           await clearLoginFailures(env.DB, clientIp);
           await touchUserLastLogin(env.DB, dbUser.id);
           const profile = toAuthUserProfile(dbUser);
@@ -2499,6 +2507,17 @@ async function handleVisionVerifyReceipt(params: {
     readJsonBody,
   });
   if (usersRes) return usersRes;
+
+  const tgUsersRes = await handleTelegramUsersRoutes({
+    request,
+    env,
+    method,
+    path,
+    user: adminAuth.user,
+    json,
+    readJsonBody,
+  });
+  if (tgUsersRes) return tgUsersRes;
 
   if (method === 'GET' && path === '/api/audit-logs') {
     if (adminAuth.user && !adminAuth.user.is_owner && adminAuth.user.allowed_banks.length > 0) {

@@ -246,6 +246,7 @@ import { AuditLogsPanel } from '../components/settings/AuditLogsPanel';
 import CategoriesView from './CategoriesView';
 import { StaffSettingsSection } from '../components/settings/StaffSettingsSection';
 import { TelegramSettingsSection } from '../components/settings/TelegramSettingsSection';
+import { TelegramUsersPanel } from '../components/settings/TelegramUsersPanel';
 import { AiSettingsSection } from '../components/settings/AiSettingsSection';
 import { BackupSettingsSection } from '../components/settings/BackupSettingsSection';
 import { VoiceSettingsSection } from '../components/settings/VoiceSettingsSection';
@@ -3736,44 +3737,47 @@ export function SettingsView({
         )}
 
         {subTab === 'telegram' && (
-          <TelegramSettingsSection
-            saving={saving}
-            settingUpBot={settingUpBot}
-            testingTele={testingTele}
-            teleEnabled={teleEnabled}
-            setTeleEnabled={setTeleEnabled}
-            teleToken={teleToken}
-            setTeleToken={setTeleToken}
-            showTeleToken={showTeleToken}
-            setShowTeleToken={setShowTeleToken}
-            teleChatId={teleChatId}
-            setTeleChatId={setTeleChatId}
-            teleHiddenMode={teleHiddenMode}
-            setTeleHiddenMode={setTeleHiddenMode}
-            teleHiddenChatId={teleHiddenChatId}
-            setTeleHiddenChatId={setTeleHiddenChatId}
-            teleAllowedUsers={teleAllowedUsers}
-            setTeleAllowedUsers={setTeleAllowedUsers}
-            teleQrTtl={teleQrTtl}
-            setTeleQrTtl={setTeleQrTtl}
-            teleWebhookSecret={teleWebhookSecret}
-            setTeleWebhookSecret={setTeleWebhookSecret}
-            showTeleWebhookSecret={showTeleWebhookSecret}
-            setShowTeleWebhookSecret={setShowTeleWebhookSecret}
-            revealingTeleWebhookSecret={revealingTeleWebhookSecret}
-            setRevealingTeleWebhookSecret={setRevealingTeleWebhookSecret}
-            teleWebhookInfo={teleWebhookInfo}
-            teleMenuButtons={teleMenuButtons}
-            setTeleMenuButtons={setTeleMenuButtons}
-            teleMenuColumns={teleMenuColumns}
-            setTeleMenuColumns={setTeleMenuColumns}
-            chartImageScale={chartImageScale}
-            setChartImageScale={setChartImageScale}
-            handleSaveTelegram={handleSaveTelegram}
-            handleSetupTelegramBot={handleSetupTelegramBot}
-            handleTestTelegram={handleTestTelegram}
-            notify={notify}
-          />
+          <>
+            <TelegramSettingsSection
+              saving={saving}
+              settingUpBot={settingUpBot}
+              testingTele={testingTele}
+              teleEnabled={teleEnabled}
+              setTeleEnabled={setTeleEnabled}
+              teleToken={teleToken}
+              setTeleToken={setTeleToken}
+              showTeleToken={showTeleToken}
+              setShowTeleToken={setShowTeleToken}
+              teleChatId={teleChatId}
+              setTeleChatId={setTeleChatId}
+              teleHiddenMode={teleHiddenMode}
+              setTeleHiddenMode={setTeleHiddenMode}
+              teleHiddenChatId={teleHiddenChatId}
+              setTeleHiddenChatId={setTeleHiddenChatId}
+              teleAllowedUsers={teleAllowedUsers}
+              setTeleAllowedUsers={setTeleAllowedUsers}
+              teleQrTtl={teleQrTtl}
+              setTeleQrTtl={setTeleQrTtl}
+              teleWebhookSecret={teleWebhookSecret}
+              setTeleWebhookSecret={setTeleWebhookSecret}
+              showTeleWebhookSecret={showTeleWebhookSecret}
+              setShowTeleWebhookSecret={setShowTeleWebhookSecret}
+              revealingTeleWebhookSecret={revealingTeleWebhookSecret}
+              setRevealingTeleWebhookSecret={setRevealingTeleWebhookSecret}
+              teleWebhookInfo={teleWebhookInfo}
+              teleMenuButtons={teleMenuButtons}
+              setTeleMenuButtons={setTeleMenuButtons}
+              teleMenuColumns={teleMenuColumns}
+              setTeleMenuColumns={setTeleMenuColumns}
+              chartImageScale={chartImageScale}
+              setChartImageScale={setChartImageScale}
+              handleSaveTelegram={handleSaveTelegram}
+              handleSetupTelegramBot={handleSetupTelegramBot}
+              handleTestTelegram={handleTestTelegram}
+              notify={notify}
+            />
+            {hasPermission(currentUser, 'users.manage') && <TelegramUsersPanel />}
+          </>
         )}
 
         {subTab === 'voice' && (

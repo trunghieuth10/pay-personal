@@ -268,7 +268,12 @@ export function resolveRoutePermission(method: string, path: string): Permission
   if (path.startsWith('/api/auth/passkeys') || path.startsWith('/api/auth/mfa/')) {
     return 'settings.manage';
   }
-  if (path === '/api/users' || path.startsWith('/api/users/')) {
+  if (
+    path === '/api/users' ||
+    path.startsWith('/api/users/') ||
+    path === '/api/telegram-users' ||
+    path.startsWith('/api/telegram-users/')
+  ) {
     return 'users.manage';
   }
   if (path === '/api/system/diagnostics' || path === '/api/audit-logs') {

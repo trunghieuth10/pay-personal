@@ -219,6 +219,62 @@ export const api = {
       cache: 'no-store',
     }),
 
+  listTelegramUsers: () =>
+    requestJson<{
+      ok: boolean;
+      data: Array<{
+        id: number;
+        telegram_user_id: string;
+        username: string;
+        first_name: string;
+        last_name: string;
+        last_chat_id: string;
+        last_chat_type: string;
+        interaction_count: number;
+        first_seen_at: string;
+        last_seen_at: string;
+        role: 'admin' | 'operator' | 'viewer' | 'blocked';
+        is_blocked_bot: boolean;
+        is_blocked_web: boolean;
+        linked_user_id: number | null;
+        note: string;
+        permissions: {
+          can_view?: boolean;
+          can_create_tx?: boolean;
+          can_manage_qr?: boolean;
+          can_manage_settings?: boolean;
+        };
+        updated_at: string;
+      }>;
+    }>('/api/telegram-users', { cache: 'no-store' }),
+
+  updateTelegramUser: (
+    id: number,
+    patch: {
+      role?: 'admin' | 'operator' | 'viewer' | 'blocked';
+      is_blocked_bot?: boolean;
+      is_blocked_web?: boolean;
+      linked_user_id?: number | null;
+      note?: string;
+      permissions?: {
+        can_view?: boolean;
+        can_create_tx?: boolean;
+        can_manage_qr?: boolean;
+        can_manage_settings?: boolean;
+      };
+      sync_allowed_list?: boolean;
+    },
+  ) =>
+    requestJson<{ ok: boolean; data: Record<string, unknown> }>(`/api/telegram-users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteTelegramUser: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/telegram-users/${id}`, {
+      method: 'DELETE',
+    }),
+
   listAuditLogs: (params?: { limit?: number; action?: string }) => {
     const qs = new URLSearchParams();
     if (params?.limit) qs.set('limit', String(params.limit));
