@@ -1,0 +1,499 @@
+import React, { useMemo, useState } from 'react';
+import { Bell, CalendarDays, Pencil, Plus, Send, Trash2, Zap } from 'lucide-react';
+import { formatLunarShort, formatSolarVi, getTodayVnIso, lunarToSolar, solarIsoToLunar } from '../../../shared/lunar-calendar';
+import {
+  EVENT_RECURRENCE_LABELS,
+  SOCIAL_EVENT_TYPE_COLORS,
+  SOCIAL_EVENT_TYPE_LABELS,
+  SOCIAL_EVENT_TYPE_OPTIONS,
+} from '../../../shared/social-events';
+import { formatVND } from '../../../shared/vietqr';
+import type {
+  CalendarKind,
+  EventRecurrenceKind,
+  PersonalEventSummary,
+  SocialEventType,
+} from '../../../shared/types';
+import { api } from '../../api';
+import type { ToastTone } from '../Toast';
+
+interface PersonalEventsPanelProps {
+  events: PersonalEventSummary[];
+  reminderSettings: { enabled: boolean; time: string };
+  initialCreateSolarDate?: string | null;
+  editingExternalEvent?: PersonalEventSummary | null;
+  onClearExternalTrigger?: () => void;
+  onChanged: () => Promise<void> | void;
+  onOpenBatchForEvent: (event: PersonalEventSummary) => void;
+  notify: (msg: string, tone?: ToastTone) => void;
+}
+
+const REMIND_MILESTONES = [7, 3, 1, 0];
+
+export function PersonalEventsPanel({
+  events,
+  reminderSettings,
+  initialCreateSolarDate,
+  editingExternalEvent,
+  onClearExternalTrigger,
+  onChanged,
+  onOpenBatchForEvent,
+  notify,
+}: PersonalEventsPanelProps) {
+  const [rangeFilter, setRangeFilter] = useState<'30' | '90' | 'all'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | SocialEventType>('all');
+  const [modalOpen, setModalOpen] = useState(Boolean(initialCreateSolarDate || editingExternalEvent));
+  const [editing, setEditing] = useState<PersonalEventSummary | null>(editingExternalEvent || null);
+  const [busy, setBusy] = useState(false);
+
+  const todayIso = useMemo(() => getTodayVnIso(), []);
+  const todayLunar = useMemo(() => solarIsoToLunar(todayIso), [todayIso]);
+
+  const [remEnabled, setRemEnabled] = useState(reminderSettings.enabled);
+  const [remTime, setRemTime] = useState(reminderSettings.time || '07:30');
+  const [savingRem, setSavingRem] = useState(false);
+  const [testingRem, setTestingRem] = useState(false);
+
+  // Form states
+  const seedSolar = editingExternalEvent?.solar_date || initialCreateSolarDate || todayIso;
+  const seedLunar = solarIsoToLunar(seedSolar) || todayLunar;
+  const [title, setTitle] = useState(editingExternalEvent?.title || '');
+  const [eventType, setEventType] = useState<SocialEventType>(editingExternalEvent?.event_type || 'death_anniversary');
+  const [calType, setCalType] = useState<CalendarKind>(editingExternalEvent?.calendar_type || 'lunar');
+  const [solarDate, setSolarDate] = useState(seedSolar);
+  const [lunarDay, setLunarDay] = useState(String(editingExternalEvent?.lunar_day || seedLunar?.day || 1));
+  const [lunarMonth, setLunarMonth] = useState(String(editingExternalEvent?.lunar_month || seedLunar?.month || 1));
+  const [lunarYear, setLunarYear] = useState(String(editingExternalEvent?.lunar_year || seedLunar?.year || 2026));
+  const [lunarLeap, setLunarLeap] = useState(Boolean(editingExternalEvent?.lunar_is_leap));
+  const [recurrence, setRecurrence] = useState<EventRecurrenceKind>(editingExternalEvent?.recurrence || 'yearly_lunar');
+  const [remindOn, setRemindOn] = useState(editingExternalEvent ? editingExternalEvent.remind_enabled : true);
+  const [remindDays, setRemindDays] = useState<number[]>(editingExternalEvent?.remind_days_before || [3, 1, 0]);
+  const [isHost, setIsHost] = useState(Boolean(editingExternalEvent?.is_host_event));
+  const [eventCost, setEventCost] = useState(String(editingExternalEvent?.event_cost_vnd || 0));
+  const [excludeReport, setExcludeReport] = useState(editingExternalEvent ? editingExternalEvent.default_exclude_report : true);
+  const [location, setLocation] = useState(editingExternalEvent?.location || '');
+  const [note, setNote] = useState(editingExternalEvent?.note || '');
+
+  const openCreate = (presetDate?: string) => {
+    const d = presetDate || todayIso;
+    const l = solarIsoToLunar(d);
+    setEditing(null);
+    setTitle('');
+    setEventType('death_anniversary');
+    setCalType('lunar');
+    setSolarDate(d);
+    setLunarDay(String(l?.day || 1));
+    setLunarMonth(String(l?.month || 1));
+    setLunarYear(String(l?.year || 2026));
+    setLunarLeap(Boolean(l?.isLeap));
+    setRecurrence('yearly_lunar');
+    setRemindOn(true);
+    setRemindDays([3, 1, 0]);
+    setIsHost(false);
+    setEventCost('0');
+    setExcludeReport(true);
+    setLocation('');
+    setNote('');
+    setModalOpen(true);
+  };
+
+  const openEdit = (ev: PersonalEventSummary) => {
+    setEditing(ev);
+    setTitle(ev.title);
+    setEventType(ev.event_type);
+    setCalType(ev.calendar_type);
+    setSolarDate(ev.solar_date || todayIso);
+    setLunarDay(String(ev.lunar_day || 1));
+    setLunarMonth(String(ev.lunar_month || 1));
+    setLunarYear(String(ev.lunar_year || todayLunar?.year || 2026));
+    setLunarLeap(Boolean(ev.lunar_is_leap));
+    setRecurrence(ev.recurrence);
+    setRemindOn(ev.remind_enabled);
+    setRemindDays(ev.remind_days_before.length > 0 ? ev.remind_days_before : [3, 1, 0]);
+    setIsHost(ev.is_host_event);
+    setEventCost(String(ev.event_cost_vnd || 0));
+    setExcludeReport(ev.default_exclude_report);
+    setLocation(ev.location || '');
+    setNote(ev.note || '');
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    onClearExternalTrigger?.();
+  };
+
+  const filtered = useMemo(() => {
+    return events.filter((ev) => {
+      if (ev.is_archived) return false;
+      if (typeFilter !== 'all' && ev.event_type !== typeFilter) return false;
+      if (rangeFilter !== 'all') {
+        const limit = Number(rangeFilter);
+        if (ev.days_until === null || ev.days_until < 0 || ev.days_until > limit) return false;
+      }
+      return true;
+    });
+  }, [events, rangeFilter, typeFilter]);
+
+  const previewDateText = useMemo(() => {
+    if (calType === 'lunar') {
+      const conv = lunarToSolar(Number(lunarDay) || 1, Number(lunarMonth) || 1, Number(lunarYear) || 2026, lunarLeap, { clampDay: true });
+      return conv ? `Dương lịch tương ứng: ${formatSolarVi(conv.isoDate)}` : 'Ngày âm không hợp lệ';
+    }
+    const l = solarIsoToLunar(solarDate);
+    return l ? `Âm lịch tương ứng: ${formatLunarShort(l, true)}` : 'Ngày dương không hợp lệ';
+  }, [calType, solarDate, lunarDay, lunarMonth, lunarYear, lunarLeap]);
+
+  const toggleMilestone = (d: number) => {
+    setRemindDays((prev) =>
+      prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort((a, b) => b - a),
+    );
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      notify('Vui lòng nhập tên sự kiện', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        title: title.trim(),
+        event_type: eventType,
+        calendar_type: calType,
+        solar_date: calType === 'solar' ? solarDate : null,
+        lunar_day: calType === 'lunar' ? Number(lunarDay) : null,
+        lunar_month: calType === 'lunar' ? Number(lunarMonth) : null,
+        lunar_year: calType === 'lunar' ? Number(lunarYear) : null,
+        lunar_is_leap: calType === 'lunar' ? lunarLeap : false,
+        recurrence,
+        remind_enabled: remindOn,
+        remind_days_before: remindDays.length > 0 ? remindDays : [0],
+        is_host_event: isHost,
+        event_cost_vnd: Math.max(0, Number(eventCost.replace(/[^\d]/g, '')) || 0),
+        default_exclude_report: excludeReport,
+        location: location.trim(),
+        note: note.trim(),
+      };
+      if (editing) {
+        await api.updatePersonalEvent(editing.id, payload);
+        notify('Đã cập nhật sự kiện');
+      } else {
+        await api.createPersonalEvent(payload);
+        notify('Đã tạo sự kiện & lịch nhắc');
+      }
+      closeModal();
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu sự kiện thất bại', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (ev: PersonalEventSummary) => {
+    if (!window.confirm(`Xoá sự kiện "${ev.title}"? Các khoản mừng đã gắn sẽ được giữ nguyên.`)) return;
+    try {
+      await api.deletePersonalEvent(ev.id);
+      notify('Đã xoá sự kiện');
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Xoá thất bại', 'error');
+    }
+  };
+
+  const handleSaveReminderCfg = async () => {
+    setSavingRem(true);
+    try {
+      await api.updateSettings({ event_reminder_enabled: remEnabled, event_reminder_time: remTime || '07:30' });
+      notify('Đã lưu cấu hình giờ nhắc lịch sự kiện');
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu cấu hình thất bại', 'error');
+    } finally {
+      setSavingRem(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setTestingRem(true);
+    try {
+      const res = await api.testEventReminderTelegram();
+      notify(`Đã gửi bản nhắc thử tới ${res.data.chats} chat Telegram`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gửi thử thất bại', 'error');
+    } finally {
+      setTestingRem(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Reminder Config Strip */}
+      <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: '13px' }}>
+            <Bell size={14} />
+            Nhắc Telegram Giỗ/Tết/Sinh nhật
+          </span>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '12.5px' }}>
+            <input type="checkbox" checked={remEnabled} onChange={(e) => setRemEnabled(e.target.checked)} />
+            <span>Bật</span>
+          </label>
+          <input
+            type="time"
+            className="input mono"
+            style={{ width: 112, padding: '4px 8px' }}
+            value={remTime}
+            onChange={(e) => setRemTime(e.target.value)}
+          />
+          <button type="button" className="btn btn-secondary btn-sm" disabled={savingRem} onClick={() => void handleSaveReminderCfg()}>
+            {savingRem ? 'Đang lưu...' : 'Lưu giờ nhắc'}
+          </button>
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={testingRem} onClick={() => void handleTestTelegram()}>
+          <Send size={13} />
+          <span>{testingRem ? 'Đang gửi...' : 'Gửi thử Telegram'}</span>
+        </button>
+      </div>
+
+      {/* Filters */}
+      <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {(['30', '90', 'all'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={`btn btn-sm ${rangeFilter === r ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setRangeFilter(r)}
+            >
+              {r === 'all' ? 'Tất cả' : `${r} ngày tới`}
+            </button>
+          ))}
+          <select className="select" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'all' | SocialEventType)}>
+            <option value="all">Mọi loại sự kiện</option>
+            {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+        </div>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreate()}>
+          <Plus size={14} />
+          <span>Thêm sự kiện</span>
+        </button>
+      </div>
+
+      {/* Event Cards */}
+      {filtered.length === 0 ? (
+        <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-secondary)', fontSize: '13.5px' }}>
+          <CalendarDays size={24} style={{ opacity: 0.45, marginBottom: 8 }} />
+          <div>Chưa có sự kiện nào trong khoảng thời gian đã chọn.</div>
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 12 }}>
+          {filtered.map((ev) => {
+            const cdLabel =
+              ev.days_until === null
+                ? '—'
+                : ev.days_until === 0
+                  ? 'Hôm nay'
+                  : ev.days_until === 1
+                    ? 'Ngày mai'
+                    : ev.days_until > 0
+                      ? `Còn ${ev.days_until} ngày`
+                      : `Đã qua ${Math.abs(ev.days_until)} ngày`;
+            return (
+              <div
+                key={ev.id}
+                className="card"
+                style={{
+                  padding: 14,
+                  borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[ev.event_type]}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '14.5px' }}>{ev.title}</div>
+                    <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>
+                      {SOCIAL_EVENT_TYPE_LABELS[ev.event_type]} · {EVENT_RECURRENCE_LABELS[ev.recurrence]}
+                    </div>
+                  </div>
+                  <span className={`badge ${ev.days_until !== null && ev.days_until >= 0 && ev.days_until <= 7 ? 'badge-warn' : ''}`} style={{ whiteSpace: 'nowrap' }}>
+                    {cdLabel}
+                  </span>
+                </div>
+
+                <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                  📅 <strong>{ev.next_solar_date ? formatSolarVi(ev.next_solar_date) : '—'}</strong>
+                  {ev.next_lunar_label ? ` · ${ev.next_lunar_label}` : ''}
+                  {ev.years_elapsed && ev.years_elapsed > 0 ? ` · Lần thứ ${ev.years_elapsed}` : ''}
+                </div>
+                {ev.clamped_note && (
+                  <div style={{ fontSize: '11.5px', color: '#b45309' }}>ℹ️ {ev.clamped_note}</div>
+                )}
+                {ev.location && <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>📍 {ev.location}</div>}
+
+                {(ev.is_host_event || ev.gift_count > 0) && (
+                  <div style={{ padding: 8, borderRadius: 10, background: 'var(--surface-elevated)', fontSize: '12px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <div>
+                      <span style={{ color: 'var(--ink-muted)' }}>Tiền mừng nhận ({ev.received_count}):</span>{' '}
+                      <strong className="mono">{formatVND(ev.received_total_vnd)}</strong>
+                    </div>
+                    <div>
+                      <span style={{ color: 'var(--ink-muted)' }}>Chi phí tổ chức:</span>{' '}
+                      <strong className="mono">{formatVND(ev.event_cost_vnd)}</strong>
+                    </div>
+                    <div style={{ gridColumn: '1 / -1', borderTop: '1px solid var(--border-subtle)', paddingTop: 4 }}>
+                      <span style={{ color: 'var(--ink-muted)' }}>TM:</span> {formatVND(ev.received_cash_vnd)}
+                      {' · '}<span style={{ color: 'var(--ink-muted)' }}>CK:</span> {formatVND(ev.received_transfer_vnd)}
+                      {' · '}<span style={{ color: 'var(--ink-muted)' }}>Vàng/NT:</span> {formatVND(ev.received_precious_vnd)}
+                      {ev.is_host_event && (
+                        <>
+                          {' · '}<strong style={{ color: ev.net_after_cost_vnd >= 0 ? '#059669' : '#dc2626' }}>
+                            Còn dư sau chi: {formatVND(ev.net_after_cost_vnd)}
+                          </strong>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenBatchForEvent(ev)}>
+                    <Zap size={13} />
+                    <span>Kiểm phong bì</span>
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(ev)}>
+                    <Pencil size={14} />
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDelete(ev)}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Create/Edit Event Modal */}
+      {modalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && closeModal()}>
+          <div className="modal" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <strong>{editing ? 'Chỉnh sửa sự kiện' : 'Thêm sự kiện / Giỗ Tết / Sinh nhật'}</strong>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={closeModal}>Đóng</button>
+            </div>
+            <form onSubmit={(e) => void handleSave(e)} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <label className="field">
+                <span className="field-label">Tên sự kiện *</span>
+                <input className="input" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: Giỗ cụ nội, Sinh nhật mẹ, Đám cưới..." />
+              </label>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <label className="field">
+                  <span className="field-label">Loại sự kiện</span>
+                  <select className="select" value={eventType} onChange={(e) => setEventType(e.target.value as SocialEventType)}>
+                    {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Chu kỳ lặp lại</span>
+                  <select className="select" value={recurrence} onChange={(e) => setRecurrence(e.target.value as EventRecurrenceKind)}>
+                    {(Object.keys(EVENT_RECURRENCE_LABELS) as EventRecurrenceKind[]).map((k) => (
+                      <option key={k} value={k}>{EVENT_RECURRENCE_LABELS[k]}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className={`btn btn-sm ${calType === 'lunar' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setCalType('lunar')}>
+                  Nhập theo Âm lịch
+                </button>
+                <button type="button" className={`btn btn-sm ${calType === 'solar' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setCalType('solar')}>
+                  Nhập theo Dương lịch
+                </button>
+              </div>
+
+              {calType === 'lunar' ? (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input type="number" min={1} max={30} className="input mono" style={{ width: 78 }} value={lunarDay} onChange={(e) => setLunarDay(e.target.value)} placeholder="Ngày" />
+                  <input type="number" min={1} max={12} className="input mono" style={{ width: 78 }} value={lunarMonth} onChange={(e) => setLunarMonth(e.target.value)} placeholder="Tháng" />
+                  <input type="number" min={1900} max={2100} className="input mono" style={{ width: 96 }} value={lunarYear} onChange={(e) => setLunarYear(e.target.value)} placeholder="Năm gốc" />
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '12.5px' }}>
+                    <input type="checkbox" checked={lunarLeap} onChange={(e) => setLunarLeap(e.target.checked)} />
+                    <span>Tháng nhuận</span>
+                  </label>
+                </div>
+              ) : (
+                <input type="date" className="input" value={solarDate} onChange={(e) => setSolarDate(e.target.value)} />
+              )}
+              <div style={{ fontSize: '12px', color: 'var(--accent, #0f766e)' }}>{previewDateText}</div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px', fontWeight: 600 }}>
+                  <input type="checkbox" checked={remindOn} onChange={(e) => setRemindOn(e.target.checked)} />
+                  <span>Nhắc lịch qua Telegram trước ngày diễn ra</span>
+                </label>
+                {remindOn && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {REMIND_MILESTONES.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        className={`btn btn-sm ${remindDays.includes(d) ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => toggleMilestone(d)}
+                      >
+                        {d === 0 ? 'Đúng ngày' : `Trước ${d} ngày`}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ padding: 10, borderRadius: 10, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px', fontWeight: 600 }}>
+                  <input type="checkbox" checked={isHost} onChange={(e) => setIsHost(e.target.checked)} />
+                  <span>Nhà mình tổ chức (mở tiệc, nhận phong bì mừng)</span>
+                </label>
+                {isHost && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <label className="field">
+                      <span className="field-label">Chi phí tổ chức (VNĐ)</span>
+                      <input type="number" min={0} className="input mono" value={eventCost} onChange={(e) => setEventCost(e.target.value)} />
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12px', alignSelf: 'end', paddingBottom: 8 }}>
+                      <input type="checkbox" checked={excludeReport} onChange={(e) => setExcludeReport(e.target.checked)} />
+                      <span>Ẩn tiền mừng khỏi thu nhập tháng</span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <label className="field">
+                <span className="field-label">Địa điểm</span>
+                <input className="input" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Tuỳ chọn" />
+              </label>
+              <label className="field">
+                <span className="field-label">Ghi chú</span>
+                <textarea className="input" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+              </label>
+
+              <div className="modal-footer" style={{ padding: 0, marginTop: 6 }}>
+                <button type="button" className="btn btn-secondary" onClick={closeModal} disabled={busy}>Huỷ</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Đang lưu...' : 'Lưu sự kiện'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

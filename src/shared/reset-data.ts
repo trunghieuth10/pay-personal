@@ -12,7 +12,8 @@ export type ResetScopeId =
   | 'savings_books'
   | 'wallets'
   | 'bank_accounts'
-  | 'categories';
+  | 'categories'
+  | 'social_events';
 
 export interface ResetScopeDefinition {
   id: ResetScopeId;
@@ -150,6 +151,15 @@ export const RESET_SCOPE_DEFINITIONS: readonly ResetScopeDefinition[] = [
     description: 'Xoá toàn bộ cây danh mục thu/chi, quy tắc phân loại và hạn mức ngân sách tháng (gỡ liên kết khỏi giao dịch).',
     requires: [],
     autoSequenceTables: ['category_rules', 'category_budgets', 'categories'],
+  },
+  {
+    id: 'social_events',
+    group: 'optional',
+    defaultChecked: false,
+    label: 'Sổ Hiếu Hỉ, Sự kiện & Danh bạ đối ứng',
+    description: 'Xoá toàn bộ danh bạ người mừng, sự kiện âm/dương lịch và lịch sử tiền mừng hiếu hỉ (giữ nguyên giao dịch & vàng bạc).',
+    requires: [],
+    autoSequenceTables: ['social_gifts', 'personal_events', 'event_contacts'],
   },
 ];
 

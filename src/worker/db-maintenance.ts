@@ -28,6 +28,9 @@ export const BACKUP_TABLES_RESTORE_ORDER = [
   'precious_price_sources',
   'precious_quotes',
   'precious_holdings',
+  'event_contacts',
+  'personal_events',
+  'social_gifts',
   'webhooks',
   'webhook_deliveries',
   'api_keys',
@@ -370,8 +373,19 @@ export async function resetSelectedData(
     clearedTables.push('payment_links');
   }
   if (set.has('precious_holdings')) {
+    if (!set.has('social_events')) {
+      stmts.push(
+        db.prepare('UPDATE social_gifts SET linked_precious_holding_id = NULL WHERE linked_precious_holding_id IS NOT NULL'),
+      );
+    }
     stmts.push(db.prepare('DELETE FROM precious_holdings'));
     clearedTables.push('precious_holdings');
+  }
+  if (set.has('social_events')) {
+    stmts.push(db.prepare('DELETE FROM social_gifts'));
+    stmts.push(db.prepare('DELETE FROM personal_events'));
+    stmts.push(db.prepare('DELETE FROM event_contacts'));
+    clearedTables.push('social_gifts', 'personal_events', 'event_contacts');
   }
   if (set.has('savings_books')) {
     stmts.push(db.prepare('DELETE FROM savings_books'));
@@ -397,6 +411,11 @@ export async function resetSelectedData(
     if (!set.has('precious_holdings')) {
       stmts.push(
         db.prepare('UPDATE precious_holdings SET linked_transaction_id = NULL WHERE linked_transaction_id IS NOT NULL'),
+      );
+    }
+    if (!set.has('social_events')) {
+      stmts.push(
+        db.prepare('UPDATE social_gifts SET linked_transaction_id = NULL WHERE linked_transaction_id IS NOT NULL'),
       );
     }
     if (!set.has('savings_books')) {

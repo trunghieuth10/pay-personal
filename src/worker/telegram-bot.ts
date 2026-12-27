@@ -1,4 +1,5 @@
 import { getCategoryBudgetSummary, getCategoryReport, listCategories, setTransactionCategory } from './categories-db';
+import { buildEventsTelegramDigestMessage } from './events-db';
 import {
   ALL_TELEGRAM_MENU_LABELS,
   buildTelegramQuickReplyMarkup,
@@ -6770,6 +6771,16 @@ export async function handleTelegramWebhookUpdate(
     const searchArg = rawText === '🪙 Vàng & Bạc' ? '' : rawText.replace(/^\/[a-z0-9_]+(?:@[a-z0-9_]+)?\s*/i, '').trim();
     const msg = await buildPreciousBotMessage(env.DB, env, origin, 'portfolio', searchArg || undefined);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'precious', msg.text, { reply_markup: msg.reply_markup });
+    return;
+  }
+
+  if (cmd === '/lich' || cmd === '/amlich' || cmd === '/sukien' || cmd === '/hieuhi' || cmd === '/events') {
+    const text = await buildEventsTelegramDigestMessage(env.DB, env);
+    await sendMenuAndReplaceOld(env.DB, token, chatId, 'events', text, {
+      reply_markup: {
+        inline_keyboard: [[{ text: '❌ Đóng', callback_data: 'ui:close' }]],
+      },
+    });
     return;
   }
 

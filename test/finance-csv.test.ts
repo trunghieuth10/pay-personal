@@ -14,9 +14,9 @@ import { isModuleEnabled, NEWLY_TOGGLEABLE_MODULE_IDS, TOGGLEABLE_MODULES } from
 import { ensureSchema, getSettings, updateSettings } from '../src/worker/db';
 
 describe('Finance CSV export/import & Sidebar module toggle rules', () => {
-  it('allows toggling all 14 non-settings modules off while keeping settings locked on', () => {
+  it('allows toggling all 15 non-settings modules off while keeping settings locked on', () => {
     const allIds = TOGGLEABLE_MODULES.map((m) => m.id);
-    expect(allIds.length).toBe(14);
+    expect(allIds.length).toBe(15);
     for (const id of allIds) {
       expect(isModuleEnabled([], id)).toBe(false);
       expect(isModuleEnabled([id], id)).toBe(true);

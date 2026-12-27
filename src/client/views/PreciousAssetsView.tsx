@@ -38,6 +38,7 @@ import {
   findMatchingPreciousQuote,
   normalizeViSearchText,
   reorderArray,
+  UNBRANDED_GOLD_PRESETS,
 } from '../../shared/precious-assets';
 import { api } from '../api';
 import { useSmoothListDrag } from '../hooks/useSmoothListDrag';
@@ -2580,6 +2581,12 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                       onChange={(e) => {
                         const code = e.target.value;
                         setHQuoteCode(code);
+                        const unbranded = UNBRANDED_GOLD_PRESETS.find((p) => p.code === code);
+                        if (unbranded) {
+                          setHBrandName(unbranded.name);
+                          setHUnit(unbranded.defaultUnit);
+                          return;
+                        }
                         const found = quoteMap.get(code);
                         if (found) {
                           setHBrandName(found.name);
@@ -2588,11 +2595,22 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                       }}
                     >
                       <option value="">-- Nhập thương hiệu tùy chọn --</option>
-                      {quotesForHoldingAsset.map((q) => (
-                        <option key={q.code} value={q.code}>
-                          {q.name} ({formatPriceNumber(q.sell_price, q.unit)})
-                        </option>
-                      ))}
+                      {hAssetType === 'gold' && (
+                        <optgroup label="Vàng không thương hiệu / Vàng tiệm">
+                          {UNBRANDED_GOLD_PRESETS.map((p) => (
+                            <option key={p.code} value={p.code}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Theo bảng giá thị trường">
+                        {quotesForHoldingAsset.map((q) => (
+                          <option key={q.code} value={q.code}>
+                            {q.name} ({formatPriceNumber(q.sell_price, q.unit)})
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </label>
 

@@ -6981,3 +6981,17 @@ dialog.modal-box > form > .modal-footer {
     white-space: normal;
   }
 }
+
+/* ─── Events & Lunar Calendar responsive month layout ───────────────────── */
+.events-month-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.95fr);
+  gap: 14px;
+}
+
+@media (max-width: 860px) {
+  .events-month-layout {
+    grid-template-columns: 1fr;
+  }
+}
+

@@ -89,6 +89,7 @@ export function buildDetailedHelpText(): string {
     '• <code>/the</code> (<i>/cards, /credit</i>) — Thẻ tín dụng, sao kê, trả góp & trả nợ',
     '• <code>/no</code> (<i>/vayno, /debts</i>) — Quản lý Vay / Nợ & ghi nhận thanh toán',
     '• <code>/vang</code> (<i>/giavang, /gold, /precious</i>) — Sổ Vàng, Bạc, Ngoại tệ & giá thị trường',
+    '• <code>/lich</code> (<i>/amlich, /sukien, /hieuhi</i>) — Lịch Âm Dương, sự kiện sắp tới & sổ Hiếu Hỉ',
     '',
     '<b>5. Thẻ phân loại, VietQR & Link thu tiền</b>',
     '• <code>/tag</code> (<i>/tags</i>) — Lọc GD theo thẻ · <code>/taothe &lt;tên&gt;</code> (<i>/newtag</i>) — Tạo thẻ mới',

@@ -1,0 +1,169 @@
+import {
+  convertTransactionToSocialGift,
+  createBatchSocialGifts,
+  createEventContact,
+  createPersonalEvent,
+  createSocialGift,
+  deleteEventContact,
+  deletePersonalEvent,
+  deleteSocialGift,
+  exportSocialGiftsCsv,
+  getEventsOverview,
+  getSocialGiftByTransactionId,
+  sendTestEventReminderTelegram,
+  updateEventContact,
+  updatePersonalEvent,
+  updateSocialGift,
+} from '../events-db';
+import type { Env } from '../env';
+
+export async function handleEventsRoutes(ctx: {
+  request: Request;
+  env: Env;
+  method: string;
+  path: string;
+  json: (data: unknown, status?: number) => Response;
+  readJsonBody: <T>(req: Request, maxBytes?: number) => Promise<T>;
+}): Promise<Response | null> {
+  const { request, env, method, path, json, readJsonBody } = ctx;
+
+  // Transaction ↔ Social Gift link routes
+  const txGiftGetMatch = path.match(/^\/api\/transactions\/(\d+)\/social-gift$/);
+  if (txGiftGetMatch && method === 'GET') {
+    const txId = Number(txGiftGetMatch[1]);
+    const gift = await getSocialGiftByTransactionId(env.DB, txId);
+    return json({ data: gift });
+  }
+  const txGiftConvertMatch = path.match(/^\/api\/transactions\/(\d+)\/to-social-gift$/);
+  if (txGiftConvertMatch && method === 'POST') {
+    const txId = Number(txGiftConvertMatch[1]);
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
+      const out = await convertTransactionToSocialGift(env.DB, txId, body as never);
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể liên kết giao dịch sang Sổ Hiếu Hỉ' }, 400);
+    }
+  }
+
+  if (!path.startsWith('/api/events')) return null;
+
+  if (path === '/api/events/overview' && method === 'GET') {
+    return json({ data: await getEventsOverview(env.DB, env) });
+  }
+
+  if (path === '/api/events/reminders/test' && method === 'POST') {
+    try {
+      const out = await sendTestEventReminderTelegram(env.DB, env);
+      return json({ data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Gửi nhắc thử thất bại' }, 400);
+    }
+  }
+
+  // Contacts
+  if (path === '/api/events/contacts' && method === 'POST') {
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
+      const created = await createEventContact(env.DB, body as never);
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể tạo hồ sơ liên hệ' }, 400);
+    }
+  }
+  const contactIdMatch = path.match(/^\/api\/events\/contacts\/(\d+)$/);
+  if (contactIdMatch) {
+    const id = Number(contactIdMatch[1]);
+    if (method === 'PUT') {
+      try {
+        const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
+        const updated = await updateEventContact(env.DB, id, body as never);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật liên hệ' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      await deleteEventContact(env.DB, id);
+      return json({ ok: true });
+    }
+  }
+
+  // Personal Events
+  if (path === '/api/events/items' && method === 'POST') {
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
+      const created = await createPersonalEvent(env.DB, body as never);
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể tạo sự kiện' }, 400);
+    }
+  }
+  const eventIdMatch = path.match(/^\/api\/events\/items\/(\d+)$/);
+  if (eventIdMatch) {
+    const id = Number(eventIdMatch[1]);
+    if (method === 'PUT') {
+      try {
+        const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
+        const updated = await updatePersonalEvent(env.DB, id, body as never);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật sự kiện' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      await deletePersonalEvent(env.DB, id);
+      return json({ ok: true });
+    }
+  }
+
+  // Social Gifts
+  if (path === '/api/events/gifts/export.csv' && method === 'GET') {
+    const csv = await exportSocialGiftsCsv(env.DB, env);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="so-hieu-hi-finmark.csv"',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+  if (path === '/api/events/gifts/batch' && method === 'POST') {
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request, 256 * 1024);
+      const out = await createBatchSocialGifts(env.DB, body as never);
+      return json({ data: out }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Nhập nhanh phong bì thất bại' }, 400);
+    }
+  }
+  if (path === '/api/events/gifts' && method === 'POST') {
+    try {
+      const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
+      const created = await createSocialGift(env.DB, body as never);
+      return json({ data: created }, 201);
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Không thể lưu mục hiếu hỉ' }, 400);
+    }
+  }
+  const giftIdMatch = path.match(/^\/api\/events\/gifts\/(\d+)$/);
+  if (giftIdMatch) {
+    const id = Number(giftIdMatch[1]);
+    if (method === 'PUT') {
+      try {
+        const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
+        const updated = await updateSocialGift(env.DB, id, body as never);
+        return json({ data: updated });
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : 'Không thể cập nhật mục hiếu hỉ' }, 400);
+      }
+    }
+    if (method === 'DELETE') {
+      await deleteSocialGift(env.DB, id);
+      return json({ ok: true });
+    }
+  }
+
+  return json({ error: 'Không tìm thấy endpoint sự kiện / hiếu hỉ' }, 404);
+}

@@ -104,6 +104,7 @@ export const ROLE_PRESETS: Record<UserRole, RolePreset> = {
       'transactions',
       'finance',
       'precious',
+      'events',
       'orders',
       'vietqr',
       'qrdisplay',
@@ -124,7 +125,7 @@ export const ROLE_PRESETS: Record<UserRole, RolePreset> = {
     label: USER_ROLE_LABELS.viewer,
     description: 'Chỉ xem tổng quan, sổ giao dịch và tài chính được phân quyền.',
     permissions: ['dashboard.view', 'balance.view', 'transactions.view', 'finance.view', 'orders.view'],
-    allowed_modules: ['dashboard', 'transactions', 'finance', 'precious', 'orders'],
+    allowed_modules: ['dashboard', 'transactions', 'finance', 'precious', 'events', 'orders'],
   },
 };
 
@@ -220,7 +221,7 @@ export function canAccessModule(
   // Also tie module visibility to basic view permission so sidebar matches server API enforcement
   if (moduleId === 'dashboard') return hasPermission(user, 'dashboard.view');
   if (moduleId === 'transactions') return hasPermission(user, 'transactions.view');
-  if (moduleId === 'finance' || moduleId === 'precious' || moduleId === 'debts' || moduleId === 'credit-cards' || moduleId === 'accounts' || moduleId === 'wallets' || moduleId === 'savings') {
+  if (moduleId === 'finance' || moduleId === 'precious' || moduleId === 'events' || moduleId === 'debts' || moduleId === 'credit-cards' || moduleId === 'accounts' || moduleId === 'wallets' || moduleId === 'savings') {
     return hasPermission(user, 'finance.view') || hasPermission(user, 'finance.manage');
   }
   if (moduleId === 'orders' || moduleId === 'vietqr' || moduleId === 'qrdisplay' || moduleId === 'billing' || moduleId === 'voice') {
@@ -312,7 +313,8 @@ export function resolveRoutePermission(method: string, path: string): Permission
     path.startsWith('/api/wallets') ||
     path.startsWith('/api/savings') ||
     path.startsWith('/api/debts') ||
-    path.startsWith('/api/precious')
+    path.startsWith('/api/precious') ||
+    path.startsWith('/api/events')
   ) {
     return isRead ? 'finance.view' : 'finance.manage';
   }

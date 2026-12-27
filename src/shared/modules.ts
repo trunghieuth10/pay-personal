@@ -3,6 +3,7 @@ export type ToggleableModuleId =
   | 'transactions'
   | 'finance'
   | 'precious'
+  | 'events'
   | 'orders'
   | 'vietqr'
   | 'qrdisplay'
@@ -65,6 +66,11 @@ export const TOGGLEABLE_MODULES: ToggleableModuleMeta[] = [
     id: 'precious',
     label: 'Sổ Vàng, Bạc & Ngoại tệ',
     description: 'Theo dõi tích lũy vàng, bạc, ngoại tệ và tỷ giá thời gian thực.',
+  },
+  {
+    id: 'events',
+    label: 'Hiếu Hỉ & Lịch Âm',
+    description: 'Sổ tiền mừng hiếu hỉ, quản lý sự kiện, lịch âm dương ngày/tháng/năm và nhắc giỗ Tết.',
   },
   {
     id: 'inbound',

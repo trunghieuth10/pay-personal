@@ -53,6 +53,144 @@ function normalizePreciousMatchText(raw: string): string {
     .trim();
 }
 
+export interface UnbrandedGoldPreset {
+  code: string;
+  name: string;
+  defaultUnit: string;
+  description: string;
+  /** Preferred quote codes ordered from best match to fallback */
+  preferredQuotes: readonly string[];
+  /** Fallback purity multiplier relative to 9999 ring gold if exact purity quote is absent */
+  purityMultiplier: number;
+}
+
+export const UNBRANDED_GOLD_PRESETS: readonly UnbrandedGoldPreset[] = [
+  {
+    code: 'UNBRANDED:GOLD_9999',
+    name: 'Vàng nhẫn trơn / Vàng ta 9999 (không thương hiệu)',
+    defaultUnit: 'chỉ',
+    description: 'Đối chiếu theo giá mua vào vàng nhẫn/nữ trang 9999 (không tính giá vàng miếng SJC 1L).',
+    preferredQuotes: ['GOLD:SJC_NT9999', 'SJ9999', 'PQHN24NTT', 'BT9999NTT', 'DOJINHTV'],
+    purityMultiplier: 1,
+  },
+  {
+    code: 'UNBRANDED:GOLD_24K',
+    name: 'Vàng 24K / 99% (tiệm vàng địa phương)',
+    defaultUnit: 'chỉ',
+    description: 'Đối chiếu theo giá nữ trang 99% hoặc 99% giá vàng nhẫn 9999.',
+    preferredQuotes: ['GOLD:SJC_NT99'],
+    purityMultiplier: 0.99,
+  },
+  {
+    code: 'UNBRANDED:GOLD_18K',
+    name: 'Vàng tây 18K / 750 (trang sức)',
+    defaultUnit: 'chỉ',
+    description: 'Đối chiếu theo giá nữ trang 75% hoặc 75% giá vàng nhẫn 9999.',
+    preferredQuotes: ['GOLD:SJC_NT75'],
+    purityMultiplier: 0.75,
+  },
+  {
+    code: 'UNBRANDED:GOLD_14K',
+    name: 'Vàng tây 14K / 585 (trang sức)',
+    defaultUnit: 'chỉ',
+    description: 'Quy đổi tham chiếu theo 58,5% giá vàng nhẫn 9999.',
+    preferredQuotes: [],
+    purityMultiplier: 0.585,
+  },
+  {
+    code: 'GOLD:MANUAL',
+    name: 'Vàng tự nhập / Kỷ niệm (giữ nguyên giá ghi nhận)',
+    defaultUnit: 'chỉ',
+    description: 'Không tự khớp theo tên thương hiệu; giữ nguyên đơn giá đã nhập.',
+    preferredQuotes: [],
+    purityMultiplier: 1,
+  },
+];
+
+const UNBRANDED_GOLD_PRESET_MAP = new Map<string, UnbrandedGoldPreset>(
+  UNBRANDED_GOLD_PRESETS.map((p) => [p.code, p]),
+);
+
+const RING_9999_BENCHMARK_CODES = [
+  'GOLD:SJC_NT9999',
+  'SJ9999',
+  'PQHN24NTT',
+  'BT9999NTT',
+  'DOJINHTV',
+] as const;
+
+export function isManualPreciousCode(quoteCode: string): boolean {
+  const code = String(quoteCode || '').trim().toUpperCase();
+  return code === 'GOLD:MANUAL' || code.startsWith('MANUAL:') || code.endsWith(':MANUAL');
+}
+
+export function isUnbrandedGoldCode(quoteCode: string): boolean {
+  const code = String(quoteCode || '').trim().toUpperCase();
+  return code.startsWith('UNBRANDED:GOLD_');
+}
+
+function getQuoteReferencePrice(q: PreciousQuoteRecord): number {
+  if (q.buy_price > 0) return q.buy_price;
+  if (q.sell_price > 0) return q.sell_price;
+  return 0;
+}
+
+export function resolveUnbrandedGoldUnitPrice(
+  quoteCode: string,
+  holdingUnit: string,
+  quotes: PreciousQuoteRecord[],
+): { unitPrice: number; benchmarkName: string; isEstimated: boolean } | null {
+  const code = String(quoteCode || '').trim().toUpperCase();
+  const preset = UNBRANDED_GOLD_PRESET_MAP.get(code);
+  if (!preset || !isUnbrandedGoldCode(code)) return null;
+
+  const quoteMap = new Map<string, PreciousQuoteRecord>();
+  for (const q of quotes) {
+    if (getQuoteReferencePrice(q) > 0) quoteMap.set(q.code, q);
+  }
+
+  for (const prefCode of preset.preferredQuotes) {
+    const q = quoteMap.get(prefCode);
+    if (q) {
+      const rawPrice = getQuoteReferencePrice(q);
+      const converted = convertPreciousUnitPrice(rawPrice, q.unit, holdingUnit);
+      if (converted > 0) {
+        return { unitPrice: Math.round(converted), benchmarkName: q.name, isEstimated: false };
+      }
+    }
+  }
+
+  // Fallback to 9999 ring/jewelry benchmark multiplied by purity ratio (never SJL1L10 bar)
+  let baseQuote: PreciousQuoteRecord | undefined;
+  for (const bCode of RING_9999_BENCHMARK_CODES) {
+    const q = quoteMap.get(bCode);
+    if (q) {
+      baseQuote = q;
+      break;
+    }
+  }
+  if (!baseQuote) {
+    baseQuote = quotes.find(
+      (q) =>
+        q.asset_type === 'gold' &&
+        getQuoteReferencePrice(q) > 0 &&
+        !q.code.includes('SJL') &&
+        (normalizePreciousMatchText(q.name).includes('nhan') ||
+          normalizePreciousMatchText(q.name).includes('9999') ||
+          normalizePreciousMatchText(q.name).includes('nu trang')),
+    );
+  }
+  if (!baseQuote) return null;
+
+  const convertedBase = convertPreciousUnitPrice(getQuoteReferencePrice(baseQuote), baseQuote.unit, holdingUnit);
+  if (convertedBase <= 0) return null;
+  return {
+    unitPrice: Math.round(convertedBase * preset.purityMultiplier),
+    benchmarkName: `${baseQuote.name}${preset.purityMultiplier !== 1 ? ` × ${Math.round(preset.purityMultiplier * 1000) / 10}%` : ''}`,
+    isEstimated: preset.purityMultiplier !== 1 || code !== 'UNBRANDED:GOLD_9999',
+  };
+}
+
 export function findMatchingPreciousQuote(
   quoteCode: string,
   brandName: string,
@@ -61,7 +199,29 @@ export function findMatchingPreciousQuote(
   quotes: PreciousQuoteRecord[],
 ): PreciousQuoteRecord | undefined {
   const code = String(quoteCode || '').trim();
-  if (code && !code.startsWith('MANUAL:')) {
+  if (isManualPreciousCode(code)) {
+    // Manual / unlinked entries must retain their user-entered unit_price instead of fuzzy-matching "Vàng"
+    return undefined;
+  }
+  if (isUnbrandedGoldCode(code)) {
+    const resolved = resolveUnbrandedGoldUnitPrice(code, 'chỉ', quotes);
+    if (!resolved) return undefined;
+    const preset = UNBRANDED_GOLD_PRESET_MAP.get(code.toUpperCase());
+    return {
+      code: code.toUpperCase(),
+      asset_type: 'gold',
+      name: preset?.name || 'Vàng không thương hiệu',
+      unit: 'chỉ',
+      buy_price: resolved.unitPrice,
+      sell_price: resolved.unitPrice,
+      change_buy: 0,
+      change_sell: 0,
+      source_name: resolved.benchmarkName,
+      is_manual: false,
+      updated_at: '',
+    };
+  }
+  if (code) {
     const exact = quoteMap.get(code);
     if (exact) return exact;
   }
@@ -97,7 +257,7 @@ export function findMatchingPreciousQuote(
     }
   }
 
-  if (normCode && !code.startsWith('MANUAL:')) {
+  if (normCode) {
     return sameAsset.find((q) => normalizePreciousMatchText(q.code) === normCode);
   }
   return undefined;
@@ -190,24 +350,31 @@ export function computePreciousSummary(
     totalQty += bucket.qty;
     totalCost += bucket.cost;
 
-    const quote = findMatchingPreciousQuote(
-      bucket.code,
-      bucket.brandName,
-      assetType,
-      quoteMap,
-      quotes,
-    );
-    // Valuation uses buy_price (giá đơn vị mua lại của khách) or falls back to avg cost
-    const rawUnitPrice =
-      quote && quote.buy_price > 0
-        ? quote.buy_price
-        : quote && quote.sell_price > 0
-          ? quote.sell_price
-          : 0;
-    const marketUnitPrice =
-      quote && rawUnitPrice > 0
-        ? convertPreciousUnitPrice(rawUnitPrice, quote.unit, bucket.unit)
-        : bucket.cost / bucket.qty;
+    let marketUnitPrice = bucket.cost / bucket.qty;
+    if (isUnbrandedGoldCode(bucket.code)) {
+      const resolved = resolveUnbrandedGoldUnitPrice(bucket.code, bucket.unit, quotes);
+      if (resolved && resolved.unitPrice > 0) {
+        marketUnitPrice = resolved.unitPrice;
+      }
+    } else {
+      const quote = findMatchingPreciousQuote(
+        bucket.code,
+        bucket.brandName,
+        assetType,
+        quoteMap,
+        quotes,
+      );
+      // Valuation uses buy_price (giá đơn vị mua lại của khách) or falls back to avg cost
+      const rawUnitPrice =
+        quote && quote.buy_price > 0
+          ? quote.buy_price
+          : quote && quote.sell_price > 0
+            ? quote.sell_price
+            : 0;
+      if (quote && rawUnitPrice > 0) {
+        marketUnitPrice = convertPreciousUnitPrice(rawUnitPrice, quote.unit, bucket.unit);
+      }
+    }
     currentValue += bucket.qty * marketUnitPrice;
   }
 

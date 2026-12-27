@@ -351,7 +351,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   await promise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-26-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-27-v1';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -591,7 +591,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       db.prepare('PRAGMA table_info(credit_card_installments)'),
       db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
       db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
-      db.prepare("SELECT key, value FROM settings WHERE key IN ('enabled_modules', 'modules_v2_migrated')"),
+      db.prepare("SELECT key, value FROM settings WHERE key IN ('enabled_modules', 'modules_v2_migrated', 'modules_events_v1_migrated')"),
     ]);
 
   const alterStmts: D1PreparedStatement[] = [];
@@ -772,6 +772,32 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       db
         .prepare(
           `INSERT INTO settings (key, value, updated_at) VALUES ('modules_v2_migrated', '1', ?)
+           ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
+        )
+        .bind(nowIso),
+    );
+  }
+  if (modRows.get('modules_events_v1_migrated') !== '1') {
+    const rawEnabled = modRows.get('enabled_modules');
+    if (rawEnabled && rawEnabled.trim()) {
+      const baseMods = modRows.get('modules_v2_migrated') !== '1'
+        ? [...normalizeEnabledModules(rawEnabled), ...NEWLY_TOGGLEABLE_MODULE_IDS]
+        : normalizeEnabledModules(rawEnabled);
+      const merged = normalizeEnabledModules([...baseMods, 'events']);
+      alterStmts.push(
+        db
+          .prepare(
+            `INSERT INTO settings (key, value, updated_at) VALUES ('enabled_modules', ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          )
+          .bind(JSON.stringify(merged), nowIso),
+      );
+      invalidateSettingsCache(db);
+    }
+    alterStmts.push(
+      db
+        .prepare(
+          `INSERT INTO settings (key, value, updated_at) VALUES ('modules_events_v1_migrated', '1', ?)
            ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
         )
         .bind(nowIso),
@@ -1398,6 +1424,8 @@ export async function getSettings(
       AI_PROMPT_DEFINITIONS.map((def) => [def.settingKey, sanitizeAiPromptByKey(def.key, map.get(def.settingKey))]),
     ) as Record<AiPromptSettingKey, string>),
     credit_card_reminder_time: map.get('credit_card_reminder_time') || '08:00',
+    event_reminder_enabled: map.get('event_reminder_enabled') !== 'false',
+    event_reminder_time: map.get('event_reminder_time') || '07:30',
     auto_create_credit_cards: map.get('auto_create_credit_cards') === 'true',
     search_debounce_ms: (() => {
       const raw = map.has('search_debounce_ms') ? Number(map.get('search_debounce_ms')) : 250;
@@ -1832,6 +1860,15 @@ export async function updateSettings(
     const hh = m ? Math.min(23, Math.max(0, Number(m[1]))) : 8;
     const mm = m ? Math.min(59, Math.max(0, Number(m[2]))) : 0;
     entries.push(['credit_card_reminder_time', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`]);
+  }
+  if (patch.event_reminder_enabled !== undefined) {
+    entries.push(['event_reminder_enabled', patch.event_reminder_enabled ? 'true' : 'false']);
+  }
+  if (patch.event_reminder_time !== undefined) {
+    const m = String(patch.event_reminder_time || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    const hh = m ? Math.min(23, Math.max(0, Number(m[1]))) : 7;
+    const mm = m ? Math.min(59, Math.max(0, Number(m[2]))) : 30;
+    entries.push(['event_reminder_time', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`]);
   }
   if (patch.auto_create_credit_cards !== undefined) {
     entries.push(['auto_create_credit_cards', patch.auto_create_credit_cards ? 'true' : 'false']);

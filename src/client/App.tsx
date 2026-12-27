@@ -27,6 +27,7 @@ import {
   FlaskConical,
   Wallet,
   Coins,
+  CalendarHeart,
   HelpCircle,
   PlusCircle,
   Camera,
@@ -96,6 +97,9 @@ const MobileQuickNavModal = lazy(() =>
 );
 const PreciousAssetsView = lazy(() =>
   import('./views/PreciousAssetsView').then((m) => ({ default: m.PreciousAssetsView })),
+);
+const EventsCalendarView = lazy(() =>
+  import('./views/EventsCalendarView').then((m) => ({ default: m.EventsCalendarView })),
 );
 const FinanceHubView = lazy(() =>
   import('./views/FinanceHubView').then((m) => ({ default: m.FinanceHubView })),
@@ -170,6 +174,7 @@ export type ActiveTab =
   | 'transactions'
   | 'finance'
   | 'precious'
+  | 'events'
   | 'debts'
   | 'credit-cards'
   | 'orders'
@@ -189,6 +194,7 @@ const VALID_TABS: readonly ActiveTab[] = [
   'transactions',
   'finance',
   'precious',
+  'events',
   'debts',
   'credit-cards',
   'orders',
@@ -209,6 +215,7 @@ const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   transactions: { label: 'Lịch sử giao dịch', shortDesc: 'Tra cứu tiền vào, tiền ra & xuất file CSV' },
   finance: { label: 'Tài chính & Ví', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   precious: { label: 'Sổ Vàng, Bạc & Ngoại tệ', shortDesc: 'Theo dõi tích lũy, bảng giá vàng bạc, tỷ giá & lời lãi theo thời gian thực' },
+  events: { label: 'Hiếu Hỉ & Lịch Âm', shortDesc: 'Sổ tiền mừng hiếu hỉ, quản lý sự kiện, nhắc giỗ Tết & lịch âm dương ngày/tháng/năm' },
   debts: { label: 'Tài chính & Ví', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   'credit-cards': { label: 'Tài chính & Ví', shortDesc: 'Quản lý tài khoản ngân hàng, thẻ tín dụng & sổ vay/nợ tập trung' },
   orders: { label: 'Link thu tiền', shortDesc: 'Gửi link cho khách & tự kiểm tra đủ, thiếu, dư tiền' },
@@ -936,6 +943,7 @@ function WorkspaceShell() {
     transactions: { key: 'transactions', label: 'Lịch sử giao dịch', icon: <ListOrdered size={16} strokeWidth={1.85} aria-hidden="true" /> },
     finance: { key: 'finance', label: 'Tài chính & Ví', icon: <Wallet size={16} strokeWidth={1.85} aria-hidden="true" /> },
     precious: { key: 'precious', label: 'Sổ Vàng & Bạc', icon: <Coins size={16} strokeWidth={1.85} aria-hidden="true" /> },
+    events: { key: 'events', label: 'Hiếu Hỉ & Lịch Âm', icon: <CalendarHeart size={16} strokeWidth={1.85} aria-hidden="true" /> },
     inbound: { key: 'inbound', label: 'Kết nối nhận tin', icon: <Inbox size={16} strokeWidth={1.85} aria-hidden="true" /> },
     parser: { key: 'parser', label: 'Universal Parser', icon: <FlaskConical size={16} strokeWidth={1.85} aria-hidden="true" /> },
     mailbox: { key: 'mailbox', label: 'Hộp thư đến', icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" /> },
@@ -1271,6 +1279,16 @@ function WorkspaceShell() {
               />
             )}
             {tab === 'precious' && <PreciousAssetsView refreshTrigger={refreshTick} />}
+            {tab === 'events' && (
+              <EventsCalendarView
+                refreshTrigger={refreshTick}
+                onInspectTransaction={(id) => setInspectTxId(id)}
+                onDataChanged={() => {
+                  setRefreshTick((n) => n + 1);
+                  setLastSyncClock(formatClock(new Date()));
+                }}
+              />
+            )}
             {(tab === 'finance' || tab === 'credit-cards' || tab === 'debts') && (
               <FinanceHubView
                 refreshTrigger={refreshTick}
@@ -1346,6 +1364,7 @@ function WorkspaceShell() {
           transactions: <ListOrdered size={18} strokeWidth={1.9} aria-hidden="true" />,
           finance: <Wallet size={18} strokeWidth={1.9} aria-hidden="true" />,
           precious: <Coins size={18} strokeWidth={1.9} aria-hidden="true" />,
+          events: <CalendarHeart size={18} strokeWidth={1.9} aria-hidden="true" />,
           orders: <Link2 size={18} strokeWidth={1.9} aria-hidden="true" />,
           vietqr: <QrCode size={18} strokeWidth={1.9} aria-hidden="true" />,
           qrdisplay: <Monitor size={18} strokeWidth={1.9} aria-hidden="true" />,

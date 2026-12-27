@@ -1,0 +1,907 @@
+import React, { useMemo, useState } from 'react';
+import { Download, ExternalLink, Pencil, Plus, Trash2, Zap } from 'lucide-react';
+import { formatSolarVi, getTodayVnIso } from '../../../shared/lunar-calendar';
+import { resolveUnbrandedGoldUnitPrice, UNBRANDED_GOLD_PRESETS } from '../../../shared/precious-assets';
+import {
+  formatGiftValueShort,
+  getFuneralCulturalNote,
+  GIFT_ATTENDANCE_LABELS,
+  GIFT_DIRECTION_LABELS,
+  GIFT_FORM_LABELS,
+  GIFT_RECIPROCITY_LABELS,
+  RELATION_GROUP_LABELS,
+  RELATION_GROUP_OPTIONS,
+  SOCIAL_EVENT_TYPE_COLORS,
+  SOCIAL_EVENT_TYPE_LABELS,
+  SOCIAL_EVENT_TYPE_OPTIONS,
+} from '../../../shared/social-events';
+import { formatVND } from '../../../shared/vietqr';
+import type {
+  BankAccountRecord,
+  BatchSocialGiftEnvelopeItem,
+  EventContactRecord,
+  EventContactSummary,
+  EventRelationGroup,
+  GiftAttendanceMode,
+  GiftDirection,
+  GiftFormKind,
+  GiftReciprocityType,
+  PersonalEventSummary,
+  PreciousQuoteRecord,
+  SocialEventType,
+  SocialGiftViewRecord,
+  WalletSummary,
+} from '../../../shared/types';
+import { api } from '../../api';
+import type { ToastTone } from '../Toast';
+
+interface SocialGiftsPanelProps {
+  contacts: EventContactSummary[];
+  events: PersonalEventSummary[];
+  gifts: SocialGiftViewRecord[];
+  quotes: PreciousQuoteRecord[];
+  wallets: WalletSummary[];
+  bankAccounts: BankAccountRecord[];
+  externalCreateDate?: string | null;
+  externalPresetContact?: { contact: EventContactRecord; direction: GiftDirection } | null;
+  externalBatchEvent?: PersonalEventSummary | null;
+  onClearExternalTrigger?: () => void;
+  onChanged: () => Promise<void> | void;
+  onInspectTransaction?: (id: number) => void;
+  notify: (msg: string, tone?: ToastTone) => void;
+}
+
+interface BatchRow {
+  key: string;
+  contact_name: string;
+  relation_group: EventRelationGroup;
+  gift_form: GiftFormKind;
+  amount_vnd: string;
+  asset_quantity: string;
+  note: string;
+}
+
+function makeBatchRow(idx: number): BatchRow {
+  return {
+    key: `r-${Date.now()}-${idx}`,
+    contact_name: '',
+    relation_group: 'friend',
+    gift_form: 'cash',
+    amount_vnd: '',
+    asset_quantity: '',
+    note: '',
+  };
+}
+
+export function SocialGiftsPanel({
+  contacts,
+  events,
+  gifts,
+  quotes,
+  wallets,
+  bankAccounts,
+  externalCreateDate,
+  externalPresetContact,
+  externalBatchEvent,
+  onClearExternalTrigger,
+  onChanged,
+  onInspectTransaction,
+  notify,
+}: SocialGiftsPanelProps) {
+  const todayIso = useMemo(() => getTodayVnIso(), []);
+  const [search, setSearch] = useState('');
+  const [dirFilter, setDirFilter] = useState<'all' | GiftDirection>('all');
+  const [recFilter, setRecFilter] = useState<'all' | GiftReciprocityType>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | SocialEventType>('all');
+  const [formFilter, setFormFilter] = useState<'all' | GiftFormKind>('all');
+
+  const [modalOpen, setModalOpen] = useState(Boolean(externalCreateDate || externalPresetContact));
+  const [editing, setEditing] = useState<SocialGiftViewRecord | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Batch modal
+  const [batchOpen, setBatchOpen] = useState(Boolean(externalBatchEvent));
+  const [batchEventId, setBatchEventId] = useState<string>(externalBatchEvent ? String(externalBatchEvent.id) : '');
+  const [batchEventType, setBatchEventType] = useState<SocialEventType>(externalBatchEvent?.event_type || 'wedding');
+  const [batchEventTitle, setBatchEventTitle] = useState(externalBatchEvent?.title || '');
+  const [batchDate, setBatchDate] = useState(externalBatchEvent?.next_solar_date || todayIso);
+  const [batchCreateTx, setBatchCreateTx] = useState(true);
+  const [batchExcludeReport, setBatchExcludeReport] = useState(true);
+  const [batchEndpoint, setBatchEndpoint] = useState<string>(() => {
+    const defCash = wallets.find((w) => !w.wallet.is_archived && w.wallet.wallet_type === 'cash');
+    return defCash ? `wallet:${defCash.wallet.id}` : '';
+  });
+  const [batchRows, setBatchRows] = useState<BatchRow[]>([makeBatchRow(1), makeBatchRow(2), makeBatchRow(3)]);
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  // Gift form state
+  const [direction, setDirection] = useState<GiftDirection>(externalPresetContact?.direction || 'given');
+  const [contactId, setContactId] = useState<string>(externalPresetContact ? String(externalPresetContact.contact.id) : '');
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactGroup, setNewContactGroup] = useState<EventRelationGroup>('friend');
+  const [newContactHouse, setNewContactHouse] = useState('');
+  const [eventId, setEventId] = useState('');
+  const [eventType, setEventType] = useState<SocialEventType>('wedding');
+  const [eventTitle, setEventTitle] = useState('');
+  const [reciprocity, setReciprocity] = useState<GiftReciprocityType>('initial');
+  const [replyToGiftId, setReplyToGiftId] = useState<string>('');
+  const [giftForm, setGiftForm] = useState<GiftFormKind>('cash');
+  const [amountVnd, setAmountVnd] = useState('');
+  const [assetQty, setAssetQty] = useState('1');
+  const [assetUnit, setAssetUnit] = useState('chỉ');
+  const [assetQuoteCode, setAssetQuoteCode] = useState('UNBRANDED:GOLD_9999');
+  const [assetLabel, setAssetLabel] = useState('Vàng nhẫn trơn 9999');
+  const [inKindDesc, setInKindDesc] = useState('');
+  const [attendance, setAttendance] = useState<GiftAttendanceMode>('attended');
+  const [proxyPerson, setProxyPerson] = useState('');
+  const [giftDate, setGiftDate] = useState(externalCreateDate || todayIso);
+  const [note, setNote] = useState('');
+  const [createTx, setCreateTx] = useState(true);
+  const [txEndpoint, setTxEndpoint] = useState<string>(() => {
+    const defCash = wallets.find((w) => !w.wallet.is_archived && w.wallet.wallet_type === 'cash');
+    return defCash ? `wallet:${defCash.wallet.id}` : '';
+  });
+  const [excludeReport, setExcludeReport] = useState(false);
+  const [syncPrecious, setSyncPrecious] = useState(true);
+
+  const activeWallets = useMemo(() => wallets.filter((w) => !w.wallet.is_archived), [wallets]);
+  const goldQuotes = useMemo(() => quotes.filter((q) => q.asset_type === 'gold'), [quotes]);
+  const silverQuotes = useMemo(() => quotes.filter((q) => q.asset_type === 'silver'), [quotes]);
+  const fxQuotes = useMemo(() => quotes.filter((q) => q.asset_type === 'fx'), [quotes]);
+
+  const selectedContactSummary = useMemo(
+    () => (contactId ? contacts.find((c) => c.contact.id === Number(contactId)) || null : null),
+    [contactId, contacts],
+  );
+
+  const openPriorGifts = useMemo(() => {
+    if (!selectedContactSummary) return [];
+    return direction === 'given'
+      ? selectedContactSummary.open_received_initial_gifts
+      : selectedContactSummary.open_given_initial_gifts;
+  }, [selectedContactSummary, direction]);
+
+  const selectedPriorGift = useMemo(
+    () => (replyToGiftId ? openPriorGifts.find((g) => g.id === Number(replyToGiftId)) || null : null),
+    [replyToGiftId, openPriorGifts],
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return gifts.filter((g) => {
+      if (dirFilter !== 'all' && g.direction !== dirFilter) return false;
+      if (recFilter !== 'all' && g.reciprocity_type !== recFilter) return false;
+      if (typeFilter !== 'all' && g.event_type !== typeFilter) return false;
+      if (formFilter !== 'all' && g.gift_form !== formFilter) return false;
+      if (q) {
+        const hay = `${g.contact_name} ${g.contact_household_note} ${g.event_title} ${g.in_kind_description} ${g.proxy_person} ${g.note}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [gifts, dirFilter, recFilter, typeFilter, formFilter, search]);
+
+  const openCreate = (presetDir: GiftDirection = 'given') => {
+    setEditing(null);
+    setDirection(presetDir);
+    setContactId('');
+    setNewContactName('');
+    setNewContactGroup('friend');
+    setNewContactHouse('');
+    setEventId('');
+    setEventType('wedding');
+    setEventTitle('');
+    setReciprocity('initial');
+    setReplyToGiftId('');
+    setGiftForm('cash');
+    setAmountVnd('');
+    setAssetQty('1');
+    setAssetUnit('chỉ');
+    setAssetQuoteCode('UNBRANDED:GOLD_9999');
+    setAssetLabel('Vàng nhẫn trơn 9999');
+    setInKindDesc('');
+    setAttendance('attended');
+    setProxyPerson('');
+    setGiftDate(todayIso);
+    setNote('');
+    setCreateTx(true);
+    setExcludeReport(presetDir === 'received');
+    const defCash = activeWallets.find((w) => w.wallet.wallet_type === 'cash' && w.wallet.is_default) || activeWallets[0];
+    setTxEndpoint(defCash ? `wallet:${defCash.wallet.id}` : '');
+    setSyncPrecious(true);
+    setModalOpen(true);
+  };
+
+  const openEdit = (g: SocialGiftViewRecord) => {
+    setEditing(g);
+    setDirection(g.direction);
+    setContactId(g.contact_id ? String(g.contact_id) : '');
+    setNewContactName('');
+    setEventId(g.event_id ? String(g.event_id) : '');
+    setEventType(g.event_type);
+    setEventTitle(g.event_title);
+    setReciprocity(g.reciprocity_type);
+    setReplyToGiftId(g.reply_to_gift_id ? String(g.reply_to_gift_id) : '');
+    setGiftForm(g.gift_form);
+    setAmountVnd(String(g.amount_vnd || ''));
+    setAssetQty(String(g.asset_quantity || 1));
+    setAssetUnit(g.asset_unit || 'chỉ');
+    setAssetQuoteCode(g.asset_quote_code || 'UNBRANDED:GOLD_9999');
+    setAssetLabel(g.asset_label || '');
+    setInKindDesc(g.in_kind_description || '');
+    setAttendance(g.attendance_mode);
+    setProxyPerson(g.proxy_person || '');
+    setGiftDate(g.gift_date);
+    setNote(g.note || '');
+    setCreateTx(false);
+    setSyncPrecious(false);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    onClearExternalTrigger?.();
+  };
+
+  const closeBatch = () => {
+    setBatchOpen(false);
+    onClearExternalTrigger?.();
+  };
+
+  const applyUnbrandedOrQuotePrice = (code: string, unit: string, qtyStr: string) => {
+    const qty = Number(qtyStr) || 1;
+    if (code.startsWith('UNBRANDED:GOLD_')) {
+      const r = resolveUnbrandedGoldUnitPrice(code, unit, quotes);
+      if (r && r.unitPrice > 0) setAmountVnd(String(Math.round(r.unitPrice * qty)));
+      return;
+    }
+    const q = quotes.find((x) => x.code === code);
+    if (q) {
+      const p = q.buy_price > 0 ? q.buy_price : q.sell_price;
+      if (p > 0) setAmountVnd(String(Math.round(p * qty)));
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedVnd = Math.max(0, Number(String(amountVnd).replace(/[^\d]/g, '')) || 0);
+    const isPrecious = giftForm === 'gold' || giftForm === 'silver' || giftForm === 'fx';
+    if (!isPrecious && giftForm !== 'in_kind' && parsedVnd <= 0) {
+      notify('Vui lòng nhập số tiền lớn hơn 0', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const walletId = txEndpoint.startsWith('wallet:') ? Number(txEndpoint.slice(7)) : null;
+      const bankAccountId = txEndpoint.startsWith('bank:') ? Number(txEndpoint.slice(5)) : null;
+      const payload = {
+        contact_id: contactId ? Number(contactId) : null,
+        new_contact_name: !contactId ? newContactName.trim() : undefined,
+        new_contact_relation_group: !contactId ? newContactGroup : undefined,
+        new_contact_household_note: !contactId ? newContactHouse.trim() : undefined,
+        event_id: eventId ? Number(eventId) : null,
+        event_type: eventType,
+        event_title: eventTitle.trim() || SOCIAL_EVENT_TYPE_LABELS[eventType],
+        direction,
+        reciprocity_type: reciprocity,
+        reply_to_gift_id: replyToGiftId ? Number(replyToGiftId) : null,
+        gift_form: giftForm,
+        amount_vnd: parsedVnd,
+        asset_quantity: isPrecious ? Number(assetQty) || 0 : null,
+        asset_unit: isPrecious ? assetUnit.trim() || 'chỉ' : null,
+        asset_quote_code: isPrecious ? assetQuoteCode : null,
+        asset_label: isPrecious ? assetLabel.trim() : null,
+        in_kind_description: giftForm === 'in_kind' ? inKindDesc.trim() : '',
+        attendance_mode: attendance,
+        proxy_person: attendance === 'proxy' ? proxyPerson.trim() : '',
+        gift_date: giftDate,
+        note: note.trim(),
+        create_transaction: !editing && createTx && (giftForm === 'cash' || giftForm === 'transfer'),
+        wallet_id: walletId,
+        bank_account_id: bankAccountId,
+        exclude_from_report: excludeReport,
+        sync_precious_holding: !editing && syncPrecious && isPrecious,
+      };
+      if (editing) {
+        await api.updateSocialGift(editing.id, payload);
+        notify('Đã cập nhật sổ Hiếu Hỉ');
+      } else {
+        await api.createSocialGift(payload);
+        notify('Đã ghi sổ Hiếu Hỉ');
+      }
+      closeModal();
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu thất bại', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (g: SocialGiftViewRecord) => {
+    if (!window.confirm(`Xoá mục "${g.contact_name} - ${formatGiftValueShort(g)}"?`)) return;
+    try {
+      await api.deleteSocialGift(g.id);
+      notify('Đã xoá mục ghi sổ');
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Xoá thất bại', 'error');
+    }
+  };
+
+  const handleSaveBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const items: BatchSocialGiftEnvelopeItem[] = batchRows
+      .filter((r) => r.contact_name.trim())
+      .map((r) => ({
+        contact_name: r.contact_name.trim(),
+        relation_group: r.relation_group,
+        gift_form: r.gift_form,
+        amount_vnd: Math.max(0, Number(r.amount_vnd.replace(/[^\d]/g, '')) || 0),
+        asset_quantity:
+          r.gift_form === 'gold' || r.gift_form === 'silver' || r.gift_form === 'fx'
+            ? Number(r.asset_quantity) || 0
+            : null,
+        asset_unit: r.gift_form === 'gold' ? 'chỉ' : r.gift_form === 'silver' ? 'lượng' : r.gift_form === 'fx' ? 'USD' : null,
+        asset_quote_code: r.gift_form === 'gold' ? 'UNBRANDED:GOLD_9999' : null,
+        note: r.note.trim(),
+      }));
+    if (items.length === 0) {
+      notify('Vui lòng nhập ít nhất 1 phong bì', 'error');
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      const walletId = batchEndpoint.startsWith('wallet:') ? Number(batchEndpoint.slice(7)) : null;
+      const bankAccountId = batchEndpoint.startsWith('bank:') ? Number(batchEndpoint.slice(5)) : null;
+      const res = await api.createBatchSocialGifts({
+        event_id: batchEventId ? Number(batchEventId) : null,
+        event_type: batchEventType,
+        event_title: batchEventTitle.trim() || SOCIAL_EVENT_TYPE_LABELS[batchEventType],
+        direction: 'received',
+        gift_date: batchDate,
+        items,
+        create_summary_transaction: batchCreateTx,
+        wallet_id: walletId,
+        bank_account_id: bankAccountId,
+        exclude_from_report: batchExcludeReport,
+        sync_precious_holdings: true,
+      });
+      notify(`Đã lưu ${res.data.created_count} phong bì (${formatVND(res.data.total_amount_vnd)})`);
+      setBatchRows([makeBatchRow(1), makeBatchRow(2), makeBatchRow(3)]);
+      closeBatch();
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu lô phong bì thất bại', 'error');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const batchTotal = batchRows.reduce((s, r) => s + (Number(r.amount_vnd.replace(/[^\d]/g, '')) || 0), 0);
+  const funeralNote = getFuneralCulturalNote(eventType);
+  const enteredVndNum = Number(String(amountVnd).replace(/[^\d]/g, '')) || 0;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Filters & Actions */}
+      <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <input
+          className="input"
+          style={{ flex: '1 1 180px', minWidth: 150 }}
+          placeholder="Tìm tên người mừng, sự kiện, người cầm hộ..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select className="select" value={dirFilter} onChange={(e) => setDirFilter(e.target.value as 'all' | GiftDirection)}>
+          <option value="all">Đi &amp; Nhận</option>
+          <option value="given">Mình đi</option>
+          <option value="received">Mình nhận</option>
+        </select>
+        <select className="select" value={recFilter} onChange={(e) => setRecFilter(e.target.value as 'all' | GiftReciprocityType)}>
+          <option value="all">Mọi tính chất</option>
+          {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
+            <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
+          ))}
+        </select>
+        <select className="select" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'all' | SocialEventType)}>
+          <option value="all">Mọi loại dịp</option>
+          {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </select>
+        <select className="select" value={formFilter} onChange={(e) => setFormFilter(e.target.value as 'all' | GiftFormKind)}>
+          <option value="all">Mọi hình thức</option>
+          {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
+            <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
+          ))}
+        </select>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+          <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm">
+            <Download size={13} />
+            <span>CSV</span>
+          </a>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBatchOpen(true)}>
+            <Zap size={13} />
+            <span>Kiểm phong bì nhanh</span>
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreate('given')}>
+            <Plus size={14} />
+            <span>Ghi mới</span>
+          </button>
+        </div>
+      </div>
+
+      {/* List */}
+      {filtered.length === 0 ? (
+        <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-secondary)', fontSize: '13.5px' }}>
+          Chưa có mục nào trong sổ Hiếu Hỉ phù hợp bộ lọc.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {filtered.map((g) => (
+            <div
+              key={g.id}
+              className="card"
+              style={{
+                padding: '12px 14px',
+                borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[g.event_type]}`,
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 10,
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div style={{ minWidth: 200, flex: '1 1 260px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: '14.5px' }}>{g.contact_name}</strong>
+                  {g.contact_relation_group && (
+                    <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+                      ({RELATION_GROUP_LABELS[g.contact_relation_group]})
+                    </span>
+                  )}
+                  <span className={`badge ${g.direction === 'received' ? 'badge-success' : 'badge-warn'}`}>
+                    {GIFT_DIRECTION_LABELS[g.direction]}
+                  </span>
+                  <span className="badge">{GIFT_RECIPROCITY_LABELS[g.reciprocity_type]}</span>
+                </div>
+                <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', marginTop: 3 }}>
+                  {g.event_title || SOCIAL_EVENT_TYPE_LABELS[g.event_type]} · {formatSolarVi(g.gift_date)} ({g.lunar_date_label}) · {GIFT_FORM_LABELS[g.gift_form]}
+                  {g.attendance_mode === 'proxy' && g.proxy_person ? ` · Gửi qua ${g.proxy_person}` : ''}
+                </div>
+                {g.reply_to_summary && (
+                  <div style={{ fontSize: '12px', color: 'var(--accent, #0f766e)', marginTop: 2 }}>
+                    ↪ Đáp lại: {g.reply_to_summary}
+                    {g.base_return_vnd !== null && g.extra_topup_vnd !== null && (
+                      <> — <strong>Đáp gốc {formatVND(g.base_return_vnd)}</strong> + <strong>Đi thêm {formatVND(g.extra_topup_vnd)}</strong></>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ textAlign: 'right' }}>
+                  <div className="mono" style={{ fontWeight: 700, fontSize: '14.5px', color: g.direction === 'received' ? '#059669' : 'var(--ink-primary)' }}>
+                    {g.direction === 'received' ? '+' : '-'}{formatGiftValueShort(g)}
+                  </div>
+                  {g.asset_revalued && (
+                    <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+                      ≈ {formatVND(g.current_estimated_vnd)} hôm nay
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {g.linked_transaction_id && onInspectTransaction && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title={`Xem GD #${g.linked_transaction_id}`}
+                      onClick={() => onInspectTransaction(g.linked_transaction_id!)}
+                    >
+                      <ExternalLink size={14} />
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(g)}>
+                    <Pencil size={14} />
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDelete(g)}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Smart Gift Modal */}
+      {modalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && closeModal()}>
+          <div className="modal" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <strong>{editing ? 'Chỉnh sửa mục Hiếu Hỉ' : 'Ghi sổ Hiếu Hỉ / Tiền mừng'}</strong>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={closeModal}>Đóng</button>
+            </div>
+            <form onSubmit={(e) => void handleSave(e)} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className={`btn btn-sm ${direction === 'given' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setDirection('given'); setExcludeReport(false); }}>
+                  Mình đi mừng / viếng
+                </button>
+                <button type="button" className={`btn btn-sm ${direction === 'received' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setDirection('received'); setExcludeReport(true); }}>
+                  Mình nhận mừng / viếng
+                </button>
+              </div>
+
+              <label className="field">
+                <span className="field-label">Chọn người / hộ gia đình đã có</span>
+                <select className="select" value={contactId} onChange={(e) => {
+                  setContactId(e.target.value);
+                  const found = contacts.find((c) => c.contact.id === Number(e.target.value));
+                  if (found) {
+                    const opp = direction === 'given' ? found.open_received_initial_gifts : found.open_given_initial_gifts;
+                    if (opp.length > 0) {
+                      setReciprocity('return');
+                      setReplyToGiftId(String(opp[0].id));
+                    }
+                  }
+                }}>
+                  <option value="">— Tạo nhanh người mới bên dưới —</option>
+                  {contacts.map((cs) => (
+                    <option key={cs.contact.id} value={cs.contact.id}>
+                      {cs.contact.name} ({RELATION_GROUP_LABELS[cs.contact.relation_group]}){cs.contact.household_note ? ` · ${cs.contact.household_note}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {!contactId && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 8 }}>
+                  <input className="input" required placeholder="Tên người / hộ gia đình *" value={newContactName} onChange={(e) => setNewContactName(e.target.value)} />
+                  <select className="select" value={newContactGroup} onChange={(e) => setNewContactGroup(e.target.value as EventRelationGroup)}>
+                    {RELATION_GROUP_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                  <input className="input" style={{ gridColumn: '1 / -1' }} placeholder="Ghi chú nhận diện hộ gia đình (tuỳ chọn)" value={newContactHouse} onChange={(e) => setNewContactHouse(e.target.value)} />
+                </div>
+              )}
+
+              {/* Cultural Reciprocity Assistant */}
+              {selectedContactSummary && openPriorGifts.length > 0 && (
+                <div style={{ padding: 10, borderRadius: 10, background: 'rgba(15, 118, 110, 0.08)', border: '1px solid rgba(15, 118, 110, 0.25)', fontSize: '12.5px' }}>
+                  <div style={{ fontWeight: 700, marginBottom: 4 }}>Trợ lý đối ứng phong tục</div>
+                  <div>
+                    Phát hiện <strong>{openPriorGifts.length}</strong> lần đi trước chưa đáp lễ:
+                  </div>
+                  <select
+                    className="select"
+                    style={{ marginTop: 6, width: '100%' }}
+                    value={replyToGiftId}
+                    onChange={(e) => {
+                      setReplyToGiftId(e.target.value);
+                      if (e.target.value) setReciprocity('return');
+                    }}
+                  >
+                    <option value="">— Không ghép đáp lễ —</option>
+                    {openPriorGifts.map((pg) => (
+                      <option key={pg.id} value={pg.id}>
+                        {pg.event_title || SOCIAL_EVENT_TYPE_LABELS[pg.event_type]} · {formatGiftValueShort(pg)} ({formatSolarVi(pg.gift_date)})
+                        {pg.asset_revalued ? ` ≈ ${formatVND(pg.current_estimated_vnd)} nay` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedPriorGift && enteredVndNum > 0 && (
+                    <div style={{ marginTop: 6, color: 'var(--accent, #0f766e)' }}>
+                      Tách nghĩa tình: <strong>Đáp lễ gốc {formatVND(Math.min(enteredVndNum, selectedPriorGift.current_estimated_vnd))}</strong>
+                      {' · '}<strong>Đi thêm {formatVND(Math.max(0, enteredVndNum - selectedPriorGift.current_estimated_vnd))}</strong>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {funeralNote && (
+                <div style={{ padding: 8, borderRadius: 8, background: 'var(--surface-elevated)', fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                  🕊 {funeralNote}
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <label className="field">
+                  <span className="field-label">Loại dịp</span>
+                  <select className="select" value={eventType} onChange={(e) => setEventType(e.target.value as SocialEventType)}>
+                    {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Tính chất đối ứng</span>
+                  <select className="select" value={reciprocity} onChange={(e) => setReciprocity(e.target.value as GiftReciprocityType)}>
+                    {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
+                      <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Gắn vào sự kiện (tuỳ chọn)</span>
+                  <select className="select" value={eventId} onChange={(e) => {
+                    setEventId(e.target.value);
+                    const ev = events.find((x) => x.id === Number(e.target.value));
+                    if (ev) {
+                      setEventType(ev.event_type);
+                      if (!eventTitle) setEventTitle(ev.title);
+                    }
+                  }}>
+                    <option value="">— Không gắn —</option>
+                    {events.filter((x) => !x.is_archived).map((ev) => (
+                      <option key={ev.id} value={ev.id}>{ev.title}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Ngày ghi nhận</span>
+                  <input type="date" className="input" value={giftDate} onChange={(e) => setGiftDate(e.target.value)} />
+                </label>
+              </div>
+
+              <label className="field">
+                <span className="field-label">Tên sự kiện / Dịp cụ thể</span>
+                <input className="input" value={eventTitle} onChange={(e) => setEventTitle(e.target.value)} placeholder="VD: Đám cưới anh Nam, Đầy tháng bé Bống..." />
+              </label>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <label className="field">
+                  <span className="field-label">Hình thức mừng / viếng</span>
+                  <select className="select" value={giftForm} onChange={(e) => {
+                    const next = e.target.value as GiftFormKind;
+                    setGiftForm(next);
+                    if (next === 'gold') {
+                      setAssetUnit('chỉ');
+                      setAssetQuoteCode('UNBRANDED:GOLD_9999');
+                      setAssetLabel('Vàng nhẫn trơn 9999');
+                    } else if (next === 'silver') {
+                      setAssetUnit('lượng');
+                      setAssetQuoteCode(silverQuotes[0]?.code || 'MANUAL:SILVER');
+                      setAssetLabel(silverQuotes[0]?.name || 'Bạc tích lũy');
+                    } else if (next === 'fx') {
+                      setAssetUnit('USD');
+                      setAssetQuoteCode(fxQuotes[0]?.code || 'FX:USD');
+                      setAssetLabel('Ngoại tệ');
+                    }
+                  }}>
+                    {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
+                      <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Cách đi</span>
+                  <select className="select" value={attendance} onChange={(e) => setAttendance(e.target.value as GiftAttendanceMode)}>
+                    {(Object.keys(GIFT_ATTENDANCE_LABELS) as GiftAttendanceMode[]).map((k) => (
+                      <option key={k} value={k}>{GIFT_ATTENDANCE_LABELS[k]}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {attendance === 'proxy' && (
+                <input className="input" placeholder="Gửi nhờ qua ai? (VD: Anh Hùng cầm hộ)" value={proxyPerson} onChange={(e) => setProxyPerson(e.target.value)} />
+              )}
+
+              {(giftForm === 'gold' || giftForm === 'silver' || giftForm === 'fx') && (
+                <div style={{ padding: 10, borderRadius: 10, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label className="field">
+                    <span className="field-label">Loại tài sản / Đối chiếu giá (hỗ trợ vàng không thương hiệu)</span>
+                    <select
+                      className="select"
+                      value={assetQuoteCode}
+                      onChange={(e) => {
+                        const code = e.target.value;
+                        setAssetQuoteCode(code);
+                        const unbranded = UNBRANDED_GOLD_PRESETS.find((p) => p.code === code);
+                        if (unbranded) {
+                          setAssetLabel(unbranded.name);
+                          setAssetUnit(unbranded.defaultUnit);
+                        } else {
+                          const q = quotes.find((x) => x.code === code);
+                          if (q) {
+                            setAssetLabel(q.name);
+                            setAssetUnit(q.unit === 'VND' ? q.code.replace('FX:', '') : q.unit);
+                          }
+                        }
+                        applyUnbrandedOrQuotePrice(code, assetUnit, assetQty);
+                      }}
+                    >
+                      {giftForm === 'gold' && (
+                        <optgroup label="Vàng không thương hiệu / Vàng tiệm">
+                          {UNBRANDED_GOLD_PRESETS.map((p) => (
+                            <option key={p.code} value={p.code}>{p.name}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label="Theo bảng giá thị trường">
+                        {(giftForm === 'gold' ? goldQuotes : giftForm === 'silver' ? silverQuotes : fxQuotes).map((q) => (
+                          <option key={q.code} value={q.code}>{q.name}</option>
+                        ))}
+                      </optgroup>
+                    </select>
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <input type="number" step="any" min="0.0001" className="input mono" placeholder="Số lượng" value={assetQty} onChange={(e) => {
+                      setAssetQty(e.target.value);
+                      applyUnbrandedOrQuotePrice(assetQuoteCode, assetUnit, e.target.value);
+                    }} />
+                    <input className="input" placeholder="Đơn vị (chỉ, lượng, USD...)" value={assetUnit} onChange={(e) => setAssetUnit(e.target.value)} />
+                  </div>
+                  {!editing && (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px' }}>
+                      <input type="checkbox" checked={syncPrecious} onChange={(e) => setSyncPrecious(e.target.checked)} />
+                      <span>Đồng bộ cộng/trừ vào Sổ Vàng, Bạc &amp; Ngoại tệ</span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {giftForm === 'in_kind' && (
+                <input className="input" placeholder="Mô tả quà (VD: Tranh gỗ, rượu vang, bộ ấm chén...)" value={inKindDesc} onChange={(e) => setInKindDesc(e.target.value)} />
+              )}
+
+              <label className="field">
+                <span className="field-label">
+                  {giftForm === 'in_kind' ? 'Giá trị quy đổi ước tính (VNĐ)' : 'Số tiền ghi nhận (VNĐ)'}
+                </span>
+                <input type="number" min={0} className="input mono" placeholder="VD: 500000" value={amountVnd} onChange={(e) => setAmountVnd(e.target.value)} />
+              </label>
+
+              {!editing && (giftForm === 'cash' || giftForm === 'transfer') && (
+                <div style={{ padding: 10, borderRadius: 10, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px', fontWeight: 600 }}>
+                    <input type="checkbox" checked={createTx} onChange={(e) => setCreateTx(e.target.checked)} />
+                    <span>Tự tạo giao dịch thu/chi tương ứng</span>
+                  </label>
+                  {createTx && (
+                    <>
+                      <select className="select" value={txEndpoint} onChange={(e) => setTxEndpoint(e.target.value)}>
+                        <option value="">Ví tiền mặt mặc định</option>
+                        {activeWallets.length > 0 && (
+                          <optgroup label="Ví &amp; Quỹ">
+                            {activeWallets.map((w) => (
+                              <option key={`wallet:${w.wallet.id}`} value={`wallet:${w.wallet.id}`}>
+                                {w.wallet.name} ({formatVND(w.current_balance)})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {bankAccounts.length > 0 && (
+                          <optgroup label="Tài khoản ngân hàng">
+                            {bankAccounts.map((a) => (
+                              <option key={`bank:${a.id}`} value={`bank:${a.id}`}>
+                                {a.bank_name} · {a.account_number}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12px' }}>
+                        <input type="checkbox" checked={excludeReport} onChange={(e) => setExcludeReport(e.target.checked)} />
+                        <span>Ẩn khỏi báo cáo thu chi thường kỳ (tránh phồng ảo thu nhập)</span>
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <textarea className="input" rows={2} placeholder="Ghi chú thêm (tuỳ chọn)" value={note} onChange={(e) => setNote(e.target.value)} />
+
+              <div className="modal-footer" style={{ padding: 0, marginTop: 6 }}>
+                <button type="button" className="btn btn-secondary" onClick={closeModal} disabled={busy}>Huỷ</button>
+                <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Đang lưu...' : 'Lưu ghi nhận'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Envelope Modal */}
+      {batchOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !batchBusy && closeBatch()}>
+          <div className="modal" style={{ maxWidth: 740 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <strong>⚡ Kiểm phong bì nhanh (nhập hàng loạt)</strong>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={closeBatch}>Đóng</button>
+            </div>
+            <form onSubmit={(e) => void handleSaveBatch(e)} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+                <select className="select" value={batchEventId} onChange={(e) => {
+                  setBatchEventId(e.target.value);
+                  const ev = events.find((x) => x.id === Number(e.target.value));
+                  if (ev) {
+                    setBatchEventType(ev.event_type);
+                    setBatchEventTitle(ev.title);
+                  }
+                }}>
+                  <option value="">— Không gắn sự kiện —</option>
+                  {events.filter((x) => !x.is_archived).map((ev) => (
+                    <option key={ev.id} value={ev.id}>{ev.title}</option>
+                  ))}
+                </select>
+                <input className="input" placeholder="Tên dịp (VD: Đám cưới nhà mình)" value={batchEventTitle} onChange={(e) => setBatchEventTitle(e.target.value)} />
+                <input type="date" className="input" value={batchDate} onChange={(e) => setBatchDate(e.target.value)} />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto', overflowX: 'auto' }}>
+                {batchRows.map((row, idx) => (
+                  <div key={row.key} style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 0.9fr 1fr auto', gap: 6, alignItems: 'center', minWidth: 500 }}>
+                    <input
+                      className="input"
+                      placeholder={`Khách #${idx + 1}`}
+                      value={row.contact_name}
+                      onChange={(e) => setBatchRows((prev) => prev.map((x) => x.key === row.key ? { ...x, contact_name: e.target.value } : x))}
+                    />
+                    <select
+                      className="select"
+                      value={row.relation_group}
+                      onChange={(e) => setBatchRows((prev) => prev.map((x) => x.key === row.key ? { ...x, relation_group: e.target.value as EventRelationGroup } : x))}
+                    >
+                      {RELATION_GROUP_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                    <select
+                      className="select"
+                      value={row.gift_form}
+                      onChange={(e) => setBatchRows((prev) => prev.map((x) => x.key === row.key ? { ...x, gift_form: e.target.value as GiftFormKind } : x))}
+                    >
+                      <option value="cash">TM</option>
+                      <option value="transfer">CK</option>
+                      <option value="gold">Vàng</option>
+                    </select>
+                    <input
+                      type="number"
+                      className="input mono"
+                      placeholder="Số tiền VNĐ"
+                      value={row.amount_vnd}
+                      onChange={(e) => setBatchRows((prev) => prev.map((x) => x.key === row.key ? { ...x, amount_vnd: e.target.value } : x))}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setBatchRows((prev) => prev.length > 1 ? prev.filter((x) => x.key !== row.key) : prev)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBatchRows((prev) => [...prev, makeBatchRow(prev.length + 1)])}>
+                  + Thêm dòng
+                </button>
+                <div style={{ fontSize: '13.5px' }}>
+                  Tổng tiền đang nhập: <strong className="mono">{formatVND(batchTotal)}</strong>
+                </div>
+              </div>
+
+              <div style={{ padding: 10, borderRadius: 10, background: 'var(--surface-elevated)', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px' }}>
+                  <input type="checkbox" checked={batchCreateTx} onChange={(e) => setBatchCreateTx(e.target.checked)} />
+                  <span>Ghi 1 giao dịch tổng vào ví / TK:</span>
+                </label>
+                <select className="select" value={batchEndpoint} onChange={(e) => setBatchEndpoint(e.target.value)}>
+                  <option value="">Ví tiền mặt mặc định</option>
+                  {activeWallets.map((w) => <option key={`w:${w.wallet.id}`} value={`wallet:${w.wallet.id}`}>{w.wallet.name}</option>)}
+                  {bankAccounts.map((a) => <option key={`b:${a.id}`} value={`bank:${a.id}`}>{a.bank_name} · {a.account_number}</option>)}
+                </select>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12px' }}>
+                  <input type="checkbox" checked={batchExcludeReport} onChange={(e) => setBatchExcludeReport(e.target.checked)} />
+                  <span>Ẩn khỏi báo cáo thu nhập tháng</span>
+                </label>
+              </div>
+
+              <div className="modal-footer" style={{ padding: 0, marginTop: 4 }}>
+                <button type="button" className="btn btn-secondary" onClick={closeBatch} disabled={batchBusy}>Huỷ</button>
+                <button type="submit" className="btn btn-primary" disabled={batchBusy}>{batchBusy ? 'Đang lưu...' : 'Lưu toàn bộ phong bì'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

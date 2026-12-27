@@ -513,6 +513,8 @@ export interface AppSettings {
   ai_mcp_shop_setup_prompt?: string;
   ai_mcp_regex_iphone_prompt?: string;
   credit_card_reminder_time?: string;
+  event_reminder_enabled?: boolean;
+  event_reminder_time?: string;
   auto_create_credit_cards?: boolean;
   search_debounce_ms?: number;
   dedupe_window_seconds?: number;
@@ -1487,3 +1489,279 @@ export interface CategoryReportResult {
   grand_total: number;
   groups: CategoryReportGroup[];
 }
+
+// --- Sổ Hiếu Hỉ, Quản lý Sự kiện & Lịch Âm Dương ---
+
+export type EventRelationGroup =
+  | 'family_paternal'
+  | 'family_maternal'
+  | 'relative'
+  | 'friend'
+  | 'colleague'
+  | 'neighbor'
+  | 'partner'
+  | 'other';
+
+export type SocialEventType =
+  | 'wedding'
+  | 'funeral'
+  | 'death_anniversary'
+  | 'tet'
+  | 'birthday'
+  | 'baby'
+  | 'housewarming'
+  | 'longevity'
+  | 'sickness'
+  | 'anniversary'
+  | 'personal'
+  | 'other';
+
+export type CalendarKind = 'solar' | 'lunar';
+
+export type EventRecurrenceKind =
+  | 'none'
+  | 'yearly_lunar'
+  | 'yearly_solar'
+  | 'monthly_lunar';
+
+export type GiftDirection = 'given' | 'received';
+
+export type GiftReciprocityType = 'initial' | 'return' | 'extra' | 'one_way';
+
+export type GiftFormKind = 'cash' | 'transfer' | 'gold' | 'silver' | 'fx' | 'in_kind';
+
+export type GiftAttendanceMode = 'attended' | 'transfer' | 'proxy';
+
+export type ContactReciprocityStatus =
+  | 'waiting_us'
+  | 'waiting_them'
+  | 'balanced'
+  | 'one_way'
+  | 'none';
+
+export interface EventContactRecord {
+  id: number;
+  name: string;
+  relation_group: EventRelationGroup;
+  household_note: string;
+  phone: string;
+  address: string;
+  note: string;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PersonalEventRecord {
+  id: number;
+  title: string;
+  event_type: SocialEventType;
+  calendar_type: CalendarKind;
+  solar_date: string | null;
+  lunar_day: number | null;
+  lunar_month: number | null;
+  lunar_year: number | null;
+  lunar_is_leap: boolean;
+  recurrence: EventRecurrenceKind;
+  remind_enabled: boolean;
+  remind_days_before: number[];
+  is_host_event: boolean;
+  event_cost_vnd: number;
+  default_exclude_report: boolean;
+  location: string;
+  note: string;
+  last_reminded_key: string | null;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SocialGiftRecord {
+  id: number;
+  contact_id: number | null;
+  event_id: number | null;
+  event_type: SocialEventType;
+  event_title: string;
+  direction: GiftDirection;
+  reciprocity_type: GiftReciprocityType;
+  reply_to_gift_id: number | null;
+  gift_form: GiftFormKind;
+  amount_vnd: number;
+  asset_quantity: number | null;
+  asset_unit: string | null;
+  asset_quote_code: string | null;
+  asset_label: string | null;
+  in_kind_description: string;
+  attendance_mode: GiftAttendanceMode;
+  proxy_person: string;
+  gift_date: string;
+  lunar_date_label: string;
+  linked_transaction_id: number | null;
+  linked_precious_holding_id: number | null;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SocialGiftViewRecord extends SocialGiftRecord {
+  contact_name: string;
+  contact_relation_group: EventRelationGroup | null;
+  contact_household_note: string;
+  current_estimated_vnd: number;
+  asset_revalued: boolean;
+  asset_benchmark_name: string | null;
+  base_return_vnd: number | null;
+  extra_topup_vnd: number | null;
+  reply_to_summary: string | null;
+  returned_by_count: number;
+}
+
+export interface EventContactSummary {
+  contact: EventContactRecord;
+  status: ContactReciprocityStatus;
+  given_count: number;
+  received_count: number;
+  given_total_vnd: number;
+  received_total_vnd: number;
+  given_estimated_vnd: number;
+  received_estimated_vnd: number;
+  open_received_initial_count: number;
+  open_given_initial_count: number;
+  open_received_initial_gifts: SocialGiftViewRecord[];
+  open_given_initial_gifts: SocialGiftViewRecord[];
+  last_gift_date: string | null;
+}
+
+export interface PersonalEventSummary extends PersonalEventRecord {
+  next_solar_date: string | null;
+  next_lunar_label: string | null;
+  days_until: number | null;
+  years_elapsed: number | null;
+  clamped_note: string | null;
+  gift_count: number;
+  received_count: number;
+  given_count: number;
+  received_total_vnd: number;
+  received_cash_vnd: number;
+  received_transfer_vnd: number;
+  received_precious_vnd: number;
+  received_inkind_vnd: number;
+  given_total_vnd: number;
+  net_after_cost_vnd: number;
+}
+
+export interface EventsOverviewResponse {
+  contacts: EventContactSummary[];
+  events: PersonalEventSummary[];
+  gifts: SocialGiftViewRecord[];
+  quotes: PreciousQuoteRecord[];
+  reminder_settings: {
+    enabled: boolean;
+    time: string;
+  };
+  stats: {
+    upcoming_30d_count: number;
+    waiting_us_count: number;
+    waiting_them_count: number;
+    balanced_count: number;
+    total_given_vnd: number;
+    total_received_vnd: number;
+    total_given_estimated_vnd: number;
+    total_received_estimated_vnd: number;
+    gift_count: number;
+  };
+}
+
+export interface CreateEventContactInput {
+  name: string;
+  relation_group?: EventRelationGroup;
+  household_note?: string;
+  phone?: string;
+  address?: string;
+  note?: string;
+  is_archived?: boolean;
+}
+
+export interface CreatePersonalEventInput {
+  title: string;
+  event_type: SocialEventType;
+  calendar_type: CalendarKind;
+  solar_date?: string | null;
+  lunar_day?: number | null;
+  lunar_month?: number | null;
+  lunar_year?: number | null;
+  lunar_is_leap?: boolean;
+  recurrence?: EventRecurrenceKind;
+  remind_enabled?: boolean;
+  remind_days_before?: number[];
+  is_host_event?: boolean;
+  event_cost_vnd?: number;
+  default_exclude_report?: boolean;
+  location?: string;
+  note?: string;
+  is_archived?: boolean;
+}
+
+export interface CreateSocialGiftInput {
+  contact_id?: number | null;
+  new_contact_name?: string;
+  new_contact_relation_group?: EventRelationGroup;
+  new_contact_household_note?: string;
+  event_id?: number | null;
+  event_type: SocialEventType;
+  event_title?: string;
+  direction: GiftDirection;
+  reciprocity_type?: GiftReciprocityType;
+  reply_to_gift_id?: number | null;
+  gift_form: GiftFormKind;
+  amount_vnd: number;
+  asset_quantity?: number | null;
+  asset_unit?: string | null;
+  asset_quote_code?: string | null;
+  asset_label?: string | null;
+  in_kind_description?: string;
+  attendance_mode?: GiftAttendanceMode;
+  proxy_person?: string;
+  gift_date: string;
+  note?: string;
+  create_transaction?: boolean;
+  wallet_id?: number | null;
+  bank_account_id?: number | null;
+  exclude_from_report?: boolean;
+  linked_transaction_id?: number | null;
+  sync_precious_holding?: boolean;
+  linked_precious_holding_id?: number | null;
+}
+
+export interface BatchSocialGiftEnvelopeItem {
+  contact_id?: number | null;
+  contact_name: string;
+  relation_group?: EventRelationGroup;
+  household_note?: string;
+  gift_form: GiftFormKind;
+  amount_vnd: number;
+  asset_quantity?: number | null;
+  asset_unit?: string | null;
+  asset_quote_code?: string | null;
+  asset_label?: string | null;
+  in_kind_description?: string;
+  reciprocity_type?: GiftReciprocityType;
+  attendance_mode?: GiftAttendanceMode;
+  proxy_person?: string;
+  note?: string;
+}
+
+export interface BatchSocialGiftsInput {
+  event_id?: number | null;
+  event_type: SocialEventType;
+  event_title?: string;
+  direction?: GiftDirection;
+  gift_date: string;
+  items: BatchSocialGiftEnvelopeItem[];
+  create_summary_transaction?: boolean;
+  wallet_id?: number | null;
+  bank_account_id?: number | null;
+  exclude_from_report?: boolean;
+  sync_precious_holdings?: boolean;
+}
+

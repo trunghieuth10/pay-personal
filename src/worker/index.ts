@@ -12,6 +12,8 @@ import { handlePaymentLinksRoutes } from './routes/payment-links';
 import { handleWebhooksRoutes } from './routes/webhooks';
 import { handleUsersRoutes } from './routes/users';
 import { handleTelegramUsersRoutes } from './routes/telegram-users';
+import { handleEventsRoutes } from './routes/events';
+import { sendPersonalEventReminders } from './events-db';
 import {
   getTelegramUserByTelegramId,
   isWebUserBlockedByTelegram,
@@ -2561,6 +2563,16 @@ async function handleVisionVerifyReceipt(params: {
     readJsonBody,
   });
   if (tgUsersRes) return tgUsersRes;
+
+  const eventsRes = await handleEventsRoutes({
+    request,
+    env,
+    method,
+    path,
+    json,
+    readJsonBody,
+  });
+  if (eventsRes) return eventsRes;
 
   if (method === 'GET' && path === '/api/audit-logs') {
     if (adminAuth.user && !adminAuth.user.is_owner && adminAuth.user.allowed_banks.length > 0) {
@@ -6766,6 +6778,10 @@ const worker = {
       {
         name: 'sendSavingsMaturityReminders',
         run: async () => sendSavingsMaturityReminders(env, schedDate, await sharedSettingsPromise),
+      },
+      {
+        name: 'sendPersonalEventReminders',
+        run: async () => sendPersonalEventReminders(env, schedDate, await sharedSettingsPromise),
       },
       {
         name: 'expireDueTelegramQrSessions',

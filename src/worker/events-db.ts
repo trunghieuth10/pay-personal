@@ -1,0 +1,1402 @@
+import { isWithinReminderWindow } from '../shared/credit-cards';
+import {
+  computeNextEventOccurrence,
+  formatLunarShort,
+  formatSolarVi,
+  getTodayVnIso,
+  lunarToSolar,
+  parseIsoDate,
+  solarIsoToLunar,
+} from '../shared/lunar-calendar';
+import {
+  enrichContactsAndGifts,
+  formatPersonalEventReminderTelegramMessage,
+  GIFT_DIRECTION_LABELS,
+  GIFT_FORM_LABELS,
+  GIFT_RECIPROCITY_LABELS,
+  normalizeContactKey,
+  parseReminderDaysBefore,
+  RELATION_GROUP_LABELS,
+  selectDuePersonalEventReminders,
+  SOCIAL_EVENT_TYPE_LABELS,
+} from '../shared/social-events';
+import type {
+  AppSettings,
+  BatchSocialGiftsInput,
+  CalendarKind,
+  CreateEventContactInput,
+  CreatePersonalEventInput,
+  CreateSocialGiftInput,
+  EventContactRecord,
+  EventRecurrenceKind,
+  EventRelationGroup,
+  EventsOverviewResponse,
+  GiftAttendanceMode,
+  GiftDirection,
+  GiftFormKind,
+  GiftReciprocityType,
+  PersonalEventRecord,
+  PersonalEventSummary,
+  SocialEventType,
+  SocialGiftRecord,
+  SocialGiftViewRecord,
+} from '../shared/types';
+import {
+  createManualTransaction,
+  ensureSchema,
+  getSettings,
+  invalidateTransactionCaches,
+  listBankAccounts,
+} from './db';
+import { parseTelegramChatIds, sendTelegramMessage } from './dispatcher';
+import type { Env } from './env';
+import { createPreciousHolding, listPreciousOverview } from './precious';
+import { listActiveWallets } from './wallets-db';
+
+const VALID_RELATION_GROUPS = new Set<string>(Object.keys(RELATION_GROUP_LABELS));
+const VALID_EVENT_TYPES = new Set<string>(Object.keys(SOCIAL_EVENT_TYPE_LABELS));
+const VALID_RECURRENCES = new Set<string>(['none', 'yearly_lunar', 'yearly_solar', 'monthly_lunar']);
+const VALID_GIFT_FORMS = new Set<string>(['cash', 'transfer', 'gold', 'silver', 'fx', 'in_kind']);
+const VALID_RECIPROCITY = new Set<string>(['initial', 'return', 'extra', 'one_way']);
+const VALID_ATTENDANCE = new Set<string>(['attended', 'transfer', 'proxy']);
+
+function normRelationGroup(raw: unknown): EventRelationGroup {
+  const s = String(raw || 'friend').trim();
+  return VALID_RELATION_GROUPS.has(s) ? (s as EventRelationGroup) : 'friend';
+}
+
+function normEventType(raw: unknown, fallback: SocialEventType = 'personal'): SocialEventType {
+  const s = String(raw || fallback).trim();
+  return VALID_EVENT_TYPES.has(s) ? (s as SocialEventType) : fallback;
+}
+
+function normRecurrence(raw: unknown): EventRecurrenceKind {
+  const s = String(raw || 'none').trim();
+  return VALID_RECURRENCES.has(s) ? (s as EventRecurrenceKind) : 'none';
+}
+
+function normGiftForm(raw: unknown): GiftFormKind {
+  const s = String(raw || 'cash').trim();
+  return VALID_GIFT_FORMS.has(s) ? (s as GiftFormKind) : 'cash';
+}
+
+function normDirection(raw: unknown): GiftDirection {
+  return raw === 'received' ? 'received' : 'given';
+}
+
+function normReciprocity(raw: unknown): GiftReciprocityType {
+  const s = String(raw || 'initial').trim();
+  return VALID_RECIPROCITY.has(s) ? (s as GiftReciprocityType) : 'initial';
+}
+
+function normAttendance(raw: unknown, giftForm: GiftFormKind): GiftAttendanceMode {
+  const s = String(raw || '').trim();
+  if (VALID_ATTENDANCE.has(s)) return s as GiftAttendanceMode;
+  return giftForm === 'transfer' ? 'transfer' : 'attended';
+}
+
+function mapContactRow(r: Record<string, unknown>): EventContactRecord {
+  return {
+    id: Number(r.id),
+    name: String(r.name || ''),
+    relation_group: normRelationGroup(r.relation_group),
+    household_note: String(r.household_note || ''),
+    phone: String(r.phone || ''),
+    address: String(r.address || ''),
+    note: String(r.note || ''),
+    is_archived: Boolean(Number(r.is_archived || 0)),
+    created_at: String(r.created_at || ''),
+    updated_at: String(r.updated_at || ''),
+  };
+}
+
+function mapEventRow(r: Record<string, unknown>): PersonalEventRecord {
+  return {
+    id: Number(r.id),
+    title: String(r.title || ''),
+    event_type: normEventType(r.event_type, 'personal'),
+    calendar_type: r.calendar_type === 'lunar' ? 'lunar' : 'solar',
+    solar_date: r.solar_date ? String(r.solar_date) : null,
+    lunar_day: r.lunar_day !== null && r.lunar_day !== undefined ? Number(r.lunar_day) : null,
+    lunar_month: r.lunar_month !== null && r.lunar_month !== undefined ? Number(r.lunar_month) : null,
+    lunar_year: r.lunar_year !== null && r.lunar_year !== undefined ? Number(r.lunar_year) : null,
+    lunar_is_leap: Boolean(Number(r.lunar_is_leap || 0)),
+    recurrence: normRecurrence(r.recurrence),
+    remind_enabled: Boolean(Number(r.remind_enabled ?? 1)),
+    remind_days_before: parseReminderDaysBefore(r.remind_days_before_json),
+    is_host_event: Boolean(Number(r.is_host_event || 0)),
+    event_cost_vnd: Math.max(0, Math.round(Number(r.event_cost_vnd || 0))),
+    default_exclude_report: Boolean(Number(r.default_exclude_report || 0)),
+    location: String(r.location || ''),
+    note: String(r.note || ''),
+    last_reminded_key: r.last_reminded_key ? String(r.last_reminded_key) : null,
+    is_archived: Boolean(Number(r.is_archived || 0)),
+    created_at: String(r.created_at || ''),
+    updated_at: String(r.updated_at || ''),
+  };
+}
+
+function mapGiftRow(r: Record<string, unknown>): SocialGiftRecord {
+  return {
+    id: Number(r.id),
+    contact_id: r.contact_id !== null && r.contact_id !== undefined ? Number(r.contact_id) : null,
+    event_id: r.event_id !== null && r.event_id !== undefined ? Number(r.event_id) : null,
+    event_type: normEventType(r.event_type, 'wedding'),
+    event_title: String(r.event_title || ''),
+    direction: normDirection(r.direction),
+    reciprocity_type: normReciprocity(r.reciprocity_type),
+    reply_to_gift_id:
+      r.reply_to_gift_id !== null && r.reply_to_gift_id !== undefined ? Number(r.reply_to_gift_id) : null,
+    gift_form: normGiftForm(r.gift_form),
+    amount_vnd: Math.max(0, Math.round(Number(r.amount_vnd || 0))),
+    asset_quantity:
+      r.asset_quantity !== null && r.asset_quantity !== undefined ? Number(r.asset_quantity) : null,
+    asset_unit: r.asset_unit ? String(r.asset_unit) : null,
+    asset_quote_code: r.asset_quote_code ? String(r.asset_quote_code) : null,
+    asset_label: r.asset_label ? String(r.asset_label) : null,
+    in_kind_description: String(r.in_kind_description || ''),
+    attendance_mode: normAttendance(r.attendance_mode, normGiftForm(r.gift_form)),
+    proxy_person: String(r.proxy_person || ''),
+    gift_date: String(r.gift_date || ''),
+    lunar_date_label: String(r.lunar_date_label || ''),
+    linked_transaction_id:
+      r.linked_transaction_id !== null && r.linked_transaction_id !== undefined
+        ? Number(r.linked_transaction_id)
+        : null,
+    linked_precious_holding_id:
+      r.linked_precious_holding_id !== null && r.linked_precious_holding_id !== undefined
+        ? Number(r.linked_precious_holding_id)
+        : null,
+    note: String(r.note || ''),
+    created_at: String(r.created_at || ''),
+    updated_at: String(r.updated_at || ''),
+  };
+}
+
+function buildEventSummaries(
+  events: PersonalEventRecord[],
+  giftViews: SocialGiftViewRecord[],
+  todayIso: string,
+): PersonalEventSummary[] {
+  const giftsByEvent = new Map<number, SocialGiftViewRecord[]>();
+  for (const g of giftViews) {
+    if (g.event_id) {
+      const arr = giftsByEvent.get(g.event_id) || [];
+      arr.push(g);
+      giftsByEvent.set(g.event_id, arr);
+    }
+  }
+
+  return events
+    .map((ev) => {
+      const occ = computeNextEventOccurrence(
+        {
+          calendar_type: ev.calendar_type,
+          recurrence: ev.recurrence,
+          solar_date: ev.solar_date,
+          lunar_day: ev.lunar_day,
+          lunar_month: ev.lunar_month,
+          lunar_year: ev.lunar_year,
+          lunar_is_leap: ev.lunar_is_leap,
+        },
+        todayIso,
+      );
+
+      let clampedNote: string | null = null;
+      if (occ?.clamped_from_30) {
+        clampedNote = `Tháng âm lịch năm nay chỉ có 29 ngày (quy về ngày 29).`;
+      } else if (occ?.clamped_from_leap) {
+        clampedNote = `Năm nay không có tháng nhuận tương ứng (quy về tháng thường).`;
+      } else if (occ?.clamped_from_feb29) {
+        clampedNote = `Năm không nhuận (quy về ngày 28/02).`;
+      }
+
+      const evGifts = giftsByEvent.get(ev.id) || [];
+      let receivedCount = 0;
+      let givenCount = 0;
+      let receivedCash = 0;
+      let receivedTransfer = 0;
+      let receivedPrecious = 0;
+      let receivedInKind = 0;
+      let givenTotal = 0;
+
+      for (const g of evGifts) {
+        const val = g.current_estimated_vnd;
+        if (g.direction === 'received') {
+          receivedCount += 1;
+          if (g.gift_form === 'cash') receivedCash += val;
+          else if (g.gift_form === 'transfer') receivedTransfer += val;
+          else if (g.gift_form === 'in_kind') receivedInKind += val;
+          else receivedPrecious += val;
+        } else {
+          givenCount += 1;
+          givenTotal += val;
+        }
+      }
+      const receivedTotal = receivedCash + receivedTransfer + receivedPrecious + receivedInKind;
+
+      return {
+        ...ev,
+        next_solar_date: occ?.next_solar_date || ev.solar_date,
+        next_lunar_label: occ ? formatLunarShort(occ.next_lunar, true) : null,
+        days_until: occ ? occ.days_until : null,
+        years_elapsed: occ?.years_elapsed ?? null,
+        clamped_note: clampedNote,
+        gift_count: evGifts.length,
+        received_count: receivedCount,
+        given_count: givenCount,
+        received_total_vnd: receivedTotal,
+        received_cash_vnd: receivedCash,
+        received_transfer_vnd: receivedTransfer,
+        received_precious_vnd: receivedPrecious,
+        received_inkind_vnd: receivedInKind,
+        given_total_vnd: givenTotal,
+        net_after_cost_vnd: receivedTotal - ev.event_cost_vnd,
+      };
+    })
+    .sort((a, b) => {
+      if (a.is_archived !== b.is_archived) return a.is_archived ? 1 : -1;
+      const ad = a.days_until === null ? 999999 : a.days_until < 0 ? 500000 - a.days_until : a.days_until;
+      const bd = b.days_until === null ? 999999 : b.days_until < 0 ? 500000 - b.days_until : b.days_until;
+      return ad - bd || a.id - b.id;
+    });
+}
+
+export async function getEventsOverview(
+  db: D1Database,
+  env?: Env,
+  now: Date = new Date(),
+): Promise<EventsOverviewResponse> {
+  await ensureSchema(db);
+  const todayIso = getTodayVnIso(now);
+
+  const [contactsRes, eventsRes, giftsRes, preciousRes, settings] = await Promise.all([
+    db
+      .prepare('SELECT * FROM event_contacts ORDER BY is_archived ASC, name COLLATE NOCASE ASC, id ASC')
+      .all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM personal_events ORDER BY is_archived ASC, id DESC').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM social_gifts ORDER BY gift_date DESC, id DESC').all<Record<string, unknown>>(),
+    listPreciousOverview(db, env).catch(() => null),
+    getSettings(db, env ?? ({} as Env)),
+  ]);
+
+  const contacts = (contactsRes.results || []).map(mapContactRow);
+  const events = (eventsRes.results || []).map(mapEventRow);
+  const gifts = (giftsRes.results || []).map(mapGiftRow);
+  const quotes = preciousRes?.quotes || [];
+
+  const { giftViews, contactSummaries, stats } = enrichContactsAndGifts(contacts, gifts, quotes);
+  const eventSummaries = buildEventSummaries(events, giftViews, todayIso);
+
+  const upcoming30dCount = eventSummaries.filter(
+    (e) => !e.is_archived && e.days_until !== null && e.days_until >= 0 && e.days_until <= 30,
+  ).length;
+
+  return {
+    contacts: contactSummaries,
+    events: eventSummaries,
+    gifts: giftViews,
+    quotes,
+    reminder_settings: {
+      enabled: settings.event_reminder_enabled !== false,
+      time: settings.event_reminder_time || '07:30',
+    },
+    stats: {
+      upcoming_30d_count: upcoming30dCount,
+      waiting_us_count: stats.waiting_us_count,
+      waiting_them_count: stats.waiting_them_count,
+      balanced_count: stats.balanced_count,
+      total_given_vnd: stats.total_given_vnd,
+      total_received_vnd: stats.total_received_vnd,
+      total_given_estimated_vnd: stats.total_given_estimated_vnd,
+      total_received_estimated_vnd: stats.total_received_estimated_vnd,
+      gift_count: giftViews.length,
+    },
+  };
+}
+
+// --- Contacts CRUD ---
+
+async function assertNoDuplicateContact(
+  db: D1Database,
+  name: string,
+  relationGroup: EventRelationGroup,
+  householdNote: string,
+  excludeId?: number,
+): Promise<void> {
+  const key = normalizeContactKey(name, relationGroup, householdNote);
+  const { results } = await db
+    .prepare('SELECT id, name, relation_group, household_note FROM event_contacts WHERE is_archived = 0')
+    .all<{ id: number; name: string; relation_group: string; household_note: string }>();
+  for (const r of results || []) {
+    if (excludeId && Number(r.id) === excludeId) continue;
+    if (normalizeContactKey(r.name, r.relation_group, r.household_note) === key) {
+      throw new Error(
+        `Đã có hồ sơ "${r.name}" trong nhóm ${RELATION_GROUP_LABELS[relationGroup]}. Hãy thêm ghi chú phân biệt hộ gia đình nếu trùng tên.`,
+      );
+    }
+  }
+}
+
+export async function createEventContact(
+  db: D1Database,
+  input: CreateEventContactInput,
+): Promise<EventContactRecord> {
+  await ensureSchema(db);
+  const name = String(input.name || '').trim().slice(0, 120);
+  if (!name) throw new Error('Vui lòng nhập tên người / hộ gia đình');
+  const relationGroup = normRelationGroup(input.relation_group);
+  const householdNote = String(input.household_note || '').trim().slice(0, 120);
+  const phone = String(input.phone || '').trim().slice(0, 40);
+  const address = String(input.address || '').trim().slice(0, 200);
+  const note = String(input.note || '').trim().slice(0, 400);
+
+  await assertNoDuplicateContact(db, name, relationGroup, householdNote);
+
+  const nowIso = new Date().toISOString();
+  const res = await db
+    .prepare(
+      `INSERT INTO event_contacts (
+        name, relation_group, household_note, phone, address, note, is_archived, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    )
+    .bind(name, relationGroup, householdNote, phone, address, note, nowIso, nowIso)
+    .run();
+  const row = await db
+    .prepare('SELECT * FROM event_contacts WHERE id = ?')
+    .bind(Number(res.meta.last_row_id))
+    .first<Record<string, unknown>>();
+  return mapContactRow(row!);
+}
+
+export async function updateEventContact(
+  db: D1Database,
+  id: number,
+  patch: Partial<CreateEventContactInput>,
+): Promise<EventContactRecord> {
+  await ensureSchema(db);
+  const existing = await db
+    .prepare('SELECT * FROM event_contacts WHERE id = ?')
+    .bind(id)
+    .first<Record<string, unknown>>();
+  if (!existing) throw new Error('Không tìm thấy hồ sơ liên hệ');
+  const cur = mapContactRow(existing);
+
+  const nextName = patch.name !== undefined ? String(patch.name).trim().slice(0, 120) : cur.name;
+  if (!nextName) throw new Error('Tên không được để trống');
+  const nextGroup = patch.relation_group !== undefined ? normRelationGroup(patch.relation_group) : cur.relation_group;
+  const nextHouse =
+    patch.household_note !== undefined ? String(patch.household_note).trim().slice(0, 120) : cur.household_note;
+  const nextPhone = patch.phone !== undefined ? String(patch.phone).trim().slice(0, 40) : cur.phone;
+  const nextAddr = patch.address !== undefined ? String(patch.address).trim().slice(0, 200) : cur.address;
+  const nextNote = patch.note !== undefined ? String(patch.note).trim().slice(0, 400) : cur.note;
+  const nextArchived = patch.is_archived !== undefined ? (patch.is_archived ? 1 : 0) : cur.is_archived ? 1 : 0;
+
+  if (!nextArchived) {
+    await assertNoDuplicateContact(db, nextName, nextGroup, nextHouse, id);
+  }
+
+  const nowIso = new Date().toISOString();
+  await db
+    .prepare(
+      `UPDATE event_contacts
+       SET name = ?, relation_group = ?, household_note = ?, phone = ?, address = ?, note = ?, is_archived = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .bind(nextName, nextGroup, nextHouse, nextPhone, nextAddr, nextNote, nextArchived, nowIso, id)
+    .run();
+
+  const updated = await db
+    .prepare('SELECT * FROM event_contacts WHERE id = ?')
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return mapContactRow(updated!);
+}
+
+export async function deleteEventContact(db: D1Database, id: number): Promise<void> {
+  await ensureSchema(db);
+  await db.batch([
+    db.prepare('UPDATE social_gifts SET contact_id = NULL WHERE contact_id = ?').bind(id),
+    db.prepare('DELETE FROM event_contacts WHERE id = ?').bind(id),
+  ]);
+}
+
+// --- Personal Events CRUD ---
+
+function resolveEventDates(input: {
+  calendar_type: CalendarKind;
+  solar_date?: string | null;
+  lunar_day?: number | null;
+  lunar_month?: number | null;
+  lunar_year?: number | null;
+  lunar_is_leap?: boolean;
+}): {
+  calendarType: CalendarKind;
+  solarDate: string;
+  lunarDay: number;
+  lunarMonth: number;
+  lunarYear: number;
+  lunarIsLeap: number;
+} {
+  if (input.calendar_type === 'lunar') {
+    const ld = Math.trunc(Number(input.lunar_day || 0));
+    const lm = Math.trunc(Number(input.lunar_month || 0));
+    const ly = Math.trunc(Number(input.lunar_year || 0)) || (solarIsoToLunar(getTodayVnIso())?.year ?? 2026);
+    if (ld < 1 || ld > 30 || lm < 1 || lm > 12 || ly < 1900 || ly > 2100) {
+      throw new Error('Ngày âm lịch không hợp lệ (ngày 1–30, tháng 1–12)');
+    }
+    const conv = lunarToSolar(ld, lm, ly, Boolean(input.lunar_is_leap), { clampDay: true });
+    if (!conv) throw new Error('Không quy đổi được ngày âm lịch sang dương lịch');
+    const actualLunar = solarIsoToLunar(conv.isoDate);
+    return {
+      calendarType: 'lunar',
+      solarDate: conv.isoDate,
+      lunarDay: ld,
+      lunarMonth: lm,
+      lunarYear: ly,
+      lunarIsLeap: actualLunar?.isLeap ? 1 : input.lunar_is_leap ? 1 : 0,
+    };
+  }
+
+  const rawSolar = String(input.solar_date || '').trim();
+  const parsed = parseIsoDate(rawSolar);
+  if (!parsed) throw new Error('Ngày dương lịch không hợp lệ (YYYY-MM-DD)');
+  const iso = `${parsed.year}-${String(parsed.month).padStart(2, '0')}-${String(parsed.day).padStart(2, '0')}`;
+  const lunar = solarIsoToLunar(iso);
+  if (!lunar) throw new Error('Không quy đổi được ngày dương lịch sang âm lịch');
+  return {
+    calendarType: 'solar',
+    solarDate: iso,
+    lunarDay: lunar.day,
+    lunarMonth: lunar.month,
+    lunarYear: lunar.year,
+    lunarIsLeap: lunar.isLeap ? 1 : 0,
+  };
+}
+
+export async function createPersonalEvent(
+  db: D1Database,
+  input: CreatePersonalEventInput,
+): Promise<PersonalEventRecord> {
+  await ensureSchema(db);
+  const title = String(input.title || '').trim().slice(0, 140);
+  if (!title) throw new Error('Vui lòng nhập tên sự kiện');
+  const eventType = normEventType(input.event_type, 'personal');
+  const calendarType: CalendarKind = input.calendar_type === 'lunar' ? 'lunar' : 'solar';
+  const dates = resolveEventDates({
+    calendar_type: calendarType,
+    solar_date: input.solar_date,
+    lunar_day: input.lunar_day,
+    lunar_month: input.lunar_month,
+    lunar_year: input.lunar_year,
+    lunar_is_leap: input.lunar_is_leap,
+  });
+
+  const recurrence = normRecurrence(input.recurrence);
+  const remindEnabled = input.remind_enabled === false ? 0 : 1;
+  const remindDays = parseReminderDaysBefore(input.remind_days_before);
+  const isHostEvent = input.is_host_event ? 1 : 0;
+  const costVnd = Math.max(0, Math.round(Number(input.event_cost_vnd || 0)));
+  const defaultExclude =
+    input.default_exclude_report !== undefined ? (input.default_exclude_report ? 1 : 0) : isHostEvent;
+  const location = String(input.location || '').trim().slice(0, 200);
+  const note = String(input.note || '').trim().slice(0, 500);
+  const nowIso = new Date().toISOString();
+
+  const res = await db
+    .prepare(
+      `INSERT INTO personal_events (
+        title, event_type, calendar_type, solar_date,
+        lunar_day, lunar_month, lunar_year, lunar_is_leap,
+        recurrence, remind_enabled, remind_days_before_json,
+        is_host_event, event_cost_vnd, default_exclude_report,
+        location, note, last_reminded_key, is_archived, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)`,
+    )
+    .bind(
+      title,
+      eventType,
+      dates.calendarType,
+      dates.solarDate,
+      dates.lunarDay,
+      dates.lunarMonth,
+      dates.lunarYear,
+      dates.lunarIsLeap,
+      recurrence,
+      remindEnabled,
+      JSON.stringify(remindDays),
+      isHostEvent,
+      costVnd,
+      defaultExclude,
+      location,
+      note,
+      nowIso,
+      nowIso,
+    )
+    .run();
+
+  const row = await db
+    .prepare('SELECT * FROM personal_events WHERE id = ?')
+    .bind(Number(res.meta.last_row_id))
+    .first<Record<string, unknown>>();
+  return mapEventRow(row!);
+}
+
+export async function updatePersonalEvent(
+  db: D1Database,
+  id: number,
+  patch: Partial<CreatePersonalEventInput>,
+): Promise<PersonalEventRecord> {
+  await ensureSchema(db);
+  const existing = await db
+    .prepare('SELECT * FROM personal_events WHERE id = ?')
+    .bind(id)
+    .first<Record<string, unknown>>();
+  if (!existing) throw new Error('Không tìm thấy sự kiện');
+  const cur = mapEventRow(existing);
+
+  const nextTitle = patch.title !== undefined ? String(patch.title).trim().slice(0, 140) : cur.title;
+  if (!nextTitle) throw new Error('Tên sự kiện không được để trống');
+  const nextType = patch.event_type !== undefined ? normEventType(patch.event_type, cur.event_type) : cur.event_type;
+  const nextCalType: CalendarKind =
+    patch.calendar_type !== undefined ? (patch.calendar_type === 'lunar' ? 'lunar' : 'solar') : cur.calendar_type;
+  const dates = resolveEventDates({
+    calendar_type: nextCalType,
+    solar_date: patch.solar_date !== undefined ? patch.solar_date : cur.solar_date,
+    lunar_day: patch.lunar_day !== undefined ? patch.lunar_day : cur.lunar_day,
+    lunar_month: patch.lunar_month !== undefined ? patch.lunar_month : cur.lunar_month,
+    lunar_year: patch.lunar_year !== undefined ? patch.lunar_year : cur.lunar_year,
+    lunar_is_leap: patch.lunar_is_leap !== undefined ? patch.lunar_is_leap : cur.lunar_is_leap,
+  });
+
+  const nextRecurrence = patch.recurrence !== undefined ? normRecurrence(patch.recurrence) : cur.recurrence;
+  const nextRemindEnabled =
+    patch.remind_enabled !== undefined ? (patch.remind_enabled ? 1 : 0) : cur.remind_enabled ? 1 : 0;
+  const nextRemindDays =
+    patch.remind_days_before !== undefined ? parseReminderDaysBefore(patch.remind_days_before) : cur.remind_days_before;
+  const nextIsHost =
+    patch.is_host_event !== undefined ? (patch.is_host_event ? 1 : 0) : cur.is_host_event ? 1 : 0;
+  const nextCost =
+    patch.event_cost_vnd !== undefined ? Math.max(0, Math.round(Number(patch.event_cost_vnd || 0))) : cur.event_cost_vnd;
+  const nextExclude =
+    patch.default_exclude_report !== undefined
+      ? patch.default_exclude_report
+        ? 1
+        : 0
+      : cur.default_exclude_report
+        ? 1
+        : 0;
+  const nextLocation = patch.location !== undefined ? String(patch.location).trim().slice(0, 200) : cur.location;
+  const nextNote = patch.note !== undefined ? String(patch.note).trim().slice(0, 500) : cur.note;
+  const nextArchived = patch.is_archived !== undefined ? (patch.is_archived ? 1 : 0) : cur.is_archived ? 1 : 0;
+  const nowIso = new Date().toISOString();
+
+  await db
+    .prepare(
+      `UPDATE personal_events
+       SET title = ?, event_type = ?, calendar_type = ?, solar_date = ?,
+           lunar_day = ?, lunar_month = ?, lunar_year = ?, lunar_is_leap = ?,
+           recurrence = ?, remind_enabled = ?, remind_days_before_json = ?,
+           is_host_event = ?, event_cost_vnd = ?, default_exclude_report = ?,
+           location = ?, note = ?, is_archived = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      nextTitle,
+      nextType,
+      dates.calendarType,
+      dates.solarDate,
+      dates.lunarDay,
+      dates.lunarMonth,
+      dates.lunarYear,
+      dates.lunarIsLeap,
+      nextRecurrence,
+      nextRemindEnabled,
+      JSON.stringify(nextRemindDays),
+      nextIsHost,
+      nextCost,
+      nextExclude,
+      nextLocation,
+      nextNote,
+      nextArchived,
+      nowIso,
+      id,
+    )
+    .run();
+
+  const updated = await db
+    .prepare('SELECT * FROM personal_events WHERE id = ?')
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return mapEventRow(updated!);
+}
+
+export async function deletePersonalEvent(db: D1Database, id: number): Promise<void> {
+  await ensureSchema(db);
+  await db.batch([
+    db.prepare('UPDATE social_gifts SET event_id = NULL WHERE event_id = ?').bind(id),
+    db.prepare('DELETE FROM personal_events WHERE id = ?').bind(id),
+  ]);
+}
+
+// --- Social Gifts CRUD, Linking & Batch Entry ---
+
+async function resolveTransactionEndpoint(
+  db: D1Database,
+  giftForm: GiftFormKind,
+  walletId?: number | null,
+  bankAccountId?: number | null,
+): Promise<{
+  bank_code: string;
+  bank_name: string;
+  account_number: string | null;
+  wallet_id: number | null;
+}> {
+  if (walletId && Number(walletId) > 0) {
+    const wallets = await listActiveWallets(db);
+    const w = wallets.find((x) => x.id === Number(walletId));
+    if (w) {
+      return {
+        bank_code: w.provider_code || 'CASH',
+        bank_name: w.name,
+        account_number: w.account_ref || null,
+        wallet_id: w.id,
+      };
+    }
+  }
+  if (bankAccountId && Number(bankAccountId) > 0) {
+    const accounts = await listBankAccounts(db);
+    const acc = accounts.find((x) => x.id === Number(bankAccountId));
+    if (acc) {
+      return {
+        bank_code: acc.bank_code,
+        bank_name: acc.bank_name,
+        account_number: acc.account_number,
+        wallet_id: null,
+      };
+    }
+  }
+  if (giftForm === 'cash') {
+    const wallets = await listActiveWallets(db);
+    const defCash =
+      wallets.find((w) => w.wallet_type === 'cash' && w.is_default) ||
+      wallets.find((w) => w.provider_code.toUpperCase() === 'CASH');
+    return {
+      bank_code: 'CASH',
+      bank_name: defCash?.name || 'Ví tiền mặt',
+      account_number: null,
+      wallet_id: defCash?.id ?? null,
+    };
+  }
+  return {
+    bank_code: 'CASH',
+    bank_name: 'Tiền mặt / Ghi tay',
+    account_number: null,
+    wallet_id: null,
+  };
+}
+
+function buildLunarLabelForDate(isoDate: string): string {
+  const l = solarIsoToLunar(isoDate);
+  return l ? formatLunarShort(l, true) : '';
+}
+
+async function resolveOrCreateContact(
+  db: D1Database,
+  opts: {
+    contact_id?: number | null;
+    name?: string;
+    relation_group?: EventRelationGroup;
+    household_note?: string;
+  },
+): Promise<{ id: number; name: string } | null> {
+  if (opts.contact_id && Number(opts.contact_id) > 0) {
+    const row = await db
+      .prepare('SELECT id, name FROM event_contacts WHERE id = ?')
+      .bind(Number(opts.contact_id))
+      .first<{ id: number; name: string }>();
+    if (!row) throw new Error('Không tìm thấy hồ sơ liên hệ đã chọn');
+    return { id: Number(row.id), name: String(row.name) };
+  }
+  const cleanName = String(opts.name || '').trim().slice(0, 120);
+  if (!cleanName) return null;
+
+  const group = normRelationGroup(opts.relation_group);
+  const house = String(opts.household_note || '').trim().slice(0, 120);
+  const targetKey = normalizeContactKey(cleanName, group, house);
+
+  const { results } = await db
+    .prepare('SELECT id, name, relation_group, household_note FROM event_contacts WHERE is_archived = 0')
+    .all<{ id: number; name: string; relation_group: string; household_note: string }>();
+  const existing = (results || []).find(
+    (r) => normalizeContactKey(r.name, r.relation_group, r.household_note) === targetKey,
+  );
+  if (existing) {
+    return { id: Number(existing.id), name: String(existing.name) };
+  }
+
+  const nowIso = new Date().toISOString();
+  const ins = await db
+    .prepare(
+      `INSERT INTO event_contacts (
+        name, relation_group, household_note, phone, address, note, is_archived, created_at, updated_at
+      ) VALUES (?, ?, ?, '', '', '', 0, ?, ?)`,
+    )
+    .bind(cleanName, group, house, nowIso, nowIso)
+    .run();
+  return { id: Number(ins.meta.last_row_id), name: cleanName };
+}
+
+export async function createSocialGift(
+  db: D1Database,
+  input: CreateSocialGiftInput,
+): Promise<SocialGiftRecord> {
+  await ensureSchema(db);
+  const giftDate = parseIsoDate(input.gift_date) ? input.gift_date.slice(0, 10) : getTodayVnIso();
+  const direction = normDirection(input.direction);
+  const eventType = normEventType(input.event_type, 'wedding');
+  const giftForm = normGiftForm(input.gift_form);
+  const reciprocityType = normReciprocity(input.reciprocity_type);
+  const attendanceMode = normAttendance(input.attendance_mode, giftForm);
+  const amountVnd = Math.max(0, Math.round(Number(input.amount_vnd || 0)));
+  const isPrecious = giftForm === 'gold' || giftForm === 'silver' || giftForm === 'fx';
+  const assetQty =
+    isPrecious && input.asset_quantity !== null && input.asset_quantity !== undefined
+      ? Number(input.asset_quantity)
+      : null;
+  if (isPrecious && (!assetQty || !Number.isFinite(assetQty) || assetQty <= 0)) {
+    throw new Error('Vui lòng nhập số lượng vàng / bạc / ngoại tệ lớn hơn 0');
+  }
+  if (amountVnd <= 0 && !isPrecious && giftForm !== 'in_kind') {
+    throw new Error('Số tiền phải lớn hơn 0');
+  }
+  if (giftForm === 'in_kind' && !String(input.in_kind_description || '').trim() && amountVnd <= 0) {
+    throw new Error('Vui lòng nhập mô tả quà hoặc giá trị quy đổi');
+  }
+
+  const contact = await resolveOrCreateContact(db, {
+    contact_id: input.contact_id,
+    name: input.new_contact_name,
+    relation_group: input.new_contact_relation_group,
+    household_note: input.new_contact_household_note,
+  });
+
+  const eventId = input.event_id && Number(input.event_id) > 0 ? Number(input.event_id) : null;
+  let eventTitle = String(input.event_title || '').trim().slice(0, 140);
+  if (!eventTitle && eventId) {
+    const evRow = await db
+      .prepare('SELECT title FROM personal_events WHERE id = ?')
+      .bind(eventId)
+      .first<{ title: string }>();
+    if (evRow?.title) eventTitle = String(evRow.title);
+  }
+  if (!eventTitle) eventTitle = SOCIAL_EVENT_TYPE_LABELS[eventType];
+
+  const replyToId =
+    input.reply_to_gift_id && Number(input.reply_to_gift_id) > 0 ? Number(input.reply_to_gift_id) : null;
+  const assetUnit = isPrecious
+    ? String(input.asset_unit || (giftForm === 'silver' ? 'lượng' : giftForm === 'fx' ? 'USD' : 'chỉ')).trim()
+    : null;
+  const assetQuoteCode = isPrecious
+    ? String(input.asset_quote_code || (giftForm === 'gold' ? 'UNBRANDED:GOLD_9999' : `MANUAL:${giftForm.toUpperCase()}`)).trim()
+    : null;
+  const assetLabel = isPrecious
+    ? String(
+        input.asset_label ||
+          (giftForm === 'gold'
+            ? 'Vàng nhẫn trơn 9999 (không thương hiệu)'
+            : giftForm === 'silver'
+              ? 'Bạc'
+              : 'Ngoại tệ'),
+      )
+        .trim()
+        .slice(0, 120)
+    : null;
+  const inKindDesc = String(input.in_kind_description || '').trim().slice(0, 240);
+  const proxyPerson = attendanceMode === 'proxy' ? String(input.proxy_person || '').trim().slice(0, 120) : '';
+  const note = String(input.note || '').trim().slice(0, 500);
+  const lunarLabel = buildLunarLabelForDate(giftDate);
+
+  let linkedTxId =
+    input.linked_transaction_id && Number(input.linked_transaction_id) > 0
+      ? Number(input.linked_transaction_id)
+      : null;
+
+  if (!linkedTxId && input.create_transaction && amountVnd > 0 && (giftForm === 'cash' || giftForm === 'transfer')) {
+    const ep = await resolveTransactionEndpoint(db, giftForm, input.wallet_id, input.bank_account_id);
+    const excludeDefault = direction === 'received';
+    const shouldExclude =
+      input.exclude_from_report !== undefined ? Boolean(input.exclude_from_report) : excludeDefault;
+    const descParts = [
+      direction === 'given' ? 'Mừng/Viếng' : 'Nhận mừng/viếng',
+      eventTitle,
+      contact ? `- ${contact.name}` : '',
+      proxyPerson ? `(gửi qua ${proxyPerson})` : '',
+    ].filter(Boolean);
+    const tx = await createManualTransaction(db, {
+      transaction_type: direction === 'received' ? 'credit' : 'debit',
+      amount: amountVnd,
+      bank_code: ep.bank_code,
+      bank_name: ep.bank_name,
+      account_number: ep.account_number,
+      wallet_id: ep.wallet_id,
+      description: descParts.join(' '),
+      note: note || null,
+      sender_name: contact?.name || null,
+      transaction_date: `${giftDate}T12:00:00+07:00`,
+      exclude_from_report: shouldExclude,
+    });
+    linkedTxId = tx.id;
+  }
+
+  let linkedHoldingId =
+    input.linked_precious_holding_id && Number(input.linked_precious_holding_id) > 0
+      ? Number(input.linked_precious_holding_id)
+      : null;
+
+  if (!linkedHoldingId && input.sync_precious_holding && isPrecious && assetQty && assetQty > 0) {
+    const unitPrice = amountVnd > 0 ? Math.round(amountVnd / assetQty) : 1;
+    const holding = await createPreciousHolding(db, {
+      asset_type: giftForm,
+      action: direction === 'received' ? 'buy' : 'sell',
+      quote_code: assetQuoteCode || `MANUAL:${giftForm.toUpperCase()}`,
+      brand_name: assetLabel || (giftForm === 'gold' ? 'Vàng không thương hiệu' : giftForm === 'silver' ? 'Bạc' : 'Ngoại tệ'),
+      quantity: assetQty,
+      unit: assetUnit || 'chỉ',
+      unit_price: unitPrice,
+      trade_date: giftDate,
+      note: `Hiếu hỉ: ${eventTitle}${contact ? ` (${contact.name})` : ''}`,
+      linked_transaction_id: linkedTxId,
+    });
+    linkedHoldingId = holding.id;
+  }
+
+  const nowIso = new Date().toISOString();
+  const res = await db
+    .prepare(
+      `INSERT INTO social_gifts (
+        contact_id, event_id, event_type, event_title, direction, reciprocity_type,
+        reply_to_gift_id, gift_form, amount_vnd, asset_quantity, asset_unit,
+        asset_quote_code, asset_label, in_kind_description, attendance_mode,
+        proxy_person, gift_date, lunar_date_label, linked_transaction_id,
+        linked_precious_holding_id, note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      contact?.id ?? null,
+      eventId,
+      eventType,
+      eventTitle,
+      direction,
+      reciprocityType,
+      replyToId,
+      giftForm,
+      amountVnd,
+      assetQty,
+      assetUnit,
+      assetQuoteCode,
+      assetLabel,
+      inKindDesc,
+      attendanceMode,
+      proxyPerson,
+      giftDate,
+      lunarLabel,
+      linkedTxId,
+      linkedHoldingId,
+      note,
+      nowIso,
+      nowIso,
+    )
+    .run();
+
+  if (linkedTxId) invalidateTransactionCaches(db);
+  const row = await db
+    .prepare('SELECT * FROM social_gifts WHERE id = ?')
+    .bind(Number(res.meta.last_row_id))
+    .first<Record<string, unknown>>();
+  return mapGiftRow(row!);
+}
+
+export async function updateSocialGift(
+  db: D1Database,
+  id: number,
+  patch: Partial<CreateSocialGiftInput>,
+): Promise<SocialGiftRecord> {
+  await ensureSchema(db);
+  const existing = await db
+    .prepare('SELECT * FROM social_gifts WHERE id = ?')
+    .bind(id)
+    .first<Record<string, unknown>>();
+  if (!existing) throw new Error('Không tìm thấy mục ghi sổ hiếu hỉ');
+  const cur = mapGiftRow(existing);
+
+  const nextContactId =
+    patch.contact_id !== undefined
+      ? patch.contact_id && Number(patch.contact_id) > 0
+        ? Number(patch.contact_id)
+        : null
+      : cur.contact_id;
+  const nextEventId =
+    patch.event_id !== undefined
+      ? patch.event_id && Number(patch.event_id) > 0
+        ? Number(patch.event_id)
+        : null
+      : cur.event_id;
+  const nextEventType =
+    patch.event_type !== undefined ? normEventType(patch.event_type, cur.event_type) : cur.event_type;
+  const nextEventTitle =
+    patch.event_title !== undefined ? String(patch.event_title).trim().slice(0, 140) : cur.event_title;
+  const nextDirection = patch.direction !== undefined ? normDirection(patch.direction) : cur.direction;
+  const nextReciprocity =
+    patch.reciprocity_type !== undefined ? normReciprocity(patch.reciprocity_type) : cur.reciprocity_type;
+  const nextReplyId =
+    patch.reply_to_gift_id !== undefined
+      ? patch.reply_to_gift_id && Number(patch.reply_to_gift_id) > 0 && Number(patch.reply_to_gift_id) !== id
+        ? Number(patch.reply_to_gift_id)
+        : null
+      : cur.reply_to_gift_id;
+  const nextForm = patch.gift_form !== undefined ? normGiftForm(patch.gift_form) : cur.gift_form;
+  const nextAmount =
+    patch.amount_vnd !== undefined ? Math.max(0, Math.round(Number(patch.amount_vnd || 0))) : cur.amount_vnd;
+  const nextQty = patch.asset_quantity !== undefined ? patch.asset_quantity : cur.asset_quantity;
+  const nextUnit = patch.asset_unit !== undefined ? patch.asset_unit : cur.asset_unit;
+  const nextQuoteCode = patch.asset_quote_code !== undefined ? patch.asset_quote_code : cur.asset_quote_code;
+  const nextAssetLabel = patch.asset_label !== undefined ? patch.asset_label : cur.asset_label;
+  const nextInKind =
+    patch.in_kind_description !== undefined ? String(patch.in_kind_description).trim().slice(0, 240) : cur.in_kind_description;
+  const nextAttendance =
+    patch.attendance_mode !== undefined ? normAttendance(patch.attendance_mode, nextForm) : cur.attendance_mode;
+  const nextProxy =
+    nextAttendance === 'proxy'
+      ? patch.proxy_person !== undefined
+        ? String(patch.proxy_person).trim().slice(0, 120)
+        : cur.proxy_person
+      : '';
+  const nextDate =
+    patch.gift_date !== undefined && parseIsoDate(patch.gift_date) ? patch.gift_date.slice(0, 10) : cur.gift_date;
+  const nextLunarLabel = buildLunarLabelForDate(nextDate);
+  const nextNote = patch.note !== undefined ? String(patch.note).trim().slice(0, 500) : cur.note;
+  const nextLinkedTx =
+    patch.linked_transaction_id !== undefined
+      ? patch.linked_transaction_id && Number(patch.linked_transaction_id) > 0
+        ? Number(patch.linked_transaction_id)
+        : null
+      : cur.linked_transaction_id;
+  const nowIso = new Date().toISOString();
+
+  await db
+    .prepare(
+      `UPDATE social_gifts
+       SET contact_id = ?, event_id = ?, event_type = ?, event_title = ?, direction = ?,
+           reciprocity_type = ?, reply_to_gift_id = ?, gift_form = ?, amount_vnd = ?,
+           asset_quantity = ?, asset_unit = ?, asset_quote_code = ?, asset_label = ?,
+           in_kind_description = ?, attendance_mode = ?, proxy_person = ?,
+           gift_date = ?, lunar_date_label = ?, linked_transaction_id = ?, note = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      nextContactId,
+      nextEventId,
+      nextEventType,
+      nextEventTitle,
+      nextDirection,
+      nextReciprocity,
+      nextReplyId,
+      nextForm,
+      nextAmount,
+      nextQty,
+      nextUnit,
+      nextQuoteCode,
+      nextAssetLabel,
+      nextInKind,
+      nextAttendance,
+      nextProxy,
+      nextDate,
+      nextLunarLabel,
+      nextLinkedTx,
+      nextNote,
+      nowIso,
+      id,
+    )
+    .run();
+
+  const row = await db
+    .prepare('SELECT * FROM social_gifts WHERE id = ?')
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return mapGiftRow(row!);
+}
+
+export async function deleteSocialGift(db: D1Database, id: number): Promise<void> {
+  await ensureSchema(db);
+  await db.batch([
+    db.prepare('UPDATE social_gifts SET reply_to_gift_id = NULL WHERE reply_to_gift_id = ?').bind(id),
+    db.prepare('DELETE FROM social_gifts WHERE id = ?').bind(id),
+  ]);
+}
+
+export async function createBatchSocialGifts(
+  db: D1Database,
+  input: BatchSocialGiftsInput,
+): Promise<{ created_count: number; total_amount_vnd: number; summary_transaction_id: number | null; gifts: SocialGiftRecord[] }> {
+  await ensureSchema(db);
+  const rawItems = Array.isArray(input.items) ? input.items.slice(0, 200) : [];
+  if (rawItems.length === 0) throw new Error('Danh sách phong bì trống');
+
+  const giftDate = parseIsoDate(input.gift_date) ? input.gift_date.slice(0, 10) : getTodayVnIso();
+  const direction = normDirection(input.direction || 'received');
+  const eventType = normEventType(input.event_type, 'wedding');
+  const eventId = input.event_id && Number(input.event_id) > 0 ? Number(input.event_id) : null;
+  let eventTitle = String(input.event_title || '').trim().slice(0, 140);
+  if (!eventTitle && eventId) {
+    const evRow = await db
+      .prepare('SELECT title FROM personal_events WHERE id = ?')
+      .bind(eventId)
+      .first<{ title: string }>();
+    if (evRow?.title) eventTitle = String(evRow.title);
+  }
+  if (!eventTitle) eventTitle = SOCIAL_EVENT_TYPE_LABELS[eventType];
+
+  const created: SocialGiftRecord[] = [];
+  let cashTransferTotal = 0;
+
+  for (const item of rawItems) {
+    if (!String(item.contact_name || '').trim() && !item.contact_id) continue;
+    const contact = await resolveOrCreateContact(db, {
+      contact_id: item.contact_id,
+      name: item.contact_name,
+      relation_group: item.relation_group,
+      household_note: item.household_note,
+    });
+
+    // Auto-detect return gift if caller did not explicitly choose reciprocity_type
+    let reciprocity: GiftReciprocityType = item.reciprocity_type
+      ? normReciprocity(item.reciprocity_type)
+      : 'initial';
+    let replyToId: number | null = null;
+    if (!item.reciprocity_type && contact?.id) {
+      const oppDir = direction === 'received' ? 'given' : 'received';
+      const prior = await db
+        .prepare(
+          `SELECT g.id FROM social_gifts g
+           WHERE g.contact_id = ? AND g.direction = ? AND g.reciprocity_type = 'initial'
+             AND NOT EXISTS (SELECT 1 FROM social_gifts r WHERE r.reply_to_gift_id = g.id)
+           ORDER BY g.gift_date ASC, g.id ASC LIMIT 1`,
+        )
+        .bind(contact.id, oppDir)
+        .first<{ id: number }>();
+      if (prior?.id) {
+        reciprocity = 'return';
+        replyToId = Number(prior.id);
+      }
+    }
+
+    const g = await createSocialGift(db, {
+      contact_id: contact?.id ?? null,
+      event_id: eventId,
+      event_type: eventType,
+      event_title: eventTitle,
+      direction,
+      reciprocity_type: reciprocity,
+      reply_to_gift_id: replyToId,
+      gift_form: item.gift_form,
+      amount_vnd: item.amount_vnd,
+      asset_quantity: item.asset_quantity,
+      asset_unit: item.asset_unit,
+      asset_quote_code: item.asset_quote_code,
+      asset_label: item.asset_label,
+      in_kind_description: item.in_kind_description,
+      attendance_mode: item.attendance_mode,
+      proxy_person: item.proxy_person,
+      gift_date: giftDate,
+      note: item.note,
+      create_transaction: false,
+      sync_precious_holding: Boolean(input.sync_precious_holdings),
+    });
+    created.push(g);
+    if (g.gift_form === 'cash' || g.gift_form === 'transfer') {
+      cashTransferTotal += g.amount_vnd;
+    }
+  }
+
+  let summaryTxId: number | null = null;
+  if (input.create_summary_transaction && cashTransferTotal > 0 && created.length > 0) {
+    const ep = await resolveTransactionEndpoint(db, 'cash', input.wallet_id, input.bank_account_id);
+    const shouldExclude = input.exclude_from_report !== undefined ? Boolean(input.exclude_from_report) : true;
+    const tx = await createManualTransaction(db, {
+      transaction_type: direction === 'received' ? 'credit' : 'debit',
+      amount: cashTransferTotal,
+      bank_code: ep.bank_code,
+      bank_name: ep.bank_name,
+      account_number: ep.account_number,
+      wallet_id: ep.wallet_id,
+      description: `Tổng hợp ${created.length} phong bì · ${eventTitle}`,
+      transaction_date: `${giftDate}T12:00:00+07:00`,
+      exclude_from_report: shouldExclude,
+    });
+    summaryTxId = tx.id;
+    invalidateTransactionCaches(db);
+  }
+
+  return {
+    created_count: created.length,
+    total_amount_vnd: created.reduce((s, x) => s + x.amount_vnd, 0),
+    summary_transaction_id: summaryTxId,
+    gifts: created,
+  };
+}
+
+export async function getSocialGiftByTransactionId(
+  db: D1Database,
+  txId: number,
+): Promise<SocialGiftRecord | null> {
+  await ensureSchema(db);
+  const row = await db
+    .prepare('SELECT * FROM social_gifts WHERE linked_transaction_id = ? LIMIT 1')
+    .bind(txId)
+    .first<Record<string, unknown>>();
+  return row ? mapGiftRow(row) : null;
+}
+
+export async function convertTransactionToSocialGift(
+  db: D1Database,
+  txId: number,
+  input: {
+    contact_id?: number | null;
+    new_contact_name?: string;
+    new_contact_relation_group?: EventRelationGroup;
+    new_contact_household_note?: string;
+    event_id?: number | null;
+    event_type: SocialEventType;
+    event_title?: string;
+    reciprocity_type?: GiftReciprocityType;
+    reply_to_gift_id?: number | null;
+    attendance_mode?: GiftAttendanceMode;
+    proxy_person?: string;
+    note?: string;
+    exclude_from_report?: boolean;
+  },
+): Promise<{ gift: SocialGiftRecord; transaction_excluded: boolean }> {
+  await ensureSchema(db);
+  const tx = await db
+    .prepare('SELECT id, amount, transaction_type, transaction_date, bank_code, sender_name, description FROM transactions WHERE id = ?')
+    .bind(txId)
+    .first<{
+      id: number;
+      amount: number;
+      transaction_type: string;
+      transaction_date: string;
+      bank_code: string;
+      sender_name: string | null;
+      description: string | null;
+    }>();
+  if (!tx) throw new Error('Không tìm thấy giao dịch');
+
+  const existing = await getSocialGiftByTransactionId(db, txId);
+  if (existing) {
+    throw new Error(`Giao dịch #${txId} đã được liên kết với sổ Hiếu Hỉ (${existing.event_title})`);
+  }
+
+  const direction: GiftDirection = tx.transaction_type === 'credit' ? 'received' : 'given';
+  const giftForm: GiftFormKind = String(tx.bank_code || '').toUpperCase() === 'CASH' ? 'cash' : 'transfer';
+  const giftDate = /^\d{4}-\d{2}-\d{2}/.test(String(tx.transaction_date || ''))
+    ? String(tx.transaction_date).slice(0, 10)
+    : getTodayVnIso();
+
+  const gift = await createSocialGift(db, {
+    contact_id: input.contact_id,
+    new_contact_name:
+      input.new_contact_name || (!input.contact_id ? tx.sender_name || '' : ''),
+    new_contact_relation_group: input.new_contact_relation_group,
+    new_contact_household_note: input.new_contact_household_note,
+    event_id: input.event_id,
+    event_type: input.event_type,
+    event_title: input.event_title,
+    direction,
+    reciprocity_type: input.reciprocity_type || 'initial',
+    reply_to_gift_id: input.reply_to_gift_id,
+    gift_form: giftForm,
+    amount_vnd: Math.round(Number(tx.amount || 0)),
+    attendance_mode: input.attendance_mode || (giftForm === 'transfer' ? 'transfer' : 'attended'),
+    proxy_person: input.proxy_person,
+    gift_date: giftDate,
+    note: input.note || (tx.description ? tx.description.slice(0, 200) : ''),
+    create_transaction: false,
+    linked_transaction_id: tx.id,
+  });
+
+  let excluded = false;
+  if (input.exclude_from_report) {
+    await db.prepare('UPDATE transactions SET exclude_from_report = 1 WHERE id = ?').bind(tx.id).run();
+    invalidateTransactionCaches(db);
+    excluded = true;
+  }
+  return { gift, transaction_excluded: excluded };
+}
+
+function csvCell(val: unknown): string {
+  const s = val === null || val === undefined ? '' : String(val);
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export async function exportSocialGiftsCsv(db: D1Database, env?: Env): Promise<string> {
+  const overview = await getEventsOverview(db, env);
+  const headers = [
+    'ID',
+    'Ngày dương',
+    'Ngày âm',
+    'Chiều',
+    'Người / Hộ gia đình',
+    'Nhóm quan hệ',
+    'Ghi chú nhận diện',
+    'Loại sự kiện',
+    'Tên sự kiện',
+    'Tính chất đối ứng',
+    'Hình thức',
+    'Số tiền gốc (VNĐ)',
+    'Giá trị quy đổi hiện tại (VNĐ)',
+    'Đáp lễ gốc (VNĐ)',
+    'Đi thêm (VNĐ)',
+    'Tài sản (SL)',
+    'Đơn vị',
+    'Mô tả quà',
+    'Cách đi',
+    'Người cầm hộ',
+    'Ghi chú',
+  ];
+  const lines = [headers.map(csvCell).join(',')];
+  for (const g of overview.gifts) {
+    lines.push(
+      [
+        g.id,
+        formatSolarVi(g.gift_date),
+        g.lunar_date_label,
+        GIFT_DIRECTION_LABELS[g.direction],
+        g.contact_name,
+        g.contact_relation_group ? RELATION_GROUP_LABELS[g.contact_relation_group] : '',
+        g.contact_household_note,
+        SOCIAL_EVENT_TYPE_LABELS[g.event_type],
+        g.event_title,
+        GIFT_RECIPROCITY_LABELS[g.reciprocity_type],
+        GIFT_FORM_LABELS[g.gift_form],
+        g.amount_vnd,
+        g.current_estimated_vnd,
+        g.base_return_vnd ?? '',
+        g.extra_topup_vnd ?? '',
+        g.asset_quantity ?? '',
+        g.asset_unit ?? '',
+        g.in_kind_description,
+        g.attendance_mode,
+        g.proxy_person,
+        g.note,
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+  }
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
+// --- Cron & Telegram Reminders ---
+
+export async function sendPersonalEventReminders(
+  env: Env,
+  now: Date = new Date(),
+  preloadedSettings?: AppSettings,
+): Promise<{ sent: boolean; count: number; reason?: string }> {
+  const settings = preloadedSettings ?? (await getSettings(env.DB, env));
+  if (settings.event_reminder_enabled === false) {
+    return { sent: false, count: 0, reason: 'Đã tắt nhắc lịch sự kiện' };
+  }
+  if (!settings.telegram_enabled || !settings.telegram_bot_token?.trim()) {
+    return { sent: false, count: 0, reason: 'Telegram chưa bật' };
+  }
+  if (!isWithinReminderWindow(now, settings.event_reminder_time || '07:30', 5)) {
+    return { sent: false, count: 0, reason: 'Ngoài khung giờ nhắc lịch' };
+  }
+  const chatIds = parseTelegramChatIds(settings.telegram_chat_id || '');
+  if (chatIds.length === 0) return { sent: false, count: 0, reason: 'Chưa cấu hình chat ID' };
+
+  const overview = await getEventsOverview(env.DB, env, now);
+  const due = selectDuePersonalEventReminders(overview.events);
+  if (due.length === 0) return { sent: false, count: 0, reason: 'Không có sự kiện đến hạn nhắc' };
+
+  const msg = formatPersonalEventReminderTelegramMessage(due, getTodayVnIso(now));
+  const results = await Promise.all(
+    chatIds.map((cid) => sendTelegramMessage(settings.telegram_bot_token, cid, msg)),
+  );
+  if (!results.some((r) => r.ok)) {
+    return { sent: false, count: 0, reason: 'Gửi Telegram thất bại' };
+  }
+
+  await env.DB.batch(
+    due.map(({ event, remindedKey }) =>
+      env.DB
+        .prepare('UPDATE personal_events SET last_reminded_key = ? WHERE id = ?')
+        .bind(remindedKey, event.id),
+    ),
+  );
+  return { sent: true, count: due.length };
+}
+
+export async function buildEventsTelegramDigestMessage(
+  db: D1Database,
+  env?: Env,
+  now: Date = new Date(),
+): Promise<string> {
+  const todayIso = getTodayVnIso(now);
+  const todayLunar = solarIsoToLunar(todayIso);
+  const overview = await getEventsOverview(db, env, now);
+  const upcoming = overview.events
+    .filter((e) => !e.is_archived && e.days_until !== null && e.days_until >= 0 && e.days_until <= 60)
+    .slice(0, 10);
+
+  const lines: string[] = [
+    `📅 <b>Lịch Âm Dương &amp; Sổ Hiếu Hỉ</b>`,
+    `Hôm nay: <b>${formatSolarVi(todayIso)}</b> · <b>${todayLunar ? formatLunarShort(todayLunar, true) : ''}</b>`,
+    '',
+    `📊 <b>Tổng quan đối ứng:</b>`,
+    `• Chờ mình đáp lễ: <b>${overview.stats.waiting_us_count}</b> hộ`,
+    `• Mình đã đi trước: <b>${overview.stats.waiting_them_count}</b> hộ`,
+    `• Đã đi lại: <b>${overview.stats.balanced_count}</b> hộ`,
+    `• Tổng mình đi: <code>${overview.stats.total_given_estimated_vnd.toLocaleString('vi-VN')}đ</code>`,
+    `• Tổng mình nhận: <code>${overview.stats.total_received_estimated_vnd.toLocaleString('vi-VN')}đ</code>`,
+    '',
+  ];
+
+  if (upcoming.length === 0) {
+    lines.push('🗓 <i>Không có sự kiện nào trong 60 ngày tới.</i>');
+  } else {
+    lines.push('🗓 <b>Sự kiện sắp tới (60 ngày):</b>');
+    for (const ev of upcoming) {
+      const cd =
+        ev.days_until === 0 ? 'HÔM NAY' : ev.days_until === 1 ? 'Ngày mai' : `Còn ${ev.days_until} ngày`;
+      lines.push(
+        `• <b>${ev.title}</b> — ${cd} (${ev.next_solar_date ? formatSolarVi(ev.next_solar_date) : ''}${ev.next_lunar_label ? ` · ${ev.next_lunar_label}` : ''})`,
+      );
+    }
+  }
+  return lines.join('\n');
+}
+
+export async function sendTestEventReminderTelegram(
+  db: D1Database,
+  env: Env,
+): Promise<{ sent: boolean; chats: number }> {
+  const settings = await getSettings(db, env);
+  if (!settings.telegram_bot_token?.trim()) {
+    throw new Error('Chưa cấu hình Telegram Bot Token trong Cài đặt → Telegram');
+  }
+  const chatIds = parseTelegramChatIds(settings.telegram_chat_id || '');
+  if (chatIds.length === 0) {
+    throw new Error('Chưa cấu hình Telegram Chat ID trong Cài đặt → Telegram');
+  }
+  const msg = await buildEventsTelegramDigestMessage(db, env);
+  const results = await Promise.all(
+    chatIds.map((cid) => sendTelegramMessage(settings.telegram_bot_token, cid, msg)),
+  );
+  const okCount = results.filter((r) => r.ok).length;
+  if (okCount === 0) throw new Error('Không gửi được tin nhắn thử qua Telegram');
+  return { sent: true, chats: okCount };
+}

@@ -10,6 +10,7 @@ export type SidebarItemId =
   | 'transactions'
   | 'finance'
   | 'precious'
+  | 'events'
   | 'inbound'
   | 'parser'
   | 'mailbox'
@@ -40,6 +41,7 @@ export const SIDEBAR_ITEMS: readonly SidebarItemMeta[] = [
   { id: 'transactions', label: 'Lịch sử giao dịch', defaultGroupId: 'ledger', toggleableModuleId: 'transactions' },
   { id: 'finance', label: 'Tài chính & Ví', defaultGroupId: 'ledger', toggleableModuleId: 'finance' },
   { id: 'precious', label: 'Sổ Vàng & Bạc', defaultGroupId: 'ledger', toggleableModuleId: 'precious' },
+  { id: 'events', label: 'Hiếu Hỉ & Lịch Âm', defaultGroupId: 'ledger', toggleableModuleId: 'events' },
   { id: 'inbound', label: 'Kết nối nhận tin', defaultGroupId: 'ledger', toggleableModuleId: 'inbound' },
   { id: 'parser', label: 'Universal Parser', defaultGroupId: 'ledger', toggleableModuleId: 'parser' },
   { id: 'mailbox', label: 'Hộp thư đến', defaultGroupId: 'ledger', toggleableModuleId: 'mailbox' },
@@ -67,7 +69,7 @@ export const DEFAULT_SIDEBAR_LAYOUT: readonly SidebarGroupConfig[] = [
   {
     id: 'ledger',
     label: 'Sổ giao dịch & Tự động',
-    items: ['transactions', 'finance', 'precious', 'inbound', 'parser', 'mailbox', 'webhooks'],
+    items: ['transactions', 'finance', 'precious', 'events', 'inbound', 'parser', 'mailbox', 'webhooks'],
   },
   {
     id: 'system',

@@ -1,0 +1,321 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ensureSchema } from '../src/worker/db';
+import type { Env } from '../src/worker/env';
+import worker from '../src/worker/index';
+import { sendPersonalEventReminders } from '../src/worker/events-db';
+import { computePreciousSummary } from '../src/shared/precious-assets';
+import type { EventsOverviewResponse, PreciousQuoteRecord } from '../src/shared/types';
+import { createMemoryD1 } from './helpers/d1-sqlite';
+
+function extractCookie(res: Response): string {
+  const raw = res.headers.get('set-cookie') || '';
+  const m = raw.match(/pp_session=([^;]+)/);
+  if (!m) throw new Error(`Missing pp_session cookie (status ${res.status})`);
+  return `pp_session=${m[1]}`;
+}
+
+async function apiReq<T>(env: Env, cookie: string, path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+  const res = await worker.fetch(
+    new Request(`http://localhost${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        ...(init?.headers || {}),
+      },
+    }),
+    env,
+  );
+  const body = (await res.json()) as T;
+  return { status: res.status, body };
+}
+
+describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () => {
+  let env: Env;
+  let cookie: string;
+
+  beforeEach(async () => {
+    env = {
+      DB: createMemoryD1(),
+      ADMIN_PASSWORD: 'owner-events-test-2026!',
+      SESSION_SECRET: 'events-test-session-secret',
+    } as Env;
+    await ensureSchema(env.DB);
+    const loginRes = await worker.fetch(
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: env.ADMIN_PASSWORD }),
+      }),
+      env,
+    );
+    expect(loginRes.status).toBe(200);
+    cookie = extractCookie(loginRes);
+  });
+
+  it('creates lunar/solar personal events and deduplicates Telegram reminders', async () => {
+    // Enable Telegram settings and reminder window matching 07:30 VN (00:30 UTC)
+    const settingsRes = await apiReq(env, cookie, '/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        telegram_enabled: true,
+        telegram_bot_token: '123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef',
+        telegram_chat_id: '999888',
+        event_reminder_enabled: true,
+        event_reminder_time: '07:30',
+      }),
+    });
+    expect(settingsRes.status).toBe(200);
+
+    const createEv = await apiReq<{ data: { id: number; solar_date: string } }>(env, cookie, '/api/events/items', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Giỗ Ông Nội',
+        event_type: 'death_anniversary',
+        calendar_type: 'lunar',
+        lunar_day: 1,
+        lunar_month: 1,
+        lunar_year: 2020,
+        recurrence: 'yearly_lunar',
+        remind_enabled: true,
+        remind_days_before: [3, 1, 0],
+      }),
+    });
+    expect(createEv.status).toBe(201);
+
+    // 2026-02-16 VN is 1 day before Tết 2026-02-17 (1/1/2026 ÂL)
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 }),
+    );
+    try {
+      const now = new Date('2026-02-16T00:30:00Z'); // 07:30 UTC+7
+      const first = await sendPersonalEventReminders(env, now);
+      expect(first.sent).toBe(true);
+      expect(first.count).toBe(1);
+
+      const second = await sendPersonalEventReminders(env, now);
+      expect(second.sent).toBe(false);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('tracks initial → return (with Đi thêm split) → one_way lifecycle and wallet transactions', async () => {
+    const initialRes = await apiReq<{ data: { id: number; contact_id: number; linked_transaction_id: number | null } }>(
+      env,
+      cookie,
+      '/api/events/gifts',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          new_contact_name: 'Anh Nam',
+          new_contact_relation_group: 'friend',
+          event_type: 'wedding',
+          event_title: 'Cưới nhà mình',
+          direction: 'received',
+          reciprocity_type: 'initial',
+          gift_form: 'cash',
+          amount_vnd: 500_000,
+          gift_date: '2024-05-10',
+          create_transaction: true,
+          exclude_from_report: true,
+        }),
+      },
+    );
+    expect(initialRes.status).toBe(201);
+    expect(initialRes.body.data.linked_transaction_id).toBeTruthy();
+
+    let ov = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
+    const nam1 = ov.contacts.find((c) => c.contact.name === 'Anh Nam')!;
+    expect(nam1.status).toBe('waiting_us');
+    expect(nam1.open_received_initial_count).toBe(1);
+
+    // Return gift 1,000,000 -> base_return_vnd = 500,000, extra_topup_vnd = 500,000
+    const returnRes = await apiReq<{ data: { id: number } }>(env, cookie, '/api/events/gifts', {
+      method: 'POST',
+      body: JSON.stringify({
+        contact_id: initialRes.body.data.contact_id,
+        event_type: 'wedding',
+        event_title: 'Cưới Anh Nam',
+        direction: 'given',
+        reciprocity_type: 'return',
+        reply_to_gift_id: initialRes.body.data.id,
+        gift_form: 'cash',
+        amount_vnd: 1_000_000,
+        gift_date: '2026-06-15',
+        create_transaction: true,
+        exclude_from_report: false,
+      }),
+    });
+    expect(returnRes.status).toBe(201);
+
+    // One-way Tết lì xì should not break balanced status
+    await apiReq(env, cookie, '/api/events/gifts', {
+      method: 'POST',
+      body: JSON.stringify({
+        contact_id: initialRes.body.data.contact_id,
+        event_type: 'tet',
+        event_title: 'Lì xì bé nhà Anh Nam',
+        direction: 'given',
+        reciprocity_type: 'one_way',
+        gift_form: 'cash',
+        amount_vnd: 200_000,
+        gift_date: '2026-02-18',
+      }),
+    });
+
+    ov = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
+    const nam2 = ov.contacts.find((c) => c.contact.name === 'Anh Nam')!;
+    expect(nam2.status).toBe('balanced');
+    const retGift = ov.gifts.find((g) => g.id === returnRes.body.data.id)!;
+    expect(retGift.base_return_vnd).toBe(500_000);
+    expect(retGift.extra_topup_vnd).toBe(500_000);
+
+    // Convert an existing transaction into a social gift
+    const txRes = await apiReq<{ data: { id: number } }>(env, cookie, '/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify({
+        transaction_type: 'debit',
+        amount: 300_000,
+        bank_code: 'CASH',
+        description: 'Thăm ốm chú Bảy',
+      }),
+    });
+    expect(txRes.status).toBe(201);
+    const convRes = await apiReq<{ data: { gift: { id: number }; transaction_excluded: boolean } }>(
+      env,
+      cookie,
+      `/api/transactions/${txRes.body.data.id}/to-social-gift`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          new_contact_name: 'Chú Bảy',
+          new_contact_relation_group: 'relative',
+          event_type: 'sickness',
+          reciprocity_type: 'one_way',
+          exclude_from_report: true,
+        }),
+      },
+    );
+    expect(convRes.status).toBe(201);
+    expect(convRes.body.data.transaction_excluded).toBe(true);
+  });
+
+  it('syncs unbranded gold to precious_holdings and revalues against ring/jewelry quote (not SJC bar)', async () => {
+    const nowIso = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO precious_quotes (code, asset_type, name, unit, buy_price, sell_price, change_buy, change_sell, source_name, is_manual, updated_at)
+         VALUES ('SJL1L10', 'gold', 'Vàng miếng SJC 1L-10L', 'chỉ', 13500000, 13800000, 0, 0, 'Test', 0, ?)`,
+      ).bind(nowIso),
+      env.DB.prepare(
+        `INSERT INTO precious_quotes (code, asset_type, name, unit, buy_price, sell_price, change_buy, change_sell, source_name, is_manual, updated_at)
+         VALUES ('GOLD:SJC_NT9999', 'gold', 'Vàng nữ trang SJC 99,99%', 'chỉ', 10000000, 10200000, 0, 0, 'Test', 0, ?)`,
+      ).bind(nowIso),
+    ]);
+
+    const goldGift = await apiReq<{ data: { id: number; linked_precious_holding_id: number | null } }>(
+      env,
+      cookie,
+      '/api/events/gifts',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          new_contact_name: 'Bác Hai',
+          new_contact_relation_group: 'family_paternal',
+          event_type: 'wedding',
+          event_title: 'Quà cưới vàng',
+          direction: 'received',
+          reciprocity_type: 'initial',
+          gift_form: 'gold',
+          asset_quantity: 1,
+          asset_unit: 'chỉ',
+          asset_quote_code: 'UNBRANDED:GOLD_9999',
+          asset_label: 'Nhẫn trơn tiệm vàng',
+          amount_vnd: 8_000_000,
+          gift_date: '2025-05-01',
+          sync_precious_holding: true,
+        }),
+      },
+    );
+    expect(goldGift.status).toBe(201);
+    expect(goldGift.body.data.linked_precious_holding_id).toBeTruthy();
+
+    const ov = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
+    const gv = ov.gifts.find((g) => g.id === goldGift.body.data.id)!;
+    // Must use GOLD:SJC_NT9999 (10M), NOT SJL1L10 (13.5M)
+    expect(gv.current_estimated_vnd).toBe(10_000_000);
+    expect(gv.asset_revalued).toBe(true);
+
+    // Confirm precious summary agrees on ring benchmark valuation
+    const quotes: PreciousQuoteRecord[] = ov.quotes;
+    const summary = computePreciousSummary(
+      'gold',
+      [
+        {
+          id: 1,
+          asset_type: 'gold',
+          action: 'buy',
+          quote_code: 'UNBRANDED:GOLD_9999',
+          brand_name: 'Nhẫn trơn tiệm vàng',
+          quantity: 1,
+          unit: 'chỉ',
+          unit_price: 8_000_000,
+          total_amount: 8_000_000,
+          trade_date: '2025-05-01',
+          note: null,
+          is_hidden: false,
+          linked_transaction_id: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        },
+        {
+          id: 2,
+          asset_type: 'gold',
+          action: 'buy',
+          quote_code: 'GOLD:MANUAL',
+          brand_name: 'Vàng kỷ niệm',
+          quantity: 1,
+          unit: 'chỉ',
+          unit_price: 7_000_000,
+          total_amount: 7_000_000,
+          trade_date: '2025-05-01',
+          note: null,
+          is_hidden: false,
+          linked_transaction_id: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        },
+      ],
+      quotes,
+    );
+    // 10M (unbranded 9999) + 7M (manual stays at entered cost) = 17M
+    expect(summary.current_value).toBe(17_000_000);
+
+    // Batch envelope entry
+    const batchRes = await apiReq<{ data: { created_count: number; total_amount_vnd: number; summary_transaction_id: number | null } }>(
+      env,
+      cookie,
+      '/api/events/gifts/batch',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          event_type: 'housewarming',
+          event_title: 'Tân gia',
+          direction: 'received',
+          gift_date: '2026-07-01',
+          create_summary_transaction: true,
+          exclude_from_report: true,
+          items: [
+            { contact_name: 'Chị Hoa', relation_group: 'colleague', gift_form: 'cash', amount_vnd: 500_000 },
+            { contact_name: 'Anh Minh', relation_group: 'friend', gift_form: 'transfer', amount_vnd: 1_000_000 },
+          ],
+        }),
+      },
+    );
+    expect(batchRes.status).toBe(201);
+    expect(batchRes.body.data.created_count).toBe(2);
+    expect(batchRes.body.data.total_amount_vnd).toBe(1_500_000);
+    expect(batchRes.body.data.summary_transaction_id).toBeTruthy();
+  });
+});

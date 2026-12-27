@@ -23,6 +23,7 @@ export type MobileQuickNavTabId =
   | 'transactions'
   | 'finance'
   | 'precious'
+  | 'events'
   | 'orders'
   | 'vietqr'
   | 'qrdisplay'
@@ -60,6 +61,7 @@ export const MOBILE_QUICK_NAV_OPTIONS: readonly MobileQuickNavOption[] = [
   { id: 'transactions', fullLabel: 'Lịch sử giao dịch', defaultAlias: 'Sổ GD' },
   { id: 'finance', fullLabel: 'Tài chính & Ví', defaultAlias: 'Tài chính' },
   { id: 'precious', fullLabel: 'Sổ Vàng & Bạc', defaultAlias: 'Vàng Bạc' },
+  { id: 'events', fullLabel: 'Hiếu Hỉ & Lịch Âm', defaultAlias: 'Hiếu Hỉ' },
   { id: 'orders', fullLabel: 'Link thu tiền', defaultAlias: 'Link thu' },
   { id: 'vietqr', fullLabel: 'Tạo mã QR', defaultAlias: 'VietQR' },
   { id: 'qrdisplay', fullLabel: 'QR tại quầy', defaultAlias: 'QR Quầy' },

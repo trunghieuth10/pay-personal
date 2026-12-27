@@ -43,6 +43,18 @@ import type {
   WalletSummary,
   WalletTransferRecord,
   WalletsOverviewResponse,
+  BatchSocialGiftsInput,
+  CreateEventContactInput,
+  CreatePersonalEventInput,
+  CreateSocialGiftInput,
+  EventContactRecord,
+  EventRelationGroup,
+  EventsOverviewResponse,
+  GiftAttendanceMode,
+  GiftReciprocityType,
+  PersonalEventRecord,
+  SocialEventType,
+  SocialGiftRecord,
   KnownAccountOption,
   CatalogFieldMapping,
   CatalogItem,
@@ -1157,6 +1169,110 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ csv }),
     }),
+
+  getEventsOverview: () =>
+    requestJson<{ data: EventsOverviewResponse }>('/api/events/overview'),
+
+  createEventContact: (payload: CreateEventContactInput) =>
+    requestJson<{ data: EventContactRecord }>('/api/events/contacts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateEventContact: (id: number, payload: Partial<CreateEventContactInput>) =>
+    requestJson<{ data: EventContactRecord }>(`/api/events/contacts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteEventContact: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/events/contacts/${id}`, {
+      method: 'DELETE',
+    }),
+
+  createPersonalEvent: (payload: CreatePersonalEventInput) =>
+    requestJson<{ data: PersonalEventRecord }>('/api/events/items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updatePersonalEvent: (id: number, payload: Partial<CreatePersonalEventInput>) =>
+    requestJson<{ data: PersonalEventRecord }>(`/api/events/items/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePersonalEvent: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/events/items/${id}`, {
+      method: 'DELETE',
+    }),
+
+  testEventReminderTelegram: () =>
+    requestJson<{ data: { sent: boolean; chats: number } }>('/api/events/reminders/test', {
+      method: 'POST',
+      body: '{}',
+    }),
+
+  createSocialGift: (payload: CreateSocialGiftInput) =>
+    requestJson<{ data: SocialGiftRecord }>('/api/events/gifts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateSocialGift: (id: number, payload: Partial<CreateSocialGiftInput>) =>
+    requestJson<{ data: SocialGiftRecord }>(`/api/events/gifts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSocialGift: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/events/gifts/${id}`, {
+      method: 'DELETE',
+    }),
+
+  createBatchSocialGifts: (payload: BatchSocialGiftsInput) =>
+    requestJson<{
+      data: {
+        created_count: number;
+        total_amount_vnd: number;
+        summary_transaction_id: number | null;
+        gifts: SocialGiftRecord[];
+      };
+    }>('/api/events/gifts/batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  exportSocialGiftsCsvUrl: () => '/api/events/gifts/export.csv',
+
+  getTransactionSocialGift: (txId: number) =>
+    requestJson<{ data: SocialGiftRecord | null }>(`/api/transactions/${txId}/social-gift`),
+
+  convertTransactionToSocialGift: (
+    txId: number,
+    payload: {
+      contact_id?: number | null;
+      new_contact_name?: string;
+      new_contact_relation_group?: EventRelationGroup;
+      new_contact_household_note?: string;
+      event_id?: number | null;
+      event_type: SocialEventType;
+      event_title?: string;
+      reciprocity_type?: GiftReciprocityType;
+      reply_to_gift_id?: number | null;
+      attendance_mode?: GiftAttendanceMode;
+      proxy_person?: string;
+      note?: string;
+      exclude_from_report?: boolean;
+    },
+  ) =>
+    requestJson<{ data: { gift: SocialGiftRecord; transaction_excluded: boolean } }>(
+      `/api/transactions/${txId}/to-social-gift`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
 
   deletePreciousHolding: (id: number) =>
     requestJson<{ data: { ok: boolean } }>(`/api/precious/holdings/${id}`, {
