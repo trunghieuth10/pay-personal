@@ -516,6 +516,9 @@ export interface AppSettings {
   event_reminder_enabled?: boolean;
   event_reminder_time?: string;
   events_ical_token?: string;
+  events_ical_name?: string;
+  events_ical_timezone?: string;
+  events_ical_years_ahead?: number;
   events_external_ical_url?: string;
   events_external_ical_last_sync_at?: string;
   events_external_ical_last_sync_status?: string;
@@ -1665,6 +1668,9 @@ export interface EventsOverviewResponse {
     enabled: boolean;
     time: string;
     ical_token?: string;
+    ical_name?: string;
+    ical_timezone?: string;
+    ical_years_ahead?: number;
     external_ical_configured?: boolean;
     external_ical_url_masked?: string;
     external_ical_last_sync_at?: string;

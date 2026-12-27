@@ -311,6 +311,11 @@ export async function getEventsOverview(
       enabled: settings.event_reminder_enabled !== false,
       time: settings.event_reminder_time || '07:30',
       ical_token: settings.events_ical_token || (await ensureEventsIcalToken(db, env)),
+      ical_name:
+        settings.events_ical_name?.trim() ||
+        (settings.shop_name?.trim() ? `${settings.shop_name.trim()} · Giỗ Tết & Sự kiện` : 'Finmark · Giỗ Tết & Sự kiện'),
+      ical_timezone: settings.events_ical_timezone || 'Asia/Ho_Chi_Minh',
+      ical_years_ahead: settings.events_ical_years_ahead || 5,
       external_ical_configured: Boolean(settings.events_external_ical_url?.trim()),
       external_ical_url_masked: maskExternalIcalUrl(settings.events_external_ical_url || ''),
       external_ical_last_sync_at: settings.events_external_ical_last_sync_at || '',
@@ -1435,7 +1440,7 @@ export async function rotateEventsIcalToken(db: D1Database, env?: Env): Promise<
 export async function exportEventsIcs(
   db: D1Database,
   env?: Env,
-  yearsAhead = 5,
+  yearsAheadOverride?: number,
 ): Promise<string> {
   await ensureSchema(db);
   const [eventsRes, settings] = await Promise.all([
@@ -1443,10 +1448,14 @@ export async function exportEventsIcs(
     getSettings(db, env ?? ({} as Env)),
   ]);
   const events = (eventsRes.results || []).map(mapEventRow);
-  const calName = settings.shop_name?.trim()
-    ? `${settings.shop_name.trim()} · Giỗ Tết & Sự kiện`
-    : 'Finmark · Giỗ Tết & Sự kiện';
-  return buildEventsIcsCalendar(events, { calendarName: calName, yearsAhead });
+  const calName =
+    settings.events_ical_name?.trim() ||
+    (settings.shop_name?.trim()
+      ? `${settings.shop_name.trim()} · Giỗ Tết & Sự kiện`
+      : 'Finmark · Giỗ Tết & Sự kiện');
+  const timezone = settings.events_ical_timezone || 'Asia/Ho_Chi_Minh';
+  const yearsAhead = yearsAheadOverride ?? settings.events_ical_years_ahead ?? 5;
+  return buildEventsIcsCalendar(events, { calendarName: calName, timezone, yearsAhead });
 }
 
 export interface IcsImportSummary {

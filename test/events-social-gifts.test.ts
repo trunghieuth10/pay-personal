@@ -352,6 +352,11 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
     const icsText = await authedRes.text();
     expect(icsText).toContain('BEGIN:VCALENDAR');
     expect(icsText).toContain('END:VCALENDAR');
+    expect(icsText).toContain('BEGIN:VTIMEZONE');
+    expect(icsText).toContain('TZID:Asia/Ho_Chi_Minh');
+    expect(icsText).toContain('TZOFFSETTO:+0700');
+    expect(icsText).toContain('X-WR-TIMEZONE:Asia/Ho_Chi_Minh');
+    expect(icsText).toContain('NAME:');
     expect(icsText).toContain('BEGIN:VEVENT');
     expect(icsText).toContain('Giỗ Cụ Ngoại');
     expect(icsText).toContain('BEGIN:VALARM');

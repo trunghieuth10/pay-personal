@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Bell, CalendarDays, CalendarPlus, Copy, Download, Link2, Pencil, Plus, RefreshCw, Send, Trash2, Unlink, Upload, Zap } from 'lucide-react';
-import { buildGoogleCalendarEventUrl } from '../../../shared/ics-calendar';
+import { buildGoogleCalendarEventUrl, ICS_TIMEZONE_PRESETS } from '../../../shared/ics-calendar';
 import { formatLunarShort, formatSolarVi, getTodayVnIso, lunarToSolar, solarIsoToLunar } from '../../../shared/lunar-calendar';
 import {
   EVENT_RECURRENCE_LABELS,
@@ -24,6 +24,9 @@ interface PersonalEventsPanelProps {
     enabled: boolean;
     time: string;
     ical_token?: string;
+    ical_name?: string;
+    ical_timezone?: string;
+    ical_years_ahead?: number;
     external_ical_configured?: boolean;
     external_ical_url_masked?: string;
     external_ical_last_sync_at?: string;
@@ -64,6 +67,11 @@ export function PersonalEventsPanel({
   const [testingRem, setTestingRem] = useState(false);
   const [icalToken, setIcalToken] = useState(reminderSettings.ical_token || '');
   const [rotatingIcal, setRotatingIcal] = useState(false);
+  const [icalName, setIcalName] = useState(reminderSettings.ical_name || '');
+  const [icalTz, setIcalTz] = useState(reminderSettings.ical_timezone || 'Asia/Ho_Chi_Minh');
+  const [icalYears, setIcalYears] = useState(String(reminderSettings.ical_years_ahead || 5));
+  const [savingIcalCfg, setSavingIcalCfg] = useState(false);
+  const [showExportCfg, setShowExportCfg] = useState(false);
   const [extUrlInput, setExtUrlInput] = useState('');
   const [importingIcs, setImportingIcs] = useState(false);
   const [syncingExtIcs, setSyncingExtIcs] = useState(false);
@@ -330,6 +338,23 @@ export function PersonalEventsPanel({
     }
   };
 
+  const handleSaveIcalExportCfg = async () => {
+    setSavingIcalCfg(true);
+    try {
+      await api.updateSettings({
+        events_ical_name: icalName.trim(),
+        events_ical_timezone: icalTz,
+        events_ical_years_ahead: Math.min(10, Math.max(1, Number(icalYears) || 5)),
+      });
+      notify('Đã lưu cấu hình tên lịch, múi giờ và số năm đồng bộ .ics');
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Lưu cấu hình lịch thất bại', 'error');
+    } finally {
+      setSavingIcalCfg(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Reminder Config Strip */}
@@ -382,13 +407,76 @@ export function PersonalEventsPanel({
             gap: 8,
           }}
         >
-          <div style={{ fontSize: '13.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Download size={14} style={{ color: 'var(--accent, #2563eb)' }} />
-            <span>Xuất sang Google / Samsung Calendar</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Download size={14} style={{ color: 'var(--accent, #2563eb)' }} />
+              <span>Xuất sang Google / Samsung Calendar</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ fontSize: '11.5px', padding: '2px 6px' }}
+              onClick={() => setShowExportCfg((v) => !v)}
+            >
+              {showExportCfg ? 'Ẩn cấu hình' : 'Tên & Múi giờ'}
+            </button>
           </div>
           <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
-            Tự quy đổi sẵn lịch Âm (Giỗ, Tết, Rằm...) sang ngày Dương chính xác cho 5 năm tới.
+            Tự quy đổi sẵn lịch Âm sang ngày Dương cho <strong>{icalYears || 5} năm tới</strong> · Múi giờ: <strong>{icalTz}</strong>.
           </div>
+          {showExportCfg && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                padding: '8px 10px',
+                borderRadius: 8,
+                background: 'var(--surface)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <input
+                type="text"
+                className="input"
+                style={{ fontSize: '12.5px', padding: '5px 8px' }}
+                placeholder="Tên lịch (vd: Gia đình · Giỗ Tết & Sự kiện)"
+                value={icalName}
+                onChange={(e) => setIcalName(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <select
+                  className="select"
+                  style={{ flex: '1 1 160px', fontSize: '12.5px', padding: '5px 8px' }}
+                  value={icalTz}
+                  onChange={(e) => setIcalTz(e.target.value)}
+                >
+                  {ICS_TIMEZONE_PRESETS.map((tz) => (
+                    <option key={tz.id} value={tz.id}>{tz.label}</option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  className="input mono"
+                  style={{ width: 72, fontSize: '12.5px', padding: '5px 8px' }}
+                  value={icalYears}
+                  onChange={(e) => setIcalYears(e.target.value)}
+                  title="Số năm bung sẵn lịch Âm"
+                />
+                <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>năm</span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingIcalCfg}
+                  onClick={() => void handleSaveIcalExportCfg()}
+                >
+                  {savingIcalCfg ? 'Đang lưu...' : 'Lưu'}
+                </button>
+              </div>
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
             <a href={api.exportEventsIcsUrl()} className="btn btn-secondary btn-sm">
               <Download size={13} />
@@ -404,7 +492,7 @@ export function PersonalEventsPanel({
             </button>
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
-            Google Calendar → <em>Cài đặt → Thêm lịch → Từ URL</em>. Samsung tự đồng bộ qua tài khoản Google.
+            Google Calendar → <em>Cài đặt → Thêm lịch → Từ URL</em>. Đã nhúng chuẩn <code>VTIMEZONE</code> để Google nhận đúng GMT+07:00.
           </div>
         </div>
 

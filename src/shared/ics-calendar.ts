@@ -215,9 +215,42 @@ export function maskExternalIcalUrl(raw: string): string {
   }
 }
 
+export const ICS_TIMEZONE_PRESETS = [
+  { id: 'Asia/Ho_Chi_Minh', label: 'Việt Nam (GMT+07:00)', offset: '+0700', tzname: '+07' },
+  { id: 'Asia/Singapore', label: 'Singapore (GMT+08:00)', offset: '+0800', tzname: '+08' },
+  { id: 'Asia/Tokyo', label: 'Nhật Bản (GMT+09:00)', offset: '+0900', tzname: '+09' },
+  { id: 'UTC', label: 'UTC (GMT+00:00)', offset: '+0000', tzname: 'UTC' },
+] as const;
+
+export function normalizeIcsTimezone(raw?: string): string {
+  const s = String(raw || '').trim();
+  const found = ICS_TIMEZONE_PRESETS.find((t) => t.id === s);
+  return found ? found.id : 'Asia/Ho_Chi_Minh';
+}
+
+function buildVTimezoneBlock(tzid: string): string[] {
+  const preset = ICS_TIMEZONE_PRESETS.find((t) => t.id === tzid) || ICS_TIMEZONE_PRESETS[0];
+  return [
+    'BEGIN:VTIMEZONE',
+    `TZID:${preset.id}`,
+    `X-LIC-LOCATION:${preset.id}`,
+    'BEGIN:STANDARD',
+    `TZOFFSETFROM:${preset.offset}`,
+    `TZOFFSETTO:${preset.offset}`,
+    `TZNAME:${preset.tzname}`,
+    'DTSTART:19700101T000000',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+  ];
+}
+
 /**
  * Generates an RFC 5545 iCalendar (.ics) feed compatible with Google Calendar,
  * Samsung Calendar, and Apple Calendar.
+ *
+ * Includes a formal VTIMEZONE component so Google Calendar recognizes the
+ * subscribed calendar timezone (e.g. GMT+07:00 Asia/Ho_Chi_Minh) instead of
+ * defaulting to GMT+00:00 UTC.
  *
  * Because Google Calendar and Samsung Calendar do NOT natively support Vietnamese
  * Lunar RRULE recurrence, recurring lunar (and solar) events are expanded into
@@ -227,6 +260,8 @@ export function buildEventsIcsCalendar(
   events: readonly (PersonalEventRecord | PersonalEventSummary)[],
   options?: {
     calendarName?: string;
+    calendarDescription?: string;
+    timezone?: string;
     startYear?: number;
     yearsAhead?: number;
     now?: Date;
@@ -237,6 +272,10 @@ export function buildEventsIcsCalendar(
   const startYear = options?.startYear ?? todayYear;
   const yearsAhead = Math.min(10, Math.max(1, options?.yearsAhead ?? 5));
   const calName = options?.calendarName?.trim() || 'Finmark · Giỗ Tết & Sự kiện';
+  const calDesc =
+    options?.calendarDescription?.trim() ||
+    `Lịch sự kiện & ngày Âm Việt Nam đồng bộ từ Finmark (quy đổi sẵn ${yearsAhead} năm tới).`;
+  const tzid = normalizeIcsTimezone(options?.timezone);
   const dtStamp = formatUtcTimestampCompact(now);
 
   const lines: string[] = [
@@ -245,10 +284,14 @@ export function buildEventsIcsCalendar(
     'PRODID:-//Finmark//Events & Vietnamese Lunar Calendar//VI',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
+    `NAME:${escapeIcsText(calName)}`,
+    `DESCRIPTION:${escapeIcsText(calDesc)}`,
     `X-WR-CALNAME:${escapeIcsText(calName)}`,
-    'X-WR-TIMEZONE:Asia/Ho_Chi_Minh',
+    `X-WR-CALDESC:${escapeIcsText(calDesc)}`,
+    `X-WR-TIMEZONE:${tzid}`,
     'REFRESH-INTERVAL;VALUE=DURATION:PT6H',
     'X-PUBLISHED-TTL:PT6H',
+    ...buildVTimezoneBlock(tzid),
   ];
 
   const active = events.filter((e) => !e.is_archived);
