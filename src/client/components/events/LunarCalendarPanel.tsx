@@ -180,55 +180,75 @@ export function LunarCalendarPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Top Toolbar */}
+      {/* Top Toolbar (2 balanced rows on mobile) */}
       <div
         className="card"
         style={{
-          padding: '12px 14px',
+          padding: '10px 12px',
           display: 'flex',
-          flexWrap: 'wrap',
-          gap: 10,
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          flexDirection: 'column',
+          gap: 8,
         }}
       >
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {(
-            [
-              { id: 'day', label: 'Ngày (Bloc)' },
-              { id: 'month', label: 'Tháng' },
-              { id: 'year', label: 'Năm' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`btn btn-sm ${mode === item.id ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setMode(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              padding: 2,
+              borderRadius: 9,
+              background: 'var(--surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            {(
+              [
+                { id: 'day', label: 'Ngày' },
+                { id: 'month', label: 'Tháng' },
+                { id: 'year', label: 'Năm' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setMode(item.id)}
+                style={{
+                  border: 'none',
+                  cursor: 'pointer',
+                  padding: '5px 11px',
+                  borderRadius: 7,
+                  fontSize: '12.5px',
+                  fontWeight: mode === item.id ? 700 : 500,
+                  background: mode === item.id ? 'var(--accent, #059669)' : 'transparent',
+                  color: mode === item.id ? '#fff' : 'var(--ink-secondary)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
-            className="btn btn-sm btn-ghost"
+            className="btn btn-sm btn-secondary"
+            style={{ padding: '5px 10px', fontSize: '12px', whiteSpace: 'nowrap' }}
             onClick={() => jumpToIso(todayIso)}
           >
             Hôm nay
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              style={{ padding: '5px 7px' }}
               aria-label="Lùi thời gian"
               onClick={() => shiftPeriod(-1)}
             >
               <ChevronLeft size={15} />
             </button>
-            <strong style={{ minWidth: 118, textAlign: 'center', fontSize: '14px' }}>
+            <strong style={{ minWidth: 108, textAlign: 'center', fontSize: '13.5px' }}>
               {mode === 'day'
                 ? formatSolarVi(selectedIso)
                 : mode === 'month'
@@ -238,6 +258,7 @@ export function LunarCalendarPanel({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              style={{ padding: '5px 7px' }}
               aria-label="Tiến thời gian"
               onClick={() => shiftPeriod(1)}
             >
@@ -247,10 +268,11 @@ export function LunarCalendarPanel({
           <button
             type="button"
             className={`btn btn-sm ${convOpen ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '5px 10px', fontSize: '12px', whiteSpace: 'nowrap' }}
             onClick={() => setConvOpen((v) => !v)}
           >
-            <ArrowLeftRight size={14} />
-            <span>Đổi Dương ↔ Âm</span>
+            <ArrowLeftRight size={13} />
+            <span>Âm ↔ Dương</span>
           </button>
         </div>
       </div>

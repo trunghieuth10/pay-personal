@@ -54,6 +54,9 @@ export function PersonalEventsPanel({
 }: PersonalEventsPanelProps) {
   const [rangeFilter, setRangeFilter] = useState<'30' | '90' | 'all'>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | SocialEventType>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+  const [reminderPanelOpen, setReminderPanelOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(Boolean(initialCreateSolarDate || editingExternalEvent));
   const [editing, setEditing] = useState<PersonalEventSummary | null>(editingExternalEvent || null);
   const [busy, setBusy] = useState(false);
@@ -148,6 +151,7 @@ export function PersonalEventsPanel({
   };
 
   const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return events.filter((ev) => {
       if (ev.is_archived) return false;
       if (typeFilter !== 'all' && ev.event_type !== typeFilter) return false;
@@ -155,9 +159,13 @@ export function PersonalEventsPanel({
         const limit = Number(rangeFilter);
         if (ev.days_until === null || ev.days_until < 0 || ev.days_until > limit) return false;
       }
+      if (q) {
+        const hay = `${ev.title} ${ev.location} ${ev.note} ${SOCIAL_EVENT_TYPE_LABELS[ev.event_type] || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [events, rangeFilter, typeFilter]);
+  }, [events, rangeFilter, typeFilter, searchQuery]);
 
   const previewDateText = useMemo(() => {
     if (calType === 'lunar') {
@@ -356,280 +364,385 @@ export function PersonalEventsPanel({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Reminder Config Strip */}
-      <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: '13px' }}>
-            <Bell size={14} />
-            Nhắc Telegram Giỗ/Tết/Sinh nhật
-          </span>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '12.5px' }}>
-            <input type="checkbox" checked={remEnabled} onChange={(e) => setRemEnabled(e.target.checked)} />
-            <span>Bật</span>
-          </label>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* Content-First Compact Toolbar */}
+      <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* Row 1: Search + Add */}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <input
-            type="time"
-            className="input mono"
-            style={{ width: 112, padding: '4px 8px' }}
-            value={remTime}
-            onChange={(e) => setRemTime(e.target.value)}
+            type="search"
+            className="input"
+            style={{ flex: 1, minWidth: 0, padding: '7px 10px', fontSize: '13px' }}
+            placeholder="Tìm sự kiện, địa điểm, ghi chú..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
           />
-          <button type="button" className="btn btn-secondary btn-sm" disabled={savingRem} onClick={() => void handleSaveReminderCfg()}>
-            {savingRem ? 'Đang lưu...' : 'Lưu giờ nhắc'}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            style={{ whiteSpace: 'nowrap', flexShrink: 0, padding: '7px 11px' }}
+            onClick={() => openCreate()}
+          >
+            <Plus size={14} />
+            <span>Thêm</span>
           </button>
         </div>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={testingRem} onClick={() => void handleTestTelegram()}>
-          <Send size={13} />
-          <span>{testingRem ? 'Đang gửi...' : 'Gửi thử Telegram'}</span>
-        </button>
-      </div>
 
-      {/* 2-Way Google & Samsung Calendar (.ics) Sync Card */}
-      <div
-        className="card"
-        style={{
-          padding: 14,
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
-          gap: 14,
-        }}
-      >
-        {/* Export: Finmark -> Google/Samsung */}
-        <div
-          style={{
-            padding: 12,
-            borderRadius: 12,
-            background: 'var(--surface-elevated)',
-            border: '1px solid var(--border-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-            <div style={{ fontSize: '13.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Download size={14} style={{ color: 'var(--accent, #2563eb)' }} />
-              <span>Xuất sang Google / Samsung Calendar</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ fontSize: '11.5px', padding: '2px 6px' }}
-              onClick={() => setShowExportCfg((v) => !v)}
-            >
-              {showExportCfg ? 'Ẩn cấu hình' : 'Tên & Múi giờ'}
-            </button>
-          </div>
-          <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
-            Tự quy đổi sẵn lịch Âm sang ngày Dương cho <strong>{icalYears || 5} năm tới</strong> · Múi giờ: <strong>{icalTz}</strong>.
-          </div>
-          {showExportCfg && (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-                padding: '8px 10px',
-                borderRadius: 8,
-                background: 'var(--surface)',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <input
-                type="text"
-                className="input"
-                style={{ fontSize: '12.5px', padding: '5px 8px' }}
-                placeholder="Tên lịch (vd: Gia đình · Giỗ Tết & Sự kiện)"
-                value={icalName}
-                onChange={(e) => setIcalName(e.target.value)}
-              />
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <select
-                  className="select"
-                  style={{ flex: '1 1 160px', fontSize: '12.5px', padding: '5px 8px' }}
-                  value={icalTz}
-                  onChange={(e) => setIcalTz(e.target.value)}
-                >
-                  {ICS_TIMEZONE_PRESETS.map((tz) => (
-                    <option key={tz.id} value={tz.id}>{tz.label}</option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  className="input mono"
-                  style={{ width: 72, fontSize: '12.5px', padding: '5px 8px' }}
-                  value={icalYears}
-                  onChange={(e) => setIcalYears(e.target.value)}
-                  title="Số năm bung sẵn lịch Âm"
-                />
-                <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>năm</span>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={savingIcalCfg}
-                  onClick={() => void handleSaveIcalExportCfg()}
-                >
-                  {savingIcalCfg ? 'Đang lưu...' : 'Lưu'}
-                </button>
-              </div>
-            </div>
-          )}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
-            <a href={api.exportEventsIcsUrl()} className="btn btn-secondary btn-sm">
-              <Download size={13} />
-              <span>Tải .ics</span>
-            </a>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleCopyIcalUrl()}>
-              <Copy size={13} />
-              <span>Copy link đăng ký</span>
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={rotatingIcal} onClick={() => void handleRotateIcalToken()} title="Đổi token bảo mật link lịch">
-              <RefreshCw size={13} />
-              <span>Đổi link</span>
-            </button>
-          </div>
-          <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
-            Google Calendar → <em>Cài đặt → Thêm lịch → Từ URL</em>. Đã nhúng chuẩn <code>VTIMEZONE</code> để Google nhận đúng GMT+07:00.
-          </div>
-        </div>
-
-        {/* Import: Google/Samsung -> Finmark */}
-        <div
-          style={{
-            padding: 12,
-            borderRadius: 12,
-            background: 'var(--surface-elevated)',
-            border: '1px solid var(--border-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-            <div style={{ fontSize: '13.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Upload size={14} style={{ color: '#059669' }} />
-              <span>Nhập từ Google / Samsung về Finmark</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ fontSize: '11.5px', padding: '2px 6px' }}
-              onClick={() => setShowIcalHelp((v) => !v)}
-            >
-              {showIcalHelp ? 'Ẩn hướng dẫn' : 'Cách lấy link'}
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".ics,text/calendar"
-              style={{ display: 'none' }}
-              onChange={(e) => void handleImportIcsFile(e)}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={importingIcs}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Upload size={13} />
-              <span>{importingIcs ? 'Đang nhập...' : 'Tải file .ics lên'}</span>
-            </button>
-            <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
-              Dùng được cho cả Google &amp; Samsung Calendar
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <input
-              type="url"
-              className="input"
-              style={{ flex: '1 1 180px', fontSize: '12.5px', padding: '6px 9px' }}
-              placeholder={
-                reminderSettings.external_ical_configured
-                  ? `Đang nối: ${reminderSettings.external_ical_url_masked || 'Google iCal'} (dán mới để thay)`
-                  : 'Dán địa chỉ bí mật iCal (https://... hoặc webcal://...)'
-              }
-              value={extUrlInput}
-              onChange={(e) => setExtUrlInput(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={syncingExtIcs || (!extUrlInput.trim() && !reminderSettings.external_ical_configured)}
-              onClick={() => void handleSyncExternalUrl(!extUrlInput.trim())}
-            >
-              <Link2 size={13} />
-              <span>{syncingExtIcs ? 'Đang đồng bộ...' : extUrlInput.trim() ? 'Lưu & Đồng bộ' : 'Đồng bộ ngay'}</span>
-            </button>
-            {reminderSettings.external_ical_configured && (
+        {/* Row 2: Range + Type + Sync/Remind Toggles */}
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              padding: 2,
+              borderRadius: 8,
+              background: 'var(--surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            {(['30', '90', 'all'] as const).map((r) => (
               <button
+                key={r}
                 type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={syncingExtIcs}
-                onClick={() => void handleClearExternalUrl()}
-                title="Gỡ link đồng bộ lịch ngoài"
+                onClick={() => setRangeFilter(r)}
+                style={{
+                  border: 'none',
+                  cursor: 'pointer',
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  fontSize: '12px',
+                  fontWeight: rangeFilter === r ? 700 : 500,
+                  background: rangeFilter === r ? 'var(--accent, #059669)' : 'transparent',
+                  color: rangeFilter === r ? '#fff' : 'var(--ink-secondary)',
+                  whiteSpace: 'nowrap',
+                }}
               >
-                <Unlink size={13} />
+                {r === 'all' ? 'Tất cả' : `${r}d`}
               </button>
-            )}
+            ))}
           </div>
 
-          {reminderSettings.external_ical_last_sync_at && (
-            <div style={{ fontSize: '11.5px', color: '#059669' }}>
-              ✓ Lần cuối: {new Date(reminderSettings.external_ical_last_sync_at).toLocaleString('vi-VN')}
-              {reminderSettings.external_ical_last_sync_status ? ` · ${reminderSettings.external_ical_last_sync_status}` : ''}
-            </div>
-          )}
-
-          {showIcalHelp && (
-            <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', background: 'var(--surface)', padding: '8px 10px', borderRadius: 8, lineHeight: 1.55 }}>
-              <div><strong>Google Calendar (máy tính):</strong></div>
-              <div>1. Mở <code>calendar.google.com</code> → Bánh răng <strong>Cài đặt</strong>.</div>
-              <div>2. Cột trái chọn tên lịch của bạn → cuộn tới <strong>Tích hợp lịch</strong>.</div>
-              <div>3. Copy dòng <strong>Địa chỉ bí mật ở định dạng iCal</strong> và dán vào ô trên (tự bỏ qua sự kiện trùng &amp; sự kiện xuất từ Finmark).</div>
-              <div style={{ marginTop: 4 }}><strong>Samsung Calendar:</strong> Vào Menu → <em>Quản lý lịch → Xuất</em> file <code>.ics</code> rồi bấm <em>Tải file .ics lên</em>.</div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {(['30', '90', 'all'] as const).map((r) => (
-            <button
-              key={r}
-              type="button"
-              className={`btn btn-sm ${rangeFilter === r ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setRangeFilter(r)}
-            >
-              {r === 'all' ? 'Tất cả' : `${r} ngày tới`}
-            </button>
-          ))}
-          <select className="select" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'all' | SocialEventType)}>
-            <option value="all">Mọi loại sự kiện</option>
+          <select
+            className="select"
+            style={{ flex: '1 1 115px', minWidth: 105, padding: '5px 8px', fontSize: '12.5px' }}
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as 'all' | SocialEventType)}
+          >
+            <option value="all">Mọi loại</option>
             {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>{o.label}</option>
             ))}
           </select>
+
+          <div style={{ display: 'inline-flex', gap: 5, marginLeft: 'auto' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${syncPanelOpen ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ padding: '5px 8px', fontSize: '12px', whiteSpace: 'nowrap', gap: 5 }}
+              onClick={() => {
+                setSyncPanelOpen((v) => !v);
+                setReminderPanelOpen(false);
+              }}
+              title="Đồng bộ Google Calendar / Samsung Calendar (.ics)"
+            >
+              <Link2 size={13} />
+              <span>Sync</span>
+              {reminderSettings.external_ical_configured && !syncPanelOpen && (
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+              )}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${reminderPanelOpen ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ padding: '5px 8px', fontSize: '12px', whiteSpace: 'nowrap', gap: 5 }}
+              onClick={() => {
+                setReminderPanelOpen((v) => !v);
+                setSyncPanelOpen(false);
+              }}
+              title="Cấu hình nhắc Telegram"
+            >
+              <Bell size={13} />
+              <span>Nhắc</span>
+              {remEnabled && !reminderPanelOpen && (
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+              )}
+            </button>
+          </div>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreate()}>
-          <Plus size={14} />
-          <span>Thêm sự kiện</span>
-        </button>
+      </div>
+
+      {/* Collapsible Telegram Reminder Drawer */}
+      {reminderPanelOpen && (
+        <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '13px' }}>
+              <Bell size={14} />
+              Nhắc Telegram Giỗ / Tết / Sinh nhật
+            </span>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '12.5px', cursor: 'pointer' }}>
+              <input type="checkbox" checked={remEnabled} onChange={(e) => setRemEnabled(e.target.checked)} />
+              <span>Bật nhắc</span>
+            </label>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              type="time"
+              className="input mono"
+              style={{ width: 112, padding: '6px 8px', fontSize: '13px' }}
+              value={remTime}
+              onChange={(e) => setRemTime(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary btn-sm" disabled={savingRem} onClick={() => void handleSaveReminderCfg()}>
+              {savingRem ? 'Đang lưu...' : 'Lưu'}
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={testingRem} onClick={() => void handleTestTelegram()}>
+              <Send size={13} />
+              <span>{testingRem ? 'Đang gửi...' : 'Gửi thử'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible 2-Way Google & Samsung Calendar (.ics) Sync Drawer */}
+      {syncPanelOpen && (
+        <div
+          className="card"
+          style={{
+            padding: 12,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gap: 10,
+          }}
+        >
+          {/* Export: Finmark -> Google/Samsung */}
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: 'var(--surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Download size={13} style={{ color: 'var(--accent, #059669)' }} />
+                <span>Xuất lịch (.ics)</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ fontSize: '11.5px', padding: '2px 6px' }}
+                onClick={() => setShowExportCfg((v) => !v)}
+              >
+                {showExportCfg ? 'Ẩn' : 'Tên & Múi giờ'}
+              </button>
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
+              Quy đổi lịch Âm <strong>{icalYears || 5} năm</strong> · Múi giờ <strong>{icalTz}</strong>
+            </div>
+            {showExportCfg && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  padding: '8px',
+                  borderRadius: 8,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <input
+                  type="text"
+                  className="input"
+                  style={{ fontSize: '12.5px', padding: '5px 8px' }}
+                  placeholder="Tên lịch (vd: Gia đình · Giỗ Tết)"
+                  value={icalName}
+                  onChange={(e) => setIcalName(e.target.value)}
+                />
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <select
+                    className="select"
+                    style={{ flex: 1, minWidth: 0, fontSize: '12px', padding: '5px 6px' }}
+                    value={icalTz}
+                    onChange={(e) => setIcalTz(e.target.value)}
+                  >
+                    {ICS_TIMEZONE_PRESETS.map((tz) => (
+                      <option key={tz.id} value={tz.id}>{tz.label}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    className="input mono"
+                    style={{ width: 54, fontSize: '12px', padding: '5px 6px' }}
+                    value={icalYears}
+                    onChange={(e) => setIcalYears(e.target.value)}
+                    title="Số năm bung sẵn lịch Âm"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingIcalCfg}
+                    onClick={() => void handleSaveIcalExportCfg()}
+                  >
+                    {savingIcalCfg ? '...' : 'Lưu'}
+                  </button>
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <a href={api.exportEventsIcsUrl()} className="btn btn-secondary btn-sm" style={{ flex: 1, justifyContent: 'center' }}>
+                <Download size={13} />
+                <span>Tải .ics</span>
+              </a>
+              <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1, justifyContent: 'center' }} onClick={() => void handleCopyIcalUrl()}>
+                <Copy size={13} />
+                <span>Copy link</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ padding: '6px 8px', flexShrink: 0 }}
+                disabled={rotatingIcal}
+                onClick={() => void handleRotateIcalToken()}
+                title="Đổi token bảo mật link lịch"
+              >
+                <RefreshCw size={13} />
+              </button>
+            </div>
+          </div>
+
+          {/* Import: Google/Samsung -> Finmark */}
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 10,
+              background: 'var(--surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Upload size={13} style={{ color: '#059669' }} />
+                <span>Nhập từ Google / Samsung</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ fontSize: '11.5px', padding: '2px 6px' }}
+                onClick={() => setShowIcalHelp((v) => !v)}
+              >
+                {showIcalHelp ? 'Ẩn' : 'Hướng dẫn'}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".ics,text/calendar"
+                style={{ display: 'none' }}
+                onChange={(e) => void handleImportIcsFile(e)}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ whiteSpace: 'nowrap' }}
+                disabled={importingIcs}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload size={13} />
+                <span>{importingIcs ? 'Đang nhập...' : 'Tải file .ics lên'}</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input
+                type="url"
+                className="input"
+                style={{ flex: 1, minWidth: 0, fontSize: '12px', padding: '6px 8px' }}
+                placeholder={
+                  reminderSettings.external_ical_configured
+                    ? `Đã nối: ${reminderSettings.external_ical_url_masked || 'Google iCal'}`
+                    : 'Dán địa chỉ bí mật iCal...'
+                }
+                value={extUrlInput}
+                onChange={(e) => setExtUrlInput(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                disabled={syncingExtIcs || (!extUrlInput.trim() && !reminderSettings.external_ical_configured)}
+                onClick={() => void handleSyncExternalUrl(!extUrlInput.trim())}
+              >
+                <Link2 size={13} />
+                <span>{syncingExtIcs ? '...' : extUrlInput.trim() ? 'Lưu' : 'Đồng bộ'}</span>
+              </button>
+              {reminderSettings.external_ical_configured && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '6px 8px', flexShrink: 0 }}
+                  disabled={syncingExtIcs}
+                  onClick={() => void handleClearExternalUrl()}
+                  title="Gỡ link đồng bộ lịch ngoài"
+                >
+                  <Unlink size={13} />
+                </button>
+              )}
+            </div>
+
+            {reminderSettings.external_ical_last_sync_at && (
+              <div style={{ fontSize: '11px', color: '#059669' }}>
+                ✓ {new Date(reminderSettings.external_ical_last_sync_at).toLocaleString('vi-VN')}
+                {reminderSettings.external_ical_last_sync_status ? ` · ${reminderSettings.external_ical_last_sync_status}` : ''}
+              </div>
+            )}
+
+            {showIcalHelp && (
+              <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', background: 'var(--surface)', padding: '7px 9px', borderRadius: 8, lineHeight: 1.5 }}>
+                <div><strong>Google Calendar (web máy tính):</strong> Cài đặt → chọn tên lịch → <em>Tích hợp lịch</em> → copy <strong>Địa chỉ bí mật ở định dạng iCal</strong>.</div>
+                <div style={{ marginTop: 3 }}><strong>Samsung Calendar:</strong> Menu → <em>Quản lý lịch → Xuất</em> file <code>.ics</code> rồi bấm <em>Tải file .ics lên</em>.</div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Result count line */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: 'var(--ink-muted)', padding: '0 2px' }}>
+        <span>
+          Hiển thị <strong style={{ color: 'var(--ink-primary)' }}>{filtered.length}</strong> sự kiện
+        </span>
+        {(searchQuery.trim() || typeFilter !== 'all' || rangeFilter !== 'all') && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ fontSize: '11.5px', padding: '1px 6px' }}
+            onClick={() => {
+              setSearchQuery('');
+              setTypeFilter('all');
+              setRangeFilter('all');
+            }}
+          >
+            Xoá lọc
+          </button>
+        )}
       </div>
 
       {/* Event Cards */}
       {filtered.length === 0 ? (
         <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-secondary)', fontSize: '13.5px' }}>
           <CalendarDays size={24} style={{ opacity: 0.45, marginBottom: 8 }} />
-          <div>Chưa có sự kiện nào trong khoảng thời gian đã chọn.</div>
+          <div>Chưa có sự kiện nào phù hợp.</div>
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 12 }}>
@@ -722,31 +835,38 @@ export function PersonalEventsPanel({
                   </div>
                 )}
 
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenBatchForEvent(ev)}>
-                    <Zap size={13} />
-                    <span>Kiểm phong bì</span>
-                  </button>
-                  {(() => {
-                    const gcalUrl = buildGoogleCalendarEventUrl(ev);
-                    return gcalUrl ? (
-                      <a
-                        href={gcalUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-ghost btn-sm"
-                        title="Thêm nhanh sự kiện này vào Google Calendar"
-                      >
-                        <CalendarPlus size={14} />
-                      </a>
-                    ) : null;
-                  })()}
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(ev)}>
-                    <Pencil size={14} />
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDelete(ev)}>
-                    <Trash2 size={14} />
-                  </button>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', paddingTop: 2 }}>
+                  <div>
+                    {(ev.is_host_event || ['wedding', 'funeral', 'housewarming', 'baby', 'longevity', 'death_anniversary'].includes(ev.event_type)) && (
+                      <button type="button" className="btn btn-secondary btn-sm" style={{ padding: '4px 9px', fontSize: '12px' }} onClick={() => onOpenBatchForEvent(ev)}>
+                        <Zap size={12} />
+                        <span>Kiểm phong bì</span>
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: 'inline-flex', gap: 2, alignItems: 'center' }}>
+                    {(() => {
+                      const gcalUrl = buildGoogleCalendarEventUrl(ev);
+                      return gcalUrl ? (
+                        <a
+                          href={gcalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '5px 7px' }}
+                          title="Thêm nhanh sự kiện này vào Google Calendar"
+                        >
+                          <CalendarPlus size={14} />
+                        </a>
+                      ) : null;
+                    })()}
+                    <button type="button" className="btn btn-ghost btn-sm" style={{ padding: '5px 7px' }} onClick={() => openEdit(ev)} title="Chỉnh sửa">
+                      <Pencil size={14} />
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" style={{ padding: '5px 7px' }} onClick={() => void handleDelete(ev)} title="Xoá">
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

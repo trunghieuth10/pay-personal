@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarDays, CalendarHeart, Gift, RefreshCw, Users } from 'lucide-react';
+import { CalendarDays, CalendarHeart, Gift, Users } from 'lucide-react';
 import { formatVND } from '../../shared/vietqr';
 import type {
   BankAccountRecord,
@@ -80,165 +80,189 @@ export function EventsCalendarView({
 
   const stats = overview?.stats;
 
+  const activeEventCount = overview ? overview.events.filter((e) => !e.is_archived).length : 0;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* KPI Header */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Compact KPI Header (2x2 mobile, 4x1 desktop) */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-          gap: 10,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+          gap: 8,
         }}
       >
         <div
           className="card"
           style={{
-            padding: '12px 14px',
-            borderTop: '3px solid #6366f1',
+            padding: '10px 12px',
+            borderLeft: '3px solid #6366f1',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 10,
+            gap: 8,
+            minWidth: 0,
           }}
         >
-          <div>
-            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Sự kiện 30 ngày tới</div>
-            <div className="mono" style={{ fontSize: '22px', fontWeight: 800, marginTop: 2 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              30 ngày tới
+            </div>
+            <div className="mono" style={{ fontSize: '19px', fontWeight: 800, lineHeight: 1.25 }}>
               {stats?.upcoming_30d_count ?? 0}
             </div>
           </div>
-          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(99,102,241,0.12)', color: '#6366f1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <CalendarHeart size={18} />
+          <div style={{ width: 30, height: 30, borderRadius: 9, background: 'rgba(99,102,241,0.12)', color: '#6366f1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <CalendarHeart size={15} />
           </div>
         </div>
         <div
           className="card"
           style={{
-            padding: '12px 14px',
-            borderTop: '3px solid #f59e0b',
+            padding: '10px 12px',
+            borderLeft: '3px solid #f59e0b',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 10,
-          }}
-        >
-          <div>
-            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Chờ mình đáp lễ</div>
-            <div className="mono" style={{ fontSize: '22px', fontWeight: 800, color: '#b45309', marginTop: 2 }}>
-              {stats?.waiting_us_count ?? 0} <span style={{ fontSize: '13px', fontWeight: 600 }}>hộ</span>
-            </div>
-          </div>
-          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(245,158,11,0.14)', color: '#b45309', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Users size={18} />
-          </div>
-        </div>
-        <div
-          className="card"
-          style={{
-            padding: '12px 14px',
-            borderTop: '3px solid #64748b',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
+            gap: 8,
+            minWidth: 0,
           }}
         >
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã đi (quy đổi)</div>
-            <div className="mono" style={{ fontSize: '17px', fontWeight: 800, marginTop: 4, overflowWrap: 'anywhere' }}>
+            <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Chờ đáp lễ
+            </div>
+            <div className="mono" style={{ fontSize: '19px', fontWeight: 800, color: '#b45309', lineHeight: 1.25 }}>
+              {stats?.waiting_us_count ?? 0} <span style={{ fontSize: '11.5px', fontWeight: 600 }}>hộ</span>
+            </div>
+          </div>
+          <div style={{ width: 30, height: 30, borderRadius: 9, background: 'rgba(245,158,11,0.14)', color: '#b45309', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Users size={15} />
+          </div>
+        </div>
+        <div
+          className="card"
+          style={{
+            padding: '10px 12px',
+            borderLeft: '3px solid #64748b',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            minWidth: 0,
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Đã đi
+            </div>
+            <div className="mono" style={{ fontSize: '15.5px', fontWeight: 800, lineHeight: 1.35, overflowWrap: 'anywhere' }}>
               {formatVND(stats?.total_given_estimated_vnd ?? 0)}
             </div>
           </div>
-          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(100,116,139,0.12)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Gift size={18} />
+          <div style={{ width: 30, height: 30, borderRadius: 9, background: 'rgba(100,116,139,0.12)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Gift size={15} />
           </div>
         </div>
         <div
           className="card"
           style={{
-            padding: '12px 14px',
-            borderTop: '3px solid #059669',
+            padding: '10px 12px',
+            borderLeft: '3px solid #059669',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 10,
+            gap: 8,
+            minWidth: 0,
           }}
         >
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã nhận (quy đổi)</div>
-            <div className="mono" style={{ fontSize: '17px', fontWeight: 800, color: '#059669', marginTop: 4, overflowWrap: 'anywhere' }}>
+            <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              Đã nhận
+            </div>
+            <div className="mono" style={{ fontSize: '15.5px', fontWeight: 800, color: '#059669', lineHeight: 1.35, overflowWrap: 'anywhere' }}>
               {formatVND(stats?.total_received_estimated_vnd ?? 0)}
             </div>
           </div>
-          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(5,150,105,0.12)', color: '#059669', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Gift size={18} />
+          <div style={{ width: 30, height: 30, borderRadius: 9, background: 'rgba(5,150,105,0.12)', color: '#059669', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Gift size={15} />
           </div>
         </div>
       </div>
 
-      {/* Sub-tabs */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <div className="finance-hub-tabs" role="tablist" aria-label="Hiếu Hỉ, Sự kiện & Lịch Âm Dương">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'calendar'}
-            className={subTab === 'calendar' ? 'is-active' : ''}
-            onClick={() => setSubTab('calendar')}
-          >
-            <CalendarDays size={14} />
-            <span>Lịch Âm Dương</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'events'}
-            className={subTab === 'events' ? 'is-active' : ''}
-            onClick={() => setSubTab('events')}
-          >
-            <CalendarHeart size={14} />
-            <span>Sự kiện &amp; Nhắc lịch</span>
-            {overview && (
-              <span className="badge" style={{ marginLeft: 4, fontSize: '10.5px', padding: '1px 6px' }}>
-                {overview.events.filter((e) => !e.is_archived).length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'gifts'}
-            className={subTab === 'gifts' ? 'is-active' : ''}
-            onClick={() => setSubTab('gifts')}
-          >
-            <Gift size={14} />
-            <span>Sổ Hiếu Hỉ</span>
-            {overview && (
-              <span className="badge" style={{ marginLeft: 4, fontSize: '10.5px', padding: '1px 6px' }}>
-                {overview.gifts.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'contacts'}
-            className={subTab === 'contacts' ? 'is-active' : ''}
-            onClick={() => setSubTab('contacts')}
-          >
-            <Users size={14} />
-            <span>Danh bạ đối ứng</span>
-            {overview && (
-              <span className="badge" style={{ marginLeft: 4, fontSize: '10.5px', padding: '1px 6px' }}>
-                {overview.contacts.length}
-              </span>
-            )}
-          </button>
-        </div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadAll()} disabled={loading}>
-          <RefreshCw size={14} />
-          <span>Làm mới</span>
-        </button>
+      {/* Single-Row 4-Tab Bar (fits 100% on mobile without clipping) */}
+      <div
+        role="tablist"
+        aria-label="Hiếu Hỉ, Sự kiện & Lịch Âm Dương"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+          gap: 4,
+          padding: 4,
+          borderRadius: 12,
+          background: 'var(--surface-elevated)',
+          border: '1px solid var(--border-subtle)',
+        }}
+      >
+        {(
+          [
+            { id: 'calendar', label: 'Lịch', icon: CalendarDays, count: null },
+            { id: 'events', label: 'Sự kiện', icon: CalendarHeart, count: overview ? activeEventCount : null },
+            { id: 'gifts', label: 'Hiếu Hỉ', icon: Gift, count: overview ? overview.gifts.length : null },
+            { id: 'contacts', label: 'Danh bạ', icon: Users, count: overview ? overview.contacts.length : null },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSubTab(tab.id)}
+              style={{
+                display: 'inline-flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+                padding: '7px 4px',
+                borderRadius: 9,
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '12.5px',
+                fontWeight: active ? 700 : 600,
+                background: active ? 'var(--surface, #fff)' : 'transparent',
+                color: active ? 'var(--accent, #059669)' : 'var(--ink-secondary)',
+                boxShadow: active ? '0 1px 3px rgba(15,23,42,0.08)' : 'none',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                transition: 'background 0.15s ease, color 0.15s ease',
+              }}
+            >
+              <Icon size={13} style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{tab.label}</span>
+              {tab.count !== null && tab.count > 0 && (
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    padding: '0 4px',
+                    borderRadius: 999,
+                    background: active ? 'rgba(5,150,105,0.12)' : 'rgba(100,116,139,0.14)',
+                    color: active ? 'var(--accent, #059669)' : 'var(--ink-muted)',
+                    flexShrink: 0,
+                  }}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {!overview && loading ? (
