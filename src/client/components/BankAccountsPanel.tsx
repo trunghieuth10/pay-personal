@@ -63,6 +63,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
   const [newDueDay, setNewDueDay] = useState('10');
   const [newCashbackRate, setNewCashbackRate] = useState('');
   const [newCashbackCap, setNewCashbackCap] = useState('');
+  const [newInitialBalance, setNewInitialBalance] = useState('');
   const [newMakeDefault, setNewMakeDefault] = useState(true);
   const [savingAcc, setSavingAcc] = useState(false);
   const [confirmDelId, setConfirmDelId] = useState<number | null>(null);
@@ -256,6 +257,10 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
         payment_due_day: newAccType === 'credit_card' ? Number(newDueDay || 10) : null,
         cashback_rate_pct: newAccType === 'credit_card' ? Math.max(0, Number(newCashbackRate || 0)) : 0,
         cashback_cap_monthly: newAccType === 'credit_card' ? Math.max(0, Number(newCashbackCap.replace(/[^\d]/g, '') || 0)) : 0,
+        initial_balance:
+          newAccType !== 'credit_card' && newInitialBalance.trim() !== ''
+            ? Math.round(Number(newInitialBalance.replace(/[^\d-]/g, '')) || 0)
+            : undefined,
         is_default: accounts.length === 0 || newMakeDefault,
       });
       setAccounts(res.data);
@@ -270,7 +275,9 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
       setNewDueDay('10');
       setNewCashbackRate('');
       setNewCashbackCap('');
+      setNewInitialBalance('');
       setShowAddForm(false);
+      await loadAccounts();
       onChanged?.();
       notify('Đã thêm tài khoản ngân hàng mới');
     } catch (err) {
@@ -293,12 +300,21 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
 
   const [editHolder, setEditHolder] = useState('');
   const [editPrefix, setEditPrefix] = useState('');
+  const [editLatestBalance, setEditLatestBalance] = useState('');
+  const [editOriginalBalance, setEditOriginalBalance] = useState('');
 
   const openEditAccount = (acc: BankAccountRecord) => {
+    const bal = getBalanceForAccount(acc);
+    const balStr =
+      bal && bal.latest_balance !== null && Number.isFinite(bal.latest_balance)
+        ? String(Math.round(bal.latest_balance))
+        : '';
     setEditingAliasAccId(acc.id);
     setEditHolder(acc.account_holder || '');
     setEditPrefix(acc.default_prefix || 'DH');
     setEditingAliasInput((acc.aliases || []).join(', '));
+    setEditLatestBalance(balStr);
+    setEditOriginalBalance(balStr);
   };
 
   const handleSaveAccountEdit = async (e: React.FormEvent) => {
@@ -308,17 +324,32 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
       notify('Vui lòng nhập tên chủ tài khoản', 'error');
       return;
     }
+    const cleanBalStr = editLatestBalance.replace(/[^\d-]/g, '');
+    const balanceChanged = cleanBalStr !== '' && cleanBalStr !== editOriginalBalance;
+    const targetBalance = balanceChanged ? Math.round(Number(cleanBalStr)) : undefined;
+    if (balanceChanged && !Number.isFinite(targetBalance)) {
+      notify('Số dư gần nhất không hợp lệ', 'error');
+      return;
+    }
     setSavingAliasId(editingAliasAccId);
     try {
       const res = await api.updateBankAccount(editingAliasAccId, {
         account_holder: editHolder.trim().toUpperCase(),
         default_prefix: editPrefix.trim().toUpperCase() || 'DH',
         aliases: editingAliasInput,
+        ...(balanceChanged ? { latest_balance: targetBalance } : {}),
       });
       setAccounts(res.data);
       setEditingAliasAccId(null);
+      if (balanceChanged) {
+        await loadAccounts();
+      }
       onChanged?.();
-      notify('Đã cập nhật thông tin tài khoản ngân hàng');
+      notify(
+        balanceChanged
+          ? 'Đã cập nhật thông tin & số dư tài khoản'
+          : 'Đã cập nhật thông tin tài khoản ngân hàng',
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Cập nhật tài khoản thất bại', 'error');
     } finally {
@@ -606,6 +637,18 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                     <option value="bank">Tài khoản ngân hàng</option>
                   </select>
                 </label>
+                {newAccType !== 'credit_card' && (
+                  <label className="field">
+                    <span className="field-label">Số dư hiện tại / ban đầu (VNĐ)</span>
+                    <input
+                      className="input mono"
+                      inputMode="numeric"
+                      placeholder="VD: 0 hoặc 5000000"
+                      value={newInitialBalance}
+                      onChange={(e) => setNewInitialBalance(e.target.value.replace(/[^\d-]/g, ''))}
+                    />
+                  </label>
+                )}
               </div>
 
               {newAccType === 'credit_card' && (
@@ -1048,6 +1091,21 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                     onChange={(e) => setEditingAliasInput(e.target.value)}
                   />
                 </label>
+                {editingAccount.account_type !== 'credit_card' && (
+                  <label className="field">
+                    <span className="field-label">Số dư gần nhất / hiện tại (VNĐ)</span>
+                    <input
+                      className="input mono"
+                      inputMode="numeric"
+                      placeholder="VD: 0 hoặc 5000000"
+                      value={editLatestBalance}
+                      onChange={(e) => setEditLatestBalance(e.target.value.replace(/[^\d-]/g, ''))}
+                    />
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.4 }}>
+                      Nếu thay đổi, hệ thống tự ghi 1 bút toán đối soát (ẩn khỏi báo cáo thu chi) để cập nhật số dư thực tế ngay lập tức.
+                    </span>
+                  </label>
+                )}
                 <div className="modal-footer">
                   <button type="button" className="btn btn-sm" onClick={() => setEditingAliasAccId(null)}>
                     Huỷ

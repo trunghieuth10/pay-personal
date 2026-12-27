@@ -1214,6 +1214,7 @@ export const api = {
     due_reminder_enabled?: boolean;
     due_reminder_days_before?: number;
     is_default?: boolean;
+    initial_balance?: number | null;
   }) =>
     requestJson<{ data: BankAccountRecord[] }>('/api/bank-accounts', {
       method: 'POST',
@@ -1234,6 +1235,7 @@ export const api = {
       cashback_cap_monthly?: number;
       due_reminder_enabled?: boolean;
       due_reminder_days_before?: number;
+      latest_balance?: number | null;
     },
   ) =>
     requestJson<{ data: BankAccountRecord[] }>(`/api/bank-accounts/${id}`, {

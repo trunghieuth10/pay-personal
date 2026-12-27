@@ -204,6 +204,7 @@ import {
   getUniversalParserConfig,
   getWebhookById,
   invalidateBankAccountsCache,
+  invalidateTransactionCaches,
   isFtsAvailable,
   listActiveAdminSessions,
   listBankAccounts,
@@ -4005,6 +4006,7 @@ async function handleVisionVerifyReceipt(params: {
         due_reminder_enabled?: boolean;
         due_reminder_days_before?: number;
         is_default?: boolean;
+        initial_balance?: number | null;
       }>(request);
       const matchedBank = findBank(body.bank_code);
       const customCode = String(body.bank_code || '')
@@ -4039,6 +4041,7 @@ async function handleVisionVerifyReceipt(params: {
         : 3;
       const aliases = parseAccountAliases(body.aliases);
       const nowIso = new Date().toISOString();
+      const bankDisplayName = body.bank_name?.trim() || bank.shortName;
       const insertStmt = env.DB
         .prepare(
           `INSERT INTO bank_accounts (
@@ -4049,7 +4052,7 @@ async function handleVisionVerifyReceipt(params: {
         .bind(
           bank.code,
           bank.bin,
-          body.bank_name?.trim() || bank.shortName,
+          bankDisplayName,
           accNum,
           body.account_holder.trim().toUpperCase(),
           (body.default_prefix || 'DH').trim().toUpperCase(),
@@ -4073,6 +4076,36 @@ async function handleVisionVerifyReceipt(params: {
       } else {
         await insertStmt.run();
       }
+      if (
+        accType !== 'credit_card' &&
+        body.initial_balance !== undefined &&
+        body.initial_balance !== null &&
+        String(body.initial_balance).trim() !== '' &&
+        Number.isFinite(Number(body.initial_balance))
+      ) {
+        const initBal = Math.round(Number(body.initial_balance));
+        await env.DB
+          .prepare(
+            `INSERT INTO transactions (
+              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              sender_name, transaction_type, transaction_date, description, balance_after,
+              source, webhook_status, exclude_from_report, raw_data, created_at
+            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'manual', 'no_endpoint', 1, '', ?)`,
+          )
+          .bind(
+            Math.abs(initBal),
+            bank.code,
+            bankDisplayName,
+            accNum,
+            initBal >= 0 ? 'credit' : 'debit',
+            nowIso,
+            'Số dư ban đầu khi tạo tài khoản',
+            initBal,
+            nowIso,
+          )
+          .run();
+        invalidateTransactionCaches(env.DB);
+      }
       invalidateBankAccountsCache(env.DB);
       return json({ data: await listBankAccounts(env.DB) }, 201);
     }
@@ -4094,11 +4127,14 @@ async function handleVisionVerifyReceipt(params: {
     const id = Number(bankAccMatch[1]);
     const existing = await env.DB
       .prepare(
-        'SELECT id, account_holder, default_prefix, aliases_json, account_type, credit_limit, statement_day, payment_due_day, cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before FROM bank_accounts WHERE id = ?',
+        'SELECT id, bank_code, bank_name, account_number, account_holder, default_prefix, aliases_json, account_type, credit_limit, statement_day, payment_due_day, cashback_rate_pct, cashback_cap_monthly, due_reminder_enabled, due_reminder_days_before FROM bank_accounts WHERE id = ?',
       )
       .bind(id)
       .first<{
         id: number;
+        bank_code: string;
+        bank_name: string;
+        account_number: string;
         account_holder: string;
         default_prefix: string;
         aliases_json?: string;
@@ -4124,6 +4160,7 @@ async function handleVisionVerifyReceipt(params: {
       cashback_cap_monthly?: number;
       due_reminder_enabled?: boolean;
       due_reminder_days_before?: number;
+      latest_balance?: number | null;
     }>(request);
     const nextHolder =
       body.account_holder !== undefined && body.account_holder.trim()
@@ -4194,6 +4231,50 @@ async function handleVisionVerifyReceipt(params: {
       )
       .bind(nextHolder, nextPrefix, nextAliases, nextType, nextLimit, nextStmtDay, nextDueDay, nextCashbackRate, nextCashbackCap, nextDueRemEnabled, nextDueRemDays, id)
       .run();
+    if (
+      nextType !== 'credit_card' &&
+      body.latest_balance !== undefined &&
+      body.latest_balance !== null &&
+      String(body.latest_balance).trim() !== '' &&
+      Number.isFinite(Number(body.latest_balance))
+    ) {
+      const targetBal = Math.round(Number(body.latest_balance));
+      const snap = await env.DB
+        .prepare(
+          'SELECT latest_balance FROM account_balance_snapshots WHERE bank_code = ? AND account_number = ? LIMIT 1',
+        )
+        .bind(existing.bank_code, existing.account_number)
+        .first<{ latest_balance: number | null }>();
+      const prevBal =
+        snap && snap.latest_balance !== null && snap.latest_balance !== undefined
+          ? Math.round(Number(snap.latest_balance))
+          : null;
+      if (prevBal === null || targetBal !== prevBal) {
+        const diff = prevBal === null ? targetBal : targetBal - prevBal;
+        const nowIso = new Date().toISOString();
+        await env.DB
+          .prepare(
+            `INSERT INTO transactions (
+              order_id, reference_code, amount, bank_code, bank_name, account_number,
+              sender_name, transaction_type, transaction_date, description, balance_after,
+              source, webhook_status, exclude_from_report, raw_data, created_at
+            ) VALUES (NULL, NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'manual', 'no_endpoint', 1, '', ?)`,
+          )
+          .bind(
+            Math.abs(diff),
+            existing.bank_code,
+            existing.bank_name,
+            existing.account_number,
+            diff >= 0 ? 'credit' : 'debit',
+            nowIso,
+            prevBal === null ? 'Cập nhật số dư ban đầu' : 'Điều chỉnh số dư gần nhất / đối soát',
+            targetBal,
+            nowIso,
+          )
+          .run();
+        invalidateTransactionCaches(env.DB);
+      }
+    }
     invalidateBankAccountsCache(env.DB);
     return json({ data: await listBankAccounts(env.DB) });
   }
