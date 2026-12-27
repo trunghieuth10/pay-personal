@@ -7,9 +7,11 @@ import {
   deleteEventContact,
   deletePersonalEvent,
   deleteSocialGift,
+  exportEventsIcs,
   exportSocialGiftsCsv,
   getEventsOverview,
   getSocialGiftByTransactionId,
+  rotateEventsIcalToken,
   sendTestEventReminderTelegram,
   updateEventContact,
   updatePersonalEvent,
@@ -50,6 +52,23 @@ export async function handleEventsRoutes(ctx: {
 
   if (path === '/api/events/overview' && method === 'GET') {
     return json({ data: await getEventsOverview(env.DB, env) });
+  }
+
+  if (path === '/api/events/calendar.ics' && method === 'GET') {
+    const ics = await exportEventsIcs(env.DB, env);
+    return new Response(ics, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/calendar; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="finmark-lich-su-kien.ics"',
+        'Cache-Control': 'private, max-age=300',
+      },
+    });
+  }
+
+  if (path === '/api/events/calendar-token/rotate' && method === 'POST') {
+    const token = await rotateEventsIcalToken(env.DB, env);
+    return json({ data: { token } });
   }
 
   if (path === '/api/events/reminders/test' && method === 'POST') {

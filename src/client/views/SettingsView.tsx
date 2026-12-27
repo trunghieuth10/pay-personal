@@ -9,6 +9,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
+  CalendarHeart,
   CheckCircle2,
   Cloud,
   Copy,
@@ -173,6 +174,7 @@ export type SettingsSection =
   | 'categories'
   | 'report_rules'
   | 'precious'
+  | 'events'
   | 'devices'
   | 'audit'
   | 'status'
@@ -191,6 +193,7 @@ type NormalizedSettingsTab =
   | 'categories'
   | 'report_rules'
   | 'precious'
+  | 'events'
   | 'staff'
   | 'security'
   | 'devices'
@@ -210,6 +213,7 @@ const SETTINGS_TAB_TITLES: Record<NormalizedSettingsTab, { title: string; subtit
   categories: { title: 'Danh mục thu chi', subtitle: 'Phân cấp nhóm thu chi, chọn icon/màu, quy tắc tự gắn danh mục và ngân sách theo tháng.' },
   report_rules: { title: 'Ẩn khỏi báo cáo', subtitle: 'Quy tắc loại trừ giao dịch nội bộ/không tính doanh thu khỏi thống kê.' },
   precious: { title: 'Vàng & Ngoại tệ', subtitle: 'Tần suất cập nhật giá tự động và liên kết cấu hình báo giá Telegram.' },
+  events: { title: 'Hiếu Hỉ & Lịch Âm', subtitle: 'Bật/tắt nhắc lịch Giỗ, Tết, sinh nhật qua Telegram và đồng bộ Google / Samsung Calendar.' },
   staff: { title: 'Nhân viên & Quyền', subtitle: 'Quản lý nhiều tài khoản đăng nhập (RBAC) và cổng Thu ngân /staff/...' },
   security: { title: 'Đăng nhập & 2FA', subtitle: 'Mật khẩu quản trị, Passkey, xác thực TOTP 6 số và đăng nhập Google.' },
   devices: { title: 'Thiết bị & Khoá', subtitle: 'Phiên trình duyệt đang đăng nhập, khoá tên miền và khoá API/HMAC kết nối điện thoại.' },
@@ -314,6 +318,8 @@ export function SettingsView({
   const [searchDebounceMs, setSearchDebounceMs] = useState('250');
   const [dedupeWindowValue, setDedupeWindowValue] = useState('10');
   const [preciousCronMinutes, setPreciousCronMinutes] = useState('30');
+  const [eventReminderEnabled, setEventReminderEnabled] = useState(true);
+  const [eventReminderTime, setEventReminderTime] = useState('07:30');
   const [dedupeWindowUnit, setDedupeWindowUnit] = useState<DedupeTimeUnit>('minutes');
   const [backupIncludeSecrets, setBackupIncludeSecrets] = useState(true);
   const [backupPassword, setBackupPassword] = useState('');
@@ -685,6 +691,8 @@ export function SettingsView({
     setDedupeWindowValue(dedupeParts.value);
     setDedupeWindowUnit(dedupeParts.unit);
     setPreciousCronMinutes(String(typeof s.precious_cron_minutes === 'number' ? s.precious_cron_minutes : 30));
+    setEventReminderEnabled(s.event_reminder_enabled !== false);
+    setEventReminderTime(s.event_reminder_time || '07:30');
     setReportExcludeRules(Array.isArray(s.report_exclude_rules) ? s.report_exclude_rules : []);
     setAllowedSendersText(s.allowed_email_senders.join('\n'));
     setTeleEnabled(s.telegram_enabled);
@@ -909,6 +917,8 @@ export function SettingsView({
       toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit) !==
         (typeof settings.dedupe_window_seconds === 'number' ? settings.dedupe_window_seconds : 600) ||
       (Number(preciousCronMinutes) || 0) !== (typeof settings.precious_cron_minutes === 'number' ? settings.precious_cron_minutes : 30) ||
+      eventReminderEnabled !== (settings.event_reminder_enabled !== false) ||
+      eventReminderTime !== (settings.event_reminder_time || '07:30') ||
       reportExcludeRulesJson !== savedReportExcludeRulesJson ||
       parsedSenders.join('\n') !== settings.allowed_email_senders.join('\n') ||
       teleEnabled !== settings.telegram_enabled ||
@@ -989,6 +999,8 @@ export function SettingsView({
     dedupeWindowValue,
     dedupeWindowUnit,
     preciousCronMinutes,
+    eventReminderEnabled,
+    eventReminderTime,
     reportExcludeRulesJson,
     savedReportExcludeRulesJson,
     parsedSenders,
@@ -1749,6 +1761,8 @@ export function SettingsView({
         strict_email_whitelist: strictWhitelist,
         dedupe_window_seconds: toDedupeWindowSeconds(dedupeWindowValue, dedupeWindowUnit),
         precious_cron_minutes: Math.min(1440, Math.max(0, Math.round(Number(preciousCronMinutes) || 0))),
+        event_reminder_enabled: eventReminderEnabled,
+        event_reminder_time: eventReminderTime || '07:30',
         report_exclude_rules: reportExcludeRules,
         allowed_email_senders: parsedSenders,
         telegram_enabled: teleEnabled,
@@ -2341,6 +2355,7 @@ export function SettingsView({
             { id: 'categories', label: 'Danh mục thu chi', Icon: FolderTree },
             { id: 'report_rules', label: 'Ẩn báo cáo', Icon: EyeOff },
             { id: 'precious', label: 'Vàng & Ngoại tệ', Icon: Coins },
+            { id: 'events', label: 'Hiếu Hỉ & Lịch', Icon: CalendarHeart },
             { id: 'staff', label: 'Nhân viên & Quyền', Icon: Users },
             { id: 'security', label: 'Đăng nhập & 2FA', Icon: Shield },
             { id: 'devices', label: 'Thiết bị & Khoá', Icon: Laptop },
@@ -4055,6 +4070,72 @@ export function SettingsView({
               </div>
             </section>
 
+          </>
+        )}
+
+        {subTab === 'events' && (
+          <>
+            <section className="panel">
+              <div className="panel-header">
+                <div>
+                  <h2>Hiếu Hỉ, Sự kiện &amp; Lịch Âm Dương</h2>
+                  <p className="panel-sub">
+                    Cấu hình nhắc lịch Giỗ, Tết, sinh nhật qua Telegram và đồng bộ Google / Samsung Calendar (.ics).
+                  </p>
+                </div>
+                {onNavigate && (
+                  <button type="button" className="btn btn-sm" onClick={() => onNavigate('events')}>
+                    <span>Mở Hiếu Hỉ &amp; Lịch Âm →</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label className="field-inline" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={eventReminderEnabled}
+                    onChange={(e) => setEventReminderEnabled(e.target.checked)}
+                  />
+                  <span>Bật tự động gửi nhắc lịch Giỗ, Tết, sinh nhật &amp; sự kiện qua Telegram</span>
+                </label>
+
+                <label className="field" style={{ maxWidth: 240 }}>
+                  <span className="field-label">Giờ gửi nhắc lịch hàng ngày (giờ VN)</span>
+                  <input
+                    type="time"
+                    className="input mono"
+                    value={eventReminderTime}
+                    onChange={(e) => setEventReminderTime(e.target.value)}
+                  />
+                </label>
+
+                <div
+                  className="flat-well"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: '1 1 240px', fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                    <strong style={{ color: 'var(--ink-primary)' }}>
+                      Đồng bộ Google Calendar &amp; Samsung Calendar (.ics)
+                    </strong>
+                    <div>
+                      Tải file <code>.ics</code> hoặc sao chép link đăng ký lịch tự động (đã quy đổi sẵn lịch Âm 5 năm tới) trong mục <strong>Hiếu Hỉ &amp; Lịch Âm → Sự kiện &amp; Nhắc lịch</strong>.
+                    </div>
+                  </div>
+                  {onNavigate && (
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => onNavigate('events')}>
+                      <span>Mở quản lý lịch &amp; .ics →</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </section>
           </>
         )}
 

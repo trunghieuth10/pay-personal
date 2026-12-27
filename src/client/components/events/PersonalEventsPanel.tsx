@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, CalendarDays, Pencil, Plus, Send, Trash2, Zap } from 'lucide-react';
+import { Bell, CalendarDays, CalendarPlus, Copy, Download, Pencil, Plus, RefreshCw, Send, Trash2, Zap } from 'lucide-react';
+import { buildGoogleCalendarEventUrl } from '../../../shared/ics-calendar';
 import { formatLunarShort, formatSolarVi, getTodayVnIso, lunarToSolar, solarIsoToLunar } from '../../../shared/lunar-calendar';
 import {
   EVENT_RECURRENCE_LABELS,
@@ -19,7 +20,7 @@ import type { ToastTone } from '../Toast';
 
 interface PersonalEventsPanelProps {
   events: PersonalEventSummary[];
-  reminderSettings: { enabled: boolean; time: string };
+  reminderSettings: { enabled: boolean; time: string; ical_token?: string };
   initialCreateSolarDate?: string | null;
   editingExternalEvent?: PersonalEventSummary | null;
   onClearExternalTrigger?: () => void;
@@ -53,6 +54,8 @@ export function PersonalEventsPanel({
   const [remTime, setRemTime] = useState(reminderSettings.time || '07:30');
   const [savingRem, setSavingRem] = useState(false);
   const [testingRem, setTestingRem] = useState(false);
+  const [icalToken, setIcalToken] = useState(reminderSettings.ical_token || '');
+  const [rotatingIcal, setRotatingIcal] = useState(false);
 
   // Form states
   const seedSolar = editingExternalEvent?.solar_date || initialCreateSolarDate || todayIso;
@@ -228,6 +231,35 @@ export function PersonalEventsPanel({
     }
   };
 
+  const handleCopyIcalUrl = async () => {
+    if (!icalToken) {
+      notify('Chưa có link đăng ký lịch, hãy bấm Làm mới link', 'error');
+      return;
+    }
+    const url = `${window.location.origin}${api.exportEventsIcsUrl(icalToken)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      notify('Đã sao chép link lịch .ics (dán vào Google Calendar → Từ URL)');
+    } catch {
+      notify(url);
+    }
+  };
+
+  const handleRotateIcalToken = async () => {
+    if (!window.confirm('Làm mới link lịch? Các ứng dụng đang đăng ký link cũ sẽ cần dán lại link mới.')) return;
+    setRotatingIcal(true);
+    try {
+      const res = await api.rotateEventsIcalToken();
+      setIcalToken(res.data.token);
+      notify('Đã tạo link đồng bộ lịch .ics mới');
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Làm mới link thất bại', 'error');
+    } finally {
+      setRotatingIcal(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Reminder Config Strip */}
@@ -256,6 +288,36 @@ export function PersonalEventsPanel({
           <Send size={13} />
           <span>{testingRem ? 'Đang gửi...' : 'Gửi thử Telegram'}</span>
         </button>
+      </div>
+
+      {/* Google & Samsung Calendar (.ics) Sync Card */}
+      <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ fontSize: '13px' }}>
+            <strong>Đồng bộ Google Calendar &amp; Samsung Calendar (.ics)</strong>
+            <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
+              Tự quy đổi sẵn lịch Âm (Giỗ, Tết, Rằm...) sang ngày Dương chính xác cho 5 năm tới.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <a href={api.exportEventsIcsUrl()} className="btn btn-secondary btn-sm">
+              <Download size={13} />
+              <span>Tải file .ics</span>
+            </a>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleCopyIcalUrl()}>
+              <Copy size={13} />
+              <span>Sao chép link đăng ký</span>
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={rotatingIcal} onClick={() => void handleRotateIcalToken()} title="Đổi token bảo mật link lịch">
+              <RefreshCw size={13} />
+              <span>Đổi link</span>
+            </button>
+          </div>
+        </div>
+        <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+          • <strong>Google Calendar:</strong> Cài đặt → Thêm lịch → Từ URL → dán link trên (tự cập nhật khi bạn thêm sự kiện mới).{' '}
+          • <strong>Samsung Calendar:</strong> Đăng nhập cùng tài khoản Google trên máy (tự đồng bộ), hoặc mở file <code>.ics</code> tải về để nhập trực tiếp.
+        </div>
       </div>
 
       {/* Filters */}
@@ -367,6 +429,20 @@ export function PersonalEventsPanel({
                     <Zap size={13} />
                     <span>Kiểm phong bì</span>
                   </button>
+                  {(() => {
+                    const gcalUrl = buildGoogleCalendarEventUrl(ev);
+                    return gcalUrl ? (
+                      <a
+                        href={gcalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-ghost btn-sm"
+                        title="Thêm nhanh sự kiện này vào Google Calendar"
+                      >
+                        <CalendarPlus size={14} />
+                      </a>
+                    ) : null;
+                  })()}
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(ev)}>
                     <Pencil size={14} />
                   </button>

@@ -94,6 +94,7 @@ export function SocialGiftsPanel({
   const [recFilter, setRecFilter] = useState<'all' | GiftReciprocityType>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | SocialEventType>('all');
   const [formFilter, setFormFilter] = useState<'all' | GiftFormKind>('all');
+  const [groupByType, setGroupByType] = useState<boolean>(true);
 
   const [modalOpen, setModalOpen] = useState(Boolean(externalCreateDate || externalPresetContact));
   const [editing, setEditing] = useState<SocialGiftViewRecord | null>(null);
@@ -382,8 +383,151 @@ export function SocialGiftsPanel({
   const funeralNote = getFuneralCulturalNote(eventType);
   const enteredVndNum = Number(String(amountVnd).replace(/[^\d]/g, '')) || 0;
 
+  const eventTypeCounts = useMemo(() => {
+    const map = new Map<SocialEventType, { count: number; givenVnd: number; receivedVnd: number }>();
+    for (const g of gifts) {
+      const cur = map.get(g.event_type) || { count: 0, givenVnd: 0, receivedVnd: 0 };
+      cur.count += 1;
+      if (g.direction === 'given') cur.givenVnd += g.current_estimated_vnd;
+      else cur.receivedVnd += g.current_estimated_vnd;
+      map.set(g.event_type, cur);
+    }
+    return map;
+  }, [gifts]);
+
+  const groupedFiltered = useMemo(() => {
+    const map = new Map<SocialEventType, { items: SocialGiftViewRecord[]; givenVnd: number; receivedVnd: number }>();
+    for (const g of filtered) {
+      const bucket = map.get(g.event_type) || { items: [], givenVnd: 0, receivedVnd: 0 };
+      bucket.items.push(g);
+      if (g.direction === 'given') bucket.givenVnd += g.current_estimated_vnd;
+      else bucket.receivedVnd += g.current_estimated_vnd;
+      map.set(g.event_type, bucket);
+    }
+    return Array.from(map.entries()).map(([eventTypeKey, data]) => ({
+      eventType: eventTypeKey,
+      ...data,
+    }));
+  }, [filtered]);
+
+  const renderGiftRow = (g: SocialGiftViewRecord) => (
+    <div
+      key={g.id}
+      className="card"
+      style={{
+        padding: '12px 14px',
+        borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[g.event_type]}`,
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 10,
+        justifyContent: 'space-between',
+        alignItems: 'center',
+      }}
+    >
+      <div style={{ minWidth: 200, flex: '1 1 260px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: '14.5px' }}>{g.contact_name}</strong>
+          {g.contact_relation_group && (
+            <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+              ({RELATION_GROUP_LABELS[g.contact_relation_group]})
+            </span>
+          )}
+          <span className={`badge ${g.direction === 'received' ? 'badge-success' : 'badge-warn'}`}>
+            {GIFT_DIRECTION_LABELS[g.direction]}
+          </span>
+          <span className="badge">{GIFT_RECIPROCITY_LABELS[g.reciprocity_type]}</span>
+        </div>
+        <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', marginTop: 3 }}>
+          {g.event_title || SOCIAL_EVENT_TYPE_LABELS[g.event_type]} · {formatSolarVi(g.gift_date)} ({g.lunar_date_label}) · {GIFT_FORM_LABELS[g.gift_form]}
+          {g.attendance_mode === 'proxy' && g.proxy_person ? ` · Gửi qua ${g.proxy_person}` : ''}
+        </div>
+        {g.reply_to_summary && (
+          <div style={{ fontSize: '12px', color: 'var(--accent, #0f766e)', marginTop: 2 }}>
+            ↪ Đáp lại: {g.reply_to_summary}
+            {g.base_return_vnd !== null && g.extra_topup_vnd !== null && (
+              <> — <strong>Đáp gốc {formatVND(g.base_return_vnd)}</strong> + <strong>Đi thêm {formatVND(g.extra_topup_vnd)}</strong></>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ textAlign: 'right' }}>
+          <div className="mono" style={{ fontWeight: 700, fontSize: '14.5px', color: g.direction === 'received' ? '#059669' : 'var(--ink-primary)' }}>
+            {g.direction === 'received' ? '+' : '-'}{formatGiftValueShort(g)}
+          </div>
+          {g.asset_revalued && (
+            <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+              ≈ {formatVND(g.current_estimated_vnd)} hôm nay
+            </div>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 4 }}>
+          {g.linked_transaction_id && onInspectTransaction && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              title={`Xem GD #${g.linked_transaction_id}`}
+              onClick={() => onInspectTransaction(g.linked_transaction_id!)}
+            >
+              <ExternalLink size={14} />
+            </button>
+          )}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(g)}>
+            <Pencil size={14} />
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDelete(g)}>
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Event-type category pills */}
+      <div
+        style={{
+          display: 'flex',
+          gap: 6,
+          overflowX: 'auto',
+          paddingBottom: 2,
+        }}
+      >
+        <button
+          type="button"
+          className={`btn btn-sm ${typeFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+          onClick={() => setTypeFilter('all')}
+        >
+          Tất cả ({gifts.length})
+        </button>
+        {SOCIAL_EVENT_TYPE_OPTIONS.filter((o) => {
+          const stat = eventTypeCounts.get(o.value);
+          return Boolean(stat && stat.count > 0) || ['wedding', 'funeral', 'baby', 'death_anniversary', 'tet', 'housewarming', 'birthday'].includes(o.value);
+        }).map((o) => {
+          const stat = eventTypeCounts.get(o.value);
+          const count = stat?.count || 0;
+          const active = typeFilter === o.value;
+          return (
+            <button
+              key={o.value}
+              type="button"
+              className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
+              style={{
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                borderLeft: !active ? `3px solid ${o.color}` : undefined,
+              }}
+              onClick={() => setTypeFilter(o.value)}
+            >
+              {o.label}{count > 0 ? ` (${count})` : ''}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filters & Actions */}
       <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         <input
@@ -404,18 +548,20 @@ export function SocialGiftsPanel({
             <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
           ))}
         </select>
-        <select className="select" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'all' | SocialEventType)}>
-          <option value="all">Mọi loại dịp</option>
-          {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>{o.label}</option>
-          ))}
-        </select>
         <select className="select" value={formFilter} onChange={(e) => setFormFilter(e.target.value as 'all' | GiftFormKind)}>
           <option value="all">Mọi hình thức</option>
           {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
             <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
           ))}
         </select>
+        <button
+          type="button"
+          className={`btn btn-sm ${groupByType ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setGroupByType((v) => !v)}
+          title="Chuyển giữa xem gom theo từng loại sự kiện và danh sách phẳng"
+        >
+          {groupByType ? 'Đang gom theo loại' : 'Gom theo loại'}
+        </button>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
           <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm">
             <Download size={13} />
@@ -432,86 +578,44 @@ export function SocialGiftsPanel({
         </div>
       </div>
 
-      {/* List */}
+      {/* List / Grouped Sections */}
       {filtered.length === 0 ? (
         <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-secondary)', fontSize: '13.5px' }}>
           Chưa có mục nào trong sổ Hiếu Hỉ phù hợp bộ lọc.
         </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {filtered.map((g) => (
-            <div
-              key={g.id}
-              className="card"
-              style={{
-                padding: '12px 14px',
-                borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[g.event_type]}`,
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: 10,
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div style={{ minWidth: 200, flex: '1 1 260px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: '14.5px' }}>{g.contact_name}</strong>
-                  {g.contact_relation_group && (
-                    <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
-                      ({RELATION_GROUP_LABELS[g.contact_relation_group]})
-                    </span>
-                  )}
-                  <span className={`badge ${g.direction === 'received' ? 'badge-success' : 'badge-warn'}`}>
-                    {GIFT_DIRECTION_LABELS[g.direction]}
-                  </span>
-                  <span className="badge">{GIFT_RECIPROCITY_LABELS[g.reciprocity_type]}</span>
+      ) : groupByType && typeFilter === 'all' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {groupedFiltered.map((group) => (
+            <div key={group.eventType} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  background: 'var(--surface-elevated)',
+                  borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[group.eventType]}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <strong style={{ fontSize: '13.5px' }}>{SOCIAL_EVENT_TYPE_LABELS[group.eventType]}</strong>
+                  <span className="badge">{group.items.length} lượt</span>
                 </div>
-                <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', marginTop: 3 }}>
-                  {g.event_title || SOCIAL_EVENT_TYPE_LABELS[g.event_type]} · {formatSolarVi(g.gift_date)} ({g.lunar_date_label}) · {GIFT_FORM_LABELS[g.gift_form]}
-                  {g.attendance_mode === 'proxy' && g.proxy_person ? ` · Gửi qua ${g.proxy_person}` : ''}
-                </div>
-                {g.reply_to_summary && (
-                  <div style={{ fontSize: '12px', color: 'var(--accent, #0f766e)', marginTop: 2 }}>
-                    ↪ Đáp lại: {g.reply_to_summary}
-                    {g.base_return_vnd !== null && g.extra_topup_vnd !== null && (
-                      <> — <strong>Đáp gốc {formatVND(g.base_return_vnd)}</strong> + <strong>Đi thêm {formatVND(g.extra_topup_vnd)}</strong></>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <div style={{ textAlign: 'right' }}>
-                  <div className="mono" style={{ fontWeight: 700, fontSize: '14.5px', color: g.direction === 'received' ? '#059669' : 'var(--ink-primary)' }}>
-                    {g.direction === 'received' ? '+' : '-'}{formatGiftValueShort(g)}
-                  </div>
-                  {g.asset_revalued && (
-                    <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
-                      ≈ {formatVND(g.current_estimated_vnd)} hôm nay
-                    </div>
-                  )}
-                </div>
-                <div style={{ display: 'flex', gap: 4 }}>
-                  {g.linked_transaction_id && onInspectTransaction && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      title={`Xem GD #${g.linked_transaction_id}`}
-                      onClick={() => onInspectTransaction(g.linked_transaction_id!)}
-                    >
-                      <ExternalLink size={14} />
-                    </button>
-                  )}
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(g)}>
-                    <Pencil size={14} />
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDelete(g)}>
-                    <Trash2 size={14} />
-                  </button>
+                <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <span>Đi: <strong className="mono">{formatVND(group.givenVnd)}</strong></span>
+                  <span>Nhận: <strong className="mono" style={{ color: '#059669' }}>{formatVND(group.receivedVnd)}</strong></span>
                 </div>
               </div>
+              {group.items.map(renderGiftRow)}
             </div>
           ))}
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {filtered.map(renderGiftRow)}
         </div>
       )}
 

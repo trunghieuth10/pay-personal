@@ -1426,6 +1426,7 @@ export async function getSettings(
     credit_card_reminder_time: map.get('credit_card_reminder_time') || '08:00',
     event_reminder_enabled: map.get('event_reminder_enabled') !== 'false',
     event_reminder_time: map.get('event_reminder_time') || '07:30',
+    events_ical_token: map.get('events_ical_token') || '',
     auto_create_credit_cards: map.get('auto_create_credit_cards') === 'true',
     search_debounce_ms: (() => {
       const raw = map.has('search_debounce_ms') ? Number(map.get('search_debounce_ms')) : 250;
@@ -1869,6 +1870,9 @@ export async function updateSettings(
     const hh = m ? Math.min(23, Math.max(0, Number(m[1]))) : 7;
     const mm = m ? Math.min(59, Math.max(0, Number(m[2]))) : 30;
     entries.push(['event_reminder_time', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`]);
+  }
+  if (patch.events_ical_token !== undefined) {
+    entries.push(['events_ical_token', String(patch.events_ical_token || '').trim().slice(0, 128)]);
   }
   if (patch.auto_create_credit_cards !== undefined) {
     entries.push(['auto_create_credit_cards', patch.auto_create_credit_cards ? 'true' : 'false']);

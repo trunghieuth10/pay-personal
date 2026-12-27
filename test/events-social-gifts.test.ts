@@ -318,4 +318,76 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
     expect(batchRes.body.data.total_amount_vnd).toBe(1_500_000);
     expect(batchRes.body.data.summary_transaction_id).toBeTruthy();
   });
+
+  it('exports RFC 5545 .ics calendar for Google/Samsung sync with session and rotated token auth', async () => {
+    const createEv = await apiReq<{ data: { id: number } }>(env, cookie, '/api/events/items', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Giỗ Cụ Ngoại',
+        event_type: 'death_anniversary',
+        calendar_type: 'lunar',
+        lunar_day: 15,
+        lunar_month: 8,
+        lunar_year: 2019,
+        recurrence: 'yearly_lunar',
+        remind_enabled: true,
+        remind_days_before: [3, 1, 0],
+      }),
+    });
+    expect(createEv.status).toBe(201);
+
+    const ov = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
+    const token = ov.reminder_settings.ical_token;
+    expect(token).toBeTruthy();
+
+    // Authenticated download
+    const authedRes = await worker.fetch(
+      new Request('http://localhost/api/events/calendar.ics', {
+        headers: { Cookie: cookie },
+      }),
+      env,
+    );
+    expect(authedRes.status).toBe(200);
+    expect(authedRes.headers.get('content-type')).toContain('text/calendar');
+    const icsText = await authedRes.text();
+    expect(icsText).toContain('BEGIN:VCALENDAR');
+    expect(icsText).toContain('END:VCALENDAR');
+    expect(icsText).toContain('BEGIN:VEVENT');
+    expect(icsText).toContain('Giỗ Cụ Ngoại');
+    expect(icsText).toContain('BEGIN:VALARM');
+
+    // Public token subscription access
+    const tokenRes = await worker.fetch(
+      new Request(`http://localhost/api/events/calendar.ics?token=${encodeURIComponent(token)}`),
+      env,
+    );
+    expect(tokenRes.status).toBe(200);
+    const tokenIcs = await tokenRes.text();
+    expect(tokenIcs).toContain('Giỗ Cụ Ngoại');
+
+    // Wrong token rejected
+    const badRes = await worker.fetch(
+      new Request('http://localhost/api/events/calendar.ics?token=wrong-token-value'),
+      env,
+    );
+    expect(badRes.status).toBe(401);
+
+    // Rotate token invalidates old token
+    const rotateRes = await apiReq<{ data: { token: string } }>(
+      env,
+      cookie,
+      '/api/events/calendar-token/rotate',
+      { method: 'POST' },
+    );
+    expect(rotateRes.status).toBe(200);
+    expect(rotateRes.body.data.token).toBeTruthy();
+    expect(rotateRes.body.data.token).not.toBe(token);
+
+    const oldTokenRes = await worker.fetch(
+      new Request(`http://localhost/api/events/calendar.ics?token=${encodeURIComponent(token)}`),
+      env,
+    );
+    expect(oldTokenRes.status).toBe(401);
+  });
 });
+

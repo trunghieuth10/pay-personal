@@ -55,6 +55,7 @@ const SECRET_SETTING_KEYS = new Set([
   'mfa_totp_enabled',
   'mfa_totp_secret',
   'mfa_recovery_hashes',
+  'events_ical_token',
 ]);
 
 export async function exportFullBackup(

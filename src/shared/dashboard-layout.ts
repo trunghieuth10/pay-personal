@@ -8,6 +8,7 @@ export type DashboardWidgetId =
   | 'credit_cards'
   | 'savings'
   | 'precious'
+  | 'events'
   | 'recent_tx';
 
 export interface DashboardWidgetDefinition {
@@ -66,6 +67,11 @@ export const DASHBOARD_WIDGET_DEFINITIONS: readonly DashboardWidgetDefinition[] 
     id: 'precious',
     label: 'Sổ Vàng, Bạc & Ngoại tệ',
     description: 'Tóm tắt tài sản tích luỹ, lời/lỗ và các mã giá đã ghim theo dõi nhanh.',
+  },
+  {
+    id: 'events',
+    label: 'Hiếu Hỉ & Sự kiện sắp tới',
+    description: 'Theo dõi các ngày Giỗ, Tết, sinh nhật sắp tới và số hộ chờ đáp lễ.',
   },
   {
     id: 'recent_tx',

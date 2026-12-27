@@ -1245,6 +1245,15 @@ export const api = {
 
   exportSocialGiftsCsvUrl: () => '/api/events/gifts/export.csv',
 
+  exportEventsIcsUrl: (token?: string) =>
+    token ? `/api/events/calendar.ics?token=${encodeURIComponent(token)}` : '/api/events/calendar.ics',
+
+  rotateEventsIcalToken: () =>
+    requestJson<{ data: { token: string } }>('/api/events/calendar-token/rotate', {
+      method: 'POST',
+      body: '{}',
+    }),
+
   getTransactionSocialGift: (txId: number) =>
     requestJson<{ data: SocialGiftRecord | null }>(`/api/transactions/${txId}/social-gift`),
 

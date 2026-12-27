@@ -13,7 +13,7 @@ import { handleWebhooksRoutes } from './routes/webhooks';
 import { handleUsersRoutes } from './routes/users';
 import { handleTelegramUsersRoutes } from './routes/telegram-users';
 import { handleEventsRoutes } from './routes/events';
-import { sendPersonalEventReminders } from './events-db';
+import { exportEventsIcs, sendPersonalEventReminders } from './events-db';
 import {
   getTelegramUserByTelegramId,
   isWebUserBlockedByTelegram,
@@ -2275,6 +2275,27 @@ async function handleApiRequest(
       }
     }
     return stub.fetch(new Request(hubUrl.toString(), request));
+  }
+
+  if (method === 'GET' && path === '/api/events/calendar.ics') {
+    const suppliedToken = (url.searchParams.get('token') || '').trim();
+    if (suppliedToken) {
+      const settings = await getSettings(env.DB, env);
+      const expectedToken = (settings.events_ical_token || '').trim();
+      if (!expectedToken || !(await timingSafeEqualStr(suppliedToken, expectedToken))) {
+        return json({ error: 'Token đồng bộ lịch không hợp lệ hoặc đã được làm mới' }, 401);
+      }
+      const ics = await exportEventsIcs(env.DB, env);
+      return new Response(ics, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/calendar; charset=utf-8',
+          'Content-Disposition': 'inline; filename="finmark-lich-su-kien.ics"',
+          'Cache-Control': 'public, max-age=1800',
+          ...SECURITY_HEADERS,
+        },
+      });
+    }
   }
 
   if (method === 'GET' && path === '/api/tts') {

@@ -41,13 +41,16 @@ import type {
   SocialGiftRecord,
   SocialGiftViewRecord,
 } from '../shared/types';
+import { buildEventsIcsCalendar } from '../shared/ics-calendar';
 import {
   createManualTransaction,
   ensureSchema,
   getSettings,
   invalidateTransactionCaches,
   listBankAccounts,
+  updateSettings,
 } from './db';
+import { generateRandomSecret } from './crypto';
 import { parseTelegramChatIds, sendTelegramMessage } from './dispatcher';
 import type { Env } from './env';
 import { createPreciousHolding, listPreciousOverview } from './precious';
@@ -300,6 +303,7 @@ export async function getEventsOverview(
     reminder_settings: {
       enabled: settings.event_reminder_enabled !== false,
       time: settings.event_reminder_time || '07:30',
+      ical_token: settings.events_ical_token || (await ensureEventsIcalToken(db, env)),
     },
     stats: {
       upcoming_30d_count: upcoming30dCount,
@@ -1400,3 +1404,37 @@ export async function sendTestEventReminderTelegram(
   if (okCount === 0) throw new Error('Không gửi được tin nhắn thử qua Telegram');
   return { sent: true, chats: okCount };
 }
+
+export async function ensureEventsIcalToken(db: D1Database, env?: Env): Promise<string> {
+  await ensureSchema(db);
+  const settings = await getSettings(db, env ?? ({} as Env));
+  if (settings.events_ical_token?.trim()) return settings.events_ical_token.trim();
+  const token = generateRandomSecret('ical_', 24);
+  await updateSettings(db, { events_ical_token: token }, env ?? ({} as Env));
+  return token;
+}
+
+export async function rotateEventsIcalToken(db: D1Database, env?: Env): Promise<string> {
+  await ensureSchema(db);
+  const token = generateRandomSecret('ical_', 24);
+  await updateSettings(db, { events_ical_token: token }, env ?? ({} as Env));
+  return token;
+}
+
+export async function exportEventsIcs(
+  db: D1Database,
+  env?: Env,
+  yearsAhead = 5,
+): Promise<string> {
+  await ensureSchema(db);
+  const [eventsRes, settings] = await Promise.all([
+    db.prepare('SELECT * FROM personal_events WHERE is_archived = 0 ORDER BY id ASC').all<Record<string, unknown>>(),
+    getSettings(db, env ?? ({} as Env)),
+  ]);
+  const events = (eventsRes.results || []).map(mapEventRow);
+  const calName = settings.shop_name?.trim()
+    ? `${settings.shop_name.trim()} · Giỗ Tết & Sự kiện`
+    : 'Finmark · Giỗ Tết & Sự kiện';
+  return buildEventsIcsCalendar(events, { calendarName: calName, yearsAhead });
+}
+

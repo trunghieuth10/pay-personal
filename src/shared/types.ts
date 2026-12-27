@@ -515,6 +515,7 @@ export interface AppSettings {
   credit_card_reminder_time?: string;
   event_reminder_enabled?: boolean;
   event_reminder_time?: string;
+  events_ical_token?: string;
   auto_create_credit_cards?: boolean;
   search_debounce_ms?: number;
   dedupe_window_seconds?: number;
@@ -1658,6 +1659,7 @@ export interface EventsOverviewResponse {
   reminder_settings: {
     enabled: boolean;
     time: string;
+    ical_token?: string;
   };
   stats: {
     upcoming_30d_count: number;

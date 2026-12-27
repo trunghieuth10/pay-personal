@@ -6774,7 +6774,7 @@ export async function handleTelegramWebhookUpdate(
     return;
   }
 
-  if (cmd === '/lich' || cmd === '/amlich' || cmd === '/sukien' || cmd === '/hieuhi' || cmd === '/events') {
+  if (cmd === '/lich' || cmd === '/amlich' || cmd === '/sukien' || cmd === '/hieuhi' || cmd === '/events' || rawText === '📅 Lịch & Hiếu Hỉ') {
     const text = await buildEventsTelegramDigestMessage(env.DB, env);
     await sendMenuAndReplaceOld(env.DB, token, chatId, 'events', text, {
       reply_markup: {

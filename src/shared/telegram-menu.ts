@@ -11,6 +11,7 @@ export type TelegramMenuButtonId =
   | 'credit_cards'
   | 'debts'
   | 'precious'
+  | 'events'
   | 'report_month'
   | 'tags'
   | 'export_csv'
@@ -101,6 +102,12 @@ export const TELEGRAM_MENU_ITEMS: readonly TelegramMenuItemDef[] = [
     description: 'Danh mục vàng, bạc, ngoại tệ và bảng giá tự động',
   },
   {
+    id: 'events',
+    label: '📅 Lịch & Hiếu Hỉ',
+    shortLabel: 'Lịch & Hiếu Hỉ',
+    description: 'Lịch Âm Dương, sự kiện giỗ Tết sắp tới và tổng quan sổ Hiếu Hỉ',
+  },
+  {
     id: 'report_month',
     label: '📅 Báo cáo tháng',
     shortLabel: 'Báo cáo tháng',
@@ -157,7 +164,7 @@ export const TELEGRAM_MENU_PRESETS: Record<
     columns: 3,
   },
   full: {
-    label: 'Đầy đủ (16 nút)',
+    label: 'Đầy đủ (17 nút)',
     buttons: TELEGRAM_MENU_ITEMS.map((item) => item.id),
     columns: 3,
   },

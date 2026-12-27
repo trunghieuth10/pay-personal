@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   X,
   Coins,
+  CalendarHeart,
   LayoutDashboard,
   ArrowDownLeft,
   ArrowUpRight,
@@ -52,6 +53,7 @@ import type {
   DashboardSummary,
   DebtSummary,
   PreciousOverviewResponse,
+  EventsOverviewResponse,
   SavingsOverviewResponse,
   TransactionRecord,
   WalletsOverviewResponse,
@@ -222,6 +224,7 @@ export function DashboardView({
   const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [precious, setPrecious] = useState<PreciousOverviewResponse | null>(null);
+  const [eventsOverview, setEventsOverview] = useState<EventsOverviewResponse | null>(null);
   const [walletsOverview, setWalletsOverview] = useState<WalletsOverviewResponse | null>(null);
   const [savingsOverview, setSavingsOverview] = useState<SavingsOverviewResponse | null>(null);
   const [creditCards, setCreditCards] = useState<CreditCardSummary[]>([]);
@@ -300,11 +303,12 @@ export function DashboardView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [dashRes, accRes, setRes, precRes, walletRes, savingsRes, cardsRes, debtsRes] = await Promise.all([
+      const [dashRes, accRes, setRes, precRes, eventsRes, walletRes, savingsRes, cardsRes, debtsRes] = await Promise.all([
         api.dashboard(),
         api.listBankAccounts().catch(() => ({ data: [] as BankAccountRecord[] })),
         api.getSettings().catch(() => ({ data: null as unknown as AppSettings })),
         api.getPreciousOverview().catch(() => null),
+        api.getEventsOverview().catch(() => null),
         api.listWallets().catch(() => null),
         api.listSavingsBooks().catch(() => null),
         api.listCreditCards().catch(() => null),
@@ -325,6 +329,7 @@ export function DashboardView({
         }
       }
       if (precRes?.data) setPrecious(precRes.data);
+      if (eventsRes?.data) setEventsOverview(eventsRes.data);
       if (walletRes?.data) setWalletsOverview(walletRes.data);
       if (savingsRes?.data) setSavingsOverview(savingsRes.data);
       if (cardsRes?.data?.cards) setCreditCards(cardsRes.data.cards);
@@ -865,6 +870,10 @@ export function DashboardView({
           wallets: { text: formatCompact(walletsTotal), tone: walletsTotal > 0 ? 'credit' : undefined },
           savings: savingsPrincipal > 0 ? { text: formatCompact(savingsPrincipal), tone: 'brand' } : undefined,
           precious: preciousValue > 0 ? { text: formatCompact(preciousValue), tone: 'brand' } : undefined,
+          events:
+            eventsOverview && eventsOverview.stats.upcoming_30d_count > 0
+              ? { text: `${eventsOverview.stats.upcoming_30d_count} sắp tới`, tone: 'brand' }
+              : undefined,
           recent_tx: data?.recent_transactions?.length ? { text: `${data.recent_transactions.length} GD` } : undefined,
         };
         const renderSectionToggle = (
@@ -1756,6 +1765,72 @@ export function DashboardView({
           )}
         </section>
       )}
+            </>
+          ),
+          events: (
+            <>
+              {eventsOverview && (
+                <section style={{ marginBottom: 20 }} aria-label="Hiếu Hỉ và Sự kiện sắp tới">
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      marginBottom: collapsedSet.has('events') ? 0 : 10,
+                    }}
+                  >
+                    {renderSectionToggle(
+                      'events',
+                      'Hiếu Hỉ & Sự kiện sắp tới',
+                      <CalendarHeart size={15} style={{ color: '#e11d48', flexShrink: 0 }} aria-hidden="true" />,
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '0 8px' }}
+                      onClick={() => onNavigate('events')}
+                    >
+                      <span>Mở lịch</span>
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {!collapsedSet.has('events') && (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+                        gap: 10,
+                      }}
+                    >
+                      <div className="panel" style={{ padding: '12px 14px' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Sự kiện 30 ngày tới</div>
+                        <div className="mono" style={{ fontSize: '20px', fontWeight: 800, marginTop: 2 }}>
+                          {eventsOverview.stats.upcoming_30d_count}
+                        </div>
+                      </div>
+                      <div className="panel" style={{ padding: '12px 14px' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Chờ mình đáp lễ</div>
+                        <div className="mono" style={{ fontSize: '20px', fontWeight: 800, color: '#b45309', marginTop: 2 }}>
+                          {eventsOverview.stats.waiting_us_count} hộ
+                        </div>
+                      </div>
+                      <div className="panel" style={{ padding: '12px 14px' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã đi (quy đổi)</div>
+                        <div className="mono" style={{ fontSize: '16px', fontWeight: 700, marginTop: 4 }}>
+                          {formatVND(eventsOverview.stats.total_given_estimated_vnd)}
+                        </div>
+                      </div>
+                      <div className="panel" style={{ padding: '12px 14px' }}>
+                        <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã nhận (quy đổi)</div>
+                        <div className="mono" style={{ fontSize: '16px', fontWeight: 700, color: 'var(--emerald-ink)', marginTop: 4 }}>
+                          {formatVND(eventsOverview.stats.total_received_estimated_vnd)}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
             </>
           ),
           recent_tx: (
