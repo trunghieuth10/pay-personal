@@ -73,8 +73,57 @@ export function mapWalletTransferRow(r: Record<string, unknown>): WalletTransfer
   };
 }
 
+const defaultCashWalletEnsuredDbs = new WeakSet<D1Database>();
+
+export async function ensureDefaultCashWallet(db: D1Database): Promise<void> {
+  if (defaultCashWalletEnsuredDbs.has(db)) return;
+  try {
+    const flag = await db
+      .prepare("SELECT value FROM settings WHERE key = 'default_cash_wallet_seeded'")
+      .first<{ value: string }>();
+    if (flag?.value === '1') {
+      defaultCashWalletEnsuredDbs.add(db);
+      return;
+    }
+
+    const cntRow = await db
+      .prepare('SELECT COUNT(*) AS cnt FROM wallets')
+      .first<{ cnt: number }>();
+    const existingCount = Number(cntRow?.cnt || 0);
+    const nowIso = new Date().toISOString();
+
+    if (existingCount === 0) {
+      await db
+        .prepare(
+          `INSERT INTO wallets (
+            name, wallet_type, provider_code, account_ref, currency,
+            initial_balance, color, is_default, is_archived, note, created_at, updated_at
+          ) VALUES (?, 'cash', 'CASH', '', 'VND', 0, '#10b981', 1, 0, ?, ?, ?)`,
+        )
+        .bind(
+          'Ví tiền mặt',
+          'Ví tiền mặt mặc định cho giao dịch ghi tay',
+          nowIso,
+          nowIso,
+        )
+        .run();
+    }
+
+    await db
+      .prepare(
+        "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('default_cash_wallet_seeded', '1', ?)",
+      )
+      .bind(nowIso)
+      .run();
+    defaultCashWalletEnsuredDbs.add(db);
+  } catch {
+    // Non-fatal: table may not exist in minimal unit-test stubs
+  }
+}
+
 export async function listActiveWallets(db: D1Database): Promise<WalletRecord[]> {
   await ensureSchema(db);
+  await ensureDefaultCashWallet(db);
   const { results } = await db
     .prepare('SELECT * FROM wallets WHERE is_archived = 0 ORDER BY is_default DESC, id ASC')
     .all<Record<string, unknown>>();
@@ -83,6 +132,7 @@ export async function listActiveWallets(db: D1Database): Promise<WalletRecord[]>
 
 export async function listWalletsOverview(db: D1Database): Promise<WalletsOverviewResponse> {
   await ensureSchema(db);
+  await ensureDefaultCashWallet(db);
   const [walletsRes, aggRes, transfersRes] = await db.batch([
     db.prepare(
       `SELECT * FROM wallets

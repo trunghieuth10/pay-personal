@@ -6,6 +6,14 @@ import {
   matchWalletForTransaction,
 } from '../src/shared/wallets';
 import type { WalletRecord } from '../src/shared/types';
+import { createManualTransaction, ensureSchema } from '../src/worker/db';
+import {
+  createWallet,
+  deleteWallet,
+  linkTransactionsToWallet,
+  listWalletsOverview,
+} from '../src/worker/wallets-db';
+import { createMemoryD1 } from './helpers/d1-sqlite';
 
 const cashWallet: WalletRecord = {
   id: 1,
@@ -128,5 +136,47 @@ describe('Multi-Wallet balance & overview calculations', () => {
         [cashWallet, momoWallet, momo2],
       ),
     ).toBeNull();
+  });
+
+  it('auto-seeds default Ví tiền mặt once, auto-links manual CASH tx, and supports link/unlink', async () => {
+    const db = createMemoryD1();
+    await ensureSchema(db);
+
+    const overview = await listWalletsOverview(db);
+    expect(overview.wallets).toHaveLength(1);
+    const defaultCash = overview.wallets[0].wallet;
+    expect(defaultCash.name).toBe('Ví tiền mặt');
+    expect(defaultCash.wallet_type).toBe('cash');
+    expect(defaultCash.provider_code).toBe('CASH');
+    expect(defaultCash.is_default).toBe(true);
+
+    // Manual CASH transaction auto-links to default cash wallet
+    const manualTx = await createManualTransaction(db, {
+      transaction_type: 'debit',
+      amount: 120_000,
+      bank_code: 'CASH',
+      bank_name: 'Tiền mặt / Ghi tay',
+      description: 'Ăn trưa ghi tay',
+    });
+    expect(manualTx.wallet_id).toBe(defaultCash.id);
+
+    // Create a MoMo wallet and link/unlink the transaction
+    const momo = await createWallet(db, {
+      name: 'Ví MoMo',
+      wallet_type: 'ewallet',
+      provider_code: 'MOMO',
+      initial_balance: 500_000,
+    });
+    const linked = await linkTransactionsToWallet(db, momo.wallet.id, [manualTx.id], 'link');
+    expect(linked.updated).toBe(1);
+    expect(linked.wallet.current_balance).toBe(380_000);
+
+    const unlinked = await linkTransactionsToWallet(db, momo.wallet.id, [manualTx.id], 'unlink');
+    expect(unlinked.wallet.current_balance).toBe(500_000);
+
+    // Deleting the seeded cash wallet should not resurrect it
+    await deleteWallet(db, defaultCash.id);
+    const afterDelete = await listWalletsOverview(db);
+    expect(afterDelete.wallets.some((w) => w.wallet.id === defaultCash.id)).toBe(false);
   });
 });

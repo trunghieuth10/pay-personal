@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, ArrowLeftRight, Printer, Volume2, Pencil, Check, Tag, Plus, Eye, EyeOff, HandCoins, CreditCard, Coins, ChevronDown } from 'lucide-react';
+import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, ArrowLeftRight, Printer, Volume2, Pencil, Check, Tag, Plus, Eye, EyeOff, HandCoins, CreditCard, Coins, ChevronDown, Wallet } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
-import type { CategoryRecord, CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, PreciousHoldingRecord, PreciousQuoteRecord, TransactionDirection, TransactionRecord, TransactionTagRecord } from '../../shared/types';
+import type { CategoryRecord, CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, PreciousHoldingRecord, PreciousQuoteRecord, TransactionDirection, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
+import { WALLET_TYPE_LABELS } from '../../shared/wallets';
 import { formatVND } from '../../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../../shared/vn-speech';
 import { api } from '../api';
@@ -100,6 +101,10 @@ export function TransactionDetailDrawer({
   const [allCategories, setAllCategories] = useState<CategoryRecord[]>([]);
   const [savingCat, setSavingCat] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState<KnownAccountOption[]>([]);
+  const [wallets, setWallets] = useState<WalletSummary[]>([]);
+  const [selectedWalletId, setSelectedWalletId] = useState<string>('');
+  const [draftWalletId, setDraftWalletId] = useState<number | null>(null);
+  const [walletBusy, setWalletBusy] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [drawerTagOpen, setDrawerTagOpen] = useState(false);
   const [drawerTagSearch, setDrawerTagSearch] = useState('');
@@ -230,10 +235,30 @@ export function TransactionDetailDrawer({
         if (!cancelled) setCcCards(res.data?.cards || []);
       })
       .catch(() => {});
+    void api
+      .listWallets()
+      .then((res) => {
+        if (!cancelled) setWallets(res.data?.wallets || []);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [transactionId, refreshTrigger]);
+
+  useEffect(() => {
+    setSelectedWalletId(tx?.wallet_id ? String(tx.wallet_id) : '');
+  }, [tx?.id, tx?.wallet_id]);
+
+  const activeWallets = useMemo(
+    () => wallets.filter((w) => !w.wallet.is_archived),
+    [wallets],
+  );
+
+  const linkedWallet = useMemo(
+    () => (tx?.wallet_id ? wallets.find((w) => w.wallet.id === tx.wallet_id) || null : null),
+    [tx?.wallet_id, wallets],
+  );
 
   const matchedCreditCard = useMemo(() => {
     if (!tx || ccCards.length === 0) return null;
@@ -631,6 +656,7 @@ export function TransactionDetailDrawer({
   const beginEdit = (record: TransactionRecord) => {
     setConfirmDelete(false);
     setResendWebhooks(false);
+    setDraftWalletId(record.wallet_id ?? null);
     setDraft({
       amount: String(record.amount),
       transaction_type: record.transaction_type,
@@ -648,6 +674,45 @@ export function TransactionDetailDrawer({
       note: record.note || '',
     });
     setIsEditing(true);
+  };
+
+  const handleLinkWallet = async (walletId: number) => {
+    if (!tx || walletBusy) return;
+    setWalletBusy(true);
+    try {
+      const res = await api.linkTransactionsToWallet(walletId, [tx.id], 'link');
+      const wName = res.data?.wallet?.wallet?.name || 'ví';
+      setTx((prev) => (prev ? { ...prev, wallet_id: walletId } : prev));
+      setWallets((prev) =>
+        prev.map((item) => (item.wallet.id === walletId ? res.data.wallet : item)),
+      );
+      notify(`Đã liên kết giao dịch vào ${wName}`);
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không liên kết được ví / quỹ', 'error');
+    } finally {
+      setWalletBusy(false);
+    }
+  };
+
+  const handleUnlinkWallet = async () => {
+    if (!tx || !tx.wallet_id || walletBusy) return;
+    const prevWalletId = tx.wallet_id;
+    setWalletBusy(true);
+    try {
+      const res = await api.linkTransactionsToWallet(prevWalletId, [tx.id], 'unlink');
+      setTx((prev) => (prev ? { ...prev, wallet_id: null } : prev));
+      setSelectedWalletId('');
+      setWallets((prev) =>
+        prev.map((item) => (item.wallet.id === prevWalletId ? res.data.wallet : item)),
+      );
+      notify('Đã gỡ liên kết khỏi ví / quỹ');
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không gỡ được liên kết ví / quỹ', 'error');
+    } finally {
+      setWalletBusy(false);
+    }
   };
 
   const handleSaveEdit = async () => {
@@ -673,13 +738,17 @@ export function TransactionDetailDrawer({
       return;
     }
     const matchedBank = VIETQR_BANKS.find((b) => b.code.toUpperCase() === bankCode);
+    const matchedDraftWallet = draftWalletId
+      ? wallets.find((w) => w.wallet.id === draftWalletId)
+      : undefined;
     const savedAcc = savedAccounts.find(
       (a) => a.bank_code.toUpperCase() === bankCode && a.account_number === draft.account_number.trim(),
     );
     const bankName =
-      bankCode === 'CASH'
+      matchedDraftWallet?.wallet.name ||
+      (bankCode === 'CASH'
         ? 'Tiền mặt / Ghi tay'
-        : savedAcc?.bank_name || matchedBank?.shortName || (bankCode === tx.bank_code ? tx.bank_name : bankCode);
+        : savedAcc?.bank_name || matchedBank?.shortName || (bankCode === tx.bank_code ? tx.bank_name : bankCode));
 
     setSaving(true);
     try {
@@ -698,7 +767,18 @@ export function TransactionDetailDrawer({
         note: draft.note.trim() || null,
         resend_webhooks: resendWebhooks,
       });
-      setTx(res.data);
+      let updatedTx = res.data;
+      const prevWalletId = tx.wallet_id ?? null;
+      if (draftWalletId !== prevWalletId) {
+        if (draftWalletId) {
+          await api.linkTransactionsToWallet(draftWalletId, [tx.id], 'link');
+          updatedTx = { ...updatedTx, wallet_id: draftWalletId };
+        } else if (prevWalletId) {
+          await api.linkTransactionsToWallet(prevWalletId, [tx.id], 'unlink');
+          updatedTx = { ...updatedTx, wallet_id: null };
+        }
+      }
+      setTx(updatedTx);
       setIsEditing(false);
       setDraft(null);
       notify(
@@ -1237,12 +1317,15 @@ export function TransactionDetailDrawer({
 
                       <div style={{ gridColumn: '1 / -1' }}>
                         <label className="field-label" htmlFor="edit-tx-saved-acc" style={{ display: 'block', marginBottom: 5 }}>
-                          Chọn nhanh tài khoản đã lưu
+                          Chọn nhanh tài khoản / ví / quỹ đã lưu
                         </label>
                         <select
                           id="edit-tx-saved-acc"
                           className="input"
                           value={(() => {
+                            if (draftWalletId && activeWallets.some((w) => w.wallet.id === draftWalletId)) {
+                              return `wallet:${draftWalletId}`;
+                            }
                             if (draft.bank_code.toUpperCase() === 'CASH') return 'CASH';
                             const hit = savedAccounts.find(
                               (a) =>
@@ -1253,11 +1336,27 @@ export function TransactionDetailDrawer({
                           })()}
                           onChange={(e) => {
                             const val = e.target.value;
-                            if (val === 'CASH') {
+                            if (val.startsWith('wallet:')) {
+                              const wid = Number(val.slice('wallet:'.length));
+                              const hitWallet = activeWallets.find((w) => w.wallet.id === wid);
+                              if (hitWallet) {
+                                setDraftWalletId(hitWallet.wallet.id);
+                                setDraft({
+                                  ...draft,
+                                  bank_code: hitWallet.wallet.provider_code || 'CASH',
+                                  account_number: hitWallet.wallet.account_ref || '',
+                                });
+                              }
+                            } else if (val === 'CASH') {
+                              const defaultCash = activeWallets.find(
+                                (w) => w.wallet.wallet_type === 'cash' && w.wallet.is_default,
+                              ) || activeWallets.find((w) => w.wallet.provider_code.toUpperCase() === 'CASH');
+                              setDraftWalletId(defaultCash ? defaultCash.wallet.id : null);
                               setDraft({ ...draft, bank_code: 'CASH', account_number: '' });
                             } else if (val) {
                               const acc = savedAccounts.find((a) => a.id === val);
                               if (acc) {
+                                setDraftWalletId(null);
                                 setDraft({
                                   ...draft,
                                   bank_code: acc.bank_code,
@@ -1268,13 +1367,27 @@ export function TransactionDetailDrawer({
                           }}
                         >
                           <option value="">-- Giữ nguyên / tự chỉnh bên dưới --</option>
-                          {savedAccounts.map((acc) => (
-                            <option key={acc.id} value={acc.id}>
-                              {acc.bank_name} • {acc.account_number}
-                              {acc.aliases && acc.aliases.length > 0 ? ` [${acc.aliases.slice(0, 2).join(', ')}]` : ''}
-                              {acc.account_holder ? ` (${acc.account_holder})` : acc.is_saved ? '' : ' · Đã có GD'}
-                            </option>
-                          ))}
+                          {savedAccounts.length > 0 && (
+                            <optgroup label="Tài khoản ngân hàng &amp; Thẻ">
+                              {savedAccounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  {acc.bank_name} • {acc.account_number}
+                                  {acc.aliases && acc.aliases.length > 0 ? ` [${acc.aliases.slice(0, 2).join(', ')}]` : ''}
+                                  {acc.account_holder ? ` (${acc.account_holder})` : acc.is_saved ? '' : ' · Đã có GD'}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {activeWallets.length > 0 && (
+                            <optgroup label="Ví &amp; Quỹ">
+                              {activeWallets.map((w) => (
+                                <option key={`wallet:${w.wallet.id}`} value={`wallet:${w.wallet.id}`}>
+                                  {w.wallet.name} · {WALLET_TYPE_LABELS[w.wallet.wallet_type]} ({w.wallet.provider_code}
+                                  {w.wallet.account_ref ? ` · ${w.wallet.account_ref}` : ''})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
                           <option value="CASH">Tiền mặt / Ghi tay (CASH)</option>
                         </select>
                       </div>
@@ -2113,6 +2226,69 @@ export function TransactionDetailDrawer({
                 </div>
 
                 )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <span className="field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Wallet size={14} aria-hidden="true" />
+                      <span>Liên kết sang Ví / Quỹ</span>
+                    </span>
+                    {linkedWallet && (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="badge badge-success">
+                          {linkedWallet.wallet.name} ({WALLET_TYPE_LABELS[linkedWallet.wallet.wallet_type]})
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={walletBusy}
+                          onClick={() => void handleUnlinkWallet()}
+                        >
+                          Gỡ liên kết
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {activeWallets.length === 0 ? (
+                    <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
+                      Chưa có ví / quỹ nào. Bạn có thể tạo ở mục Ví &amp; Quỹ.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <select
+                        className="input"
+                        style={{ flex: '1 1 220px', minWidth: 0 }}
+                        disabled={walletBusy}
+                        value={selectedWalletId}
+                        onChange={(e) => setSelectedWalletId(e.target.value)}
+                      >
+                        <option value="">— Chọn ví / quỹ —</option>
+                        {activeWallets.map((w) => (
+                          <option key={w.wallet.id} value={String(w.wallet.id)}>
+                            {w.wallet.name} · {WALLET_TYPE_LABELS[w.wallet.wallet_type]} ({w.wallet.provider_code}) — {formatVND(w.current_balance)}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={
+                          walletBusy ||
+                          !selectedWalletId ||
+                          Number(selectedWalletId) === (tx.wallet_id ?? 0)
+                        }
+                        onClick={() => {
+                          const wid = Number(selectedWalletId);
+                          if (Number.isInteger(wid) && wid > 0) {
+                            void handleLinkWallet(wid);
+                          }
+                        }}
+                      >
+                        {walletBusy ? 'Đang lưu...' : linkedWallet ? 'Chuyển ví' : 'Liên kết ví'}
+                      </button>
+                    </div>
+                  )}
+                </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
