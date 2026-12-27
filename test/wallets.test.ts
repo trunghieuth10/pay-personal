@@ -12,6 +12,7 @@ import {
   deleteWallet,
   linkTransactionsToWallet,
   listWalletsOverview,
+  updateWallet,
 } from '../src/worker/wallets-db';
 import { createMemoryD1 } from './helpers/d1-sqlite';
 
@@ -178,5 +179,60 @@ describe('Multi-Wallet balance & overview calculations', () => {
     await deleteWallet(db, defaultCash.id);
     const afterDelete = await listWalletsOverview(db);
     expect(afterDelete.wallets.some((w) => w.wallet.id === defaultCash.id)).toBe(false);
+  });
+
+  it('rejects duplicate active wallets by provider+name or provider+account_ref', async () => {
+    const db = createMemoryD1();
+    await ensureSchema(db);
+
+    const cash = await createWallet(db, {
+      name: 'Tiền mặt',
+      wallet_type: 'cash',
+      provider_code: 'CASH',
+    });
+
+    // Duplicate provider + name (case & extra spaces)
+    await expect(
+      createWallet(db, {
+        name: '  tiền   MẶT ',
+        wallet_type: 'cash',
+        provider_code: 'CASH',
+      }),
+    ).rejects.toThrow(/Đã tồn tại ví/);
+
+    const momo1 = await createWallet(db, {
+      name: 'MoMo Hiếu',
+      wallet_type: 'ewallet',
+      provider_code: 'MOMO',
+      account_ref: '0901 234 567',
+    });
+
+    // Duplicate provider + account_ref (even with different name & formatting)
+    await expect(
+      createWallet(db, {
+        name: 'MoMo phụ',
+        wallet_type: 'ewallet',
+        provider_code: 'MOMO',
+        account_ref: '0901234567',
+      }),
+    ).rejects.toThrow(/cùng số ví\/SĐT/);
+
+    // Updating self without conflict should succeed
+    const updatedSelf = await updateWallet(db, momo1.wallet.id, { initial_balance: 250_000 });
+    expect(updatedSelf.wallet.initial_balance).toBe(250_000);
+
+    // Renaming another wallet to collide should fail
+    await expect(
+      updateWallet(db, cash.wallet.id, { provider_code: 'MOMO', name: 'MoMo Hiếu' }),
+    ).rejects.toThrow(/Đã tồn tại ví/);
+
+    // Archiving frees the name for a new active wallet
+    await updateWallet(db, cash.wallet.id, { is_archived: true });
+    const recreated = await createWallet(db, {
+      name: 'Tiền mặt',
+      wallet_type: 'cash',
+      provider_code: 'CASH',
+    });
+    expect(recreated.wallet.id).not.toBe(cash.wallet.id);
   });
 });

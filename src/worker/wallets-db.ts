@@ -213,6 +213,56 @@ async function getWalletSummaryById(db: D1Database, id: number): Promise<WalletS
   });
 }
 
+function normalizeWalletNameKey(name: string): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function normalizeWalletRefKey(ref: string): string {
+  return String(ref || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase();
+}
+
+async function assertNoDuplicateWallet(
+  db: D1Database,
+  params: {
+    name: string;
+    provider_code: string;
+    account_ref: string;
+    excludeId?: number;
+  },
+): Promise<void> {
+  const normName = normalizeWalletNameKey(params.name);
+  const normProvider = String(params.provider_code || '').trim().toUpperCase();
+  const normRef = normalizeWalletRefKey(params.account_ref);
+
+  const { results } = await db
+    .prepare(
+      'SELECT id, name, provider_code, account_ref FROM wallets WHERE is_archived = 0',
+    )
+    .all<{ id: number; name: string; provider_code: string; account_ref: string }>();
+
+  for (const row of results || []) {
+    if (params.excludeId && Number(row.id) === params.excludeId) continue;
+    const rowProvider = String(row.provider_code || '').trim().toUpperCase();
+    if (rowProvider !== normProvider) continue;
+
+    if (normalizeWalletNameKey(row.name) === normName) {
+      throw new Error(
+        `Đã tồn tại ví "${row.name}" (${normProvider}). Vui lòng đặt tên khác hoặc chỉnh sửa ví hiện có.`,
+      );
+    }
+    if (normRef && normalizeWalletRefKey(row.account_ref) === normRef) {
+      throw new Error(
+        `Đã tồn tại ví "${row.name}" (${normProvider}) có cùng số ví/SĐT "${params.account_ref}".`,
+      );
+    }
+  }
+}
+
 export async function createWallet(
   db: D1Database,
   input: CreateWalletInput,
@@ -235,6 +285,12 @@ export async function createWallet(
   const note = String(input.note || '').trim().slice(0, 400);
   const isDefault = input.is_default ? 1 : 0;
   const nowIso = new Date().toISOString();
+
+  await assertNoDuplicateWallet(db, {
+    name,
+    provider_code: providerCode,
+    account_ref: accountRef,
+  });
 
   if (isDefault) {
     await db.prepare('UPDATE wallets SET is_default = 0 WHERE is_default = 1').run();
@@ -284,6 +340,15 @@ export async function updateWallet(
   const nextArchived = patch.is_archived !== undefined ? (patch.is_archived ? 1 : 0) : cur.is_archived ? 1 : 0;
   const nextNote = patch.note !== undefined ? String(patch.note).trim().slice(0, 400) : cur.note;
   const nowIso = new Date().toISOString();
+
+  if (!nextArchived) {
+    await assertNoDuplicateWallet(db, {
+      name: nextName,
+      provider_code: nextProvider,
+      account_ref: nextAccountRef,
+      excludeId: id,
+    });
+  }
 
   const stmts: D1PreparedStatement[] = [];
   if (nextDefault) {
