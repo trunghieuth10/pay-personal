@@ -6,7 +6,7 @@ import {
   resolveEventOccurrencesInSolarYear,
 } from './lunar-calendar';
 import { SOCIAL_EVENT_TYPE_LABELS } from './social-events';
-import type { PersonalEventRecord, PersonalEventSummary } from './types';
+import type { EventRecurrenceKind, PersonalEventRecord, PersonalEventSummary, SocialEventType } from './types';
 
 function escapeIcsText(raw: string): string {
   return String(raw || '')
@@ -14,6 +14,15 @@ function escapeIcsText(raw: string): string {
     .replace(/\r?\n/g, '\\n')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,');
+}
+
+function unescapeIcsText(raw: string): string {
+  return String(raw || '')
+    .replace(/\\n/gi, '\n')
+    .replace(/\\,/g, ',')
+    .replace(/\\;/g, ';')
+    .replace(/\\\\/g, '\\')
+    .trim();
 }
 
 function formatIcsDateCompact(isoDate: string): string {
@@ -29,6 +38,181 @@ function addOneDayIso(isoDate: string): string {
 
 function formatUtcTimestampCompact(date: Date = new Date()): string {
   return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+export interface ParsedIcsEvent {
+  uid: string;
+  title: string;
+  solarDate: string;
+  recurrence: EventRecurrenceKind;
+  eventType: SocialEventType;
+  location: string;
+  note: string;
+  isFinmarkExported: boolean;
+}
+
+function inferEventTypeFromText(title: string, note: string): SocialEventType {
+  const hay = `${title} ${note}`.toLowerCase();
+  if (/(sinh nhật|sinh nhat|birthday|bday|happy birthday)/i.test(hay)) return 'birthday';
+  if (/(đám giỗ|dam gio|\bgiỗ\b|tưởng niệm|tuong niem|kỵ nhật|memorial)/i.test(hay)) return 'death_anniversary';
+  if (/(đám cưới|dam cuoi|lễ cưới|le cuoi|\bcưới\b|đính hôn|dinh hon|wedding|anniversary)/i.test(hay)) return 'wedding';
+  if (/(đám tang|dam tang|đám ma|dam ma|viếng|tang lễ|funeral)/i.test(hay)) return 'funeral';
+  if (/(tân gia|tan gia|lên nhà mới|housewarming)/i.test(hay)) return 'housewarming';
+  if (/(đầy tháng|day thang|thôi nôi|thoi noi|baby shower)/i.test(hay)) return 'baby';
+  if (/(tết|tet nguyên đán|giao thừa|ông công ông táo|trung thu|rằm tháng|mùng 1)/i.test(hay)) return 'tet';
+  if (/(thăm ốm|thăm bệnh|nhập viện|khám bệnh|tái khám)/i.test(hay)) return 'sickness';
+  if (/(mừng thọ|mung tho|thượng thọ|thuong tho)/i.test(hay)) return 'longevity';
+  if (/(kỷ niệm|ky niem|anniversary)/i.test(hay)) return 'anniversary';
+  return 'personal';
+}
+
+function parseIcsDtStartToVnIso(rawVal: string): string | null {
+  const v = rawVal.trim();
+  // Pure date: YYYYMMDD
+  const dateOnly = v.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (dateOnly) {
+    const iso = `${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}`;
+    return parseIsoDate(iso) ? iso : null;
+  }
+  // Date-time: YYYYMMDDTHHMMSS(Z)?
+  const dt = v.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z)?$/i);
+  if (dt) {
+    const [, y, m, d, hh, mm, ss, zFlag] = dt;
+    if (zFlag) {
+      const utcMs = Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss));
+      const vnDate = new Date(utcMs + 7 * 3600 * 1000);
+      return vnDate.toISOString().slice(0, 10);
+    }
+    const iso = `${y}-${m}-${d}`;
+    return parseIsoDate(iso) ? iso : null;
+  }
+  return null;
+}
+
+function parseIcsRecurrence(rrule: string): EventRecurrenceKind {
+  if (!rrule) return 'none';
+  const upper = rrule.toUpperCase();
+  if (upper.includes('FREQ=YEARLY')) return 'yearly_solar';
+  return 'none';
+}
+
+/**
+ * Parses an RFC 5545 iCalendar (.ics) document from Google Calendar, Samsung
+ * Calendar, or Apple Calendar into structured solar event records.
+ *
+ * Events exported by Finmark itself (`UID:finmark-event-...`) are flagged with
+ * `isFinmarkExported: true` so re-importing won't create duplicates.
+ */
+export function parseIcsCalendar(icsText: string): ParsedIcsEvent[] {
+  const normalized = String(icsText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+  if (!normalized.includes('BEGIN:VEVENT')) return [];
+
+  // RFC 5545 line unfolding: lines starting with space or tab continue previous line
+  const rawLines = normalized.split('\n');
+  const lines: string[] = [];
+  for (const line of rawLines) {
+    if ((line.startsWith(' ') || line.startsWith('\t')) && lines.length > 0) {
+      lines[lines.length - 1] += line.slice(1);
+    } else {
+      lines.push(line);
+    }
+  }
+
+  const events: ParsedIcsEvent[] = [];
+  let current: Record<string, string> | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === 'BEGIN:VEVENT') {
+      current = {};
+      continue;
+    }
+    if (trimmed === 'END:VEVENT') {
+      if (current) {
+        const uid = (current.UID || '').trim();
+        const title = unescapeIcsText(current.SUMMARY || '');
+        const solarDate = parseIcsDtStartToVnIso(current.DTSTART || '');
+        const status = (current.STATUS || '').toUpperCase();
+        if (title && solarDate && status !== 'CANCELLED') {
+          const location = unescapeIcsText(current.LOCATION || '');
+          const note = unescapeIcsText(current.DESCRIPTION || '');
+          const recurrence = parseIcsRecurrence(current.RRULE || '');
+          events.push({
+            uid,
+            title: title.slice(0, 160),
+            solarDate,
+            recurrence,
+            eventType: inferEventTypeFromText(title, note),
+            location: location.slice(0, 200),
+            note: note.slice(0, 1200),
+            isFinmarkExported: uid.startsWith('finmark-event-'),
+          });
+        }
+      }
+      current = null;
+      continue;
+    }
+    if (!current) continue;
+
+    const colonIdx = line.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const keyPart = line.slice(0, colonIdx);
+    const valPart = line.slice(colonIdx + 1);
+    const propName = keyPart.split(';')[0].trim().toUpperCase();
+    // Preserve first occurrence if duplicate (except SUMMARY/DTSTART override)
+    if (!(propName in current)) {
+      current[propName] = valPart;
+    }
+  }
+
+  return events;
+}
+
+export function validateExternalIcalUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) throw new Error('Vui lòng dán đường dẫn lịch .ics (iCal)');
+  const normalized = trimmed.replace(/^webcal:\/\//i, 'https://');
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw new Error('Đường dẫn lịch .ics không hợp lệ');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Chỉ hỗ trợ đường dẫn https:// hoặc webcal://');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host === '0.0.0.0' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    host === '::1' ||
+    host.startsWith('169.254.')
+  ) {
+    throw new Error('Không cho phép địa chỉ nội bộ (localhost / private IP)');
+  }
+  return parsed.toString();
+}
+
+export function maskExternalIcalUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const u = new URL(trimmed);
+    const pathParts = u.pathname.split('/').filter(Boolean);
+    const tail = pathParts.length > 0 ? pathParts[pathParts.length - 1] : '';
+    const maskedTail = tail.length > 8 ? `…${tail.slice(-8)}` : tail;
+    return `${u.origin}/${pathParts.slice(0, -1).slice(0, 2).join('/')}${maskedTail ? `/${maskedTail}` : ''}`;
+  } catch {
+    return trimmed.length > 24 ? `${trimmed.slice(0, 12)}…${trimmed.slice(-8)}` : trimmed;
+  }
 }
 
 /**

@@ -516,6 +516,9 @@ export interface AppSettings {
   event_reminder_enabled?: boolean;
   event_reminder_time?: string;
   events_ical_token?: string;
+  events_external_ical_url?: string;
+  events_external_ical_last_sync_at?: string;
+  events_external_ical_last_sync_status?: string;
   auto_create_credit_cards?: boolean;
   search_debounce_ms?: number;
   dedupe_window_seconds?: number;
@@ -1572,6 +1575,8 @@ export interface PersonalEventRecord {
   location: string;
   note: string;
   last_reminded_key: string | null;
+  external_uid?: string | null;
+  external_source?: string | null;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
@@ -1660,6 +1665,10 @@ export interface EventsOverviewResponse {
     enabled: boolean;
     time: string;
     ical_token?: string;
+    external_ical_configured?: boolean;
+    external_ical_url_masked?: string;
+    external_ical_last_sync_at?: string;
+    external_ical_last_sync_status?: string;
   };
   stats: {
     upcoming_30d_count: number;

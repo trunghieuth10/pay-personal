@@ -1254,6 +1254,44 @@ export const api = {
       body: '{}',
     }),
 
+  importEventsIcs: (payload: { ics_text: string; remind_enabled?: boolean }) =>
+    requestJson<{
+      data: {
+        total_parsed: number;
+        created: number;
+        updated: number;
+        skipped_finmark: number;
+        skipped_duplicate: number;
+        skipped_past: number;
+      };
+    }>('/api/events/import-ics', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  syncExternalEventsIcs: (url?: string) =>
+    requestJson<{
+      data: {
+        total_parsed: number;
+        created: number;
+        updated: number;
+        skipped_finmark: number;
+        skipped_duplicate: number;
+        skipped_past: number;
+        synced_at: string;
+        status_text: string;
+        masked_url: string;
+      };
+    }>('/api/events/sync-ics', {
+      method: 'POST',
+      body: JSON.stringify(url ? { url } : {}),
+    }),
+
+  clearExternalEventsIcs: () =>
+    requestJson<{ ok: boolean }>('/api/events/sync-ics', {
+      method: 'DELETE',
+    }),
+
   getTransactionSocialGift: (txId: number) =>
     requestJson<{ data: SocialGiftRecord | null }>(`/api/transactions/${txId}/social-gift`),
 

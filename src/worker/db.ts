@@ -351,7 +351,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   await promise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-27-v1';
+const SCHEMA_BOOTSTRAP_VERSION = '2026-12-27-v2';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -579,7 +579,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   ]);
 
   // Batch all column-inspection PRAGMAs in a single D1 round-trip
-  const [bankAccInfo, txInfo, sbInfo, pqInfo, phInfo, inboundInfo, paymentLinksInfo, ccInstInfo, ftsFlagRes, statsRowRes, modulesMigRes] =
+  const [bankAccInfo, txInfo, sbInfo, pqInfo, phInfo, inboundInfo, paymentLinksInfo, ccInstInfo, personalEvInfo, ftsFlagRes, statsRowRes, modulesMigRes] =
     await db.batch([
       db.prepare('PRAGMA table_info(bank_accounts)'),
       db.prepare('PRAGMA table_info(transactions)'),
@@ -589,6 +589,7 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
       db.prepare('PRAGMA table_info(inbound_events)'),
       db.prepare('PRAGMA table_info(payment_links)'),
       db.prepare('PRAGMA table_info(credit_card_installments)'),
+      db.prepare('PRAGMA table_info(personal_events)'),
       db.prepare("SELECT value FROM settings WHERE key = 'fts_v1_ready'"),
       db.prepare('SELECT id FROM tx_global_stats WHERE id = 1'),
       db.prepare("SELECT key, value FROM settings WHERE key IN ('enabled_modules', 'modules_v2_migrated', 'modules_events_v1_migrated')"),
@@ -621,6 +622,12 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     if (!txCols.has('parse_method')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN parse_method TEXT'));
     if (!txCols.has('tx_code')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN tx_code TEXT'));
     if (!txCols.has('image_data_url')) alterStmts.push(db.prepare('ALTER TABLE transactions ADD COLUMN image_data_url TEXT'));
+  }
+
+  if ((personalEvInfo.results || []).length > 0) {
+    const peCols = colSet(personalEvInfo);
+    if (!peCols.has('external_uid')) alterStmts.push(db.prepare('ALTER TABLE personal_events ADD COLUMN external_uid TEXT'));
+    if (!peCols.has('external_source')) alterStmts.push(db.prepare('ALTER TABLE personal_events ADD COLUMN external_source TEXT'));
   }
 
   if ((sbInfo.results || []).length > 0) {
@@ -1427,6 +1434,9 @@ export async function getSettings(
     event_reminder_enabled: map.get('event_reminder_enabled') !== 'false',
     event_reminder_time: map.get('event_reminder_time') || '07:30',
     events_ical_token: map.get('events_ical_token') || '',
+    events_external_ical_url: map.get('events_external_ical_url') || '',
+    events_external_ical_last_sync_at: map.get('events_external_ical_last_sync_at') || '',
+    events_external_ical_last_sync_status: map.get('events_external_ical_last_sync_status') || '',
     auto_create_credit_cards: map.get('auto_create_credit_cards') === 'true',
     search_debounce_ms: (() => {
       const raw = map.has('search_debounce_ms') ? Number(map.get('search_debounce_ms')) : 250;
@@ -1873,6 +1883,15 @@ export async function updateSettings(
   }
   if (patch.events_ical_token !== undefined) {
     entries.push(['events_ical_token', String(patch.events_ical_token || '').trim().slice(0, 128)]);
+  }
+  if (patch.events_external_ical_url !== undefined) {
+    entries.push(['events_external_ical_url', String(patch.events_external_ical_url || '').trim().slice(0, 1024)]);
+  }
+  if (patch.events_external_ical_last_sync_at !== undefined) {
+    entries.push(['events_external_ical_last_sync_at', String(patch.events_external_ical_last_sync_at || '').trim().slice(0, 64)]);
+  }
+  if (patch.events_external_ical_last_sync_status !== undefined) {
+    entries.push(['events_external_ical_last_sync_status', String(patch.events_external_ical_last_sync_status || '').trim().slice(0, 300)]);
   }
   if (patch.auto_create_credit_cards !== undefined) {
     entries.push(['auto_create_credit_cards', patch.auto_create_credit_cards ? 'true' : 'false']);

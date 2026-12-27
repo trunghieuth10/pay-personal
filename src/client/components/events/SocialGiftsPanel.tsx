@@ -518,15 +518,69 @@ export function SocialGiftsPanel({
               style={{
                 whiteSpace: 'nowrap',
                 flexShrink: 0,
-                borderLeft: !active ? `3px solid ${o.color}` : undefined,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                borderRadius: 999,
               }}
               onClick={() => setTypeFilter(o.value)}
             >
-              {o.label}{count > 0 ? ` (${count})` : ''}
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: active ? '#ffffff' : o.color,
+                  display: 'inline-block',
+                  flexShrink: 0,
+                }}
+              />
+              <span>{o.label}</span>
+              {count > 0 && (
+                <span className="mono" style={{ opacity: active ? 0.9 : 0.7, fontSize: '11.5px' }}>
+                  ({count})
+                </span>
+              )}
             </button>
           );
         })}
       </div>
+
+      {/* Selected Event-Type Summary Strip */}
+      {typeFilter !== 'all' && (() => {
+        const s = eventTypeCounts.get(typeFilter) || { count: 0, givenVnd: 0, receivedVnd: 0 };
+        const diff = s.receivedVnd - s.givenVnd;
+        return (
+          <div
+            className="card"
+            style={{
+              padding: '10px 14px',
+              borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[typeFilter]}`,
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 14,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: '12.5px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <strong>{SOCIAL_EVENT_TYPE_LABELS[typeFilter]}</strong>
+              <span className="badge">{s.count} lượt</span>
+            </div>
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+              <span>Đã đi: <strong className="mono">{formatVND(s.givenVnd)}</strong></span>
+              <span>Đã nhận: <strong className="mono" style={{ color: '#059669' }}>{formatVND(s.receivedVnd)}</strong></span>
+              <span>
+                Chênh lệch:{' '}
+                <strong className="mono" style={{ color: diff >= 0 ? '#059669' : '#b45309' }}>
+                  {diff >= 0 ? '+' : ''}{formatVND(diff)}
+                </strong>
+              </span>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Filters & Actions */}
       <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -584,7 +638,7 @@ export function SocialGiftsPanel({
           Chưa có mục nào trong sổ Hiếu Hỉ phù hợp bộ lọc.
         </div>
       ) : groupByType && typeFilter === 'all' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {groupedFiltered.map((group) => (
             <div key={group.eventType} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div
@@ -594,9 +648,10 @@ export function SocialGiftsPanel({
                   justifyContent: 'space-between',
                   flexWrap: 'wrap',
                   gap: 8,
-                  padding: '6px 10px',
-                  borderRadius: 10,
+                  padding: '8px 12px',
+                  borderRadius: 12,
                   background: 'var(--surface-elevated)',
+                  border: '1px solid var(--border-subtle)',
                   borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[group.eventType]}`,
                 }}
               >
@@ -604,7 +659,7 @@ export function SocialGiftsPanel({
                   <strong style={{ fontSize: '13.5px' }}>{SOCIAL_EVENT_TYPE_LABELS[group.eventType]}</strong>
                   <span className="badge">{group.items.length} lượt</span>
                 </div>
-                <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                   <span>Đi: <strong className="mono">{formatVND(group.givenVnd)}</strong></span>
                   <span>Nhận: <strong className="mono" style={{ color: '#059669' }}>{formatVND(group.receivedVnd)}</strong></span>
                 </div>

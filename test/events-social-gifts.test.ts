@@ -389,5 +389,92 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
     );
     expect(oldTokenRes.status).toBe(401);
   });
+
+  it('imports external Google/Samsung .ics files, skips Finmark UIDs, and syncs secret iCal URL safely', async () => {
+    const sampleIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'BEGIN:VEVENT',
+      'UID:google-bday-001@google.com',
+      'DTSTART;VALUE=DATE:20260520',
+      'RRULE:FREQ=YEARLY',
+      'SUMMARY:Sinh nhật Minh',
+      'LOCATION:Hà Nội',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:finmark-event-99-20260520@pay-personal',
+      'DTSTART;VALUE=DATE:20260520',
+      'SUMMARY:Giỗ đã xuất từ Finmark',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'UID:samsung-wedding-002',
+      'DTSTART;VALUE=DATE:20260812',
+      'SUMMARY:Đám cưới bạn Hùng',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    const imp1 = await apiReq<{
+      data: { total_parsed: number; created: number; updated: number; skipped_finmark: number; skipped_duplicate: number };
+    }>(env, cookie, '/api/events/import-ics', {
+      method: 'POST',
+      body: JSON.stringify({ ics_text: sampleIcs }),
+    });
+    expect(imp1.status).toBe(200);
+    expect(imp1.body.data.created).toBe(2);
+    expect(imp1.body.data.skipped_finmark).toBe(1);
+
+    // Re-importing same file should dedupe cleanly
+    const imp2 = await apiReq<{ data: { created: number; updated: number; skipped_duplicate: number } }>(
+      env,
+      cookie,
+      '/api/events/import-ics',
+      { method: 'POST', body: JSON.stringify({ ics_text: sampleIcs }) },
+    );
+    expect(imp2.body.data.created).toBe(0);
+    expect(imp2.body.data.skipped_duplicate).toBe(2);
+
+    // Verify keyword-inferred event_type & recurrence
+    const ov1 = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
+    const bday = ov1.events.find((e) => e.title === 'Sinh nhật Minh');
+    expect(bday?.event_type).toBe('birthday');
+    expect(bday?.recurrence).toBe('yearly_solar');
+    expect(bday?.external_source).toBe('ics_import');
+
+    // SSRF guard rejects localhost
+    const ssrfRes = await apiReq<{ error: string }>(env, cookie, '/api/events/sync-ics', {
+      method: 'POST',
+      body: JSON.stringify({ url: 'http://127.0.0.1:8080/cal.ics' }),
+    });
+    expect(ssrfRes.status).toBe(400);
+
+    // Mock external Google iCal fetch with updated title
+    const updatedIcs = sampleIcs.replace('SUMMARY:Sinh nhật Minh', 'SUMMARY:Sinh nhật Anh Minh');
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(updatedIcs, { status: 200, headers: { 'Content-Type': 'text/calendar' } }),
+    );
+    try {
+      const syncRes = await apiReq<{ data: { updated: number; masked_url: string } }>(
+        env,
+        cookie,
+        '/api/events/sync-ics',
+        {
+          method: 'POST',
+          body: JSON.stringify({ url: 'https://calendar.google.com/calendar/ical/example/private-abcdef123456/basic.ics' }),
+        },
+      );
+      expect(syncRes.status).toBe(200);
+      expect(syncRes.body.data.updated).toBe(1);
+      expect(syncRes.body.data.masked_url).toContain('calendar.google.com');
+    } finally {
+      fetchMock.mockRestore();
+    }
+
+    const delRes = await apiReq<{ ok: boolean }>(env, cookie, '/api/events/sync-ics', { method: 'DELETE' });
+    expect(delRes.status).toBe(200);
+    const ov2 = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
+    expect(ov2.reminder_settings.external_ical_configured).toBe(false);
+  });
 });
+
 

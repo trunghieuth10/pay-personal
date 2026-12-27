@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Bell, CalendarDays, CalendarPlus, Copy, Download, Pencil, Plus, RefreshCw, Send, Trash2, Zap } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Bell, CalendarDays, CalendarPlus, Copy, Download, Link2, Pencil, Plus, RefreshCw, Send, Trash2, Unlink, Upload, Zap } from 'lucide-react';
 import { buildGoogleCalendarEventUrl } from '../../../shared/ics-calendar';
 import { formatLunarShort, formatSolarVi, getTodayVnIso, lunarToSolar, solarIsoToLunar } from '../../../shared/lunar-calendar';
 import {
@@ -20,7 +20,15 @@ import type { ToastTone } from '../Toast';
 
 interface PersonalEventsPanelProps {
   events: PersonalEventSummary[];
-  reminderSettings: { enabled: boolean; time: string; ical_token?: string };
+  reminderSettings: {
+    enabled: boolean;
+    time: string;
+    ical_token?: string;
+    external_ical_configured?: boolean;
+    external_ical_url_masked?: string;
+    external_ical_last_sync_at?: string;
+    external_ical_last_sync_status?: string;
+  };
   initialCreateSolarDate?: string | null;
   editingExternalEvent?: PersonalEventSummary | null;
   onClearExternalTrigger?: () => void;
@@ -56,6 +64,11 @@ export function PersonalEventsPanel({
   const [testingRem, setTestingRem] = useState(false);
   const [icalToken, setIcalToken] = useState(reminderSettings.ical_token || '');
   const [rotatingIcal, setRotatingIcal] = useState(false);
+  const [extUrlInput, setExtUrlInput] = useState('');
+  const [importingIcs, setImportingIcs] = useState(false);
+  const [syncingExtIcs, setSyncingExtIcs] = useState(false);
+  const [showIcalHelp, setShowIcalHelp] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Form states
   const seedSolar = editingExternalEvent?.solar_date || initialCreateSolarDate || todayIso;
@@ -260,6 +273,63 @@ export function PersonalEventsPanel({
     }
   };
 
+  const handleImportIcsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      notify('File .ics vượt quá 2 MB', 'error');
+      return;
+    }
+    setImportingIcs(true);
+    try {
+      const text = await file.text();
+      const res = await api.importEventsIcs({ ics_text: text, remind_enabled: true });
+      const d = res.data;
+      notify(
+        `Đã nhập file ${file.name}: thêm ${d.created}, cập nhật ${d.updated}, bỏ qua ${d.skipped_duplicate + d.skipped_finmark + d.skipped_past}`,
+      );
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Nhập file .ics thất bại', 'error');
+    } finally {
+      setImportingIcs(false);
+    }
+  };
+
+  const handleSyncExternalUrl = async (useSaved = false) => {
+    const urlToSend = useSaved ? undefined : extUrlInput.trim();
+    if (!useSaved && !urlToSend) {
+      notify('Vui lòng dán đường dẫn bí mật iCal (.ics) từ Google Calendar', 'error');
+      return;
+    }
+    setSyncingExtIcs(true);
+    try {
+      const res = await api.syncExternalEventsIcs(urlToSend);
+      setExtUrlInput('');
+      notify(`Đồng bộ thành công: ${res.data.status_text}`);
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Đồng bộ lịch thất bại', 'error');
+    } finally {
+      setSyncingExtIcs(false);
+    }
+  };
+
+  const handleClearExternalUrl = async () => {
+    if (!window.confirm('Gỡ đường dẫn đồng bộ lịch ngoài? Các sự kiện đã nhập vẫn được giữ nguyên.')) return;
+    setSyncingExtIcs(true);
+    try {
+      await api.clearExternalEventsIcs();
+      notify('Đã gỡ đường dẫn đồng bộ lịch ngoài');
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gỡ liên kết thất bại', 'error');
+    } finally {
+      setSyncingExtIcs(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Reminder Config Strip */}
@@ -290,33 +360,154 @@ export function PersonalEventsPanel({
         </button>
       </div>
 
-      {/* Google & Samsung Calendar (.ics) Sync Card */}
-      <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ fontSize: '13px' }}>
-            <strong>Đồng bộ Google Calendar &amp; Samsung Calendar (.ics)</strong>
-            <div style={{ fontSize: '12px', color: 'var(--ink-secondary)', marginTop: 2 }}>
-              Tự quy đổi sẵn lịch Âm (Giỗ, Tết, Rằm...) sang ngày Dương chính xác cho 5 năm tới.
-            </div>
+      {/* 2-Way Google & Samsung Calendar (.ics) Sync Card */}
+      <div
+        className="card"
+        style={{
+          padding: 14,
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+          gap: 14,
+        }}
+      >
+        {/* Export: Finmark -> Google/Samsung */}
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 12,
+            background: 'var(--surface-elevated)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ fontSize: '13.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Download size={14} style={{ color: 'var(--accent, #2563eb)' }} />
+            <span>Xuất sang Google / Samsung Calendar</span>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+            Tự quy đổi sẵn lịch Âm (Giỗ, Tết, Rằm...) sang ngày Dương chính xác cho 5 năm tới.
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
             <a href={api.exportEventsIcsUrl()} className="btn btn-secondary btn-sm">
               <Download size={13} />
-              <span>Tải file .ics</span>
+              <span>Tải .ics</span>
             </a>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleCopyIcalUrl()}>
               <Copy size={13} />
-              <span>Sao chép link đăng ký</span>
+              <span>Copy link đăng ký</span>
             </button>
             <button type="button" className="btn btn-ghost btn-sm" disabled={rotatingIcal} onClick={() => void handleRotateIcalToken()} title="Đổi token bảo mật link lịch">
               <RefreshCw size={13} />
               <span>Đổi link</span>
             </button>
           </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+            Google Calendar → <em>Cài đặt → Thêm lịch → Từ URL</em>. Samsung tự đồng bộ qua tài khoản Google.
+          </div>
         </div>
-        <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
-          • <strong>Google Calendar:</strong> Cài đặt → Thêm lịch → Từ URL → dán link trên (tự cập nhật khi bạn thêm sự kiện mới).{' '}
-          • <strong>Samsung Calendar:</strong> Đăng nhập cùng tài khoản Google trên máy (tự đồng bộ), hoặc mở file <code>.ics</code> tải về để nhập trực tiếp.
+
+        {/* Import: Google/Samsung -> Finmark */}
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 12,
+            background: 'var(--surface-elevated)',
+            border: '1px solid var(--border-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Upload size={14} style={{ color: '#059669' }} />
+              <span>Nhập từ Google / Samsung về Finmark</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ fontSize: '11.5px', padding: '2px 6px' }}
+              onClick={() => setShowIcalHelp((v) => !v)}
+            >
+              {showIcalHelp ? 'Ẩn hướng dẫn' : 'Cách lấy link'}
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".ics,text/calendar"
+              style={{ display: 'none' }}
+              onChange={(e) => void handleImportIcsFile(e)}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={importingIcs}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={13} />
+              <span>{importingIcs ? 'Đang nhập...' : 'Tải file .ics lên'}</span>
+            </button>
+            <span style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>
+              Dùng được cho cả Google &amp; Samsung Calendar
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <input
+              type="url"
+              className="input"
+              style={{ flex: '1 1 180px', fontSize: '12.5px', padding: '6px 9px' }}
+              placeholder={
+                reminderSettings.external_ical_configured
+                  ? `Đang nối: ${reminderSettings.external_ical_url_masked || 'Google iCal'} (dán mới để thay)`
+                  : 'Dán địa chỉ bí mật iCal (https://... hoặc webcal://...)'
+              }
+              value={extUrlInput}
+              onChange={(e) => setExtUrlInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={syncingExtIcs || (!extUrlInput.trim() && !reminderSettings.external_ical_configured)}
+              onClick={() => void handleSyncExternalUrl(!extUrlInput.trim())}
+            >
+              <Link2 size={13} />
+              <span>{syncingExtIcs ? 'Đang đồng bộ...' : extUrlInput.trim() ? 'Lưu & Đồng bộ' : 'Đồng bộ ngay'}</span>
+            </button>
+            {reminderSettings.external_ical_configured && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={syncingExtIcs}
+                onClick={() => void handleClearExternalUrl()}
+                title="Gỡ link đồng bộ lịch ngoài"
+              >
+                <Unlink size={13} />
+              </button>
+            )}
+          </div>
+
+          {reminderSettings.external_ical_last_sync_at && (
+            <div style={{ fontSize: '11.5px', color: '#059669' }}>
+              ✓ Lần cuối: {new Date(reminderSettings.external_ical_last_sync_at).toLocaleString('vi-VN')}
+              {reminderSettings.external_ical_last_sync_status ? ` · ${reminderSettings.external_ical_last_sync_status}` : ''}
+            </div>
+          )}
+
+          {showIcalHelp && (
+            <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)', background: 'var(--surface)', padding: '8px 10px', borderRadius: 8, lineHeight: 1.55 }}>
+              <div><strong>Google Calendar (máy tính):</strong></div>
+              <div>1. Mở <code>calendar.google.com</code> → Bánh răng <strong>Cài đặt</strong>.</div>
+              <div>2. Cột trái chọn tên lịch của bạn → cuộn tới <strong>Tích hợp lịch</strong>.</div>
+              <div>3. Copy dòng <strong>Địa chỉ bí mật ở định dạng iCal</strong> và dán vào ô trên (tự bỏ qua sự kiện trùng &amp; sự kiện xuất từ Finmark).</div>
+              <div style={{ marginTop: 4 }}><strong>Samsung Calendar:</strong> Vào Menu → <em>Quản lý lịch → Xuất</em> file <code>.ics</code> rồi bấm <em>Tải file .ics lên</em>.</div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -378,13 +569,32 @@ export function PersonalEventsPanel({
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '14.5px' }}>{ev.title}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '14.5px', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span>{ev.title}</span>
+                      {ev.external_source && (
+                        <span
+                          className="badge"
+                          style={{ fontSize: '10px', padding: '1px 6px', background: 'rgba(14,165,233,0.12)', color: '#0369a1' }}
+                        >
+                          {ev.external_source === 'google_ics_url' ? 'Google iCal' : 'File .ics'}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '12px', color: 'var(--ink-muted)', marginTop: 2 }}>
                       {SOCIAL_EVENT_TYPE_LABELS[ev.event_type]} · {EVENT_RECURRENCE_LABELS[ev.recurrence]}
                     </div>
                   </div>
-                  <span className={`badge ${ev.days_until !== null && ev.days_until >= 0 && ev.days_until <= 7 ? 'badge-warn' : ''}`} style={{ whiteSpace: 'nowrap' }}>
+                  <span
+                    className={`badge ${
+                      ev.days_until !== null && ev.days_until >= 0 && ev.days_until <= 1
+                        ? 'badge-danger'
+                        : ev.days_until !== null && ev.days_until >= 0 && ev.days_until <= 7
+                          ? 'badge-warn'
+                          : ''
+                    }`}
+                    style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  >
                     {cdLabel}
                   </span>
                 </div>

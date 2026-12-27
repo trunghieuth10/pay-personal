@@ -86,32 +86,92 @@ export function EventsCalendarView({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
           gap: 10,
         }}
       >
-        <div className="card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Sự kiện 30 ngày tới</div>
-          <div className="mono" style={{ fontSize: '22px', fontWeight: 800, marginTop: 2 }}>
-            {stats?.upcoming_30d_count ?? 0}
+        <div
+          className="card"
+          style={{
+            padding: '12px 14px',
+            borderTop: '3px solid #6366f1',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Sự kiện 30 ngày tới</div>
+            <div className="mono" style={{ fontSize: '22px', fontWeight: 800, marginTop: 2 }}>
+              {stats?.upcoming_30d_count ?? 0}
+            </div>
+          </div>
+          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(99,102,241,0.12)', color: '#6366f1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <CalendarHeart size={18} />
           </div>
         </div>
-        <div className="card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Chờ mình đáp lễ</div>
-          <div className="mono" style={{ fontSize: '22px', fontWeight: 800, color: '#b45309', marginTop: 2 }}>
-            {stats?.waiting_us_count ?? 0} hộ
+        <div
+          className="card"
+          style={{
+            padding: '12px 14px',
+            borderTop: '3px solid #f59e0b',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Chờ mình đáp lễ</div>
+            <div className="mono" style={{ fontSize: '22px', fontWeight: 800, color: '#b45309', marginTop: 2 }}>
+              {stats?.waiting_us_count ?? 0} <span style={{ fontSize: '13px', fontWeight: 600 }}>hộ</span>
+            </div>
+          </div>
+          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(245,158,11,0.14)', color: '#b45309', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Users size={18} />
           </div>
         </div>
-        <div className="card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã đi (quy đổi)</div>
-          <div className="mono" style={{ fontSize: '18px', fontWeight: 800, marginTop: 4 }}>
-            {formatVND(stats?.total_given_estimated_vnd ?? 0)}
+        <div
+          className="card"
+          style={{
+            padding: '12px 14px',
+            borderTop: '3px solid #64748b',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã đi (quy đổi)</div>
+            <div className="mono" style={{ fontSize: '17px', fontWeight: 800, marginTop: 4, overflowWrap: 'anywhere' }}>
+              {formatVND(stats?.total_given_estimated_vnd ?? 0)}
+            </div>
+          </div>
+          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(100,116,139,0.12)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Gift size={18} />
           </div>
         </div>
-        <div className="card" style={{ padding: '12px 14px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã nhận (quy đổi)</div>
-          <div className="mono" style={{ fontSize: '18px', fontWeight: 800, color: '#059669', marginTop: 4 }}>
-            {formatVND(stats?.total_received_estimated_vnd ?? 0)}
+        <div
+          className="card"
+          style={{
+            padding: '12px 14px',
+            borderTop: '3px solid #059669',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>Mình đã nhận (quy đổi)</div>
+            <div className="mono" style={{ fontSize: '17px', fontWeight: 800, color: '#059669', marginTop: 4, overflowWrap: 'anywhere' }}>
+              {formatVND(stats?.total_received_estimated_vnd ?? 0)}
+            </div>
+          </div>
+          <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(5,150,105,0.12)', color: '#059669', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Gift size={18} />
           </div>
         </div>
       </div>
@@ -138,6 +198,11 @@ export function EventsCalendarView({
           >
             <CalendarHeart size={14} />
             <span>Sự kiện &amp; Nhắc lịch</span>
+            {overview && (
+              <span className="badge" style={{ marginLeft: 4, fontSize: '10.5px', padding: '1px 6px' }}>
+                {overview.events.filter((e) => !e.is_archived).length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -148,6 +213,11 @@ export function EventsCalendarView({
           >
             <Gift size={14} />
             <span>Sổ Hiếu Hỉ</span>
+            {overview && (
+              <span className="badge" style={{ marginLeft: 4, fontSize: '10.5px', padding: '1px 6px' }}>
+                {overview.gifts.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -158,6 +228,11 @@ export function EventsCalendarView({
           >
             <Users size={14} />
             <span>Danh bạ đối ứng</span>
+            {overview && (
+              <span className="badge" style={{ marginLeft: 4, fontSize: '10.5px', padding: '1px 6px' }}>
+                {overview.contacts.length}
+              </span>
+            )}
           </button>
         </div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadAll()} disabled={loading}>

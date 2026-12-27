@@ -556,6 +556,8 @@ export const BOOTSTRAP_STATEMENTS = [
     location TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '',
     last_reminded_key TEXT,
+    external_uid TEXT,
+    external_source TEXT,
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL

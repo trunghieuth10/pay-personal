@@ -1,4 +1,5 @@
 import {
+  clearExternalIcsUrl,
   convertTransactionToSocialGift,
   createBatchSocialGifts,
   createEventContact,
@@ -11,8 +12,10 @@ import {
   exportSocialGiftsCsv,
   getEventsOverview,
   getSocialGiftByTransactionId,
+  importEventsFromIcs,
   rotateEventsIcalToken,
   sendTestEventReminderTelegram,
+  syncExternalIcsUrl,
   updateEventContact,
   updatePersonalEvent,
   updateSocialGift,
@@ -69,6 +72,35 @@ export async function handleEventsRoutes(ctx: {
   if (path === '/api/events/calendar-token/rotate' && method === 'POST') {
     const token = await rotateEventsIcalToken(env.DB, env);
     return json({ data: { token } });
+  }
+
+  if (path === '/api/events/import-ics' && method === 'POST') {
+    try {
+      const body = await readJsonBody<{ ics_text?: string; remind_enabled?: boolean }>(request, 2 * 1024 * 1024);
+      const out = await importEventsFromIcs(env.DB, {
+        icsText: String(body?.ics_text || ''),
+        source: 'ics_import',
+        remindEnabled: body?.remind_enabled !== false,
+      });
+      return json({ data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Nhập file lịch .ics thất bại' }, 400);
+    }
+  }
+
+  if (path === '/api/events/sync-ics' && method === 'POST') {
+    try {
+      const body = await readJsonBody<{ url?: string }>(request, 16 * 1024).catch(() => ({ url: undefined }));
+      const out = await syncExternalIcsUrl(env.DB, env, body?.url);
+      return json({ data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Đồng bộ lịch từ URL .ics thất bại' }, 400);
+    }
+  }
+
+  if (path === '/api/events/sync-ics' && method === 'DELETE') {
+    await clearExternalIcsUrl(env.DB, env);
+    return json({ ok: true });
   }
 
   if (path === '/api/events/reminders/test' && method === 'POST') {

@@ -41,7 +41,12 @@ import type {
   SocialGiftRecord,
   SocialGiftViewRecord,
 } from '../shared/types';
-import { buildEventsIcsCalendar } from '../shared/ics-calendar';
+import {
+  buildEventsIcsCalendar,
+  maskExternalIcalUrl,
+  parseIcsCalendar,
+  validateExternalIcalUrl,
+} from '../shared/ics-calendar';
 import {
   createManualTransaction,
   ensureSchema,
@@ -133,6 +138,8 @@ function mapEventRow(r: Record<string, unknown>): PersonalEventRecord {
     location: String(r.location || ''),
     note: String(r.note || ''),
     last_reminded_key: r.last_reminded_key ? String(r.last_reminded_key) : null,
+    external_uid: r.external_uid ? String(r.external_uid) : null,
+    external_source: r.external_source ? String(r.external_source) : null,
     is_archived: Boolean(Number(r.is_archived || 0)),
     created_at: String(r.created_at || ''),
     updated_at: String(r.updated_at || ''),
@@ -304,6 +311,10 @@ export async function getEventsOverview(
       enabled: settings.event_reminder_enabled !== false,
       time: settings.event_reminder_time || '07:30',
       ical_token: settings.events_ical_token || (await ensureEventsIcalToken(db, env)),
+      external_ical_configured: Boolean(settings.events_external_ical_url?.trim()),
+      external_ical_url_masked: maskExternalIcalUrl(settings.events_external_ical_url || ''),
+      external_ical_last_sync_at: settings.events_external_ical_last_sync_at || '',
+      external_ical_last_sync_status: settings.events_external_ical_last_sync_status || '',
     },
     stats: {
       upcoming_30d_count: upcoming30dCount,
@@ -1437,4 +1448,209 @@ export async function exportEventsIcs(
     : 'Finmark · Giỗ Tết & Sự kiện';
   return buildEventsIcsCalendar(events, { calendarName: calName, yearsAhead });
 }
+
+export interface IcsImportSummary {
+  total_parsed: number;
+  created: number;
+  updated: number;
+  skipped_finmark: number;
+  skipped_duplicate: number;
+  skipped_past: number;
+}
+
+export async function importEventsFromIcs(
+  db: D1Database,
+  options: {
+    icsText: string;
+    source: 'ics_import' | 'google_ics_url';
+    remindEnabled?: boolean;
+    skipPastBeforeYear?: number;
+  },
+): Promise<IcsImportSummary> {
+  await ensureSchema(db);
+  const rawText = String(options.icsText || '');
+  if (!rawText.includes('BEGIN:VCALENDAR') || !rawText.includes('BEGIN:VEVENT')) {
+    throw new Error('Nội dung không phải file lịch .ics hợp lệ (thiếu BEGIN:VCALENDAR / VEVENT)');
+  }
+  const parsed = parseIcsCalendar(rawText);
+  const existingRes = await db
+    .prepare('SELECT id, title, solar_date, recurrence, event_type, location, note, external_uid FROM personal_events WHERE is_archived = 0')
+    .all<Record<string, unknown>>();
+  const existingRows = existingRes.results || [];
+  const byUid = new Map<string, Record<string, unknown>>();
+  const byTitleDate = new Set<string>();
+  for (const row of existingRows) {
+    const uid = String(row.external_uid || '').trim();
+    if (uid) byUid.set(uid, row);
+    const t = String(row.title || '').trim().toLowerCase();
+    const d = String(row.solar_date || '').slice(0, 10);
+    if (t && d) byTitleDate.add(`${t}::${d}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const minYear = options.skipPastBeforeYear ?? Number(getTodayVnIso().slice(0, 4)) - 1;
+  const remindFlag = options.remindEnabled === false ? 0 : 1;
+
+  let created = 0;
+  let updated = 0;
+  let skippedFinmark = 0;
+  let skippedDuplicate = 0;
+  let skippedPast = 0;
+  const stmts: D1PreparedStatement[] = [];
+
+  for (const ev of parsed) {
+    if (ev.isFinmarkExported) {
+      skippedFinmark += 1;
+      continue;
+    }
+    const evYear = Number(ev.solarDate.slice(0, 4));
+    if (ev.recurrence === 'none' && evYear < minYear) {
+      skippedPast += 1;
+      continue;
+    }
+
+    const matchByUid = ev.uid ? byUid.get(ev.uid) : undefined;
+    if (matchByUid) {
+      const changed =
+        String(matchByUid.title || '') !== ev.title ||
+        String(matchByUid.solar_date || '') !== ev.solarDate ||
+        String(matchByUid.recurrence || '') !== ev.recurrence ||
+        String(matchByUid.location || '') !== ev.location ||
+        String(matchByUid.note || '') !== ev.note;
+      if (changed) {
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE personal_events
+               SET title = ?, solar_date = ?, recurrence = ?, location = ?, note = ?, external_source = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .bind(ev.title, ev.solarDate, ev.recurrence, ev.location, ev.note, options.source, nowIso, Number(matchByUid.id)),
+        );
+        updated += 1;
+      } else {
+        skippedDuplicate += 1;
+      }
+      continue;
+    }
+
+    const key = `${ev.title.trim().toLowerCase()}::${ev.solarDate}`;
+    if (byTitleDate.has(key)) {
+      skippedDuplicate += 1;
+      continue;
+    }
+    byTitleDate.add(key);
+    if (ev.uid) byUid.set(ev.uid, { id: -1, title: ev.title, solar_date: ev.solarDate });
+
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO personal_events (
+             title, event_type, calendar_type, solar_date, lunar_day, lunar_month, lunar_year, lunar_is_leap,
+             recurrence, remind_enabled, remind_days_before_json, is_host_event, event_cost_vnd,
+             default_exclude_report, location, note, external_uid, external_source, is_archived, created_at, updated_at
+           ) VALUES (?, ?, 'solar', ?, NULL, NULL, NULL, 0, ?, ?, '[3,1,0]', 0, 0, 0, ?, ?, ?, ?, 0, ?, ?)`,
+        )
+        .bind(
+          ev.title,
+          ev.eventType,
+          ev.solarDate,
+          ev.recurrence,
+          remindFlag,
+          ev.location,
+          ev.note,
+          ev.uid || null,
+          options.source,
+          nowIso,
+          nowIso,
+        ),
+    );
+    created += 1;
+  }
+
+  // Execute in chunks of 40 to respect D1 batch limits
+  for (let i = 0; i < stmts.length; i += 40) {
+    await db.batch(stmts.slice(i, i + 40));
+  }
+
+  return {
+    total_parsed: parsed.length,
+    created,
+    updated,
+    skipped_finmark: skippedFinmark,
+    skipped_duplicate: skippedDuplicate,
+    skipped_past: skippedPast,
+  };
+}
+
+export async function syncExternalIcsUrl(
+  db: D1Database,
+  env?: Env,
+  overrideUrl?: string,
+): Promise<IcsImportSummary & { synced_at: string; status_text: string; masked_url: string }> {
+  await ensureSchema(db);
+  const settings = await getSettings(db, env ?? ({} as Env));
+  const rawUrl = overrideUrl?.trim() ? overrideUrl.trim() : (settings.events_external_ical_url || '').trim();
+  const validUrl = validateExternalIcalUrl(rawUrl);
+
+  if (overrideUrl?.trim()) {
+    await updateSettings(db, { events_external_ical_url: validUrl }, env ?? ({} as Env));
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  let icsText = '';
+  try {
+    const res = await fetch(validUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.5' },
+    });
+    if (!res.ok) {
+      throw new Error(`Không tải được lịch (HTTP ${res.status}). Hãy kiểm tra lại URL bí mật iCal.`);
+    }
+    icsText = await res.text();
+    if (icsText.length > 2 * 1024 * 1024) {
+      throw new Error('File lịch .ics quá lớn (vượt quá 2 MB)');
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const summary = await importEventsFromIcs(db, {
+    icsText,
+    source: 'google_ics_url',
+    remindEnabled: true,
+  });
+  const syncedAt = new Date().toISOString();
+  const statusText = `Thêm ${summary.created}, cập nhật ${summary.updated}, bỏ qua ${summary.skipped_duplicate + summary.skipped_finmark + summary.skipped_past}`;
+  await updateSettings(
+    db,
+    {
+      events_external_ical_last_sync_at: syncedAt,
+      events_external_ical_last_sync_status: statusText,
+    },
+    env ?? ({} as Env),
+  );
+  return {
+    ...summary,
+    synced_at: syncedAt,
+    status_text: statusText,
+    masked_url: maskExternalIcalUrl(validUrl),
+  };
+}
+
+export async function clearExternalIcsUrl(db: D1Database, env?: Env): Promise<void> {
+  await ensureSchema(db);
+  await updateSettings(
+    db,
+    {
+      events_external_ical_url: '',
+      events_external_ical_last_sync_at: '',
+      events_external_ical_last_sync_status: '',
+    },
+    env ?? ({} as Env),
+  );
+}
+
 
