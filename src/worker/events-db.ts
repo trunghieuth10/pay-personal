@@ -1,3 +1,4 @@
+import { parseCsvTable } from '../shared/csv';
 import { isWithinReminderWindow } from '../shared/credit-cards';
 import {
   computeNextEventOccurrence,
@@ -1661,5 +1662,554 @@ export async function clearExternalIcsUrl(db: D1Database, env?: Env): Promise<vo
     env ?? ({} as Env),
   );
 }
+
+export interface ExportedEventContactItem {
+  key: string;
+  name: string;
+  relation_group: EventRelationGroup;
+  household_note: string;
+  phone: string;
+  address: string;
+  note: string;
+  is_archived: boolean;
+}
+
+export interface ExportedPersonalEventItem {
+  key: string;
+  title: string;
+  event_type: SocialEventType;
+  calendar_type: CalendarKind;
+  solar_date: string | null;
+  lunar_day: number | null;
+  lunar_month: number | null;
+  lunar_year: number | null;
+  lunar_is_leap: boolean;
+  recurrence: EventRecurrenceKind;
+  remind_enabled: boolean;
+  remind_days_before: number[];
+  is_host_event: boolean;
+  event_cost_vnd: number;
+  default_exclude_report: boolean;
+  location: string;
+  note: string;
+  external_uid: string | null;
+  external_source: string | null;
+  is_archived: boolean;
+}
+
+export interface ExportedSocialGiftItem {
+  key: string;
+  contact_key: string | null;
+  contact_name: string | null;
+  contact_relation_group: EventRelationGroup | null;
+  contact_household_note: string;
+  event_key: string | null;
+  event_type: SocialEventType;
+  event_title: string;
+  direction: GiftDirection;
+  reciprocity_type: GiftReciprocityType;
+  reply_to_key: string | null;
+  gift_form: GiftFormKind;
+  amount_vnd: number;
+  asset_quantity: number | null;
+  asset_unit: string | null;
+  asset_quote_code: string | null;
+  asset_label: string | null;
+  in_kind_description: string;
+  attendance_mode: GiftAttendanceMode;
+  proxy_person: string;
+  gift_date: string;
+  lunar_date_label: string;
+  note: string;
+}
+
+export interface EventsExportBundle {
+  schema: 'finmark-events-v1';
+  exported_at: string;
+  contacts: ExportedEventContactItem[];
+  events: ExportedPersonalEventItem[];
+  gifts: ExportedSocialGiftItem[];
+}
+
+export interface EventsImportResult {
+  contacts_created: number;
+  contacts_updated: number;
+  events_created: number;
+  events_updated: number;
+  gifts_created: number;
+  gifts_skipped: number;
+}
+
+export async function exportEventContactsCsv(db: D1Database, env?: Env): Promise<string> {
+  const overview = await getEventsOverview(db, env);
+  const headers = [
+    'name',
+    'relation_group',
+    'relation_label',
+    'household_note',
+    'phone',
+    'address',
+    'note',
+    'status',
+    'given_estimated_vnd',
+    'received_estimated_vnd',
+    'given_count',
+    'received_count',
+  ];
+  const lines = [headers.map(csvCell).join(',')];
+  for (const cs of overview.contacts) {
+    const c = cs.contact;
+    lines.push(
+      [
+        c.name,
+        c.relation_group,
+        RELATION_GROUP_LABELS[c.relation_group] || '',
+        c.household_note,
+        c.phone,
+        c.address,
+        c.note,
+        cs.status,
+        cs.given_estimated_vnd,
+        cs.received_estimated_vnd,
+        cs.given_count,
+        cs.received_count,
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+
+export async function exportEventsBundle(db: D1Database): Promise<EventsExportBundle> {
+  await ensureSchema(db);
+  const [contactsRes, eventsRes, giftsRes] = await Promise.all([
+    db.prepare('SELECT * FROM event_contacts ORDER BY id ASC').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM personal_events ORDER BY id ASC').all<Record<string, unknown>>(),
+    db.prepare('SELECT * FROM social_gifts ORDER BY id ASC').all<Record<string, unknown>>(),
+  ]);
+
+  const contacts = (contactsRes.results || []).map(mapContactRow);
+  const events = (eventsRes.results || []).map(mapEventRow);
+  const gifts = (giftsRes.results || []).map(mapGiftRow);
+
+  const contactById = new Map(contacts.map((c) => [c.id, c]));
+
+  return {
+    schema: 'finmark-events-v1',
+    exported_at: new Date().toISOString(),
+    contacts: contacts.map((c) => ({
+      key: `c:${c.id}`,
+      name: c.name,
+      relation_group: c.relation_group,
+      household_note: c.household_note,
+      phone: c.phone,
+      address: c.address,
+      note: c.note,
+      is_archived: c.is_archived,
+    })),
+    events: events.map((e) => ({
+      key: `e:${e.id}`,
+      title: e.title,
+      event_type: e.event_type,
+      calendar_type: e.calendar_type,
+      solar_date: e.solar_date,
+      lunar_day: e.lunar_day,
+      lunar_month: e.lunar_month,
+      lunar_year: e.lunar_year,
+      lunar_is_leap: e.lunar_is_leap,
+      recurrence: e.recurrence,
+      remind_enabled: e.remind_enabled,
+      remind_days_before: e.remind_days_before,
+      is_host_event: e.is_host_event,
+      event_cost_vnd: e.event_cost_vnd,
+      default_exclude_report: e.default_exclude_report,
+      location: e.location,
+      note: e.note,
+      external_uid: e.external_uid ?? null,
+      external_source: e.external_source ?? null,
+      is_archived: e.is_archived,
+    })),
+    gifts: gifts.map((g) => {
+      const c = g.contact_id != null ? contactById.get(g.contact_id) : undefined;
+      return {
+        key: `g:${g.id}`,
+        contact_key: g.contact_id != null ? `c:${g.contact_id}` : null,
+        contact_name: c?.name ?? null,
+        contact_relation_group: c?.relation_group ?? null,
+        contact_household_note: c?.household_note ?? '',
+        event_key: g.event_id != null ? `e:${g.event_id}` : null,
+        event_type: g.event_type,
+        event_title: g.event_title,
+        direction: g.direction,
+        reciprocity_type: g.reciprocity_type,
+        reply_to_key: g.reply_to_gift_id != null ? `g:${g.reply_to_gift_id}` : null,
+        gift_form: g.gift_form,
+        amount_vnd: g.amount_vnd,
+        asset_quantity: g.asset_quantity,
+        asset_unit: g.asset_unit,
+        asset_quote_code: g.asset_quote_code,
+        asset_label: g.asset_label,
+        in_kind_description: g.in_kind_description,
+        attendance_mode: g.attendance_mode,
+        proxy_person: g.proxy_person,
+        gift_date: g.gift_date,
+        lunar_date_label: g.lunar_date_label,
+        note: g.note,
+      };
+    }),
+  };
+}
+
+export async function importEventsBundle(
+  db: D1Database,
+  options: {
+    format?: 'json' | 'contacts_csv';
+    content?: string;
+    payload?: Partial<EventsExportBundle>;
+    mode?: 'merge' | 'replace';
+    include_contacts?: boolean;
+    include_events?: boolean;
+    include_gifts?: boolean;
+  },
+): Promise<EventsImportResult> {
+  await ensureSchema(db);
+  const mode = options.mode === 'replace' ? 'replace' : 'merge';
+  const format = options.format === 'contacts_csv' ? 'contacts_csv' : 'json';
+  const includeContacts = options.include_contacts !== false;
+  const includeEvents = options.include_events !== false;
+  const includeGifts = format === 'json' && options.include_gifts !== false;
+
+  let rawContacts: Partial<ExportedEventContactItem>[] = [];
+  let rawEvents: Partial<ExportedPersonalEventItem>[] = [];
+  let rawGifts: Partial<ExportedSocialGiftItem>[] = [];
+
+  if (format === 'contacts_csv') {
+    const parsed = parseCsvTable(String(options.content || ''));
+    if (parsed.rows.length === 0) {
+      throw new Error('File CSV danh bạ không có dữ liệu');
+    }
+    const headers = parsed.headers.map((h) => h.trim().toLowerCase());
+    const idx = (names: string[]) => headers.findIndex((h) => names.includes(h));
+    const iName = idx(['name', 'ten', 'tên', 'nguoi', 'người']);
+    const iGroup = idx(['relation_group', 'group', 'nhom', 'nhóm']);
+    const iHouse = idx(['household_note', 'household', 'ghi chu nhan dien']);
+    const iPhone = idx(['phone', 'sdt', 'sđt', 'so dien thoai']);
+    const iAddr = idx(['address', 'dia chi', 'địa chỉ']);
+    const iNote = idx(['note', 'ghi chu', 'ghi chú']);
+    if (iName < 0) {
+      throw new Error('File CSV danh bạ thiếu cột "name" (tên người / hộ gia đình)');
+    }
+    for (const row of parsed.rows) {
+      const name = String(row[iName] || '').trim();
+      if (!name) continue;
+      rawContacts.push({
+        name,
+        relation_group: normRelationGroup(iGroup >= 0 ? row[iGroup] : 'friend'),
+        household_note: iHouse >= 0 ? String(row[iHouse] || '').trim() : '',
+        phone: iPhone >= 0 ? String(row[iPhone] || '').trim() : '',
+        address: iAddr >= 0 ? String(row[iAddr] || '').trim() : '',
+        note: iNote >= 0 ? String(row[iNote] || '').trim() : '',
+        is_archived: false,
+      });
+    }
+  } else {
+    let data: Partial<EventsExportBundle>;
+    if (options.payload && typeof options.payload === 'object') {
+      data = options.payload;
+    } else {
+      try {
+        data = JSON.parse(String(options.content || '{}')) as Partial<EventsExportBundle>;
+      } catch {
+        throw new Error('Nội dung JSON không hợp lệ');
+      }
+    }
+    if (!Array.isArray(data.contacts) && !Array.isArray(data.events) && !Array.isArray(data.gifts)) {
+      throw new Error('File JSON không đúng định dạng Hiếu Hỉ (thiếu contacts / events / gifts)');
+    }
+    rawContacts = includeContacts && Array.isArray(data.contacts) ? data.contacts : [];
+    rawEvents = includeEvents && Array.isArray(data.events) ? data.events : [];
+    rawGifts = includeGifts && Array.isArray(data.gifts) ? data.gifts : [];
+  }
+
+  if (mode === 'replace' && format === 'json') {
+    await db.batch([
+      db.prepare('DELETE FROM social_gifts'),
+      db.prepare('DELETE FROM personal_events'),
+      db.prepare('DELETE FROM event_contacts'),
+    ]);
+  }
+
+  const nowIso = new Date().toISOString();
+  let contactsCreated = 0;
+  let contactsUpdated = 0;
+  let eventsCreated = 0;
+  let eventsUpdated = 0;
+  let giftsCreated = 0;
+  let giftsSkipped = 0;
+
+  // 1. Contacts
+  const existingContactsRes = await db.prepare('SELECT * FROM event_contacts').all<Record<string, unknown>>();
+  const existingContacts = (existingContactsRes.results || []).map(mapContactRow);
+  const contactByNaturalKey = new Map<string, EventContactRecord>();
+  for (const c of existingContacts) {
+    contactByNaturalKey.set(
+      `${normalizeContactKey(c.name)}::${c.relation_group}::${normalizeContactKey(c.household_note)}`,
+      c,
+    );
+  }
+  const contactKeyToId = new Map<string, number>();
+
+  for (const item of rawContacts) {
+    const name = String(item.name || '').trim().slice(0, 120);
+    if (!name) continue;
+    const rel = normRelationGroup(item.relation_group);
+    const house = String(item.household_note || '').trim().slice(0, 120);
+    const phone = String(item.phone || '').trim().slice(0, 40);
+    const address = String(item.address || '').trim().slice(0, 200);
+    const note = String(item.note || '').trim().slice(0, 500);
+    const archived = item.is_archived ? 1 : 0;
+    const nKey = `${normalizeContactKey(name)}::${rel}::${normalizeContactKey(house)}`;
+    const existing = contactByNaturalKey.get(nKey);
+    if (existing) {
+      await db
+        .prepare(
+          `UPDATE event_contacts SET phone = ?, address = ?, note = ?, is_archived = ?, updated_at = ? WHERE id = ?`,
+        )
+        .bind(phone || existing.phone, address || existing.address, note || existing.note, archived, nowIso, existing.id)
+        .run();
+      if (item.key) contactKeyToId.set(String(item.key), existing.id);
+      contactsUpdated += 1;
+    } else {
+      const ins = await db
+        .prepare(
+          `INSERT INTO event_contacts (name, relation_group, household_note, phone, address, note, is_archived, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(name, rel, house, phone, address, note, archived, nowIso, nowIso)
+        .run();
+      const newId = Number(ins.meta.last_row_id);
+      const rec: EventContactRecord = {
+        id: newId,
+        name,
+        relation_group: rel,
+        household_note: house,
+        phone,
+        address,
+        note,
+        is_archived: Boolean(archived),
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      contactByNaturalKey.set(nKey, rec);
+      if (item.key) contactKeyToId.set(String(item.key), newId);
+      contactsCreated += 1;
+    }
+  }
+
+  // 2. Personal Events
+  const existingEventsRes = await db.prepare('SELECT * FROM personal_events').all<Record<string, unknown>>();
+  const existingEvents = (existingEventsRes.results || []).map(mapEventRow);
+  const eventByUid = new Map<string, PersonalEventRecord>();
+  const eventByNaturalKey = new Map<string, PersonalEventRecord>();
+  for (const e of existingEvents) {
+    if (e.external_uid) eventByUid.set(e.external_uid, e);
+    const dk =
+      e.calendar_type === 'lunar'
+        ? `L:${e.lunar_month || 0}-${e.lunar_day || 0}-${e.lunar_is_leap ? 1 : 0}`
+        : `S:${(e.solar_date || '').slice(0, 10)}`;
+    eventByNaturalKey.set(`${e.title.trim().toLowerCase()}::${dk}`, e);
+  }
+  const eventKeyToId = new Map<string, number>();
+
+  for (const item of rawEvents) {
+    const title = String(item.title || '').trim().slice(0, 160);
+    if (!title) continue;
+    const calType: CalendarKind = item.calendar_type === 'lunar' ? 'lunar' : 'solar';
+    const eventType = normEventType(item.event_type, 'personal');
+    const solarDate = item.solar_date ? String(item.solar_date).slice(0, 10) : null;
+    const lunarDay = item.lunar_day != null ? Number(item.lunar_day) : null;
+    const lunarMonth = item.lunar_month != null ? Number(item.lunar_month) : null;
+    const lunarYear = item.lunar_year != null ? Number(item.lunar_year) : null;
+    const lunarLeap = item.lunar_is_leap ? 1 : 0;
+    const recurrence = normRecurrence(item.recurrence);
+    const remindEnabled = item.remind_enabled === false ? 0 : 1;
+    const remindDaysJson = JSON.stringify(parseReminderDaysBefore(item.remind_days_before));
+    const isHost = item.is_host_event ? 1 : 0;
+    const cost = Math.max(0, Math.round(Number(item.event_cost_vnd || 0)));
+    const excludeRep = item.default_exclude_report ? 1 : 0;
+    const location = String(item.location || '').trim().slice(0, 200);
+    const note = String(item.note || '').trim().slice(0, 1200);
+    const extUid = item.external_uid ? String(item.external_uid).trim() : null;
+    const extSource = item.external_source ? String(item.external_source).trim() : null;
+    const archived = item.is_archived ? 1 : 0;
+    const dk =
+      calType === 'lunar' ? `L:${lunarMonth || 0}-${lunarDay || 0}-${lunarLeap}` : `S:${solarDate || ''}`;
+    const nKey = `${title.toLowerCase()}::${dk}`;
+    const existing = (extUid ? eventByUid.get(extUid) : undefined) || eventByNaturalKey.get(nKey);
+    if (existing) {
+      await db
+        .prepare(
+          `UPDATE personal_events
+           SET event_type = ?, recurrence = ?, remind_enabled = ?, remind_days_before_json = ?,
+               is_host_event = ?, event_cost_vnd = ?, default_exclude_report = ?, location = ?, note = ?,
+               is_archived = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .bind(eventType, recurrence, remindEnabled, remindDaysJson, isHost, cost, excludeRep, location, note, archived, nowIso, existing.id)
+        .run();
+      if (item.key) eventKeyToId.set(String(item.key), existing.id);
+      eventsUpdated += 1;
+    } else {
+      const ins = await db
+        .prepare(
+          `INSERT INTO personal_events (
+             title, event_type, calendar_type, solar_date, lunar_day, lunar_month, lunar_year, lunar_is_leap,
+             recurrence, remind_enabled, remind_days_before_json, is_host_event, event_cost_vnd,
+             default_exclude_report, location, note, external_uid, external_source, is_archived, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          title,
+          eventType,
+          calType,
+          solarDate,
+          lunarDay,
+          lunarMonth,
+          lunarYear,
+          lunarLeap,
+          recurrence,
+          remindEnabled,
+          remindDaysJson,
+          isHost,
+          cost,
+          excludeRep,
+          location,
+          note,
+          extUid,
+          extSource,
+          archived,
+          nowIso,
+          nowIso,
+        )
+        .run();
+      const newId = Number(ins.meta.last_row_id);
+      if (item.key) eventKeyToId.set(String(item.key), newId);
+      const stub = { id: newId, title, external_uid: extUid } as PersonalEventRecord;
+      if (extUid) eventByUid.set(extUid, stub);
+      eventByNaturalKey.set(nKey, stub);
+      eventsCreated += 1;
+    }
+  }
+
+  // 3. Social Gifts (two-pass so reply_to_gift_id links stay 100% intact)
+  if (includeGifts && rawGifts.length > 0) {
+    const existingGiftsRes = await db
+      .prepare('SELECT id, contact_id, event_type, direction, gift_date, amount_vnd, gift_form, reciprocity_type FROM social_gifts')
+      .all<Record<string, unknown>>();
+    const giftDedup = new Set<string>(
+      (existingGiftsRes.results || []).map(
+        (g) =>
+          `${g.contact_id ?? 0}::${g.event_type}::${g.direction}::${String(g.gift_date || '').slice(0, 10)}::${Number(g.amount_vnd || 0)}::${g.gift_form}::${g.reciprocity_type}`,
+      ),
+    );
+    const giftKeyToId = new Map<string, number>();
+    const pendingReplies: Array<{ newId: number; replyToKey: string }> = [];
+
+    for (const item of rawGifts) {
+      const giftDate = String(item.gift_date || '').slice(0, 10);
+      if (!parseIsoDate(giftDate)) {
+        giftsSkipped += 1;
+        continue;
+      }
+      let contactId: number | null = item.contact_key ? contactKeyToId.get(String(item.contact_key)) ?? null : null;
+      if (contactId === null && item.contact_name) {
+        const rel = normRelationGroup(item.contact_relation_group);
+        const house = String(item.contact_household_note || '').trim();
+        const nKey = `${normalizeContactKey(item.contact_name)}::${rel}::${normalizeContactKey(house)}`;
+        contactId = contactByNaturalKey.get(nKey)?.id ?? null;
+      }
+      const eventId: number | null = item.event_key ? eventKeyToId.get(String(item.event_key)) ?? null : null;
+      const eventType = normEventType(item.event_type, 'wedding');
+      const direction = normDirection(item.direction);
+      const reciprocity = normReciprocity(item.reciprocity_type);
+      const giftForm = normGiftForm(item.gift_form);
+      const amountVnd = Math.max(0, Math.round(Number(item.amount_vnd || 0)));
+      const dedupKey = `${contactId ?? 0}::${eventType}::${direction}::${giftDate}::${amountVnd}::${giftForm}::${reciprocity}`;
+      if (giftDedup.has(dedupKey)) {
+        giftsSkipped += 1;
+        continue;
+      }
+      giftDedup.add(dedupKey);
+
+      const lunarLabel =
+        String(item.lunar_date_label || '').trim() ||
+        (() => {
+          const l = solarIsoToLunar(giftDate);
+          return l ? formatLunarShort(l, false) : '';
+        })();
+
+      const ins = await db
+        .prepare(
+          `INSERT INTO social_gifts (
+             contact_id, event_id, event_type, event_title, direction, reciprocity_type, reply_to_gift_id,
+             gift_form, amount_vnd, asset_quantity, asset_unit, asset_quote_code, asset_label,
+             in_kind_description, attendance_mode, proxy_person, gift_date, lunar_date_label,
+             note, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          contactId,
+          eventId,
+          eventType,
+          String(item.event_title || '').trim().slice(0, 160),
+          direction,
+          reciprocity,
+          giftForm,
+          amountVnd,
+          item.asset_quantity != null ? Number(item.asset_quantity) : null,
+          item.asset_unit ? String(item.asset_unit).trim().slice(0, 20) : null,
+          item.asset_quote_code ? String(item.asset_quote_code).trim().slice(0, 64) : null,
+          item.asset_label ? String(item.asset_label).trim().slice(0, 120) : null,
+          String(item.in_kind_description || '').trim().slice(0, 200),
+          normAttendance(item.attendance_mode, giftForm),
+          String(item.proxy_person || '').trim().slice(0, 120),
+          giftDate,
+          lunarLabel,
+          String(item.note || '').trim().slice(0, 600),
+          nowIso,
+          nowIso,
+        )
+        .run();
+      const newId = Number(ins.meta.last_row_id);
+      if (item.key) giftKeyToId.set(String(item.key), newId);
+      if (item.reply_to_key) {
+        pendingReplies.push({ newId, replyToKey: String(item.reply_to_key) });
+      }
+      giftsCreated += 1;
+    }
+
+    // Pass 2: Restore reply_to_gift_id chains
+    for (const pr of pendingReplies) {
+      const targetId = giftKeyToId.get(pr.replyToKey);
+      if (targetId && targetId !== pr.newId) {
+        await db
+          .prepare('UPDATE social_gifts SET reply_to_gift_id = ? WHERE id = ?')
+          .bind(targetId, pr.newId)
+          .run();
+      }
+    }
+  }
+
+  return {
+    contacts_created: contactsCreated,
+    contacts_updated: contactsUpdated,
+    events_created: eventsCreated,
+    events_updated: eventsUpdated,
+    gifts_created: giftsCreated,
+    gifts_skipped: giftsSkipped,
+  };
+}
+
 
 

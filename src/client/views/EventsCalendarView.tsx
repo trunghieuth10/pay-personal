@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarDays, CalendarHeart, Gift, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarDays, CalendarHeart, Download, Gift, Upload, Users } from 'lucide-react';
 import { formatVND } from '../../shared/vietqr';
 import type {
   BankAccountRecord,
@@ -42,6 +42,13 @@ export function EventsCalendarView({
   const [quickGiftDate, setQuickGiftDate] = useState<string | null>(null);
   const [presetGiftContact, setPresetGiftContact] = useState<{ contact: EventContactRecord; direction: GiftDirection } | null>(null);
   const [batchEventTrigger, setBatchEventTrigger] = useState<PersonalEventSummary | null>(null);
+  const [dataImportOpen, setDataImportOpen] = useState(false);
+  const [dataImportMode, setDataImportMode] = useState<'merge' | 'replace'>('merge');
+  const [incContacts, setIncContacts] = useState(true);
+  const [incEvents, setIncEvents] = useState(true);
+  const [incGifts, setIncGifts] = useState(true);
+  const [dataImporting, setDataImporting] = useState(false);
+  const dataFileRef = useRef<HTMLInputElement | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -342,6 +349,145 @@ export function EventsCalendarView({
               notify={notify}
             />
           )}
+
+          {/* Compact Export / Import Footer Bar */}
+          <div className="card" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                Sao lưu &amp; Nhập dữ liệu Hiếu Hỉ
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <a href={api.exportEventsBundleUrl()} className="btn btn-secondary btn-sm" style={{ padding: '5px 9px', fontSize: '12px' }} title="Xuất trọn bộ danh bạ, sự kiện và sổ hiếu hỉ (.json)">
+                  <Download size={13} />
+                  <span>JSON</span>
+                </a>
+                <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm" style={{ padding: '5px 9px', fontSize: '12px' }} title="Xuất giao dịch / mục hiếu hỉ (.csv)">
+                  <Download size={13} />
+                  <span>CSV Hiếu Hỉ</span>
+                </a>
+                <a href={api.exportEventContactsCsvUrl()} className="btn btn-secondary btn-sm" style={{ padding: '5px 9px', fontSize: '12px' }} title="Xuất danh bạ đối ứng (.csv)">
+                  <Download size={13} />
+                  <span>CSV Danh bạ</span>
+                </a>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${dataImportOpen ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '5px 9px', fontSize: '12px' }}
+                  onClick={() => setDataImportOpen((v) => !v)}
+                >
+                  <Upload size={13} />
+                  <span>Nhập file</span>
+                </button>
+              </div>
+            </div>
+
+            {dataImportOpen && (
+              <div
+                style={{
+                  padding: 10,
+                  borderRadius: 10,
+                  background: 'var(--surface-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  fontSize: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span>Chế độ:</span>
+                    <select
+                      className="select"
+                      style={{ padding: '4px 8px', fontSize: '12px' }}
+                      value={dataImportMode}
+                      onChange={(e) => setDataImportMode(e.target.value === 'replace' ? 'replace' : 'merge')}
+                    >
+                      <option value="merge">Gộp (chống trùng)</option>
+                      <option value="replace">Thay thế toàn bộ (JSON)</option>
+                    </select>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={incContacts} onChange={(e) => setIncContacts(e.target.checked)} />
+                    <span>Danh bạ</span>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={incEvents} onChange={(e) => setIncEvents(e.target.checked)} />
+                    <span>Sự kiện</span>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={incGifts} onChange={(e) => setIncGifts(e.target.checked)} />
+                    <span>Sổ Hiếu Hỉ</span>
+                  </label>
+                </div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input
+                    ref={dataFileRef}
+                    type="file"
+                    accept=".json,.csv,application/json,text/csv"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      if (file.size > 2 * 1024 * 1024) {
+                        notify('File vượt quá 2 MB', 'error');
+                        return;
+                      }
+                      const isCsv = file.name.toLowerCase().endsWith('.csv') || file.type.includes('csv');
+                      if (
+                        !isCsv &&
+                        dataImportMode === 'replace' &&
+                        !window.confirm('Thay thế toàn bộ danh bạ, sự kiện và sổ hiếu hỉ hiện có? (Giao dịch ví/ngân hàng & sổ vàng không bị xoá.)')
+                      ) {
+                        return;
+                      }
+                      setDataImporting(true);
+                      void file
+                        .text()
+                        .then((content) =>
+                          api.importEventsBundle({
+                            format: isCsv ? 'contacts_csv' : 'json',
+                            content,
+                            mode: isCsv ? 'merge' : dataImportMode,
+                            include_contacts: incContacts,
+                            include_events: incEvents,
+                            include_gifts: incGifts,
+                          }),
+                        )
+                        .then(async (res) => {
+                          const d = res.data;
+                          notify(
+                            `Đã nhập: +${d.contacts_created} danh bạ, +${d.events_created} sự kiện, +${d.gifts_created} mục hiếu hỉ (bỏ qua ${d.gifts_skipped} trùng)`,
+                          );
+                          setDataImportOpen(false);
+                          await handleChanged();
+                        })
+                        .catch((err) => {
+                          notify(err instanceof Error ? err.message : 'Nhập dữ liệu thất bại', 'error');
+                        })
+                        .finally(() => setDataImporting(false));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={dataImporting}
+                    onClick={() => dataFileRef.current?.click()}
+                  >
+                    <Upload size={13} />
+                    <span>{dataImporting ? 'Đang nhập...' : 'Chọn file .json hoặc CSV danh bạ'}</span>
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDataImportOpen(false)}>
+                    Đóng
+                  </button>
+                  <span style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>
+                    Đã đồng bộ với <em>Cài đặt → Sao lưu &amp; Khôi phục</em>.
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
         </>
       ) : null}
     </div>

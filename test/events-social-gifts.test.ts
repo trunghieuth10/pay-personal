@@ -480,6 +480,124 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
     const ov2 = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
     expect(ov2.reminder_settings.external_ical_configured).toBe(false);
   });
+
+  it('exports and imports full Hiếu Hỉ bundle (contacts, events, gifts with reply_to chain) and contacts CSV', async () => {
+    // Seed a contact, lunar event, and initial -> return gift chain
+    const evRes = await apiReq<{ data: { id: number } }>(env, cookie, '/api/events/items', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Giỗ Bà Ngoại',
+        event_type: 'death_anniversary',
+        calendar_type: 'lunar',
+        lunar_day: 20,
+        lunar_month: 7,
+        lunar_year: 2018,
+        recurrence: 'yearly_lunar',
+      }),
+    });
+    expect(evRes.status).toBe(201);
+
+    const g1 = await apiReq<{ data: { id: number; contact_id: number } }>(env, cookie, '/api/events/gifts', {
+      method: 'POST',
+      body: JSON.stringify({
+        new_contact_name: 'Chị Lan',
+        new_contact_relation_group: 'colleague',
+        event_type: 'wedding',
+        event_title: 'Cưới mình',
+        direction: 'received',
+        reciprocity_type: 'initial',
+        gift_form: 'cash',
+        amount_vnd: 500_000,
+        gift_date: '2025-03-10',
+      }),
+    });
+    expect(g1.status).toBe(201);
+
+    const g2 = await apiReq<{ data: { id: number } }>(env, cookie, '/api/events/gifts', {
+      method: 'POST',
+      body: JSON.stringify({
+        contact_id: g1.body.data.contact_id,
+        event_id: evRes.body.data.id,
+        event_type: 'wedding',
+        event_title: 'Cưới em Chị Lan',
+        direction: 'given',
+        reciprocity_type: 'return',
+        reply_to_gift_id: g1.body.data.id,
+        gift_form: 'cash',
+        amount_vnd: 1_000_000,
+        gift_date: '2026-04-12',
+      }),
+    });
+    expect(g2.status).toBe(201);
+
+    // Export JSON bundle
+    const expRes = await worker.fetch(
+      new Request('http://localhost/api/events/export?format=json', { headers: { Cookie: cookie } }),
+      env,
+    );
+    expect(expRes.status).toBe(200);
+    const expText = await expRes.text();
+    const expJson = JSON.parse(expText) as { schema: string; contacts: unknown[]; events: unknown[]; gifts: Array<{ reply_to_key: string | null }> };
+    expect(expJson.schema).toBe('finmark-events-v1');
+    expect(expJson.contacts.length).toBe(1);
+    expect(expJson.events.length).toBe(1);
+    expect(expJson.gifts.length).toBe(2);
+    expect(expJson.gifts.some((g) => Boolean(g.reply_to_key))).toBe(true);
+
+    // Export Contacts CSV
+    const csvRes = await worker.fetch(
+      new Request('http://localhost/api/events/contacts/export.csv', { headers: { Cookie: cookie } }),
+      env,
+    );
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers.get('content-type')).toContain('text/csv');
+    const csvText = await csvRes.text();
+    expect(csvText).toContain('Chị Lan');
+
+    // Replace import preserves full chain
+    const repRes = await apiReq<{
+      ok: boolean;
+      data: { contacts_created: number; events_created: number; gifts_created: number; gifts_skipped: number };
+    }>(env, cookie, '/api/events/import', {
+      method: 'POST',
+      body: JSON.stringify({ format: 'json', content: expText, mode: 'replace' }),
+    });
+    expect(repRes.status).toBe(200);
+    expect(repRes.body.data.contacts_created).toBe(1);
+    expect(repRes.body.data.events_created).toBe(1);
+    expect(repRes.body.data.gifts_created).toBe(2);
+
+    const ovAfter = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
+    const lanAfter = ovAfter.contacts.find((c) => c.contact.name === 'Chị Lan')!;
+    expect(lanAfter.status).toBe('balanced');
+    expect(ovAfter.gifts.some((g) => g.reply_to_gift_id != null)).toBe(true);
+
+    // Merge import skips duplicates cleanly
+    const mergeRes = await apiReq<{
+      ok: boolean;
+      data: { contacts_created: number; events_created: number; gifts_created: number; gifts_skipped: number };
+    }>(env, cookie, '/api/events/import', {
+      method: 'POST',
+      body: JSON.stringify({ format: 'json', content: expText, mode: 'merge' }),
+    });
+    expect(mergeRes.status).toBe(200);
+    expect(mergeRes.body.data.contacts_created).toBe(0);
+    expect(mergeRes.body.data.events_created).toBe(0);
+    expect(mergeRes.body.data.gifts_created).toBe(0);
+    expect(mergeRes.body.data.gifts_skipped).toBe(2);
+
+    // Import Contacts CSV
+    const newCsv = 'name,relation_group,household_note,phone\nBác Tư,neighbor,Nhà đối diện,0901234567';
+    const csvImp = await apiReq<{ ok: boolean; data: { contacts_created: number } }>(
+      env,
+      cookie,
+      '/api/events/import',
+      { method: 'POST', body: JSON.stringify({ format: 'contacts_csv', content: newCsv, mode: 'merge' }) },
+    );
+    expect(csvImp.status).toBe(200);
+    expect(csvImp.body.data.contacts_created).toBe(1);
+  });
 });
+
 
 

@@ -8,10 +8,13 @@ import {
   deleteEventContact,
   deletePersonalEvent,
   deleteSocialGift,
+  exportEventContactsCsv,
+  exportEventsBundle,
   exportEventsIcs,
   exportSocialGiftsCsv,
   getEventsOverview,
   getSocialGiftByTransactionId,
+  importEventsBundle,
   importEventsFromIcs,
   rotateEventsIcalToken,
   sendTestEventReminderTelegram,
@@ -55,6 +58,56 @@ export async function handleEventsRoutes(ctx: {
 
   if (path === '/api/events/overview' && method === 'GET') {
     return json({ data: await getEventsOverview(env.DB, env) });
+  }
+
+  if (path === '/api/events/export' && method === 'GET') {
+    const bundle = await exportEventsBundle(env.DB);
+    return new Response(`${JSON.stringify(bundle, null, 2)}\n`, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="finmark-hieu-hi.json"',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (path === '/api/events/contacts/export.csv' && method === 'GET') {
+    const csv = await exportEventContactsCsv(env.DB, env);
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="danh-ba-hieu-hi-finmark.csv"',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  if (path === '/api/events/import' && method === 'POST') {
+    try {
+      const body = await readJsonBody<{
+        format?: 'json' | 'contacts_csv';
+        content?: string;
+        payload?: Record<string, unknown>;
+        mode?: 'merge' | 'replace';
+        include_contacts?: boolean;
+        include_events?: boolean;
+        include_gifts?: boolean;
+      }>(request, 2 * 1024 * 1024);
+      const out = await importEventsBundle(env.DB, {
+        format: body?.format === 'contacts_csv' ? 'contacts_csv' : 'json',
+        content: typeof body?.content === 'string' ? body.content : undefined,
+        payload: body?.payload as never,
+        mode: body?.mode === 'replace' ? 'replace' : 'merge',
+        include_contacts: body?.include_contacts !== false,
+        include_events: body?.include_events !== false,
+        include_gifts: body?.include_gifts !== false,
+      });
+      return json({ ok: true, data: out });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Nhập dữ liệu Hiếu Hỉ thất bại' }, 400);
+    }
   }
 
   if (path === '/api/events/calendar.ics' && method === 'GET') {

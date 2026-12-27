@@ -1271,6 +1271,33 @@ export const api = {
 
   exportSocialGiftsCsvUrl: () => '/api/events/gifts/export.csv',
 
+  exportEventContactsCsvUrl: () => '/api/events/contacts/export.csv',
+
+  exportEventsBundleUrl: () => '/api/events/export?format=json',
+
+  importEventsBundle: (payload: {
+    format: 'json' | 'contacts_csv';
+    content: string;
+    mode: 'merge' | 'replace';
+    include_contacts?: boolean;
+    include_events?: boolean;
+    include_gifts?: boolean;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      data: {
+        contacts_created: number;
+        contacts_updated: number;
+        events_created: number;
+        events_updated: number;
+        gifts_created: number;
+        gifts_skipped: number;
+      };
+    }>('/api/events/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   exportEventsIcsUrl: (token?: string) =>
     token ? `/api/events/calendar.ics?token=${encodeURIComponent(token)}` : '/api/events/calendar.ics',
 
