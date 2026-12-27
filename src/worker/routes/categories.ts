@@ -5,8 +5,11 @@ import {
   createCategoryRule,
   deleteCategory,
   deleteCategoryRule,
+  exportCategoriesBundle,
+  exportCategoriesCsv,
   getCategoryBudgetSummary,
   getCategoryReport,
+  importCategoriesBundle,
   listCategories,
   listCategoryRules,
   reorderCategories,
@@ -73,6 +76,52 @@ export async function handleCategoriesRoutes(ctx: CategoriesRouteContext): Promi
     const body = (await request.json().catch(() => ({}))) as { items?: Array<{ id: number; sort_order: number; parent_id?: number | null }> };
     await reorderCategories(env.DB, Array.isArray(body.items) ? body.items : []);
     return json({ ok: true, data: await listCategories(env.DB, true) });
+  }
+  if (path === '/api/categories/export' && method === 'GET') {
+    const fmt = (url.searchParams.get('format') || 'json').toLowerCase();
+    if (fmt === 'csv') {
+      const csv = await exportCategoriesCsv(env.DB);
+      return new Response(csv, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="finmark-danh-muc.csv"',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+    const bundle = await exportCategoriesBundle(env.DB);
+    return new Response(`${JSON.stringify(bundle, null, 2)}\n`, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="finmark-danh-muc.json"',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+  if (path === '/api/categories/import' && method === 'POST') {
+    try {
+      const body = (await readJsonBody<{
+        format?: 'json' | 'csv';
+        content?: string;
+        payload?: Record<string, unknown>;
+        mode?: 'merge' | 'replace';
+        include_rules?: boolean;
+        include_budgets?: boolean;
+      }>(request)) || {};
+      const result = await importCategoriesBundle(env.DB, {
+        format: body.format === 'csv' ? 'csv' : 'json',
+        content: typeof body.content === 'string' ? body.content : undefined,
+        payload: body.payload as never,
+        mode: body.mode === 'replace' ? 'replace' : 'merge',
+        include_rules: body.include_rules !== false,
+        include_budgets: body.include_budgets !== false,
+      });
+      return json({ ok: true, data: result, categories: await listCategories(env.DB, true) });
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : 'Nhập danh mục thất bại' }, 400);
+    }
   }
   const catIdMatch = path.match(/^\/api\/categories\/(\d+)$/);
   if (catIdMatch) {

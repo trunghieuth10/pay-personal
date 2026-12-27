@@ -1,15 +1,17 @@
 import { CategoryReportCard } from '../components/CategoryReportCard';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   BarChart3,
+  Download,
   Eye,
   EyeOff,
   FolderTree,
   Plus,
   Sparkles,
   Trash2,
+  Upload,
   Wallet,
   Wand2,
   Pencil,
@@ -87,6 +89,14 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   const [catBudgetId, setCatBudgetId] = useState('');
   const [catBudgetInput, setCatBudgetInput] = useState('');
   const [budgetBusy, setBudgetBusy] = useState(false);
+
+  // Import/Export state
+  const [importOpen, setImportOpen] = useState(false);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [importIncludeRules, setImportIncludeRules] = useState(true);
+  const [importIncludeBudgets, setImportIncludeBudgets] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const importFileRef = useRef<HTMLInputElement | null>(null);
 
   const loadCore = useCallback(async () => {
     setLoading(true);
@@ -304,6 +314,45 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     }
   };
 
+  const handleImportCategoriesFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      notify('File danh mục vượt quá 2 MB', 'error');
+      return;
+    }
+    if (
+      importMode === 'replace' &&
+      !window.confirm('Thay thế toàn bộ danh mục, quy tắc và ngân sách hiện có? Các giao dịch cũ sẽ tạm bỏ gắn danh mục.')
+    ) {
+      return;
+    }
+    const isCsv = file.name.toLowerCase().endsWith('.csv') || file.type.includes('csv');
+    setImporting(true);
+    try {
+      const content = await file.text();
+      const res = await api.importCategories({
+        format: isCsv ? 'csv' : 'json',
+        content,
+        mode: importMode,
+        include_rules: importIncludeRules,
+        include_budgets: importIncludeBudgets,
+      });
+      const d = res.data;
+      notify(
+        `Đã nhập: +${d.categories_created} danh mục mới, cập nhật ${d.categories_updated}, +${d.rules_created} quy tắc, ${d.budgets_upserted} ngân sách`,
+      );
+      setImportOpen(false);
+      await loadCore();
+      if (tab === 'budgets') await loadBudgets();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Nhập danh mục thất bại', 'error');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="panel" style={{ padding: 16 }}>
@@ -317,13 +366,104 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
               Phân cấp nhóm thu chi, tự động gắn danh mục theo từ khóa và theo dõi hạn mức chi tiêu theo tháng.
             </p>
           </div>
-          {categories.length === 0 && !loading && (
-            <button type="button" className="btn btn-primary btn-sm" disabled={catBusy} onClick={() => void handleSeedDefaults()}>
-              <Sparkles size={14} />
-              <span>Khởi tạo bộ danh mục mẫu</span>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            {categories.length === 0 && !loading && (
+              <button type="button" className="btn btn-primary btn-sm" disabled={catBusy} onClick={() => void handleSeedDefaults()}>
+                <Sparkles size={14} />
+                <span>Khởi tạo mẫu</span>
+              </button>
+            )}
+            <a
+              href={api.exportCategoriesUrl('json')}
+              className="btn btn-secondary btn-sm"
+              title="Xuất đầy đủ danh mục, quy tắc & ngân sách (.json)"
+            >
+              <Download size={13} />
+              <span>JSON</span>
+            </a>
+            <a
+              href={api.exportCategoriesUrl('csv')}
+              className="btn btn-secondary btn-sm"
+              title="Xuất danh sách danh mục mở bằng Excel / Google Sheets (.csv)"
+            >
+              <Download size={13} />
+              <span>CSV</span>
+            </a>
+            <button
+              type="button"
+              className={`btn btn-sm ${importOpen ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setImportOpen((v) => !v)}
+            >
+              <Upload size={13} />
+              <span>Nhập</span>
             </button>
-          )}
+          </div>
         </div>
+
+        {importOpen && (
+          <div
+            style={{
+              marginTop: 12,
+              padding: 12,
+              borderRadius: 10,
+              background: 'var(--surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <strong style={{ fontSize: 13 }}>Nhập danh mục từ file JSON / CSV</strong>
+              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                Cũng được tự động sao lưu đầy đủ trong <em>Cài đặt → Sao lưu &amp; Khôi phục</em>.
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontSize: 12.5 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span>Chế độ:</span>
+                <select
+                  className="select"
+                  style={{ padding: '4px 8px', fontSize: 12.5 }}
+                  value={importMode}
+                  onChange={(e) => setImportMode(e.target.value === 'replace' ? 'replace' : 'merge')}
+                >
+                  <option value="merge">Gộp (giữ dữ liệu cũ, chống trùng)</option>
+                  <option value="replace">Thay thế toàn bộ</option>
+                </select>
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={importIncludeRules} onChange={(e) => setImportIncludeRules(e.target.checked)} />
+                <span>Kèm quy tắc (JSON)</span>
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={importIncludeBudgets} onChange={(e) => setImportIncludeBudgets(e.target.checked)} />
+                <span>Kèm ngân sách (JSON)</span>
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                ref={importFileRef}
+                type="file"
+                accept=".json,.csv,application/json,text/csv"
+                style={{ display: 'none' }}
+                onChange={(e) => void handleImportCategoriesFile(e)}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={importing}
+                onClick={() => importFileRef.current?.click()}
+              >
+                <Upload size={13} />
+                <span>{importing ? 'Đang nhập...' : 'Chọn file .json hoặc .csv'}</span>
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImportOpen(false)}>
+                Đóng
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="finance-hub-tabs" style={{ marginTop: 14 }} role="tablist" aria-label="Quản lý danh mục">
           <button type="button" role="tab" aria-selected={tab === 'categories'} className={tab === 'categories' ? 'is-active' : ''} onClick={() => setTab('categories')}>

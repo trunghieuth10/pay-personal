@@ -493,6 +493,32 @@ export const api = {
   deleteCategory: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/categories/${id}`, { method: 'DELETE' }),
 
+  exportCategoriesUrl: (format: 'json' | 'csv' = 'json') =>
+    `/api/categories/export?format=${format}`,
+
+  importCategories: (payload: {
+    format: 'json' | 'csv';
+    content: string;
+    mode: 'merge' | 'replace';
+    include_rules?: boolean;
+    include_budgets?: boolean;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      data: {
+        categories_created: number;
+        categories_updated: number;
+        rules_created: number;
+        rules_skipped: number;
+        budgets_upserted: number;
+        total_categories: number;
+      };
+      categories: CategoryRecord[];
+    }>('/api/categories/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   listCategoryRules: () =>
     requestJson<{ ok: boolean; data: CategoryRuleRecord[] }>('/api/category-rules'),
 

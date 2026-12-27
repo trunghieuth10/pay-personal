@@ -8,6 +8,7 @@ import type {
   CategoryRuleMatchMode,
   CategoryRuleRecord,
 } from '../shared/types';
+import { parseCsvTable } from '../shared/csv';
 import { ensureSchema, invalidateTransactionCaches } from './db';
 
 interface DefaultCategorySeed {
@@ -862,3 +863,430 @@ export async function getCategoryReport(
     groups,
   };
 }
+
+export interface ExportedCategoryItem {
+  name: string;
+  parent_name: string | null;
+  direction: CategoryDirection;
+  icon: string;
+  color: string;
+  sort_order: number;
+  is_hidden: boolean;
+}
+
+export interface ExportedCategoryRuleItem {
+  category_name: string;
+  category_parent_name: string | null;
+  keyword: string;
+  direction: CategoryDirection;
+  match_mode: CategoryRuleMatchMode;
+  priority: number;
+  is_active: boolean;
+}
+
+export interface ExportedCategoryBudgetItem {
+  month_key: string;
+  category_name: string | null;
+  category_parent_name: string | null;
+  amount: number;
+}
+
+export interface CategoriesExportBundle {
+  schema: 'finmark-categories-v1';
+  exported_at: string;
+  categories: ExportedCategoryItem[];
+  rules: ExportedCategoryRuleItem[];
+  budgets: ExportedCategoryBudgetItem[];
+}
+
+export interface CategoriesImportResult {
+  categories_created: number;
+  categories_updated: number;
+  rules_created: number;
+  rules_skipped: number;
+  budgets_upserted: number;
+  total_categories: number;
+}
+
+function escapeCsvCell(val: unknown): string {
+  const s = val == null ? '' : String(val);
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  if (/[",\r\n]/.test(safe)) return `"${safe.replace(/"/g, '""')}"`;
+  return safe;
+}
+
+function normKey(parentName: string | null | undefined, name: string): string {
+  return `${(parentName || '').trim().toLowerCase()}::${name.trim().toLowerCase()}`;
+}
+
+export async function exportCategoriesBundle(db: D1Database): Promise<CategoriesExportBundle> {
+  await ensureSchema(db);
+  const [cats, rules, budgetsRes] = await Promise.all([
+    listCategories(db, true),
+    listCategoryRules(db),
+    db
+      .prepare('SELECT month_key, category_id, amount FROM category_budgets ORDER BY month_key DESC, category_id ASC')
+      .all<{ month_key: string; category_id: number; amount: number }>(),
+  ]);
+
+  const byId = new Map<number, CategoryRecord>();
+  for (const c of cats) byId.set(c.id, c);
+
+  const exportedCats: ExportedCategoryItem[] = cats
+    .slice()
+    .sort((a, b) => {
+      const aRoot = a.parent_id === null ? 0 : 1;
+      const bRoot = b.parent_id === null ? 0 : 1;
+      return aRoot - bRoot || a.sort_order - b.sort_order || a.id - b.id;
+    })
+    .map((c) => ({
+      name: c.name,
+      parent_name: c.parent_id != null ? byId.get(c.parent_id)?.name ?? null : null,
+      direction: c.direction,
+      icon: c.icon,
+      color: c.color,
+      sort_order: c.sort_order,
+      is_hidden: c.is_hidden,
+    }));
+
+  const exportedRules: ExportedCategoryRuleItem[] = [];
+  for (const r of rules) {
+    const cat = byId.get(r.category_id);
+    if (!cat) continue;
+    exportedRules.push({
+      category_name: cat.name,
+      category_parent_name: cat.parent_id != null ? byId.get(cat.parent_id)?.name ?? null : null,
+      keyword: r.keyword,
+      direction: r.direction,
+      match_mode: r.match_mode,
+      priority: r.priority,
+      is_active: r.is_active,
+    });
+  }
+
+  const exportedBudgets: ExportedCategoryBudgetItem[] = [];
+  for (const b of budgetsRes.results || []) {
+    if (Number(b.category_id) === 0) {
+      exportedBudgets.push({
+        month_key: String(b.month_key),
+        category_name: null,
+        category_parent_name: null,
+        amount: Math.max(0, Math.round(Number(b.amount || 0))),
+      });
+      continue;
+    }
+    const cat = byId.get(Number(b.category_id));
+    if (!cat) continue;
+    exportedBudgets.push({
+      month_key: String(b.month_key),
+      category_name: cat.name,
+      category_parent_name: cat.parent_id != null ? byId.get(cat.parent_id)?.name ?? null : null,
+      amount: Math.max(0, Math.round(Number(b.amount || 0))),
+    });
+  }
+
+  return {
+    schema: 'finmark-categories-v1',
+    exported_at: new Date().toISOString(),
+    categories: exportedCats,
+    rules: exportedRules,
+    budgets: exportedBudgets,
+  };
+}
+
+export async function exportCategoriesCsv(db: D1Database): Promise<string> {
+  const bundle = await exportCategoriesBundle(db);
+  const header = ['parent_name', 'name', 'direction', 'icon', 'color', 'sort_order', 'is_hidden'].join(',');
+  const lines = [header];
+  for (const c of bundle.categories) {
+    lines.push(
+      [
+        escapeCsvCell(c.parent_name || ''),
+        escapeCsvCell(c.name),
+        escapeCsvCell(c.direction),
+        escapeCsvCell(c.icon),
+        escapeCsvCell(c.color),
+        escapeCsvCell(c.sort_order),
+        escapeCsvCell(c.is_hidden ? '1' : '0'),
+      ].join(','),
+    );
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+
+export async function importCategoriesBundle(
+  db: D1Database,
+  options: {
+    format?: 'json' | 'csv';
+    content?: string;
+    payload?: Partial<CategoriesExportBundle>;
+    mode?: 'merge' | 'replace';
+    include_rules?: boolean;
+    include_budgets?: boolean;
+  },
+): Promise<CategoriesImportResult> {
+  await ensureSchema(db);
+  const mode = options.mode === 'replace' ? 'replace' : 'merge';
+  const includeRules = options.include_rules !== false;
+  const includeBudgets = options.include_budgets !== false;
+
+  let rawCats: ExportedCategoryItem[] = [];
+  let rawRules: ExportedCategoryRuleItem[] = [];
+  let rawBudgets: ExportedCategoryBudgetItem[] = [];
+
+  const format = options.format === 'csv' ? 'csv' : 'json';
+  if (format === 'csv') {
+    const parsed = parseCsvTable(String(options.content || ''));
+    if (parsed.rows.length === 0) {
+      throw new Error('File CSV không có dữ liệu danh mục');
+    }
+    const headers = parsed.headers.map((h) => h.trim().toLowerCase());
+    const idx = (names: string[]) => headers.findIndex((h) => names.includes(h));
+    const iParent = idx(['parent_name', 'parent', 'nhom_cha', 'nhóm cha']);
+    const iName = idx(['name', 'ten', 'tên', 'ten_danh_muc', 'danh mục']);
+    const iDir = idx(['direction', 'loai', 'loại', 'chieu']);
+    const iIcon = idx(['icon', 'bieu_tuong']);
+    const iColor = idx(['color', 'mau', 'màu']);
+    const iOrder = idx(['sort_order', 'order', 'thu_tu']);
+    const iHidden = idx(['is_hidden', 'hidden', 'an']);
+    if (iName < 0) {
+      throw new Error('File CSV thiếu cột "name" (tên danh mục)');
+    }
+    for (const row of parsed.rows) {
+      const name = String(row[iName] || '').trim();
+      if (!name) continue;
+      const parentRaw = iParent >= 0 ? String(row[iParent] || '').trim() : '';
+      rawCats.push({
+        name,
+        parent_name: parentRaw || null,
+        direction: normalizeDirection(iDir >= 0 ? row[iDir] : 'debit'),
+        icon: iIcon >= 0 && String(row[iIcon] || '').trim() ? String(row[iIcon]).trim() : 'tag',
+        color: iColor >= 0 && /^#[0-9a-f]{3,8}$/i.test(String(row[iColor] || '').trim()) ? String(row[iColor]).trim() : '#16a34a',
+        sort_order: iOrder >= 0 ? Math.max(0, Math.round(Number(row[iOrder]) || 0)) : 0,
+        is_hidden: iHidden >= 0 ? /^(1|true|yes|co|có)$/i.test(String(row[iHidden] || '').trim()) : false,
+      });
+    }
+  } else {
+    let data: Partial<CategoriesExportBundle>;
+    if (options.payload && typeof options.payload === 'object') {
+      data = options.payload;
+    } else {
+      try {
+        data = JSON.parse(String(options.content || '{}')) as Partial<CategoriesExportBundle>;
+      } catch {
+        throw new Error('Nội dung JSON không hợp lệ');
+      }
+    }
+    if (!Array.isArray(data.categories)) {
+      throw new Error('File JSON thiếu mảng "categories"');
+    }
+    rawCats = data.categories
+      .filter((c) => c && String(c.name || '').trim())
+      .map((c) => ({
+        name: String(c.name).trim().slice(0, 80),
+        parent_name: c.parent_name != null && String(c.parent_name).trim() ? String(c.parent_name).trim().slice(0, 80) : null,
+        direction: normalizeDirection(c.direction),
+        icon: c.icon && String(c.icon).trim() ? String(c.icon).trim().slice(0, 40) : 'tag',
+        color: c.color && /^#[0-9a-f]{3,8}$/i.test(String(c.color).trim()) ? String(c.color).trim() : '#16a34a',
+        sort_order: Number.isFinite(Number(c.sort_order)) ? Math.max(0, Math.round(Number(c.sort_order))) : 0,
+        is_hidden: Boolean(c.is_hidden),
+      }));
+    rawRules = includeRules && Array.isArray(data.rules) ? data.rules : [];
+    rawBudgets = includeBudgets && Array.isArray(data.budgets) ? data.budgets : [];
+  }
+
+  if (rawCats.length === 0) {
+    throw new Error('Không tìm thấy danh mục hợp lệ nào để nhập');
+  }
+
+  if (mode === 'replace') {
+    await db.batch([
+      db.prepare('UPDATE transactions SET category_id = NULL WHERE category_id IS NOT NULL'),
+      db.prepare('DELETE FROM category_rules'),
+      db.prepare('DELETE FROM category_budgets'),
+      db.prepare('DELETE FROM categories'),
+    ]);
+  }
+
+  let existingCats = await listCategories(db, true);
+  const byId = new Map<number, CategoryRecord>();
+  const byKey = new Map<string, CategoryRecord>();
+  const rootByName = new Map<string, CategoryRecord>();
+
+  const indexCategories = (cats: CategoryRecord[]) => {
+    byId.clear();
+    byKey.clear();
+    rootByName.clear();
+    for (const c of cats) byId.set(c.id, c);
+    for (const c of cats) {
+      const pName = c.parent_id != null ? byId.get(c.parent_id)?.name ?? null : null;
+      byKey.set(normKey(pName, c.name), c);
+      if (c.parent_id === null) rootByName.set(c.name.trim().toLowerCase(), c);
+    }
+  };
+  indexCategories(existingCats);
+
+  let categoriesCreated = 0;
+  let categoriesUpdated = 0;
+
+  // Pass 1: Root categories
+  const rootsToImport = rawCats.filter((c) => !c.parent_name);
+  for (const item of rootsToImport) {
+    const key = normKey(null, item.name);
+    const hit = byKey.get(key);
+    if (hit) {
+      await updateCategory(db, hit.id, {
+        name: item.name,
+        parent_id: null,
+        direction: item.direction,
+        icon: item.icon,
+        color: item.color,
+        sort_order: item.sort_order,
+        is_hidden: item.is_hidden,
+      });
+      categoriesUpdated += 1;
+    } else {
+      const created = await createCategory(db, {
+        parent_id: null,
+        name: item.name,
+        direction: item.direction,
+        icon: item.icon,
+        color: item.color,
+        sort_order: item.sort_order,
+        is_hidden: item.is_hidden,
+      });
+      byId.set(created.id, created);
+      byKey.set(key, created);
+      rootByName.set(created.name.trim().toLowerCase(), created);
+      categoriesCreated += 1;
+    }
+  }
+
+  // Pass 2: Child categories (auto-create missing parent if needed)
+  const childrenToImport = rawCats.filter((c) => Boolean(c.parent_name));
+  for (const item of childrenToImport) {
+    const pName = item.parent_name!.trim();
+    let parent = rootByName.get(pName.toLowerCase());
+    if (!parent) {
+      parent = await createCategory(db, {
+        parent_id: null,
+        name: pName,
+        direction: item.direction,
+        icon: 'folder',
+        color: item.color,
+        sort_order: 0,
+        is_hidden: false,
+      });
+      byId.set(parent.id, parent);
+      byKey.set(normKey(null, parent.name), parent);
+      rootByName.set(parent.name.trim().toLowerCase(), parent);
+      categoriesCreated += 1;
+    }
+
+    const key = normKey(parent.name, item.name);
+    const hit = byKey.get(key);
+    if (hit) {
+      await updateCategory(db, hit.id, {
+        name: item.name,
+        parent_id: parent.id,
+        direction: item.direction,
+        icon: item.icon,
+        color: item.color,
+        sort_order: item.sort_order,
+        is_hidden: item.is_hidden,
+      });
+      categoriesUpdated += 1;
+    } else {
+      const created = await createCategory(db, {
+        parent_id: parent.id,
+        name: item.name,
+        direction: item.direction,
+        icon: item.icon,
+        color: item.color,
+        sort_order: item.sort_order,
+        is_hidden: item.is_hidden,
+      });
+      byId.set(created.id, created);
+      byKey.set(key, created);
+      categoriesCreated += 1;
+    }
+  }
+
+  // Refresh index for rules/budgets mapping
+  existingCats = await listCategories(db, true);
+  indexCategories(existingCats);
+
+  const resolveCatId = (name: string | null | undefined, parentName: string | null | undefined): number | null => {
+    if (!name || !name.trim()) return null;
+    const exact = byKey.get(normKey(parentName, name));
+    if (exact) return exact.id;
+    // Fallback by name only
+    const target = name.trim().toLowerCase();
+    for (const c of existingCats) {
+      if (c.name.trim().toLowerCase() === target) return c.id;
+    }
+    return null;
+  };
+
+  let rulesCreated = 0;
+  let rulesSkipped = 0;
+  if (includeRules && rawRules.length > 0) {
+    const existingRules = await listCategoryRules(db);
+    const ruleSet = new Set(
+      existingRules.map((r) => `${r.category_id}::${r.keyword.trim().toLowerCase()}::${r.direction}`),
+    );
+    for (const r of rawRules) {
+      const keyword = String(r.keyword || '').trim();
+      const catId = resolveCatId(r.category_name, r.category_parent_name);
+      if (!keyword || !catId) {
+        rulesSkipped += 1;
+        continue;
+      }
+      const dir = normalizeDirection(r.direction, 'both');
+      const rKey = `${catId}::${keyword.toLowerCase()}::${dir}`;
+      if (ruleSet.has(rKey)) {
+        rulesSkipped += 1;
+        continue;
+      }
+      await createCategoryRule(db, {
+        category_id: catId,
+        keyword,
+        direction: dir,
+        match_mode: normalizeMatchMode(r.match_mode),
+        priority: Number.isFinite(Number(r.priority)) ? Math.round(Number(r.priority)) : 0,
+        is_active: r.is_active !== false,
+      });
+      ruleSet.add(rKey);
+      rulesCreated += 1;
+    }
+  }
+
+  let budgetsUpserted = 0;
+  if (includeBudgets && rawBudgets.length > 0) {
+    for (const b of rawBudgets) {
+      const monthKey = String(b.month_key || '').trim();
+      if (!/^\d{4}-\d{2}$/.test(monthKey)) continue;
+      const amount = Math.max(0, Math.round(Number(b.amount || 0)));
+      if (!b.category_name) {
+        await upsertCategoryBudget(db, { month_key: monthKey, category_id: null, amount });
+        budgetsUpserted += 1;
+      } else {
+        const catId = resolveCatId(b.category_name, b.category_parent_name);
+        if (!catId) continue;
+        await upsertCategoryBudget(db, { month_key: monthKey, category_id: catId, amount });
+        budgetsUpserted += 1;
+      }
+    }
+  }
+
+  invalidateTransactionCaches(db);
+  return {
+    categories_created: categoriesCreated,
+    categories_updated: categoriesUpdated,
+    rules_created: rulesCreated,
+    rules_skipped: rulesSkipped,
+    budgets_upserted: budgetsUpserted,
+    total_categories: existingCats.length,
+  };
+}
+
