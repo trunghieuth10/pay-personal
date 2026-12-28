@@ -27,6 +27,7 @@ interface PersonalEventsPanelProps {
     ical_name?: string;
     ical_timezone?: string;
     ical_years_ahead?: number;
+    ical_include_imported?: boolean;
     external_ical_configured?: boolean;
     external_ical_url_masked?: string;
     external_ical_last_sync_at?: string;
@@ -73,6 +74,7 @@ export function PersonalEventsPanel({
   const [icalName, setIcalName] = useState(reminderSettings.ical_name || '');
   const [icalTz, setIcalTz] = useState(reminderSettings.ical_timezone || 'Asia/Ho_Chi_Minh');
   const [icalYears, setIcalYears] = useState(String(reminderSettings.ical_years_ahead || 5));
+  const [icalIncludeImported, setIcalIncludeImported] = useState(Boolean(reminderSettings.ical_include_imported));
   const [savingIcalCfg, setSavingIcalCfg] = useState(false);
   const [showExportCfg, setShowExportCfg] = useState(false);
   const [extUrlInput, setExtUrlInput] = useState('');
@@ -353,8 +355,9 @@ export function PersonalEventsPanel({
         events_ical_name: icalName.trim(),
         events_ical_timezone: icalTz,
         events_ical_years_ahead: Math.min(10, Math.max(1, Number(icalYears) || 5)),
+        events_ical_include_imported: icalIncludeImported,
       });
-      notify('Đã lưu cấu hình tên lịch, múi giờ và số năm đồng bộ .ics');
+      notify('Đã lưu cấu hình xuất lịch .ics');
       await onChanged();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lưu cấu hình lịch thất bại', 'error');
@@ -541,6 +544,10 @@ export function PersonalEventsPanel({
             </div>
             <div style={{ fontSize: '11.5px', color: 'var(--ink-secondary)' }}>
               Quy đổi lịch Âm <strong>{icalYears || 5} năm</strong> · Múi giờ <strong>{icalTz}</strong>
+              {' · '}
+              <span style={{ color: icalIncludeImported ? '#b45309' : '#059669' }}>
+                {icalIncludeImported ? 'Xuất cả sự kiện lịch ngoài' : 'Chống trùng 2 chiều'}
+              </span>
             </div>
             {showExportCfg && (
               <div
@@ -592,6 +599,17 @@ export function PersonalEventsPanel({
                     {savingIcalCfg ? '...' : 'Lưu'}
                   </button>
                 </div>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: '11.5px', color: 'var(--ink-secondary)', cursor: 'pointer', marginTop: 2 }}>
+                  <input
+                    type="checkbox"
+                    style={{ marginTop: 2 }}
+                    checked={icalIncludeImported}
+                    onChange={(e) => setIcalIncludeImported(e.target.checked)}
+                  />
+                  <span>
+                    Xuất kèm cả sự kiện đã nhập từ Google / .ics <em>(nên tắt khi đồng bộ 2 chiều cùng 1 tài khoản để không hiện 2 dòng)</em>
+                  </span>
+                </label>
               </div>
             )}
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>

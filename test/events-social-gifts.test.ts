@@ -501,10 +501,45 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
       fetchMock.mockRestore();
     }
 
+    // Create a native Finmark event alongside the imported Google/ICS events
+    await apiReq(env, cookie, '/api/events/items', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Giỗ cụ Bảo',
+        event_type: 'death_anniversary',
+        calendar_type: 'lunar',
+        lunar_day: 18,
+        lunar_month: 11,
+        lunar_year: 2020,
+        recurrence: 'yearly_lunar',
+      }),
+    });
+
+    const token = ov1.reminder_settings.ical_token!;
+    // By default, 2-way sync anti-duplicate excludes imported events from outgoing .ics
+    const defaultFeed = await (
+      await worker.fetch(new Request(`http://localhost/calendar/${encodeURIComponent(token)}.ics`), env)
+    ).text();
+    expect(defaultFeed).toContain('Giỗ cụ Bảo');
+    expect(defaultFeed).not.toContain('Sinh nhật Anh Minh');
+    expect(defaultFeed).not.toContain('Đám cưới bạn Hùng');
+
+    // Enabling events_ical_include_imported exports both native and imported events
+    await apiReq(env, cookie, '/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ events_ical_include_imported: true }),
+    });
+    const fullFeed = await (
+      await worker.fetch(new Request(`http://localhost/calendar/${encodeURIComponent(token)}.ics`), env)
+    ).text();
+    expect(fullFeed).toContain('Giỗ cụ Bảo');
+    expect(fullFeed).toContain('Sinh nhật Anh Minh');
+
     const delRes = await apiReq<{ ok: boolean }>(env, cookie, '/api/events/sync-ics', { method: 'DELETE' });
     expect(delRes.status).toBe(200);
     const ov2 = (await apiReq<{ data: EventsOverviewResponse }>(env, cookie, '/api/events/overview')).body.data;
     expect(ov2.reminder_settings.external_ical_configured).toBe(false);
+    expect(ov2.reminder_settings.ical_include_imported).toBe(true);
   });
 
   it('exports and imports full Hiếu Hỉ bundle (contacts, events, gifts with reply_to chain) and contacts CSV', async () => {

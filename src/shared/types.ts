@@ -519,6 +519,7 @@ export interface AppSettings {
   events_ical_name?: string;
   events_ical_timezone?: string;
   events_ical_years_ahead?: number;
+  events_ical_include_imported?: boolean;
   events_external_ical_url?: string;
   events_external_ical_last_sync_at?: string;
   events_external_ical_last_sync_status?: string;
@@ -1671,6 +1672,7 @@ export interface EventsOverviewResponse {
     ical_name?: string;
     ical_timezone?: string;
     ical_years_ahead?: number;
+    ical_include_imported?: boolean;
     external_ical_configured?: boolean;
     external_ical_url_masked?: string;
     external_ical_last_sync_at?: string;

@@ -111,7 +111,10 @@ export async function handleEventsRoutes(ctx: {
   }
 
   if (path === '/api/events/calendar.ics' && method === 'GET') {
-    const ics = await exportEventsIcs(env.DB, env);
+    const reqUrl = new URL(request.url);
+    const incParam = reqUrl.searchParams.get('include_imported');
+    const includeImported = incParam === '1' || incParam === 'true' ? true : incParam === '0' || incParam === 'false' ? false : undefined;
+    const ics = await exportEventsIcs(env.DB, env, { includeImported });
     return new Response(ics, {
       status: 200,
       headers: {

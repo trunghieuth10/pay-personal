@@ -1440,6 +1440,7 @@ export async function getSettings(
       const raw = map.has('events_ical_years_ahead') ? Number(map.get('events_ical_years_ahead')) : 5;
       return Number.isFinite(raw) ? Math.min(10, Math.max(1, Math.round(raw))) : 5;
     })(),
+    events_ical_include_imported: map.get('events_ical_include_imported') === 'true',
     events_external_ical_url: map.get('events_external_ical_url') || '',
     events_external_ical_last_sync_at: map.get('events_external_ical_last_sync_at') || '',
     events_external_ical_last_sync_status: map.get('events_external_ical_last_sync_status') || '',
@@ -1900,6 +1901,9 @@ export async function updateSettings(
     const n = Number(patch.events_ical_years_ahead);
     const clamped = Number.isFinite(n) ? Math.min(10, Math.max(1, Math.round(n))) : 5;
     entries.push(['events_ical_years_ahead', String(clamped)]);
+  }
+  if (patch.events_ical_include_imported !== undefined) {
+    entries.push(['events_ical_include_imported', patch.events_ical_include_imported ? 'true' : 'false']);
   }
   if (patch.events_external_ical_url !== undefined) {
     entries.push(['events_external_ical_url', String(patch.events_external_ical_url || '').trim().slice(0, 1024)]);

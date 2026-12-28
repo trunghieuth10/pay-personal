@@ -317,6 +317,7 @@ export async function getEventsOverview(
         (settings.shop_name?.trim() ? `${settings.shop_name.trim()} · Giỗ Tết & Sự kiện` : 'Finmark · Giỗ Tết & Sự kiện'),
       ical_timezone: settings.events_ical_timezone || 'Asia/Ho_Chi_Minh',
       ical_years_ahead: settings.events_ical_years_ahead || 5,
+      ical_include_imported: Boolean(settings.events_ical_include_imported),
       external_ical_configured: Boolean(settings.events_external_ical_url?.trim()),
       external_ical_url_masked: maskExternalIcalUrl(settings.events_external_ical_url || ''),
       external_ical_last_sync_at: settings.events_external_ical_last_sync_at || '',
@@ -1441,14 +1442,20 @@ export async function rotateEventsIcalToken(db: D1Database, env?: Env): Promise<
 export async function exportEventsIcs(
   db: D1Database,
   env?: Env,
-  yearsAheadOverride?: number,
+  options?: number | { yearsAhead?: number; includeImported?: boolean },
 ): Promise<string> {
   await ensureSchema(db);
   const [eventsRes, settings] = await Promise.all([
     db.prepare('SELECT * FROM personal_events WHERE is_archived = 0 ORDER BY id ASC').all<Record<string, unknown>>(),
     getSettings(db, env ?? ({} as Env)),
   ]);
-  const events = (eventsRes.results || []).map(mapEventRow);
+  const yearsAheadOverride = typeof options === 'number' ? options : options?.yearsAhead;
+  const includeImported =
+    (typeof options === 'object' && options !== null && options.includeImported !== undefined)
+      ? options.includeImported
+      : Boolean(settings.events_ical_include_imported);
+  const allEvents = (eventsRes.results || []).map(mapEventRow);
+  const events = includeImported ? allEvents : allEvents.filter((e) => !e.external_source);
   const calName =
     settings.events_ical_name?.trim() ||
     (settings.shop_name?.trim()
