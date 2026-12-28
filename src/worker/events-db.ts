@@ -1663,6 +1663,32 @@ export async function clearExternalIcsUrl(db: D1Database, env?: Env): Promise<vo
   );
 }
 
+export async function syncExternalIcsUrlIfDue(
+  db: D1Database,
+  env: Env,
+  nowMs: number = Date.now(),
+  preloadedSettings?: AppSettings,
+): Promise<boolean> {
+  const settings = preloadedSettings ?? (await getSettings(db, env));
+  const rawUrl = (settings.events_external_ical_url || '').trim();
+  if (!rawUrl) return false;
+  const lastRaw = (settings.events_external_ical_last_sync_at || '').trim();
+  if (lastRaw) {
+    const lastMs = Date.parse(lastRaw);
+    // Auto-sync at most once every 60 minutes in cron
+    if (Number.isFinite(lastMs) && nowMs - lastMs < 60 * 60 * 1000) {
+      return false;
+    }
+  }
+  try {
+    await syncExternalIcsUrl(db, env);
+    return true;
+  } catch (err) {
+    console.warn('[finmark] Background external iCal sync failed:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
 export interface ExportedEventContactItem {
   key: string;
   name: string;

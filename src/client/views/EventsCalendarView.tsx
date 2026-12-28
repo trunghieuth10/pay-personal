@@ -351,34 +351,38 @@ export function EventsCalendarView({
           )}
 
           {/* Compact Export / Import Footer Bar */}
-          <div className="card" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--ink-secondary)' }}>
-                Sao lưu &amp; Nhập dữ liệu Hiếu Hỉ
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <a href={api.exportEventsBundleUrl()} className="btn btn-secondary btn-sm" style={{ padding: '5px 9px', fontSize: '12px' }} title="Xuất trọn bộ danh bạ, sự kiện và sổ hiếu hỉ (.json)">
-                  <Download size={13} />
-                  <span>JSON</span>
-                </a>
-                <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm" style={{ padding: '5px 9px', fontSize: '12px' }} title="Xuất giao dịch / mục hiếu hỉ (.csv)">
-                  <Download size={13} />
-                  <span>CSV Hiếu Hỉ</span>
-                </a>
-                <a href={api.exportEventContactsCsvUrl()} className="btn btn-secondary btn-sm" style={{ padding: '5px 9px', fontSize: '12px' }} title="Xuất danh bạ đối ứng (.csv)">
-                  <Download size={13} />
-                  <span>CSV Danh bạ</span>
-                </a>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${dataImportOpen ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ padding: '5px 9px', fontSize: '12px' }}
-                  onClick={() => setDataImportOpen((v) => !v)}
-                >
-                  <Upload size={13} />
-                  <span>Nhập file</span>
-                </button>
-              </div>
+          <div className="card" style={{ padding: '10px 12px', marginBottom: 44, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ink-secondary)' }}>
+              Sao lưu &amp; Nhập dữ liệu Hiếu Hỉ
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))',
+                gap: 6,
+              }}
+            >
+              <a href={api.exportEventsBundleUrl()} className="btn btn-secondary btn-sm" style={{ padding: '6px 8px', fontSize: '12px', justifyContent: 'center', textDecoration: 'none' }} title="Xuất trọn bộ danh bạ, sự kiện và sổ hiếu hỉ (.json)">
+                <Download size={13} />
+                <span>Xuất JSON</span>
+              </a>
+              <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm" style={{ padding: '6px 8px', fontSize: '12px', justifyContent: 'center', textDecoration: 'none' }} title="Xuất giao dịch / mục hiếu hỉ (.csv)">
+                <Download size={13} />
+                <span>CSV Hiếu Hỉ</span>
+              </a>
+              <a href={api.exportEventContactsCsvUrl()} className="btn btn-secondary btn-sm" style={{ padding: '6px 8px', fontSize: '12px', justifyContent: 'center', textDecoration: 'none' }} title="Xuất danh bạ đối ứng (.csv)">
+                <Download size={13} />
+                <span>CSV Danh bạ</span>
+              </a>
+              <button
+                type="button"
+                className={`btn btn-sm ${dataImportOpen ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ padding: '6px 8px', fontSize: '12px', justifyContent: 'center' }}
+                onClick={() => setDataImportOpen((v) => !v)}
+              >
+                <Upload size={13} />
+                <span>Nhập file</span>
+              </button>
             </div>
 
             {dataImportOpen && (

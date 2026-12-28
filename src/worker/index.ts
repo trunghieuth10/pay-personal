@@ -13,7 +13,7 @@ import { handleWebhooksRoutes } from './routes/webhooks';
 import { handleUsersRoutes } from './routes/users';
 import { handleTelegramUsersRoutes } from './routes/telegram-users';
 import { handleEventsRoutes } from './routes/events';
-import { exportEventsIcs, sendPersonalEventReminders } from './events-db';
+import { exportEventsIcs, sendPersonalEventReminders, syncExternalIcsUrlIfDue } from './events-db';
 import {
   getTelegramUserByTelegramId,
   isWebUserBlockedByTelegram,
@@ -2277,24 +2277,32 @@ async function handleApiRequest(
     return stub.fetch(new Request(hubUrl.toString(), request));
   }
 
-  if (method === 'GET' && path === '/api/events/calendar.ics') {
-    const suppliedToken = (url.searchParams.get('token') || '').trim();
+  const publicCalPathMatch = path.match(/^\/calendar\/([a-zA-Z0-9_-]{8,128})\.ics$/);
+  if ((method === 'GET' || method === 'HEAD') && (publicCalPathMatch || path === '/api/events/calendar.ics')) {
+    const suppliedToken = publicCalPathMatch
+      ? publicCalPathMatch[1].trim()
+      : (url.searchParams.get('token') || '').trim();
     if (suppliedToken) {
       const settings = await getSettings(env.DB, env);
       const expectedToken = (settings.events_ical_token || '').trim();
       if (!expectedToken || !(await timingSafeEqualStr(suppliedToken, expectedToken))) {
         return json({ error: 'Token đồng bộ lịch không hợp lệ hoặc đã được làm mới' }, 401);
       }
-      const ics = await exportEventsIcs(env.DB, env);
-      return new Response(ics, {
+      const ics = method === 'HEAD' ? '' : await exportEventsIcs(env.DB, env);
+      return new Response(method === 'HEAD' ? null : ics, {
         status: 200,
         headers: {
           'Content-Type': 'text/calendar; charset=utf-8',
           'Content-Disposition': 'inline; filename="finmark-lich-su-kien.ics"',
-          'Cache-Control': 'public, max-age=1800',
-          ...SECURITY_HEADERS,
+          'Cache-Control': 'public, max-age=900',
+          'Access-Control-Allow-Origin': '*',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Robots-Tag': 'noindex, nofollow',
         },
       });
+    }
+    if (publicCalPathMatch) {
+      return json({ error: 'Token đồng bộ lịch không hợp lệ' }, 401);
     }
   }
 
@@ -6599,6 +6607,7 @@ const worker = {
       if (
         url.pathname.startsWith('/api/') ||
         url.pathname.startsWith('/userapi/') ||
+        url.pathname.startsWith('/calendar/') ||
         url.pathname === '/img' ||
         url.pathname === '/qr.png'
       ) {
@@ -6803,6 +6812,10 @@ const worker = {
       {
         name: 'sendPersonalEventReminders',
         run: async () => sendPersonalEventReminders(env, schedDate, await sharedSettingsPromise),
+      },
+      {
+        name: 'externalIcsCronSync',
+        run: async () => syncExternalIcsUrlIfDue(env.DB, env, schedDate.getTime(), await sharedSettingsPromise),
       },
       {
         name: 'expireDueTelegramQrSessions',

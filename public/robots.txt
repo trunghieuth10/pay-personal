@@ -1,8 +1,15 @@
+User-agent: Google-Calendar-Importer
+Allow: /calendar/
+Allow: /api/events/calendar.ics
+
 User-agent: *
 Allow: /
 Allow: /llms.txt
+Allow: /calendar/
+Allow: /api/events/calendar.ics
 Disallow: /api/
 Disallow: /userapi/
 Disallow: /pay/
 Disallow: /staff/
 Disallow: /mcp
+

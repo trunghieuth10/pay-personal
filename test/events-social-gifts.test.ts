@@ -361,7 +361,13 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
     expect(icsText).toContain('Giỗ Cụ Ngoại');
     expect(icsText).toContain('BEGIN:VALARM');
 
-    // Public token subscription access
+    // Every physical line in the exported .ics must satisfy RFC 5545 <= 75 UTF-8 octets
+    const utf8 = new TextEncoder();
+    for (const physicalLine of icsText.split('\r\n')) {
+      expect(utf8.encode(physicalLine).length).toBeLessThanOrEqual(75);
+    }
+
+    // Public token subscription access (legacy /api/...?token= AND clean /calendar/<token>.ics)
     const tokenRes = await worker.fetch(
       new Request(`http://localhost/api/events/calendar.ics?token=${encodeURIComponent(token)}`),
       env,
@@ -370,12 +376,32 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
     const tokenIcs = await tokenRes.text();
     expect(tokenIcs).toContain('Giỗ Cụ Ngoại');
 
-    // Wrong token rejected
+    const cleanCalRes = await worker.fetch(
+      new Request(`http://localhost/calendar/${encodeURIComponent(token)}.ics`),
+      env,
+    );
+    expect(cleanCalRes.status).toBe(200);
+    expect(cleanCalRes.headers.get('content-type')).toContain('text/calendar');
+    expect(await cleanCalRes.text()).toContain('Giỗ Cụ Ngoại');
+
+    const headCalRes = await worker.fetch(
+      new Request(`http://localhost/calendar/${encodeURIComponent(token)}.ics`, { method: 'HEAD' }),
+      env,
+    );
+    expect(headCalRes.status).toBe(200);
+    expect(headCalRes.headers.get('content-type')).toContain('text/calendar');
+
+    // Wrong token rejected on both routes
     const badRes = await worker.fetch(
       new Request('http://localhost/api/events/calendar.ics?token=wrong-token-value'),
       env,
     );
     expect(badRes.status).toBe(401);
+    const badCleanRes = await worker.fetch(
+      new Request('http://localhost/calendar/wrong-token-value.ics'),
+      env,
+    );
+    expect(badCleanRes.status).toBe(401);
 
     // Rotate token invalidates old token
     const rotateRes = await apiReq<{ data: { token: string } }>(
@@ -389,7 +415,7 @@ describe('Events, Social Gifts (Hiếu Hỉ) & Unbranded Gold Integration', () =
     expect(rotateRes.body.data.token).not.toBe(token);
 
     const oldTokenRes = await worker.fetch(
-      new Request(`http://localhost/api/events/calendar.ics?token=${encodeURIComponent(token)}`),
+      new Request(`http://localhost/calendar/${encodeURIComponent(token)}.ics`),
       env,
     );
     expect(oldTokenRes.status).toBe(401);

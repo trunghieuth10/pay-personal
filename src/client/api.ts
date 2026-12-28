@@ -1299,7 +1299,7 @@ export const api = {
     }),
 
   exportEventsIcsUrl: (token?: string) =>
-    token ? `/api/events/calendar.ics?token=${encodeURIComponent(token)}` : '/api/events/calendar.ics',
+    token ? `/calendar/${encodeURIComponent(token)}.ics` : '/api/events/calendar.ics',
 
   rotateEventsIcalToken: () =>
     requestJson<{ data: { token: string } }>('/api/events/calendar-token/rotate', {

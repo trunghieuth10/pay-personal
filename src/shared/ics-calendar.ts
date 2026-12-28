@@ -371,7 +371,29 @@ export function buildEventsIcsCalendar(
   }
 
   lines.push('END:VCALENDAR');
-  return `${lines.join('\r\n')}\r\n`;
+  const encoder = new TextEncoder();
+  const foldedLines = lines.map((line) => {
+    if (encoder.encode(line).length <= 75) return line;
+    const parts: string[] = [];
+    let cur = '';
+    let curBytes = 0;
+    let limit = 75;
+    for (const ch of line) {
+      const chBytes = encoder.encode(ch).length;
+      if (curBytes + chBytes > limit && cur.length > 0) {
+        parts.push(cur);
+        cur = ch;
+        curBytes = chBytes;
+        limit = 74;
+      } else {
+        cur += ch;
+        curBytes += chBytes;
+      }
+    }
+    if (cur.length > 0) parts.push(cur);
+    return parts.join('\r\n ');
+  });
+  return `${foldedLines.join('\r\n')}\r\n`;
 }
 
 export function buildGoogleCalendarEventUrl(
