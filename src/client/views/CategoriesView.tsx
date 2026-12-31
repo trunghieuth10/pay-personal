@@ -1,21 +1,24 @@
 import { CategoryReportCard } from '../components/CategoryReportCard';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
   BarChart3,
+  Check,
   Download,
   Eye,
   EyeOff,
+  FolderPlus,
   FolderTree,
+  Pencil,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   Upload,
   Wallet,
   Wand2,
-  Pencil,
-  Check,
   X,
 } from 'lucide-react';
 import type {
@@ -35,6 +38,7 @@ import {
 } from '../components/CategoryIcon';
 
 type SubTab = 'categories' | 'rules' | 'budgets' | 'report';
+type DirectionFilter = 'all' | CategoryDirection;
 
 const COLOR_PRESETS = [
   '#16a34a',
@@ -53,6 +57,34 @@ function currentVnMonthKey(): string {
   return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7);
 }
 
+function directionLabel(dir: CategoryDirection): string {
+  if (dir === 'credit') return 'Thu nhập';
+  if (dir === 'both') return 'Thu / Chi';
+  return 'Chi tiêu';
+}
+
+function directionBadgeStyle(dir: CategoryDirection): React.CSSProperties {
+  if (dir === 'credit') {
+    return {
+      background: 'rgba(22, 163, 74, 0.12)',
+      color: '#15803d',
+      border: '1px solid rgba(22, 163, 74, 0.25)',
+    };
+  }
+  if (dir === 'both') {
+    return {
+      background: 'rgba(37, 99, 235, 0.12)',
+      color: '#1d4ed8',
+      border: '1px solid rgba(37, 99, 235, 0.25)',
+    };
+  }
+  return {
+    background: 'rgba(234, 88, 12, 0.12)',
+    color: '#c2410c',
+    border: '1px solid rgba(234, 88, 12, 0.25)',
+  };
+}
+
 interface CategoriesViewProps {
   refreshTrigger: number;
   notify: (msg: string, type?: ToastTone) => void;
@@ -66,8 +98,15 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   const [budgetSummary, setBudgetSummary] = useState<CategoryBudgetSummary | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Category form state
+  // Filter / Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [dirFilter, setDirFilter] = useState<DirectionFilter>('all');
+  const [showHidden, setShowHidden] = useState(true);
+
+  // Category modal state
+  const [catModalOpen, setCatModalOpen] = useState(false);
   const [editingCatId, setEditingCatId] = useState<number | null>(null);
+  const [catLevel, setCatLevel] = useState<'parent' | 'child'>('parent');
   const [catName, setCatName] = useState('');
   const [catParentId, setCatParentId] = useState('');
   const [catDirection, setCatDirection] = useState<CategoryDirection>('debit');
@@ -75,8 +114,11 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   const [catIcon, setCatIcon] = useState('tag');
   const [catHidden, setCatHidden] = useState(false);
   const [catBusy, setCatBusy] = useState(false);
+  const catNameInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Rule form state
+  // Rule modal state
+  const [ruleModalOpen, setRuleModalOpen] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<number | null>(null);
   const [ruleKeyword, setRuleKeyword] = useState('');
   const [ruleCatId, setRuleCatId] = useState('');
   const [ruleMode, setRuleMode] = useState<CategoryRuleMatchMode>('priority');
@@ -90,7 +132,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   const [catBudgetInput, setCatBudgetInput] = useState('');
   const [budgetBusy, setBudgetBusy] = useState(false);
 
-  // Import/Export state
+  // Import modal state
   const [importOpen, setImportOpen] = useState(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [importIncludeRules, setImportIncludeRules] = useState(true);
@@ -140,6 +182,27 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     if (tab === 'budgets') void loadBudgets();
   }, [tab, loadBudgets, refreshTrigger]);
 
+  // Close active modal on Escape
+  useEffect(() => {
+    if (!catModalOpen && !ruleModalOpen && !importOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (catModalOpen && !catBusy) setCatModalOpen(false);
+      else if (ruleModalOpen && !ruleBusy) setRuleModalOpen(false);
+      else if (importOpen && !importing) setImportOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [catModalOpen, catBusy, ruleModalOpen, ruleBusy, importOpen, importing]);
+
+  // Auto-focus category name input when popup opens
+  useEffect(() => {
+    if (catModalOpen) {
+      const t = window.setTimeout(() => catNameInputRef.current?.focus(), 40);
+      return () => window.clearTimeout(t);
+    }
+  }, [catModalOpen]);
+
   const parents = useMemo(
     () => categories.filter((c) => c.parent_id === null).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id),
     [categories],
@@ -160,14 +223,97 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     return map;
   }, [categories]);
 
-  const resetCatForm = () => {
+  const hiddenCount = useMemo(() => categories.filter((c) => c.is_hidden).length, [categories]);
+  const totalChildrenCount = useMemo(() => categories.filter((c) => c.parent_id !== null).length, [categories]);
+
+  const filteredTree = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return parents
+      .map((parent) => {
+        const allKids = childrenByParent.get(parent.id) || [];
+        const visibleKids = allKids.filter((ch) => {
+          if (!showHidden && ch.is_hidden) return false;
+          if (dirFilter !== 'all' && ch.direction !== dirFilter) return false;
+          if (q && !ch.name.toLowerCase().includes(q) && !parent.name.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        const parentMatchesHidden = showHidden || !parent.is_hidden;
+        const parentMatchesDir = dirFilter === 'all' || parent.direction === dirFilter;
+        const parentMatchesQuery = !q || parent.name.toLowerCase().includes(q);
+        const parentDirectlyMatches = parentMatchesHidden && parentMatchesDir && parentMatchesQuery;
+
+        if (!parentDirectlyMatches && visibleKids.length === 0) return null;
+        return {
+          parent,
+          kids: visibleKids,
+          totalKids: allKids.length,
+        };
+      })
+      .filter((item): item is { parent: CategoryRecord; kids: CategoryRecord[]; totalKids: number } => item !== null);
+  }, [parents, childrenByParent, searchQuery, dirFilter, showHidden]);
+
+  const editingCatHasChildren = editingCatId != null && (childrenByParent.get(editingCatId)?.length || 0) > 0;
+  const selectedParentObj = useMemo(
+    () => (catParentId ? parents.find((p) => String(p.id) === catParentId) || null : null),
+    [parents, catParentId],
+  );
+
+  // Open popups
+  const openCreateCategoryModal = (presetParent?: CategoryRecord) => {
     setEditingCatId(null);
     setCatName('');
-    setCatParentId('');
-    setCatDirection('debit');
-    setCatColor('#16a34a');
-    setCatIcon('tag');
+    if (presetParent) {
+      setCatLevel('child');
+      setCatParentId(String(presetParent.id));
+      setCatDirection(presetParent.direction);
+      setCatColor(presetParent.color || '#16a34a');
+      setCatIcon('tag');
+    } else {
+      setCatLevel('parent');
+      setCatParentId('');
+      setCatDirection(dirFilter !== 'all' ? dirFilter : 'debit');
+      setCatColor('#16a34a');
+      setCatIcon('folder');
+    }
     setCatHidden(false);
+    setCatModalOpen(true);
+  };
+
+  const openEditCategoryModal = (cat: CategoryRecord) => {
+    setEditingCatId(cat.id);
+    setCatName(cat.name);
+    if (cat.parent_id !== null) {
+      setCatLevel('child');
+      setCatParentId(String(cat.parent_id));
+    } else {
+      setCatLevel('parent');
+      setCatParentId('');
+    }
+    setCatDirection(cat.direction);
+    setCatColor(cat.color || '#16a34a');
+    setCatIcon(resolveCategoryIconId(cat.icon, cat.name));
+    setCatHidden(cat.is_hidden);
+    setCatModalOpen(true);
+  };
+
+  const openCreateRuleModal = () => {
+    setEditingRuleId(null);
+    setRuleKeyword('');
+    const firstChild = categories.find((c) => c.parent_id !== null) || categories[0];
+    setRuleCatId(firstChild ? String(firstChild.id) : '');
+    setRuleMode('priority');
+    setRuleDir('both');
+    setRuleModalOpen(true);
+  };
+
+  const openEditRuleModal = (r: CategoryRuleRecord) => {
+    setEditingRuleId(r.id);
+    setRuleKeyword(r.keyword);
+    setRuleCatId(String(r.category_id));
+    setRuleMode(r.match_mode);
+    setRuleDir(r.direction);
+    setRuleModalOpen(true);
   };
 
   const handleSeedDefaults = async () => {
@@ -185,12 +331,20 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
 
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catName.trim()) return;
+    const trimmedName = catName.trim();
+    if (!trimmedName) {
+      notify('Vui lòng nhập tên danh mục', 'error');
+      return;
+    }
+    if (catLevel === 'child' && !catParentId) {
+      notify('Vui lòng chọn nhóm cha cho danh mục con', 'error');
+      return;
+    }
     setCatBusy(true);
     try {
       const payload = {
-        name: catName.trim(),
-        parent_id: catParentId ? Number(catParentId) : null,
+        name: trimmedName,
+        parent_id: catLevel === 'child' && catParentId ? Number(catParentId) : null,
         direction: catDirection,
         icon: catIcon,
         color: catColor,
@@ -198,12 +352,13 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
       };
       if (editingCatId) {
         await api.updateCategory(editingCatId, payload);
-        notify('Đã cập nhật danh mục');
+        notify(`Đã cập nhật danh mục "${trimmedName}"`);
       } else {
         await api.createCategory(payload);
-        notify('Đã tạo danh mục mới');
+        notify(`Đã thêm danh mục "${trimmedName}"`);
       }
-      resetCatForm();
+      setCatModalOpen(false);
+      setEditingCatId(null);
       await loadCore();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi lưu danh mục', 'error');
@@ -229,6 +384,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   const handleToggleHidden = async (cat: CategoryRecord) => {
     try {
       await api.updateCategory(cat.id, { is_hidden: !cat.is_hidden });
+      notify(cat.is_hidden ? `Đã hiện danh mục "${cat.name}"` : `Đã ẩn danh mục "${cat.name}"`);
       await loadCore();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái ẩn', 'error');
@@ -236,32 +392,57 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   };
 
   const handleDeleteCategory = async (cat: CategoryRecord) => {
+    const childCount = childrenByParent.get(cat.id)?.length || 0;
+    const txCount = cat.tx_count || 0;
+    const extraParts: string[] = [];
+    if (childCount > 0) extraParts.push(`${childCount} danh mục con sẽ tách thành nhóm cấp 1`);
+    if (txCount > 0) extraParts.push(`${txCount} giao dịch đang gắn sẽ trở thành chưa phân loại`);
+    const confirmMsg =
+      extraParts.length > 0
+        ? `Xóa danh mục "${cat.name}"?\nLưu ý: ${extraParts.join('; ')}.`
+        : `Xóa danh mục "${cat.name}"?`;
+    if (!window.confirm(confirmMsg)) return;
+
     try {
       await api.deleteCategory(cat.id);
       notify(`Đã xóa danh mục "${cat.name}"`);
-      if (editingCatId === cat.id) resetCatForm();
+      if (editingCatId === cat.id) {
+        setCatModalOpen(false);
+        setEditingCatId(null);
+      }
       await loadCore();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Không xóa được danh mục', 'error');
     }
   };
 
-  const handleCreateRule = async (e: React.FormEvent) => {
+  const handleSaveRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ruleKeyword.trim() || !ruleCatId) return;
+    if (!ruleKeyword.trim() || !ruleCatId) {
+      notify('Vui lòng nhập từ khóa và chọn danh mục đích', 'error');
+      return;
+    }
     setRuleBusy(true);
     try {
-      await api.createCategoryRule({
+      const payload = {
         keyword: ruleKeyword.trim(),
         category_id: Number(ruleCatId),
         direction: ruleDir,
         match_mode: ruleMode,
-      });
+      };
+      if (editingRuleId) {
+        await api.updateCategoryRule(editingRuleId, payload);
+        notify('Đã cập nhật quy tắc phân loại');
+      } else {
+        await api.createCategoryRule(payload);
+        notify('Đã thêm quy tắc phân loại tự động');
+      }
+      setRuleModalOpen(false);
+      setEditingRuleId(null);
       setRuleKeyword('');
-      notify('Đã thêm quy tắc phân loại tự động');
       await loadCore();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Không tạo được quy tắc', 'error');
+      notify(err instanceof Error ? err.message : 'Không lưu được quy tắc', 'error');
     } finally {
       setRuleBusy(false);
     }
@@ -353,8 +534,14 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
     }
   };
 
+  const availableParentsForEdit = useMemo(
+    () => parents.filter((p) => p.id !== editingCatId),
+    [parents, editingCatId],
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Header & Tabs */}
       <div className="panel" style={{ padding: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
           <div>
@@ -363,12 +550,33 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
               <span>Danh mục, Quy tắc &amp; Ngân sách</span>
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: 12.5, color: 'var(--text-muted)' }}>
-              Phân cấp nhóm thu chi, tự động gắn danh mục theo từ khóa và theo dõi hạn mức chi tiêu theo tháng.
+              Phân cấp nhóm thu chi 2 cấp, tự động gắn danh mục theo từ khóa và theo dõi hạn mức theo tháng.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            {tab === 'categories' && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => openCreateCategoryModal()}
+              >
+                <Plus size={14} />
+                <span>Thêm danh mục</span>
+              </button>
+            )}
+            {tab === 'rules' && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={categories.length === 0}
+                onClick={openCreateRuleModal}
+              >
+                <Plus size={14} />
+                <span>Thêm quy tắc</span>
+              </button>
+            )}
             {categories.length === 0 && !loading && (
-              <button type="button" className="btn btn-primary btn-sm" disabled={catBusy} onClick={() => void handleSeedDefaults()}>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={catBusy} onClick={() => void handleSeedDefaults()}>
                 <Sparkles size={14} />
                 <span>Khởi tạo mẫu</span>
               </button>
@@ -391,79 +599,14 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
             </a>
             <button
               type="button"
-              className={`btn btn-sm ${importOpen ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setImportOpen((v) => !v)}
+              className="btn btn-secondary btn-sm"
+              onClick={() => setImportOpen(true)}
             >
               <Upload size={13} />
               <span>Nhập</span>
             </button>
           </div>
         </div>
-
-        {importOpen && (
-          <div
-            style={{
-              marginTop: 12,
-              padding: 12,
-              borderRadius: 10,
-              background: 'var(--surface-elevated)',
-              border: '1px solid var(--border-subtle)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <strong style={{ fontSize: 13 }}>Nhập danh mục từ file JSON / CSV</strong>
-              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                Cũng được tự động sao lưu đầy đủ trong <em>Cài đặt → Sao lưu &amp; Khôi phục</em>.
-              </span>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontSize: 12.5 }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <span>Chế độ:</span>
-                <select
-                  className="select"
-                  style={{ padding: '4px 8px', fontSize: 12.5 }}
-                  value={importMode}
-                  onChange={(e) => setImportMode(e.target.value === 'replace' ? 'replace' : 'merge')}
-                >
-                  <option value="merge">Gộp (giữ dữ liệu cũ, chống trùng)</option>
-                  <option value="replace">Thay thế toàn bộ</option>
-                </select>
-              </label>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                <input type="checkbox" checked={importIncludeRules} onChange={(e) => setImportIncludeRules(e.target.checked)} />
-                <span>Kèm quy tắc (JSON)</span>
-              </label>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                <input type="checkbox" checked={importIncludeBudgets} onChange={(e) => setImportIncludeBudgets(e.target.checked)} />
-                <span>Kèm ngân sách (JSON)</span>
-              </label>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <input
-                ref={importFileRef}
-                type="file"
-                accept=".json,.csv,application/json,text/csv"
-                style={{ display: 'none' }}
-                onChange={(e) => void handleImportCategoriesFile(e)}
-              />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                disabled={importing}
-                onClick={() => importFileRef.current?.click()}
-              >
-                <Upload size={13} />
-                <span>{importing ? 'Đang nhập...' : 'Chọn file .json hoặc .csv'}</span>
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setImportOpen(false)}>
-                Đóng
-              </button>
-            </div>
-          </div>
-        )}
 
         <div className="finance-hub-tabs" style={{ marginTop: 14 }} role="tablist" aria-label="Quản lý danh mục">
           <button type="button" role="tab" aria-selected={tab === 'categories'} className={tab === 'categories' ? 'is-active' : ''} onClick={() => setTab('categories')}>
@@ -485,136 +628,146 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
         </div>
       </div>
 
+      {/* TAB 1: CATEGORIES */}
       {tab === 'categories' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <form className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }} onSubmit={(e) => void handleSaveCategory(e)}>
-            <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-              {editingCatId ? 'Sửa danh mục' : 'Tạo nhóm hoặc danh mục con'}
-            </div>
-            <div className="form-grid">
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Tên danh mục</span>
-                <input className="input" placeholder="VD: Ăn uống, Chợ & siêu thị..." value={catName} onChange={(e) => setCatName(e.target.value)} required />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Nhóm cha</span>
-                <select
-                  className="select"
-                  value={catParentId}
-                  disabled={editingCatId != null && (childrenByParent.get(editingCatId)?.length || 0) > 0}
-                  onChange={(e) => setCatParentId(e.target.value)}
-                >
-                  <option value="">— Là nhóm cha (cấp 1) —</option>
-                  {parents.filter((p) => p.id !== editingCatId).map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Loại dòng tiền</span>
-                <select className="select" value={catDirection} onChange={(e) => setCatDirection(e.target.value as CategoryDirection)}>
-                  <option value="debit">Chi tiêu (Tiền ra)</option>
-                  <option value="credit">Thu nhập (Tiền vào)</option>
-                  <option value="both">Cả hai chiều</option>
-                </select>
-              </label>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Màu:</span>
-                {COLOR_PRESETS.map((c) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {categories.length > 0 && (
+            <div
+              className="panel"
+              style={{
+                padding: '10px 14px',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 220px', minWidth: 180, position: 'relative' }}>
+                <Search size={14} style={{ position: 'absolute', left: 10, color: 'var(--text-muted)', pointerEvents: 'none' }} />
+                <input
+                  className="input"
+                  style={{ paddingLeft: 30, paddingRight: searchQuery ? 28 : 10, width: '100%' }}
+                  placeholder="Tìm nhanh nhóm hoặc danh mục con..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
                   <button
-                    key={c}
                     type="button"
-                    aria-label={`Chọn màu ${c}`}
-                    onClick={() => setCatColor(c)}
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    onClick={() => setSearchQuery('')}
                     style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      border: catColor === c ? '2px solid var(--ink-primary, #0f172a)' : '1px solid rgba(148,163,184,0.4)',
-                      background: c,
+                      position: 'absolute',
+                      right: 6,
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-muted)',
                       cursor: 'pointer',
+                      padding: 4,
+                      display: 'inline-flex',
                     }}
-                  />
-                ))}
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 8, fontSize: 12, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={catHidden} onChange={(e) => setCatHidden(e.target.checked)} />
-                  <span>Ẩn khi chọn danh mục mới</span>
-                </label>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {editingCatId && (
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={resetCatForm}>
-                    <X size={14} /> Hủy
+                  >
+                    <X size={13} />
                   </button>
                 )}
-                <button type="submit" className="btn btn-primary btn-sm" disabled={catBusy}>
-                  {editingCatId ? <Check size={14} /> : <Plus size={14} />}
-                  <span>{editingCatId ? 'Lưu thay đổi' : 'Thêm danh mục'}</span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {(
+                  [
+                    ['all', 'Tất cả'],
+                    ['debit', 'Chi tiêu'],
+                    ['credit', 'Thu nhập'],
+                    ['both', 'Thu/Chi'],
+                  ] as Array<[DirectionFilter, string]>
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn btn-sm ${dirFilter === val ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => setDirFilter(val)}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {hiddenCount > 0 && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showHidden ? 'btn-secondary' : 'btn-ghost'}`}
+                    onClick={() => setShowHidden((v) => !v)}
+                    title="Ẩn/hiện các danh mục đang bị ẩn trong danh sách quản lý"
+                  >
+                    {showHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+                    <span>Mục ẩn ({hiddenCount})</span>
+                  </button>
+                )}
+              </div>
+
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                {parents.length} nhóm cha · {totalChildrenCount} mục con
+              </div>
+            </div>
+          )}
+
+          {categories.length === 0 && !loading && (
+            <div
+              className="panel"
+              style={{
+                padding: 28,
+                textAlign: 'center',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <FolderTree size={32} style={{ color: 'var(--text-muted)', opacity: 0.7 }} />
+              <div style={{ fontWeight: 600, fontSize: 14.5 }}>Chưa có danh mục thu chi nào</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', maxWidth: 420 }}>
+                Bắt đầu nhanh bằng bộ danh mục mẫu (Ăn uống, Hóa đơn, Thu nhập...) hoặc tự tạo nhóm danh mục riêng của bạn.
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', marginTop: 4 }}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreateCategoryModal()}>
+                  <Plus size={14} />
+                  <span>Thêm danh mục đầu tiên</span>
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={catBusy} onClick={() => void handleSeedDefaults()}>
+                  <Sparkles size={14} />
+                  <span>Khởi tạo bộ danh mục mẫu</span>
                 </button>
               </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Biểu tượng (Icon):{' '}
-                <strong style={{ color: 'var(--ink-primary)' }}>
-                  {CATEGORY_ICON_OPTIONS.find((opt) => opt.id === catIcon)?.label || 'Nhãn chung'}
-                </strong>
-              </span>
+          )}
+
+          {categories.length > 0 && filteredTree.length === 0 && (
+            <div className="panel" style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
+              Không tìm thấy danh mục nào khớp với bộ lọc hiện tại.
+            </div>
+          )}
+
+          {filteredTree.map(({ parent, kids }) => {
+            const pIdx = parents.findIndex((p) => p.id === parent.id);
+            const allKidsOfParent = childrenByParent.get(parent.id) || [];
+            return (
               <div
-                role="radiogroup"
-                aria-label="Chọn biểu tượng danh mục"
+                key={parent.id}
+                className="panel"
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(36px, 1fr))',
-                  gap: 6,
+                  padding: 14,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  opacity: parent.is_hidden ? 0.72 : 1,
                 }}
               >
-                {CATEGORY_ICON_OPTIONS.map((opt) => {
-                  const active = catIcon === opt.id;
-                  const OptIcon = opt.Icon;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      aria-label={opt.label}
-                      title={opt.label}
-                      onClick={() => setCatIcon(opt.id)}
-                      style={{
-                        height: 36,
-                        borderRadius: 9,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                        border: active ? `2px solid ${catColor}` : '1px solid var(--border, rgba(148,163,184,0.35))',
-                        background: active ? `${catColor}1f` : 'var(--bg-subtle, rgba(148,163,184,0.06))',
-                        color: active ? catColor : 'var(--ink-secondary, #475569)',
-                        transition: 'border-color 0.12s, background 0.12s',
-                      }}
-                    >
-                      <OptIcon size={16} aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </form>
-
-          {parents.map((parent, pIdx) => {
-            const kids = childrenByParent.get(parent.id) || [];
-            return (
-              <div key={parent.id} className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                     <span
                       style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 8,
+                        width: 32,
+                        height: 32,
+                        borderRadius: 9,
                         background: `${parent.color}1f`,
                         border: `1px solid ${parent.color}40`,
                         display: 'inline-flex',
@@ -623,94 +776,203 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
                         flexShrink: 0,
                       }}
                     >
-                      <CategoryIcon name={parent.icon} categoryName={parent.name} size={15} color={parent.color} />
+                      <CategoryIcon name={parent.icon} categoryName={parent.name} size={16} color={parent.color} />
                     </span>
-                    <strong style={{ fontSize: 14 }}>{parent.name}</strong>
-                    <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                      {parent.direction === 'credit' ? 'Thu' : parent.direction === 'both' ? 'Thu/Chi' : 'Chi'} · {parent.tx_count || 0} GD
-                    </span>
-                    {parent.is_hidden && <span style={{ fontSize: 11, color: '#ea580c' }}>(Đang ẩn)</span>}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 14.5 }}>{parent.name}</strong>
+                        <span
+                          style={{
+                            ...directionBadgeStyle(parent.direction),
+                            fontSize: 11,
+                            fontWeight: 600,
+                            padding: '1px 7px',
+                            borderRadius: 99,
+                          }}
+                        >
+                          {directionLabel(parent.direction)}
+                        </span>
+                        {parent.is_hidden && (
+                          <span style={{ fontSize: 11, color: '#ea580c', fontWeight: 500 }}>(Đang ẩn)</span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {allKidsOfParent.length} danh mục con · {parent.tx_count || 0} giao dịch
+                      </span>
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={pIdx === 0} title="Lên" onClick={() => void handleMoveSibling(parents, pIdx, -1)}><ArrowUp size={13} /></button>
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={pIdx === parents.length - 1} title="Xuống" onClick={() => void handleMoveSibling(parents, pIdx, 1)}><ArrowDown size={13} /></button>
+
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      title={`Thêm danh mục con vào "${parent.name}"`}
+                      onClick={() => openCreateCategoryModal(parent)}
+                    >
+                      <FolderPlus size={13} />
+                      <span>Thêm con</span>
+                    </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      title="Sửa"
-                      onClick={() => {
-                        setEditingCatId(parent.id);
-                        setCatName(parent.name);
-                        setCatParentId('');
-                        setCatDirection(parent.direction);
-                        setCatColor(parent.color);
-                        setCatIcon(resolveCategoryIconId(parent.icon, parent.name));
-                        setCatHidden(parent.is_hidden);
-                      }}
+                      disabled={pIdx <= 0}
+                      title="Di chuyển lên"
+                      aria-label="Di chuyển nhóm lên"
+                      onClick={() => void handleMoveSibling(parents, pIdx, -1)}
+                    >
+                      <ArrowUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={pIdx < 0 || pIdx >= parents.length - 1}
+                      title="Di chuyển xuống"
+                      aria-label="Di chuyển nhóm xuống"
+                      onClick={() => void handleMoveSibling(parents, pIdx, 1)}
+                    >
+                      <ArrowDown size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Sửa nhóm danh mục"
+                      aria-label={`Sửa ${parent.name}`}
+                      onClick={() => openEditCategoryModal(parent)}
                     >
                       <Pencil size={13} />
                     </button>
-                    <button type="button" className="btn btn-ghost btn-sm" title="Ẩn/hiện" onClick={() => void handleToggleHidden(parent)}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title={parent.is_hidden ? 'Hiện lại danh mục' : 'Ẩn danh mục'}
+                      aria-label={parent.is_hidden ? `Hiện ${parent.name}` : `Ẩn ${parent.name}`}
+                      onClick={() => void handleToggleHidden(parent)}
+                    >
                       {parent.is_hidden ? <Eye size={13} /> : <EyeOff size={13} />}
                     </button>
-                    <button type="button" className="btn btn-ghost btn-sm" title="Xóa" onClick={() => void handleDeleteCategory(parent)}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Xóa nhóm danh mục"
+                      aria-label={`Xóa ${parent.name}`}
+                      onClick={() => void handleDeleteCategory(parent)}
+                    >
                       <Trash2 size={13} />
                     </button>
                   </div>
                 </div>
-                {kids.length > 0 && (
+
+                {kids.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 14, borderLeft: `2px solid ${parent.color}40` }}>
-                    {kids.map((ch, cIdx) => (
-                      <div key={ch.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 8px', borderRadius: 8, background: 'var(--bg-subtle, rgba(148,163,184,0.08))' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span
-                            style={{
-                              width: 24,
-                              height: 24,
-                              borderRadius: 7,
-                              background: `${ch.color}1a`,
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <CategoryIcon name={ch.icon} categoryName={ch.name} size={13} color={ch.color} />
-                          </span>
-                          <span style={{ fontSize: 13 }}>{ch.name}</span>
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{ch.tx_count || 0} GD</span>
-                          {ch.is_hidden && <span style={{ fontSize: 11, color: '#ea580c' }}>(Ẩn)</span>}
+                    {kids.map((ch) => {
+                      const cIdx = allKidsOfParent.findIndex((item) => item.id === ch.id);
+                      return (
+                        <div
+                          key={ch.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                            padding: '7px 10px',
+                            borderRadius: 9,
+                            background: 'var(--bg-subtle, rgba(148,163,184,0.08))',
+                            opacity: ch.is_hidden ? 0.68 : 1,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <span
+                              style={{
+                                width: 26,
+                                height: 26,
+                                borderRadius: 7,
+                                background: `${ch.color}1a`,
+                                border: `1px solid ${ch.color}33`,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <CategoryIcon name={ch.icon} categoryName={ch.name} size={14} color={ch.color} />
+                            </span>
+                            <span style={{ fontSize: 13.5, fontWeight: 500 }}>{ch.name}</span>
+                            {ch.direction !== parent.direction && (
+                              <span
+                                style={{
+                                  ...directionBadgeStyle(ch.direction),
+                                  fontSize: 10.5,
+                                  padding: '1px 6px',
+                                  borderRadius: 99,
+                                }}
+                              >
+                                {directionLabel(ch.direction)}
+                              </span>
+                            )}
+                            <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{ch.tx_count || 0} GD</span>
+                            {ch.is_hidden && <span style={{ fontSize: 11, color: '#ea580c' }}>(Ẩn)</span>}
+                          </div>
+                          <div style={{ display: 'flex', gap: 2 }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              title="Di chuyển lên"
+                              aria-label="Di chuyển lên"
+                              disabled={cIdx <= 0}
+                              onClick={() => void handleMoveSibling(allKidsOfParent, cIdx, -1)}
+                            >
+                              <ArrowUp size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              title="Di chuyển xuống"
+                              aria-label="Di chuyển xuống"
+                              disabled={cIdx < 0 || cIdx >= allKidsOfParent.length - 1}
+                              onClick={() => void handleMoveSibling(allKidsOfParent, cIdx, 1)}
+                            >
+                              <ArrowDown size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              title="Sửa danh mục"
+                              aria-label={`Sửa ${ch.name}`}
+                              onClick={() => openEditCategoryModal(ch)}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              title={ch.is_hidden ? 'Hiện danh mục' : 'Ẩn danh mục'}
+                              aria-label={ch.is_hidden ? 'Hiện danh mục' : 'Ẩn danh mục'}
+                              onClick={() => void handleToggleHidden(ch)}
+                            >
+                              {ch.is_hidden ? <Eye size={12} /> : <EyeOff size={12} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              title="Xóa danh mục"
+                              aria-label={`Xóa ${ch.name}`}
+                              onClick={() => void handleDeleteCategory(ch)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 2 }}>
-                          <button type="button" className="btn btn-ghost btn-sm" title="Lên" aria-label="Di chuyển lên" disabled={cIdx === 0} onClick={() => void handleMoveSibling(kids, cIdx, -1)}><ArrowUp size={12} /></button>
-                          <button type="button" className="btn btn-ghost btn-sm" title="Xuống" aria-label="Di chuyển xuống" disabled={cIdx === kids.length - 1} onClick={() => void handleMoveSibling(kids, cIdx, 1)}><ArrowDown size={12} /></button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            title="Sửa"
-                            aria-label="Sửa danh mục"
-                            onClick={() => {
-                              setEditingCatId(ch.id);
-                              setCatName(ch.name);
-                              setCatParentId(String(parent.id));
-                              setCatDirection(ch.direction);
-                              setCatColor(ch.color);
-                              setCatIcon(resolveCategoryIconId(ch.icon, ch.name));
-                              setCatHidden(ch.is_hidden);
-                            }}
-                          >
-                            <Pencil size={12} />
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" title="Ẩn/hiện" aria-label={ch.is_hidden ? 'Hiện danh mục' : 'Ẩn danh mục'} onClick={() => void handleToggleHidden(ch)}>
-                            {ch.is_hidden ? <Eye size={12} /> : <EyeOff size={12} />}
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" title="Xóa" aria-label="Xóa danh mục" onClick={() => void handleDeleteCategory(ch)}>
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
+                ) : (
+                  !searchQuery &&
+                  dirFilter === 'all' && (
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', paddingLeft: 14, borderLeft: `2px solid ${parent.color}25` }}>
+                      Chưa có danh mục con — bấm <strong>Thêm con</strong> để phân loại chi tiết hơn.
+                    </div>
+                  )
                 )}
               </div>
             );
@@ -718,83 +980,95 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
         </div>
       )}
 
+      {/* TAB 2: RULES */}
       {tab === 'rules' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <form className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }} onSubmit={(e) => void handleCreateRule(e)}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <strong style={{ fontSize: 13.5 }}>Thêm quy tắc phân loại tự động</strong>
-              <button type="button" className="btn btn-secondary btn-sm" disabled={applyingRules || rules.length === 0} onClick={() => void handleApplyRules()}>
+          <div className="panel" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <strong style={{ fontSize: 13.5 }}>Quy tắc tự động phân loại giao dịch</strong>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                Khi nội dung chuyển khoản chứa cụm từ khớp, hệ thống tự động gắn danh mục tương ứng.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={applyingRules || rules.length === 0}
+                onClick={() => void handleApplyRules()}
+              >
                 <Wand2 size={13} />
                 <span>{applyingRules ? 'Đang áp dụng...' : 'Áp dụng cho GD chưa phân loại'}</span>
               </button>
-            </div>
-            <div className="form-grid">
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Cụm từ khớp</span>
-                <input className="input" placeholder="VD: Highlands, Grab, Shopee..." value={ruleKeyword} onChange={(e) => setRuleKeyword(e.target.value)} required />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Chế độ</span>
-                <select className="select" value={ruleMode} onChange={(e) => setRuleMode(e.target.value as CategoryRuleMatchMode)}>
-                  <option value="priority">Quy tắc ưu tiên</option>
-                  <option value="fallback">Dự phòng</option>
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Chiều giao dịch</span>
-                <select className="select" value={ruleDir} onChange={(e) => setRuleDir(e.target.value as CategoryDirection)}>
-                  <option value="both">Cả hai</option>
-                  <option value="debit">Tiền ra</option>
-                  <option value="credit">Tiền vào</option>
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span style={{ color: 'var(--text-muted)' }}>Danh mục đích</span>
-                <select className="select" value={ruleCatId} onChange={(e) => setRuleCatId(e.target.value)} required>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.parent_id ? `↳ ${c.name}` : c.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={ruleBusy || !ruleCatId}>
-                <Plus size={14} /> Lưu quy tắc
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={categories.length === 0}
+                onClick={openCreateRuleModal}
+              >
+                <Plus size={14} />
+                <span>Thêm quy tắc</span>
               </button>
             </div>
-          </form>
+          </div>
 
           <div className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
             {rules.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>Chưa có quy tắc nào. Hãy tạo từ khóa để tự động gắn danh mục khi có giao dịch mới.</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', textAlign: 'center', padding: '12px 0' }}>
+                Chưa có quy tắc nào. Bấm <strong>Thêm quy tắc</strong> để tự động gắn danh mục khi có giao dịch mới.
+              </div>
             ) : (
               rules.map((r) => (
-                <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-subtle, rgba(148,163,184,0.08))' }}>
+                <div
+                  key={r.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'var(--bg-subtle, rgba(148,163,184,0.08))',
+                  }}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>"{r.keyword}"</span>
                     <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>→</span>
                     <span style={{ fontSize: 12.5, color: r.category_color || 'inherit', fontWeight: 600 }}>{r.category_name}</span>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>({r.match_mode === 'priority' ? 'Ưu tiên' : 'Dự phòng'} · {r.direction === 'debit' ? 'Chi' : r.direction === 'credit' ? 'Thu' : 'Thu/Chi'})</span>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      ({r.match_mode === 'priority' ? 'Ưu tiên' : 'Dự phòng'} · {r.direction === 'debit' ? 'Chi' : r.direction === 'credit' ? 'Thu' : 'Thu/Chi'})
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    title="Xóa quy tắc"
-                    aria-label="Xóa quy tắc"
-                    onClick={() =>
-                      void api
-                        .deleteCategoryRule(r.id)
-                        .then(() => {
-                          notify('Đã xóa quy tắc');
-                          return loadCore();
-                        })
-                        .catch((err) => notify(err instanceof Error ? err.message : 'Không xóa được quy tắc', 'error'))
-                    }
-                  >
-                    <Trash2 size={13} />
-                  </button>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Sửa quy tắc"
+                      aria-label="Sửa quy tắc"
+                      onClick={() => openEditRuleModal(r)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Xóa quy tắc"
+                      aria-label="Xóa quy tắc"
+                      onClick={() => {
+                        if (!window.confirm(`Xóa quy tắc "${r.keyword}"?`)) return;
+                        void api
+                          .deleteCategoryRule(r.id)
+                          .then(() => {
+                            notify('Đã xóa quy tắc');
+                            return loadCore();
+                          })
+                          .catch((err) => notify(err instanceof Error ? err.message : 'Không xóa được quy tắc', 'error'));
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -802,6 +1076,7 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
         </div>
       )}
 
+      {/* TAB 3: BUDGETS */}
       {tab === 'budgets' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -910,9 +1185,523 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
         </div>
       )}
 
+      {/* TAB 4: REPORT */}
       {tab === 'report' && (
         <CategoryReportCard refreshTrigger={refreshTrigger} />
       )}
+
+      {/* POPUP 1: CREATE / EDIT CATEGORY */}
+      {catModalOpen &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cat-modal-title"
+            onClick={() => !catBusy && setCatModalOpen(false)}
+          >
+            <div
+              className="modal-card"
+              style={{ maxWidth: 540, width: '100%' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h3 id="cat-modal-title" style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {editingCatId ? <Pencil size={16} /> : <FolderPlus size={16} />}
+                  <span>
+                    {editingCatId
+                      ? 'Chỉnh sửa danh mục'
+                      : catLevel === 'child' && selectedParentObj
+                        ? `Thêm mục con trong "${selectedParentObj.name}"`
+                        : 'Thêm danh mục mới'}
+                  </span>
+                </h3>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={catBusy}
+                  onClick={() => setCatModalOpen(false)}
+                  aria-label="Đóng"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSaveCategory(e)}>
+                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {/* Live preview */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: 'var(--bg-subtle, rgba(148,163,184,0.08))',
+                      border: '1px solid var(--border-subtle, rgba(148,163,184,0.22))',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: 10,
+                        background: `${catColor}1f`,
+                        border: `1.5px solid ${catColor}55`,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <CategoryIcon name={catIcon} categoryName={catName || 'Danh mục'} size={18} color={catColor} />
+                    </span>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {catName.trim() || 'Tên danh mục xem trước'}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                        <span>
+                          {catLevel === 'child'
+                            ? selectedParentObj
+                              ? `Mục con của "${selectedParentObj.name}"`
+                              : 'Danh mục con (Cấp 2)'
+                            : 'Nhóm cha (Cấp 1)'}
+                        </span>
+                        <span>·</span>
+                        <span>{directionLabel(catDirection)}</span>
+                        {catHidden && (
+                          <>
+                            <span>·</span>
+                            <span style={{ color: '#ea580c' }}>Đang ẩn</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Level selector */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>Phân cấp danh mục</span>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${catLevel === 'parent' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => {
+                          setCatLevel('parent');
+                          setCatParentId('');
+                        }}
+                      >
+                        Nhóm cha (Cấp 1)
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${catLevel === 'child' ? 'btn-primary' : 'btn-secondary'}`}
+                        disabled={editingCatHasChildren || availableParentsForEdit.length === 0}
+                        onClick={() => {
+                          setCatLevel('child');
+                          if (!catParentId && availableParentsForEdit.length > 0) {
+                            const first = availableParentsForEdit[0];
+                            setCatParentId(String(first.id));
+                            if (!editingCatId) {
+                              setCatDirection(first.direction);
+                              setCatColor(first.color);
+                            }
+                          }
+                        }}
+                      >
+                        Danh mục con (Cấp 2)
+                      </button>
+                    </div>
+                    {editingCatHasChildren && (
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        Nhóm này đang có danh mục con nên chỉ có thể giữ ở Cấp 1.
+                      </span>
+                    )}
+                    {!editingCatHasChildren && availableParentsForEdit.length === 0 && (
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        Hãy tạo ít nhất 1 nhóm cha trước khi tạo danh mục con.
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Parent selector when child */}
+                  {catLevel === 'child' && (
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Thuộc nhóm cha *</span>
+                      <select
+                        className="select"
+                        value={catParentId}
+                        required
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setCatParentId(nextId);
+                          if (!editingCatId) {
+                            const p = parents.find((item) => String(item.id) === nextId);
+                            if (p) {
+                              setCatDirection(p.direction);
+                              setCatColor(p.color);
+                            }
+                          }
+                        }}
+                      >
+                        <option value="" disabled>— Chọn nhóm cha —</option>
+                        {availableParentsForEdit.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({directionLabel(p.direction)})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  {/* Name input */}
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                    <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Tên danh mục *</span>
+                    <input
+                      ref={catNameInputRef}
+                      className="input"
+                      placeholder={catLevel === 'parent' ? 'VD: Ăn uống, Hóa đơn, Thu nhập...' : 'VD: Cà phê, Siêu thị, Tiền điện...'}
+                      value={catName}
+                      onChange={(e) => setCatName(e.target.value)}
+                      maxLength={80}
+                      required
+                    />
+                  </label>
+
+                  {/* Direction segmented buttons */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>Loại dòng tiền</span>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                      {(
+                        [
+                          ['debit', 'Chi tiêu (Ra)'],
+                          ['credit', 'Thu nhập (Vào)'],
+                          ['both', 'Cả hai chiều'],
+                        ] as Array<[CategoryDirection, string]>
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          className={`btn btn-sm ${catDirection === val ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => setCatDirection(val)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Color picker */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>Màu nhận diện</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                      {COLOR_PRESETS.map((c) => {
+                        const active = catColor.toLowerCase() === c.toLowerCase();
+                        return (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-label={`Chọn màu ${c}`}
+                            onClick={() => setCatColor(c)}
+                            style={{
+                              width: 26,
+                              height: 26,
+                              borderRadius: '50%',
+                              border: active ? '2px solid var(--ink-primary, #0f172a)' : '1px solid rgba(148,163,184,0.4)',
+                              background: c,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: '#fff',
+                              padding: 0,
+                            }}
+                          >
+                            {active && <Check size={13} strokeWidth={3} />}
+                          </button>
+                        );
+                      })}
+                      <label
+                        title="Chọn màu tùy chỉnh"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: 11.5,
+                          color: 'var(--text-muted)',
+                          marginLeft: 4,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="color"
+                          value={catColor}
+                          onChange={(e) => setCatColor(e.target.value)}
+                          style={{ width: 26, height: 26, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                        />
+                        <span>Khác</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Icon picker */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500 }}>
+                      Biểu tượng:{' '}
+                      <strong style={{ color: 'var(--ink-primary)' }}>
+                        {CATEGORY_ICON_OPTIONS.find((opt) => opt.id === catIcon)?.label || 'Nhãn chung'}
+                      </strong>
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label="Chọn biểu tượng danh mục"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(38px, 1fr))',
+                        gap: 6,
+                        maxHeight: 156,
+                        overflowY: 'auto',
+                        padding: 4,
+                        borderRadius: 10,
+                        border: '1px solid var(--border-subtle, rgba(148,163,184,0.25))',
+                      }}
+                    >
+                      {CATEGORY_ICON_OPTIONS.map((opt) => {
+                        const active = catIcon === opt.id;
+                        const OptIcon = opt.Icon;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            aria-label={opt.label}
+                            title={opt.label}
+                            onClick={() => setCatIcon(opt.id)}
+                            style={{
+                              height: 36,
+                              borderRadius: 8,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              border: active ? `2px solid ${catColor}` : '1px solid var(--border, rgba(148,163,184,0.3))',
+                              background: active ? `${catColor}1f` : 'var(--bg-subtle, rgba(148,163,184,0.06))',
+                              color: active ? catColor : 'var(--ink-secondary, #475569)',
+                              transition: 'border-color 0.12s, background 0.12s',
+                            }}
+                          >
+                            <OptIcon size={16} aria-hidden="true" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Hidden option */}
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12.5, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={catHidden} onChange={(e) => setCatHidden(e.target.checked)} />
+                    <span>Ẩn khỏi danh sách chọn khi gắn giao dịch mới</span>
+                  </label>
+                </div>
+
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={catBusy}
+                    onClick={() => setCatModalOpen(false)}
+                  >
+                    Hủy
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={catBusy}>
+                    {editingCatId ? <Check size={14} /> : <Plus size={14} />}
+                    <span>{catBusy ? 'Đang lưu...' : editingCatId ? 'Lưu thay đổi' : 'Thêm danh mục'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* POPUP 2: CREATE / EDIT RULE */}
+      {ruleModalOpen &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rule-modal-title"
+            onClick={() => !ruleBusy && setRuleModalOpen(false)}
+          >
+            <div
+              className="modal-card"
+              style={{ maxWidth: 480, width: '100%' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h3 id="rule-modal-title" style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Wand2 size={16} />
+                  <span>{editingRuleId ? 'Chỉnh sửa quy tắc tự động' : 'Thêm quy tắc phân loại tự động'}</span>
+                </h3>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={ruleBusy}
+                  onClick={() => setRuleModalOpen(false)}
+                  aria-label="Đóng"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <form onSubmit={(e) => void handleSaveRule(e)}>
+                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                    <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Cụm từ khớp trong nội dung GD *</span>
+                    <input
+                      className="input"
+                      autoFocus
+                      placeholder="VD: Highlands, Grab, Shopee, EVN..."
+                      value={ruleKeyword}
+                      onChange={(e) => setRuleKeyword(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                    <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Danh mục đích *</span>
+                    <select className="select" value={ruleCatId} onChange={(e) => setRuleCatId(e.target.value)} required>
+                      {parents.map((p) => {
+                        const kids = childrenByParent.get(p.id) || [];
+                        return (
+                          <optgroup key={p.id} label={p.name}>
+                            <option value={p.id}>{p.name} (Nhóm cha)</option>
+                            {kids.map((ch) => (
+                              <option key={ch.id} value={ch.id}>
+                                ↳ {ch.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Chế độ khớp</span>
+                      <select className="select" value={ruleMode} onChange={(e) => setRuleMode(e.target.value as CategoryRuleMatchMode)}>
+                        <option value="priority">Quy tắc ưu tiên</option>
+                        <option value="fallback">Dự phòng</option>
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Chiều giao dịch</span>
+                      <select className="select" value={ruleDir} onChange={(e) => setRuleDir(e.target.value as CategoryDirection)}>
+                        <option value="both">Cả hai chiều</option>
+                        <option value="debit">Chỉ tiền ra (Chi)</option>
+                        <option value="credit">Chỉ tiền vào (Thu)</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+                <div className="modal-footer">
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={ruleBusy} onClick={() => setRuleModalOpen(false)}>
+                    Hủy
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={ruleBusy || !ruleCatId}>
+                    {editingRuleId ? <Check size={14} /> : <Plus size={14} />}
+                    <span>{ruleBusy ? 'Đang lưu...' : editingRuleId ? 'Lưu thay đổi' : 'Lưu quy tắc'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* POPUP 3: IMPORT CATEGORIES */}
+      {importOpen &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="import-cat-modal-title"
+            onClick={() => !importing && setImportOpen(false)}
+          >
+            <div
+              className="modal-card"
+              style={{ maxWidth: 460, width: '100%' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <h3 id="import-cat-modal-title" style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Upload size={16} />
+                  <span>Nhập danh mục từ JSON / CSV</span>
+                </h3>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={importing}
+                  onClick={() => setImportOpen(false)}
+                  aria-label="Đóng"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                  Hỗ trợ file <strong>.json</strong> (kèm quy tắc &amp; ngân sách) hoặc <strong>.csv</strong> xuất từ Finmark / Excel.
+                  Danh mục cũng tự động được sao lưu trong <em>Cài đặt → Sao lưu &amp; Khôi phục</em>.
+                </div>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
+                  <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>Chế độ nhập</span>
+                  <select
+                    className="select"
+                    value={importMode}
+                    onChange={(e) => setImportMode(e.target.value === 'replace' ? 'replace' : 'merge')}
+                  >
+                    <option value="merge">Gộp (giữ dữ liệu cũ, chống trùng)</option>
+                    <option value="replace">Thay thế toàn bộ danh mục hiện có</option>
+                  </select>
+                </label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={importIncludeRules} onChange={(e) => setImportIncludeRules(e.target.checked)} />
+                    <span>Nhập kèm quy tắc tự động (với file JSON)</span>
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={importIncludeBudgets} onChange={(e) => setImportIncludeBudgets(e.target.checked)} />
+                    <span>Nhập kèm ngân sách tháng (với file JSON)</span>
+                  </label>
+                </div>
+                <input
+                  ref={importFileRef}
+                  type="file"
+                  accept=".json,.csv,application/json,text/csv"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handleImportCategoriesFile(e)}
+                />
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-ghost btn-sm" disabled={importing} onClick={() => setImportOpen(false)}>
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={importing}
+                  onClick={() => importFileRef.current?.click()}
+                >
+                  <Upload size={13} />
+                  <span>{importing ? 'Đang nhập...' : 'Chọn file .json hoặc .csv'}</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

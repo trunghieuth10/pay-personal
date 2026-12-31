@@ -535,6 +535,22 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateCategoryRule: (
+    id: number,
+    payload: {
+      category_id?: number;
+      keyword?: string;
+      direction?: CategoryDirection;
+      match_mode?: CategoryRuleMatchMode;
+      priority?: number;
+      is_active?: boolean;
+    },
+  ) =>
+    requestJson<{ ok: boolean; data: CategoryRuleRecord }>(`/api/category-rules/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
   deleteCategoryRule: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/category-rules/${id}`, { method: 'DELETE' }),
 

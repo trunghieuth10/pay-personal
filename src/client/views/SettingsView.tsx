@@ -2449,6 +2449,10 @@ export function SettingsView({
         </>
       )}
 
+      {subTab === 'categories' && (
+        <CategoriesView refreshTrigger={refreshTrigger} notify={notify} />
+      )}
+
       {/* Centralized D1 Settings Form */}
       <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {subTab === 'store' && (
@@ -4189,10 +4193,6 @@ export function SettingsView({
             notify={notify}
             onNavigate={onNavigate}
           />
-        )}
-
-        {subTab === 'categories' && (
-          <CategoriesView refreshTrigger={refreshTrigger} notify={notify} />
         )}
 
         {subTab === 'report_rules' && (
