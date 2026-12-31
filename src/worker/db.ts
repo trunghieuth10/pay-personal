@@ -3543,7 +3543,30 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     ),
     db.prepare('SELECT * FROM bank_accounts ORDER BY is_default DESC, id ASC'),
     db.prepare(
-      'SELECT bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at FROM account_balance_snapshots',
+      `SELECT
+         s.bank_code,
+         s.account_number,
+         s.bank_name,
+         s.last_tx_at,
+         s.latest_balance,
+         s.latest_balance_at,
+         s.latest_balance_tx_id,
+         CASE
+           WHEN s.latest_balance IS NOT NULL AND s.latest_balance_at IS NOT NULL THEN
+             COALESCE((
+               SELECT SUM(CASE WHEN t.transaction_type = 'debit' THEN -t.amount ELSE t.amount END)
+               FROM transactions t
+               WHERE COALESCE(t.bank_code, '') = s.bank_code
+                 AND COALESCE(t.account_number, '') = s.account_number
+                 AND t.balance_after IS NULL
+                 AND (
+                   t.transaction_date > s.latest_balance_at
+                   OR (t.transaction_date = s.latest_balance_at AND t.id > COALESCE(s.latest_balance_tx_id, 0))
+                 )
+             ), 0)
+           ELSE 0
+         END AS post_anchor_delta
+       FROM account_balance_snapshots s`,
     ),
   ]);
 
@@ -3615,6 +3638,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     last_tx_at: string | null;
     latest_balance: number | null;
     latest_balance_at: string | null;
+    post_anchor_delta?: number | null;
   }>) {
     const code = String(r.bank_code || 'OTHER').toUpperCase();
     const accNum = r.account_number || null;
@@ -3633,7 +3657,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
       const prevBalDate = latestBalanceDates.get(key);
       if (!prevBalDate || r.latest_balance_at > prevBalDate) {
         latestBalanceDates.set(key, r.latest_balance_at);
-        entry.latest_balance = Number(r.latest_balance);
+        entry.latest_balance = Math.round(Number(r.latest_balance) + Number(r.post_anchor_delta || 0));
       }
     }
   }

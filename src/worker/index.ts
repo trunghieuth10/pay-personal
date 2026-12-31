@@ -4363,13 +4363,32 @@ async function handleVisionVerifyReceipt(params: {
       const targetBal = Math.round(Number(body.latest_balance));
       const snap = await env.DB
         .prepare(
-          'SELECT latest_balance FROM account_balance_snapshots WHERE bank_code = ? AND account_number = ? LIMIT 1',
+          `SELECT
+             s.latest_balance,
+             CASE
+               WHEN s.latest_balance IS NOT NULL AND s.latest_balance_at IS NOT NULL THEN
+                 COALESCE((
+                   SELECT SUM(CASE WHEN t.transaction_type = 'debit' THEN -t.amount ELSE t.amount END)
+                   FROM transactions t
+                   WHERE COALESCE(t.bank_code, '') = s.bank_code
+                     AND COALESCE(t.account_number, '') = s.account_number
+                     AND t.balance_after IS NULL
+                     AND (
+                       t.transaction_date > s.latest_balance_at
+                       OR (t.transaction_date = s.latest_balance_at AND t.id > COALESCE(s.latest_balance_tx_id, 0))
+                     )
+                 ), 0)
+               ELSE 0
+             END AS post_anchor_delta
+           FROM account_balance_snapshots s
+           WHERE s.bank_code = ? AND s.account_number = ?
+           LIMIT 1`,
         )
         .bind(existing.bank_code, nextAccountNumber)
-        .first<{ latest_balance: number | null }>();
+        .first<{ latest_balance: number | null; post_anchor_delta?: number | null }>();
       const prevBal =
         snap && snap.latest_balance !== null && snap.latest_balance !== undefined
-          ? Math.round(Number(snap.latest_balance))
+          ? Math.round(Number(snap.latest_balance) + Number(snap.post_anchor_delta || 0))
           : null;
       if (prevBal === null || targetBal !== prevBal) {
         const diff = prevBal === null ? targetBal : targetBal - prevBal;

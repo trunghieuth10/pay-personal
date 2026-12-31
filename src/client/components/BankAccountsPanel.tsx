@@ -1084,7 +1084,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
                   <span className="field-label">Số tài khoản / Mã tài khoản</span>
                   <input
                     className="input mono"
-                    placeholder="VD: 0CCYLUHAN9O5 hoặc 1903..."
+                    placeholder="VD: 19036688999011 hoặc mã tài khoản"
                     value={editAccountNumber}
                     onChange={(e) => setEditAccountNumber(e.target.value.replace(/\s+/g, '').toUpperCase())}
                     maxLength={40}
