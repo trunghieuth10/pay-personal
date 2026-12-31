@@ -76,6 +76,7 @@ import {
   escapeHtml,
   formatTransactionAlertHtml,
   formatVietnamSqlDateTime,
+  pickQuickCategoriesForTx,
   resolveTransactionChannelContext,
   resolveTransactionChannelPresentation,
   parseTelegramChatIds,
@@ -1914,6 +1915,8 @@ async function buildTxDetailMessage(
     resolveTransactionChannelContext(db),
   ]);
   const channel = resolveTransactionChannelPresentation(tx, channelCtx);
+  const allCategories = channelCtx.categories || [];
+  const matchedCat = tx.category_id ? allCategories.find((c) => c.id === tx.category_id) : undefined;
   const sign = tx.transaction_type === 'debit' ? '🔻 -' : '💰 +';
   const tagLabels =
     tx.tags && tx.tags.length > 0
@@ -1932,6 +1935,7 @@ async function buildTxDetailMessage(
     tx.sender_name ? `👤 Đối ứng: ${escapeHtml(tx.sender_name)}` : null,
     `📝 Nội dung: ${escapeHtml(tx.description || '—')}`,
     tx.note ? `🗒️ Ghi chú: ${escapeHtml(tx.note)}` : null,
+    `📂 Danh mục: ${matchedCat ? `<b>${escapeHtml(matchedCat.name)}</b>` : '<i>Chưa phân loại</i>'}`,
     `🏷️ Thẻ: ${tagLabels}`,
     tx.linked_debt
       ? `📒 Vay/Nợ: <b>${tx.linked_debt.direction === 'lend' ? 'Cho vay' : 'Đi vay'} — ${escapeHtml(tx.linked_debt.counterparty_name)}</b> (${tx.linked_debt.status === 'settled' ? 'Đã tất toán' : `Còn ${formatVND(tx.linked_debt.remaining_amount)}`})`
@@ -1943,13 +1947,25 @@ async function buildTxDetailMessage(
     `✏️ <i>Sửa nhanh:</i> <code>/sua ${tx.id} 250k | Nội dung mới</code>`,
   ].filter(Boolean);
 
-  const perPage = 6;
+  const perPage = 3;
   const totalPages = Math.max(1, Math.ceil(tags.length / perPage));
   const safePage = Math.min(totalPages, Math.max(1, Math.floor(tagPage) || 1));
-  const tagButtons: Array<Array<{ text: string; callback_data: string }>> = [];
+  const quickButtons: Array<Array<{ text: string; callback_data: string }>> = [];
+  const quickCats = pickQuickCategoriesForTx(tx, allCategories, 3);
+  if (quickCats.length > 0) {
+    quickButtons.push(
+      quickCats.map((cat) => {
+        const active = tx.category_id === cat.id;
+        return {
+          text: `${active ? '✅ ' : '📂 '}${cat.name}`.slice(0, 24),
+          callback_data: `txd:qcat:${tx.id}:${cat.id}:${safePage}`,
+        };
+      }),
+    );
+  }
   const sliceTags = tags.slice((safePage - 1) * perPage, safePage * perPage);
   for (let i = 0; i < sliceTags.length; i += 3) {
-    tagButtons.push(
+    quickButtons.push(
       sliceTags.slice(i, i + 3).map((tg) => {
         const active = Boolean(tx.tags?.some((x) => x.id === tg.id));
         return {
@@ -1964,14 +1980,14 @@ async function buildTxDetailMessage(
     if (safePage > 1) navRow.push({ text: '⬅️ Thẻ trước', callback_data: `txd:tagpage:${tx.id}:${safePage - 1}` });
     navRow.push({ text: `📑 Thẻ ${safePage}/${totalPages}`, callback_data: 'ui:noop' });
     if (safePage < totalPages) navRow.push({ text: 'Thẻ sau ➡️', callback_data: `txd:tagpage:${tx.id}:${safePage + 1}` });
-    tagButtons.push(navRow);
+    quickButtons.push(navRow);
   }
 
   return {
     text: lines.join('\n'),
     reply_markup: {
       inline_keyboard: [
-        ...tagButtons,
+        ...quickButtons,
         [
           { text: tx.note ? '🗒️ Sửa ghi chú' : '🗒️ Ghi chú', callback_data: `tx:noteprompt:${tx.id}` },
           { text: '✏️ Sửa ND', callback_data: `tx:editprompt:${tx.id}` },
@@ -1991,6 +2007,7 @@ async function buildTxDetailMessage(
           { text: '🪙 Vàng/NT', callback_data: `tx:toprec:${tx.id}` },
         ],
         [
+          { text: '📂 Danh mục', callback_data: `tx:catpick:${tx.id}:1` },
           { text: '➕ Thêm thẻ', callback_data: `tx:addtagprompt:${tx.id}` },
           ...(tx.transaction_type === 'debit'
             ? [{ text: '💳 Trả thẻ TD', callback_data: `tx:tocc:${tx.id}` }]
@@ -3507,7 +3524,7 @@ export async function handleTelegramWebhookUpdate(
           message_id: msgId,
           text: `✅ <b>Đã lưu GD #${savedTx.id} từ hoá đơn${savedTx.image_data_url ? ' (đã đính kèm ảnh)' : ''}!</b>\n\n${formatTransactionAlertHtml(savedTx, channelCtx)}`,
           parse_mode: 'HTML',
-          reply_markup: buildTransactionInlineKeyboard(savedTx, allTags),
+          reply_markup: buildTransactionInlineKeyboard(savedTx, allTags, 1, channelCtx.categories),
         }).catch(() => {});
         return;
       }
@@ -4504,6 +4521,51 @@ export async function handleTelegramWebhookUpdate(
       return;
     }
 
+    const txQuickCatMatch = data.match(/^tx:qcat:(\d+):(\d+)(?::(\d+))?$/);
+    if (txQuickCatMatch) {
+      const txId = Number(txQuickCatMatch[1]);
+      const catId = Number(txQuickCatMatch[2]);
+      const tagPage = Number(txQuickCatMatch[3] || 1);
+      const tx = await getTransactionDetail(env.DB, txId);
+      if (!tx) return;
+      const nextCatId = tx.category_id === catId ? null : catId;
+      await setTransactionCategory(env.DB, txId, nextCatId);
+      tx.category_id = nextCatId;
+      const [allTags, channelCtx] = await Promise.all([
+        listTransactionTags(env.DB),
+        resolveTransactionChannelContext(env.DB),
+      ]);
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: formatTransactionAlertHtml(tx, channelCtx),
+        parse_mode: 'HTML',
+        reply_markup: buildTransactionInlineKeyboard(tx, allTags, tagPage, channelCtx.categories),
+      });
+      return;
+    }
+
+    const txdQuickCatMatch = data.match(/^txd:qcat:(\d+):(\d+)(?::(\d+))?$/);
+    if (txdQuickCatMatch) {
+      const txId = Number(txdQuickCatMatch[1]);
+      const catId = Number(txdQuickCatMatch[2]);
+      const tagPage = Number(txdQuickCatMatch[3] || 1);
+      const tx = await getTransactionDetail(env.DB, txId);
+      if (!tx) return;
+      const nextCatId = tx.category_id === catId ? null : catId;
+      await setTransactionCategory(env.DB, txId, nextCatId);
+      const msg = await buildTxDetailMessage(env.DB, txId, tagPage);
+      if (!msg) return;
+      await telegramApiCall(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: msg.text,
+        parse_mode: 'HTML',
+        reply_markup: msg.reply_markup,
+      });
+      return;
+    }
+
     const tagsListMatch = data.match(/^(?:tags:list|tagmenu)(?::(\d+))?$/);
     if (tagsListMatch) {
       const msg = await buildTagsMenuMessage(env.DB, Number(tagsListMatch[1] || 1));
@@ -4567,7 +4629,7 @@ export async function handleTelegramWebhookUpdate(
           message_id: msgId,
           text: formatTransactionAlertHtml(updated.transaction, channelCtx),
           parse_mode: 'HTML',
-          reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
+          reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags, 1, channelCtx.categories),
         });
       }
       return;
@@ -4577,15 +4639,16 @@ export async function handleTelegramWebhookUpdate(
     if (txTagPageMatch) {
       const txId = Number(txTagPageMatch[1]);
       const tagPage = Number(txTagPageMatch[2]);
-      const [tx, allTags] = await Promise.all([
+      const [tx, allTags, channelCtx] = await Promise.all([
         getTransactionDetail(env.DB, txId),
         listTransactionTags(env.DB),
+        resolveTransactionChannelContext(env.DB),
       ]);
       if (!tx) return;
       await telegramApiCall(token, 'editMessageReplyMarkup', {
         chat_id: chatId,
         message_id: msgId,
-        reply_markup: buildTransactionInlineKeyboard(tx, allTags, tagPage),
+        reply_markup: buildTransactionInlineKeyboard(tx, allTags, tagPage, channelCtx.categories),
       });
       return;
     }
@@ -4612,7 +4675,7 @@ export async function handleTelegramWebhookUpdate(
         message_id: msgId,
         text: formatTransactionAlertHtml(tx, channelCtx),
         parse_mode: 'HTML',
-        reply_markup: buildTransactionInlineKeyboard(tx, allTags, tagPage),
+        reply_markup: buildTransactionInlineKeyboard(tx, allTags, tagPage, channelCtx.categories),
       });
       return;
     }
@@ -4671,7 +4734,7 @@ export async function handleTelegramWebhookUpdate(
         message_id: msgId,
         text: formatTransactionAlertHtml(tx, channelCtx),
         parse_mode: 'HTML',
-        reply_markup: buildTransactionInlineKeyboard(tx, allTags),
+        reply_markup: buildTransactionInlineKeyboard(tx, allTags, 1, channelCtx.categories),
       });
       return;
     }
@@ -4787,7 +4850,7 @@ export async function handleTelegramWebhookUpdate(
           message_id: msgId,
           text: formatTransactionAlertHtml(tx, channelCtx),
           parse_mode: 'HTML',
-          reply_markup: buildTransactionInlineKeyboard(tx, allTags),
+          reply_markup: buildTransactionInlineKeyboard(tx, allTags, 1, channelCtx.categories),
         });
       }
       return;
@@ -6119,11 +6182,11 @@ export async function handleTelegramWebhookUpdate(
             message_id: pending.source_msg_id,
             text: formatTransactionAlertHtml(updated.transaction, channelCtx),
             parse_mode: 'HTML',
-            reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
+            reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags, 1, channelCtx.categories),
           });
         } else {
           await sendTelegramMessage(token, chatId, formatTransactionAlertHtml(updated.transaction, channelCtx), {
-            reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
+            reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags, 1, channelCtx.categories),
           });
         }
       } catch (err) {
@@ -6174,7 +6237,7 @@ export async function handleTelegramWebhookUpdate(
             message_id: pending.source_msg_id,
             text: formatTransactionAlertHtml(updated.transaction, channelCtx),
             parse_mode: 'HTML',
-            reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
+            reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags, 1, channelCtx.categories),
           }).catch(() => {});
           await sendTelegramMessage(token, chatId, `✅ Đã cập nhật nội dung GD <code>#${editTxId}</code>.`);
         } else {
@@ -6182,7 +6245,7 @@ export async function handleTelegramWebhookUpdate(
             token,
             chatId,
             `✅ <b>Đã cập nhật GD #${editTxId}</b>\n\n${formatTransactionAlertHtml(updated.transaction, channelCtx)}`,
-            { reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags) },
+            { reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags, 1, channelCtx.categories) },
           );
         }
       } catch (err) {
@@ -6220,7 +6283,7 @@ export async function handleTelegramWebhookUpdate(
               message_id: pending.source_msg_id,
               text: formatTransactionAlertHtml(tx, channelCtx),
               parse_mode: 'HTML',
-              reply_markup: buildTransactionInlineKeyboard(tx, allTags),
+              reply_markup: buildTransactionInlineKeyboard(tx, allTags, 1, channelCtx.categories),
             }).catch(() => {});
             await sendTelegramMessage(
               token,
@@ -6232,7 +6295,7 @@ export async function handleTelegramWebhookUpdate(
               token,
               chatId,
               `🏷️ <b>Đã tạo & gắn thẻ "${escapeHtml(tag.name)}" cho GD #${addTagTxId}</b>\n\n${formatTransactionAlertHtml(tx, channelCtx)}`,
-              { reply_markup: buildTransactionInlineKeyboard(tx, allTags) },
+              { reply_markup: buildTransactionInlineKeyboard(tx, allTags, 1, channelCtx.categories) },
             );
           }
         }
@@ -6903,7 +6966,7 @@ export async function handleTelegramWebhookUpdate(
         resolveTransactionChannelContext(env.DB),
       ]);
       await sendTelegramMessage(token, chatId, formatTransactionAlertHtml(updated.transaction, channelCtx), {
-        reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags),
+        reply_markup: buildTransactionInlineKeyboard(updated.transaction, allTags, 1, channelCtx.categories),
       });
     } catch (err) {
       await sendTelegramMessage(
@@ -7222,7 +7285,7 @@ export async function handleTelegramWebhookUpdate(
     resolveTransactionChannelContext(env.DB),
   ]);
   await sendTelegramMessage(token, chatId, formatTransactionAlertHtml(tx, channelCtx), {
-    reply_markup: buildTransactionInlineKeyboard(tx, tags),
+    reply_markup: buildTransactionInlineKeyboard(tx, tags, 1, channelCtx.categories),
   });
 }
 

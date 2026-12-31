@@ -34,6 +34,7 @@ import {
   toggleSortState,
   type SortState,
 } from '../components/TableHeaderControl';
+import { CategoryIcon } from '../components/CategoryIcon';
 import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
 
 export interface TransactionsPendingAction {
@@ -78,6 +79,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
   const [walletId, setWalletId] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const [wallets, setWallets] = useState<WalletSummary[]>([]);
   const [txType, setTxType] = useState(() => {
     try {
@@ -1596,29 +1598,53 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                         )}
                       </div>
                       <div className="mobile-tx-desc">{tx.description || 'Không có nội dung'}</div>
-                      {tx.tags && tx.tags.length > 0 ? (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                          {tx.tags.map((tg) => (
-                            <span
-                              key={tg.id}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
-                                padding: '1px 7px',
-                                borderRadius: 999,
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                background: `${tg.color}18`,
-                                color: tg.color,
-                                border: `1px solid ${tg.color}40`,
-                              }}
-                            >
-                              {tg.name}
-                            </span>
-                          ))}
-                        </div>
-                      ) : null}
+                      {(() => {
+                        const txCat = tx.category_id ? categoryById.get(tx.category_id) : undefined;
+                        if (!txCat && (!tx.tags || tx.tags.length === 0)) return null;
+                        return (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                            {txCat && (
+                              <span
+                                title={`Danh mục: ${txCat.name}`}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: '1px 7px',
+                                  borderRadius: 999,
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  background: `${txCat.color}18`,
+                                  color: txCat.color,
+                                  border: `1px solid ${txCat.color}45`,
+                                }}
+                              >
+                                <CategoryIcon name={txCat.icon} categoryName={txCat.name} size={11} color={txCat.color} />
+                                <span>{txCat.name}</span>
+                              </span>
+                            )}
+                            {tx.tags?.map((tg) => (
+                              <span
+                                key={tg.id}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  padding: '1px 7px',
+                                  borderRadius: 999,
+                                  fontSize: '11px',
+                                  fontWeight: 600,
+                                  background: `${tg.color}18`,
+                                  color: tg.color,
+                                  border: `1px solid ${tg.color}40`,
+                                }}
+                              >
+                                {tg.name}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
                       <div className="mobile-tx-meta mono">
                         <span>{dt.time.slice(0, 5)} · {dt.date}</span>
                         {tx.account_number && <span>· {tx.account_number}</span>}
@@ -1840,29 +1866,53 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                               {tx.description || '—'}
                             </span>
                           </div>
-                          {tx.tags && tx.tags.length > 0 ? (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                          {tx.tags.map((tg) => (
-                            <span
-                              key={tg.id}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 4,
-                                padding: '1px 7px',
-                                borderRadius: 999,
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                background: `${tg.color}18`,
-                                color: tg.color,
-                                border: `1px solid ${tg.color}40`,
-                              }}
-                            >
-                              {tg.name}
-                            </span>
-                          ))}
-                        </div>
-                      ) : null}
+                          {(() => {
+                            const txCat = tx.category_id ? categoryById.get(tx.category_id) : undefined;
+                            if (!txCat && (!tx.tags || tx.tags.length === 0)) return null;
+                            return (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                                {txCat && (
+                                  <span
+                                    title={`Danh mục: ${txCat.name}`}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4,
+                                      padding: '1px 7px',
+                                      borderRadius: 999,
+                                      fontSize: '11px',
+                                      fontWeight: 600,
+                                      background: `${txCat.color}18`,
+                                      color: txCat.color,
+                                      border: `1px solid ${txCat.color}45`,
+                                    }}
+                                  >
+                                    <CategoryIcon name={txCat.icon} categoryName={txCat.name} size={11} color={txCat.color} />
+                                    <span>{txCat.name}</span>
+                                  </span>
+                                )}
+                                {tx.tags?.map((tg) => (
+                                  <span
+                                    key={tg.id}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4,
+                                      padding: '1px 7px',
+                                      borderRadius: 999,
+                                      fontSize: '11px',
+                                      fontWeight: 600,
+                                      background: `${tg.color}18`,
+                                      color: tg.color,
+                                      border: `1px solid ${tg.color}40`,
+                                    }}
+                                  >
+                                    {tg.name}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="align-right">
                           <span className={tx.transaction_type === 'debit' ? 'amount-debit' : 'amount-credit'}>

@@ -2,12 +2,14 @@ import { escapeHtml } from '../shared/html';
 import type {
   AppSettings,
   BankAccountRecord,
+  CategoryRecord,
   TransactionTagRecord,
   TransactionRecord,
   WebhookDeliveryRecord,
   WebhookRule,
 } from '../shared/types';
 import { formatVND } from '../shared/vietqr';
+import { listCategories } from './categories-db';
 import { hmacSha256Hex } from './crypto';
 import { ensureSchema, getWebhookById, listBankAccounts, listTransactionTags, listWebhooks, mapDeliveryRow } from './db';
 import { listActiveWallets } from './wallets-db';
@@ -999,12 +1001,14 @@ export async function sendTelegramMessage(
 export interface TransactionChannelContext {
   accounts?: BankAccountRecord[];
   wallets?: Array<{ id: number; name: string; wallet_type: string; provider_code?: string }>;
+  categories?: CategoryRecord[];
 }
 
 export async function resolveTransactionChannelContext(db: D1Database): Promise<TransactionChannelContext> {
-  const [accounts, wallets] = await Promise.all([
+  const [accounts, wallets, categories] = await Promise.all([
     listBankAccounts(db).catch(() => [] as BankAccountRecord[]),
     listActiveWallets(db).catch(() => []),
+    listCategories(db, true).catch(() => [] as CategoryRecord[]),
   ]);
   return {
     accounts,
@@ -1014,6 +1018,7 @@ export async function resolveTransactionChannelContext(db: D1Database): Promise<
       wallet_type: w.wallet_type,
       provider_code: w.provider_code,
     })),
+    categories,
   };
 }
 
@@ -1110,12 +1115,45 @@ export function resolveTransactionChannelPresentation(
   };
 }
 
+export function pickQuickCategoriesForTx(
+  tx: Pick<TransactionRecord, 'transaction_type' | 'category_id'>,
+  allCategories: CategoryRecord[] = [],
+  limit = 3,
+): CategoryRecord[] {
+  if (!allCategories.length || limit <= 0) return [];
+  const visible = allCategories.filter((c) => !c.is_hidden);
+  const dirMatched = visible.filter((c) => c.direction === 'both' || c.direction === tx.transaction_type);
+  const pool = dirMatched.length > 0 ? dirMatched : visible;
+  const sorted = [...pool].sort((a, b) => {
+    const countDiff = (b.tx_count || 0) - (a.tx_count || 0);
+    if (countDiff !== 0) return countDiff;
+    const childDiff = (b.parent_id !== null ? 1 : 0) - (a.parent_id !== null ? 1 : 0);
+    if (childDiff !== 0) return childDiff;
+    return a.sort_order - b.sort_order || a.id - b.id;
+  });
+  const picked = sorted.slice(0, limit);
+  if (tx.category_id && !picked.some((c) => c.id === tx.category_id)) {
+    const activeCat = allCategories.find((c) => c.id === tx.category_id);
+    if (activeCat) {
+      return [...picked.slice(0, Math.max(0, limit - 1)), activeCat];
+    }
+  }
+  return picked;
+}
+
 export function formatTransactionAlertHtml(
   tx: TransactionRecord,
   ctx?: TransactionChannelContext,
 ): string {
   const sign = tx.transaction_type === 'debit' ? '🔻 -' : '💰 +';
   const channel = resolveTransactionChannelPresentation(tx, ctx);
+  const matchedCat =
+    tx.category_id && ctx?.categories?.length
+      ? ctx.categories.find((c) => c.id === tx.category_id)
+      : undefined;
+  const categoryLine = matchedCat
+    ? `📂 Danh mục: <b>${escapeHtml(matchedCat.name)}</b>`
+    : null;
   const tagLabels =
     tx.tags && tx.tags.length > 0
       ? `🏷️ Thẻ: ${tx.tags.map((t) => `#${escapeHtml(t.name)}`).join(' ')}`
@@ -1127,6 +1165,7 @@ export function formatTransactionAlertHtml(
     tx.sender_name ? `👤 ${tx.transaction_type === 'debit' ? 'Người nhận' : 'Người gửi'}: ${escapeHtml(tx.sender_name)}` : null,
     `📝 Nội dung: ${escapeHtml((tx.description || '—').slice(0, 220))}`,
     tx.note ? `🗒️ Ghi chú: ${escapeHtml(tx.note.slice(0, 220))}` : null,
+    categoryLine,
     tagLabels,
     tx.exclude_from_report ? '🙈 Báo cáo: <i>Đã ẩn khỏi báo cáo thu chi</i>' : null,
     `🕒 Thời gian giao dịch: <code>${formatVietnamSqlDateTime(tx.transaction_date)}</code>`,
@@ -1139,15 +1178,29 @@ export function buildTransactionInlineKeyboard(
   tx: TransactionRecord,
   allTags: TransactionTagRecord[] = [],
   tagPage = 1,
+  allCategories: CategoryRecord[] = [],
 ): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } {
-  const perPage = 6;
+  const perPage = 3;
   const totalPages = Math.max(1, Math.ceil(allTags.length / perPage));
   const safePage = Math.min(totalPages, Math.max(1, Math.floor(tagPage) || 1));
   const sliceTags = allTags.slice((safePage - 1) * perPage, safePage * perPage);
 
-  const tagRows: Array<Array<{ text: string; callback_data: string }>> = [];
+  const quickRows: Array<Array<{ text: string; callback_data: string }>> = [];
+  const quickCats = pickQuickCategoriesForTx(tx, allCategories, 3);
+  if (quickCats.length > 0) {
+    quickRows.push(
+      quickCats.map((cat) => {
+        const active = tx.category_id === cat.id;
+        return {
+          text: `${active ? '✅ ' : '📂 '}${cat.name}`.slice(0, 24),
+          callback_data: `tx:qcat:${tx.id}:${cat.id}:${safePage}`,
+        };
+      }),
+    );
+  }
+
   for (let i = 0; i < sliceTags.length; i += 3) {
-    tagRows.push(
+    quickRows.push(
       sliceTags.slice(i, i + 3).map((tg) => {
         const active = Boolean(tx.tags?.some((x) => x.id === tg.id));
         return {
@@ -1162,7 +1215,7 @@ export function buildTransactionInlineKeyboard(
     if (safePage > 1) navRow.push({ text: '⬅️ Thẻ trước', callback_data: `tx:tagpage:${tx.id}:${safePage - 1}` });
     navRow.push({ text: `📑 Thẻ ${safePage}/${totalPages}`, callback_data: 'ui:noop' });
     if (safePage < totalPages) navRow.push({ text: 'Thẻ sau ➡️', callback_data: `tx:tagpage:${tx.id}:${safePage + 1}` });
-    tagRows.push(navRow);
+    quickRows.push(navRow);
   }
   const actionRow1 = [
     { text: tx.note ? '🗒️ Sửa ghi chú' : '🗒️ Ghi chú', callback_data: `tx:noteprompt:${tx.id}` },
@@ -1180,7 +1233,7 @@ export function buildTransactionInlineKeyboard(
     { text: '✖️ Đóng', callback_data: 'tx:hidekbd' },
   ];
   return {
-    inline_keyboard: [...tagRows, actionRow1, actionRow2],
+    inline_keyboard: [...quickRows, actionRow1, actionRow2],
   };
 }
 
@@ -1226,7 +1279,8 @@ export async function sendTelegramTransactionAlert(
   }
 
   const bodyText = formatTransactionAlertHtml(tx, ctx);
-  const replyMarkup = tx.id === 999999 ? undefined : buildTransactionInlineKeyboard(tx, allTags);
+  const replyMarkup =
+    tx.id === 999999 ? undefined : buildTransactionInlineKeyboard(tx, allTags, 1, ctx?.categories);
   const results = await Promise.all(
     chatIds.map(async (id) => {
       const first = await sendTelegramMessage(
