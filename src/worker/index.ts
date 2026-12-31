@@ -4190,6 +4190,8 @@ async function handleVisionVerifyReceipt(params: {
       }>();
     if (!existing) return json({ error: 'Không tìm thấy tài khoản ngân hàng' }, 404);
     const body = await readJsonBody<{
+      account_number?: string;
+      migrate_transactions?: boolean;
       aliases?: string[] | string;
       account_holder?: string;
       default_prefix?: string;
@@ -4203,6 +4205,25 @@ async function handleVisionVerifyReceipt(params: {
       due_reminder_days_before?: number;
       latest_balance?: number | null;
     }>(request);
+    let nextAccountNumber = existing.account_number;
+    let accountNumberChanged = false;
+    if (body.account_number !== undefined) {
+      const normalizedAcc = normalizeAccountNumber(body.account_number);
+      if (!normalizedAcc || normalizedAcc.length < 3) {
+        return json({ error: 'Số tài khoản không hợp lệ (tối thiểu 3 ký tự)' }, 400);
+      }
+      if (normalizedAcc !== existing.account_number) {
+        const duplicate = await env.DB
+          .prepare('SELECT id FROM bank_accounts WHERE UPPER(bank_code) = UPPER(?) AND account_number = ? AND id != ? LIMIT 1')
+          .bind(existing.bank_code, normalizedAcc, id)
+          .first<{ id: number }>();
+        if (duplicate) {
+          return json({ error: `Số tài khoản ${normalizedAcc} đã tồn tại ở ${existing.bank_name}` }, 409);
+        }
+        nextAccountNumber = normalizedAcc;
+        accountNumberChanged = true;
+      }
+    }
     const nextHolder =
       body.account_holder !== undefined && body.account_holder.trim()
         ? body.account_holder.trim().toUpperCase()
@@ -4268,10 +4289,70 @@ async function handleVisionVerifyReceipt(params: {
         : 3;
     await env.DB
       .prepare(
-        'UPDATE bank_accounts SET account_holder = ?, default_prefix = ?, aliases_json = ?, account_type = ?, credit_limit = ?, statement_day = ?, payment_due_day = ?, cashback_rate_pct = ?, cashback_cap_monthly = ?, due_reminder_enabled = ?, due_reminder_days_before = ? WHERE id = ?',
+        'UPDATE bank_accounts SET account_number = ?, account_holder = ?, default_prefix = ?, aliases_json = ?, account_type = ?, credit_limit = ?, statement_day = ?, payment_due_day = ?, cashback_rate_pct = ?, cashback_cap_monthly = ?, due_reminder_enabled = ?, due_reminder_days_before = ? WHERE id = ?',
       )
-      .bind(nextHolder, nextPrefix, nextAliases, nextType, nextLimit, nextStmtDay, nextDueDay, nextCashbackRate, nextCashbackCap, nextDueRemEnabled, nextDueRemDays, id)
+      .bind(nextAccountNumber, nextHolder, nextPrefix, nextAliases, nextType, nextLimit, nextStmtDay, nextDueDay, nextCashbackRate, nextCashbackCap, nextDueRemEnabled, nextDueRemDays, id)
       .run();
+    let migratedTxCount = 0;
+    if (accountNumberChanged) {
+      if (body.migrate_transactions !== false) {
+        const txRes = await env.DB
+          .prepare('UPDATE transactions SET account_number = ? WHERE UPPER(bank_code) = UPPER(?) AND account_number = ?')
+          .bind(nextAccountNumber, existing.bank_code, existing.account_number)
+          .run();
+        migratedTxCount = Number(txRes.meta?.changes || 0);
+        await env.DB
+          .prepare('UPDATE payment_links SET account_number = ? WHERE UPPER(bank_code) = UPPER(?) AND account_number = ?')
+          .bind(nextAccountNumber, existing.bank_code, existing.account_number)
+          .run();
+      }
+      await env.DB.batch([
+        env.DB
+          .prepare('DELETE FROM account_balance_snapshots WHERE UPPER(bank_code) = UPPER(?) AND account_number IN (?, ?)')
+          .bind(existing.bank_code, existing.account_number, nextAccountNumber),
+        env.DB
+          .prepare(
+            `INSERT OR REPLACE INTO account_balance_snapshots (
+               bank_code, account_number, bank_name, last_tx_at, latest_balance, latest_balance_at, latest_balance_tx_id
+             )
+             WITH latest_tx AS (
+               SELECT COALESCE(bank_code, '') AS bank_code, COALESCE(account_number, '') AS account_number,
+                 bank_name, transaction_date AS last_tx_at,
+                 ROW_NUMBER() OVER (PARTITION BY COALESCE(bank_code, ''), COALESCE(account_number, '') ORDER BY transaction_date DESC, id DESC) AS rn
+               FROM transactions
+               WHERE UPPER(COALESCE(bank_code, '')) = UPPER(?) AND COALESCE(account_number, '') IN (?, ?)
+             ),
+             latest_bal AS (
+               SELECT COALESCE(bank_code, '') AS bank_code, COALESCE(account_number, '') AS account_number,
+                 bank_name, balance_after, transaction_date AS latest_balance_at, id AS latest_balance_tx_id,
+                 ROW_NUMBER() OVER (PARTITION BY COALESCE(bank_code, ''), COALESCE(account_number, '') ORDER BY transaction_date DESC, id DESC) AS rn
+               FROM transactions
+               WHERE balance_after IS NOT NULL
+                 AND UPPER(COALESCE(bank_code, '')) = UPPER(?) AND COALESCE(account_number, '') IN (?, ?)
+             )
+             SELECT
+               t.bank_code,
+               t.account_number,
+               COALESCE(b.bank_name, t.bank_name),
+               t.last_tx_at,
+               b.balance_after,
+               b.latest_balance_at,
+               b.latest_balance_tx_id
+             FROM latest_tx t
+             LEFT JOIN latest_bal b ON b.bank_code = t.bank_code AND b.account_number = t.account_number AND b.rn = 1
+             WHERE t.rn = 1`,
+          )
+          .bind(
+            existing.bank_code,
+            existing.account_number,
+            nextAccountNumber,
+            existing.bank_code,
+            existing.account_number,
+            nextAccountNumber,
+          ),
+      ]);
+      invalidateTransactionCaches(env.DB);
+    }
     if (
       nextType !== 'credit_card' &&
       body.latest_balance !== undefined &&
@@ -4284,7 +4365,7 @@ async function handleVisionVerifyReceipt(params: {
         .prepare(
           'SELECT latest_balance FROM account_balance_snapshots WHERE bank_code = ? AND account_number = ? LIMIT 1',
         )
-        .bind(existing.bank_code, existing.account_number)
+        .bind(existing.bank_code, nextAccountNumber)
         .first<{ latest_balance: number | null }>();
       const prevBal =
         snap && snap.latest_balance !== null && snap.latest_balance !== undefined
@@ -4305,7 +4386,7 @@ async function handleVisionVerifyReceipt(params: {
             Math.abs(diff),
             existing.bank_code,
             existing.bank_name,
-            existing.account_number,
+            nextAccountNumber,
             diff >= 0 ? 'credit' : 'debit',
             nowIso,
             prevBal === null ? 'Cập nhật số dư ban đầu' : 'Điều chỉnh số dư gần nhất / đối soát',
@@ -4317,7 +4398,7 @@ async function handleVisionVerifyReceipt(params: {
       }
     }
     invalidateBankAccountsCache(env.DB);
-    return json({ data: await listBankAccounts(env.DB) });
+    return json({ data: await listBankAccounts(env.DB), migrated_transactions: migratedTxCount });
   }
   if (method === 'DELETE' && bankAccMatch && !bankAccMatch[2]) {
     const qDelTx = url.searchParams.get('delete_transactions');

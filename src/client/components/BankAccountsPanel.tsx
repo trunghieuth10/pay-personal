@@ -298,6 +298,9 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
     }
   };
 
+  const [editAccountNumber, setEditAccountNumber] = useState('');
+  const [editOriginalAccountNumber, setEditOriginalAccountNumber] = useState('');
+  const [editMigrateTransactions, setEditMigrateTransactions] = useState(true);
   const [editHolder, setEditHolder] = useState('');
   const [editPrefix, setEditPrefix] = useState('');
   const [editLatestBalance, setEditLatestBalance] = useState('');
@@ -310,6 +313,9 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
         ? String(Math.round(bal.latest_balance))
         : '';
     setEditingAliasAccId(acc.id);
+    setEditAccountNumber(acc.account_number || '');
+    setEditOriginalAccountNumber(acc.account_number || '');
+    setEditMigrateTransactions(true);
     setEditHolder(acc.account_holder || '');
     setEditPrefix(acc.default_prefix || 'DH');
     setEditingAliasInput((acc.aliases || []).join(', '));
@@ -320,10 +326,16 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
   const handleSaveAccountEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (editingAliasAccId === null) return;
+    const cleanAccNum = editAccountNumber.trim().replace(/\s+/g, '');
+    if (cleanAccNum.length < 3) {
+      notify('Số tài khoản phải có ít nhất 3 ký tự', 'error');
+      return;
+    }
     if (!editHolder.trim()) {
       notify('Vui lòng nhập tên chủ tài khoản', 'error');
       return;
     }
+    const accNumChanged = cleanAccNum.toUpperCase() !== editOriginalAccountNumber.trim().toUpperCase();
     const cleanBalStr = editLatestBalance.replace(/[^\d-]/g, '');
     const balanceChanged = cleanBalStr !== '' && cleanBalStr !== editOriginalBalance;
     const targetBalance = balanceChanged ? Math.round(Number(cleanBalStr)) : undefined;
@@ -334,6 +346,7 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
     setSavingAliasId(editingAliasAccId);
     try {
       const res = await api.updateBankAccount(editingAliasAccId, {
+        ...(accNumChanged ? { account_number: cleanAccNum, migrate_transactions: editMigrateTransactions } : {}),
         account_holder: editHolder.trim().toUpperCase(),
         default_prefix: editPrefix.trim().toUpperCase() || 'DH',
         aliases: editingAliasInput,
@@ -341,14 +354,19 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
       });
       setAccounts(res.data);
       setEditingAliasAccId(null);
-      if (balanceChanged) {
+      if (balanceChanged || accNumChanged) {
         await loadAccounts();
       }
       onChanged?.();
+      const migrated = res.migrated_transactions || 0;
       notify(
-        balanceChanged
-          ? 'Đã cập nhật thông tin & số dư tài khoản'
-          : 'Đã cập nhật thông tin tài khoản ngân hàng',
+        accNumChanged
+          ? migrated > 0
+            ? `Đã đổi số tài khoản & đồng bộ ${migrated} giao dịch cũ`
+            : 'Đã cập nhật số tài khoản & làm mới liên kết số dư'
+          : balanceChanged
+            ? 'Đã cập nhật thông tin & số dư tài khoản'
+            : 'Đã cập nhật thông tin tài khoản ngân hàng',
       );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Cập nhật tài khoản thất bại', 'error');
@@ -1062,6 +1080,47 @@ export function BankAccountsPanel({ refreshTrigger = 0, onChanged, onInspectTran
             </div>
             <div className="modal-body">
               <form onSubmit={(e) => void handleSaveAccountEdit(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label className="field">
+                  <span className="field-label">Số tài khoản / Mã tài khoản</span>
+                  <input
+                    className="input mono"
+                    placeholder="VD: 0CCYLUHAN9O5 hoặc 1903..."
+                    value={editAccountNumber}
+                    onChange={(e) => setEditAccountNumber(e.target.value.replace(/\s+/g, '').toUpperCase())}
+                    maxLength={40}
+                    required
+                  />
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.4 }}>
+                    Kiểm tra kỹ chữ <code>O</code> và số <code>0</code> để tự khớp giao dịch từ ngân hàng/webhook.
+                  </span>
+                </label>
+                {editAccountNumber.trim().toUpperCase() !== editOriginalAccountNumber.trim().toUpperCase() && (
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: 'var(--bg-well)',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      style={{ marginTop: 2 }}
+                      checked={editMigrateTransactions}
+                      onChange={(e) => setEditMigrateTransactions(e.target.checked)}
+                    />
+                    <span>
+                      <strong>Đồng bộ giao dịch &amp; link thanh toán cũ</strong> từ{' '}
+                      <code className="mono">{editOriginalAccountNumber}</code> sang{' '}
+                      <code className="mono">{editAccountNumber.trim().toUpperCase()}</code>
+                    </span>
+                  </label>
+                )}
                 <label className="field">
                   <span className="field-label">Tên chủ tài khoản (viết hoa không dấu)</span>
                   <input

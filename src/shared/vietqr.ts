@@ -94,11 +94,14 @@ export function matchSavedBankAccount<T extends SavedBankAccountCandidate>(
   const foldedRaw = foldAccountAlias(rawAccountNumber);
 
   const matchByAlias = (pool: T[]): T | null => {
-    if (!foldedRaw || /^\d+$/.test(foldedRaw)) return null;
+    if (!foldedRaw) return null;
+    const isPureDigits = /^\d+$/.test(foldedRaw);
+    if (isPureDigits && foldedRaw.length < 4) return null;
     const matched = pool.filter((c) =>
       (c.aliases || []).some((alias) => {
         const foldedAlias = foldAccountAlias(alias);
-        return foldedAlias.length >= 2 && foldedAlias === foldedRaw;
+        const minLen = isPureDigits ? 4 : 2;
+        return foldedAlias.length >= minLen && foldedAlias === foldedRaw;
       }),
     );
     if (matched.length === 1) return matched[0];

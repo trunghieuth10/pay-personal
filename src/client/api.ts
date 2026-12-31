@@ -1456,6 +1456,8 @@ export const api = {
   updateBankAccount: (
     id: number,
     payload: {
+      account_number?: string;
+      migrate_transactions?: boolean;
       aliases?: string[] | string;
       account_holder?: string;
       default_prefix?: string;
@@ -1470,7 +1472,7 @@ export const api = {
       latest_balance?: number | null;
     },
   ) =>
-    requestJson<{ data: BankAccountRecord[] }>(`/api/bank-accounts/${id}`, {
+    requestJson<{ data: BankAccountRecord[]; migrated_transactions?: number }>(`/api/bank-accounts/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
