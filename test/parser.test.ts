@@ -894,4 +894,29 @@ describe('Flexible credit card number extraction', () => {
       ),
     ).toBe(true);
   });
+
+  it('parses small signed VND interest credit in title without hijacking balance', () => {
+    const res = parseBankNotification({
+      sender: 'VPBank NEO',
+      subject: '+ 15 đ',
+      text: 'Tài khoản: 12****89\nSố dư: 1,250,000 đ\nNhan lai tu tai khoan 123456789-20250101',
+    });
+    expect(res.bank_code).toBe('VPB');
+    expect(res.transaction_type).toBe('credit');
+    expect(res.amount).toBe(15);
+    expect(res.balance_after).toBe(1250000);
+    expect(res.description).not.toMatch(/^khoan\s+/i);
+  });
+
+  it('parses small signed VND interest credit when title and body are concatenated', () => {
+    const res = parseBankNotification({
+      sender: 'VPBank NEO',
+      text: '+ 15 đ\nTài khoản: 12****89\nSố dư: 1,250,000 đ\nNhan lai tu tai khoan 123456789-20250101',
+    });
+    expect(res.bank_code).toBe('VPB');
+    expect(res.transaction_type).toBe('credit');
+    expect(res.amount).toBe(15);
+    expect(res.balance_after).toBe(1250000);
+    expect(res.description).not.toMatch(/^khoan\s+/i);
+  });
 });

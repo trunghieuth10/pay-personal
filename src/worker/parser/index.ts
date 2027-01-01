@@ -766,7 +766,7 @@ const UNSIGNED_VND_RE =
   /(?<![A-Za-z0-9_=-])([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?)\s*(?:VND|vnd|đ|Đ|₫)(?![A-Za-z0-9_=-])/gi;
 
 const CAP_OR_MIN_PREFIX_RE =
-  /(?:toi\s+da|len\s+den|len\s+toi|(?:hoa\s+)?don\s+tu|chi\s+tu|gia\s+tu|han\s+muc(?:\s+len\s+den)?)\s*[:-]?\s*$/i;
+  /(?:toi\s+da|len\s+den|len\s+toi|(?:hoa\s+)?don\s+tu|chi\s+tu|gia\s+tu|han\s+muc(?:\s+len\s+den)?|so\s*du(?:\s+(?:tk|cuoi|moi|hien\s+tai|sau\s+giao\s+dich|kha\s+dung))?|\bsd(?:\s+(?:tk|kha\s+dung))?)\s*[:-]?\s*$/i;
 
 const PERIODIC_RATE_SUFFIX_RE =
   /^\s*\/\s*(?:thang|tuan|ngay|nam|ky|luot|hoa\s+don|don|nguoi|the)\b/i;
@@ -880,9 +880,9 @@ function parseGenericBankContent(
         probe.match(
           /(?:\bGD\s+m[oớ]i|\bGD\s*:\s*(?=[+-])|\bPS\b|\bso tien\b|\bs[oố] ti[eề]n\b|\bbi[eế]n d[oộ]ng\b|\bbien dong\b|\bgiao d[iị]ch m[oớ]i nh[aấ]t\b|\bgiao dich moi nhat\b|(?:v[uừ]a|vua|đ[aã]|da)\s+(?:t[aă]ng|tang|gi[aả]m|giam|tr[uừ]|tru|c[oộ]ng|cong))[:\s]*([+-]?\s*(?:[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]{4,12}(?:[.,][0-9]{1,2})?))\s*(?:VND|vnd|đ|Đ|₫|d)?(?![A-Za-z0-9_=-])/i,
         ) ||
-        // 2. Signed amount with mandatory currency or thousand-separators (never matches +84988888888 phone numbers or -3D tokens)
+        // 2. Signed amount with mandatory currency or thousand-separators (allows 1-3 digit amounts with explicit currency; never matches phone numbers or -3D tokens)
         probe.match(
-          /(?<![A-Za-z0-9_=-])([+-]\s*(?:[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]{4,12}(?:[.,][0-9]{1,2})?))\s*(?:VND|vnd|đ|Đ|₫|\s+d)(?![A-Za-z0-9_=-])/i,
+          /(?<![A-Za-z0-9_=-])([+-]\s*(?:[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]{1,12}(?:[.,][0-9]{1,2})?))\s*(?:VND|vnd|đ|Đ|₫|\s+d)(?![A-Za-z0-9_=-])/i,
         ) ||
         probe.match(
           /(?<![A-Za-z0-9_=-])([+-]\s*[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?)(?![0-9.,A-Za-z_=-])/i,
@@ -894,7 +894,11 @@ function parseGenericBankContent(
       if (hit) return hit[1];
       return hasUnsignedTxContext ? extractUnsignedVndAmount(probe) : null;
     };
-    rawAmount = matchAmountIn(preDescRaw) || (preDescRaw !== clean ? matchAmountIn(clean) : null);
+    const subjectProbe = subject ? normalizePushNotificationText(subject) : '';
+    rawAmount =
+      matchAmountIn(preDescRaw) ||
+      (subjectProbe ? matchAmountIn(subjectProbe) : null) ||
+      (preDescRaw !== clean ? matchAmountIn(clean) : null);
   }
 
   if (!rawBalance) {
@@ -954,7 +958,7 @@ function parseGenericBankContent(
     const dm =
       clean.match(/(?:\|ND|\bND|N[oộ]i dung(?: giao d[iị]ch)?|Noi dung|L[oờ]i nh[aắ]n|Loi nhan|M[oô] t[aả]|L[yý] do)[:\s]+([^\n\r|]+)/i) ||
       clean.match(/\bRef[:\s]+[A-Za-z0-9_-]{4,36}\.([^\n\r]+)/i) ||
-      clean.match(/\bt[aạ]i\s+([^\n\r.]{2,80}?)(?=\s+(?:v[aà]o|HA|Ha|ng[aà]y)\b|\s*[.,]|$)/i);
+      clean.match(/\bt[aạ]i\s+(?!kho[aả]n\b)([^\n\r.]{2,80}?)(?=\s+(?:v[aà]o|HA|Ha|ng[aà]y)\b|\s*[.,]|$)/i);
     if (dm) res.description = dm[1].replace(/\s*\.\s*$/, '').trim();
   }
 
