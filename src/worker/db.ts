@@ -351,7 +351,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   await promise;
 }
 
-const SCHEMA_BOOTSTRAP_VERSION = '2026-12-27-v2';
+const SCHEMA_BOOTSTRAP_VERSION = '2027-01-01-v2';
 
 async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   if (initializedDbs.has(dbKey)) return;
@@ -628,6 +628,17 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
     const peCols = colSet(personalEvInfo);
     if (!peCols.has('external_uid')) alterStmts.push(db.prepare('ALTER TABLE personal_events ADD COLUMN external_uid TEXT'));
     if (!peCols.has('external_source')) alterStmts.push(db.prepare('ALTER TABLE personal_events ADD COLUMN external_source TEXT'));
+  }
+
+  try {
+    const sgInfo = await db.prepare('PRAGMA table_info(social_gifts)').all<{ name: string }>();
+    if ((sgInfo.results || []).length > 0) {
+      const sgCols = colSet(sgInfo);
+      if (!sgCols.has('invited_by')) alterStmts.push(db.prepare("ALTER TABLE social_gifts ADD COLUMN invited_by TEXT NOT NULL DEFAULT ''"));
+      alterStmts.push(db.prepare('CREATE INDEX IF NOT EXISTS idx_social_gifts_invited_by ON social_gifts (invited_by)'));
+    }
+  } catch {
+    // ignore if table not created yet
   }
 
   if ((sbInfo.results || []).length > 0) {

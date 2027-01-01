@@ -1292,12 +1292,16 @@ export const api = {
   exportEventsBundleUrl: () => '/api/events/export?format=json',
 
   importEventsBundle: (payload: {
-    format: 'json' | 'contacts_csv';
+    format: 'json' | 'contacts_csv' | 'gifts_csv';
     content: string;
     mode: 'merge' | 'replace';
     include_contacts?: boolean;
     include_events?: boolean;
     include_gifts?: boolean;
+    default_event_title?: string;
+    default_event_date?: string;
+    default_event_type?: string;
+    default_direction?: 'given' | 'received';
   }) =>
     requestJson<{
       ok: boolean;

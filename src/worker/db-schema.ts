@@ -568,6 +568,7 @@ export const BOOTSTRAP_STATEMENTS = [
     event_id INTEGER REFERENCES personal_events(id) ON DELETE SET NULL,
     event_type TEXT NOT NULL DEFAULT 'wedding',
     event_title TEXT NOT NULL DEFAULT '',
+    invited_by TEXT NOT NULL DEFAULT '',
     direction TEXT NOT NULL DEFAULT 'given',
     reciprocity_type TEXT NOT NULL DEFAULT 'initial',
     reply_to_gift_id INTEGER REFERENCES social_gifts(id) ON DELETE SET NULL,

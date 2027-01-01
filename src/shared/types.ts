@@ -1592,6 +1592,7 @@ export interface SocialGiftRecord {
   event_id: number | null;
   event_type: SocialEventType;
   event_title: string;
+  invited_by: string;
   direction: GiftDirection;
   reciprocity_type: GiftReciprocityType;
   reply_to_gift_id: number | null;
@@ -1729,6 +1730,7 @@ export interface CreateSocialGiftInput {
   event_id?: number | null;
   event_type: SocialEventType;
   event_title?: string;
+  invited_by?: string;
   direction: GiftDirection;
   reciprocity_type?: GiftReciprocityType;
   reply_to_gift_id?: number | null;
@@ -1757,6 +1759,7 @@ export interface BatchSocialGiftEnvelopeItem {
   contact_name: string;
   relation_group?: EventRelationGroup;
   household_note?: string;
+  invited_by?: string;
   gift_form: GiftFormKind;
   amount_vnd: number;
   asset_quantity?: number | null;
@@ -1774,6 +1777,7 @@ export interface BatchSocialGiftsInput {
   event_id?: number | null;
   event_type: SocialEventType;
   event_title?: string;
+  invited_by?: string;
   direction?: GiftDirection;
   gift_date: string;
   items: BatchSocialGiftEnvelopeItem[];

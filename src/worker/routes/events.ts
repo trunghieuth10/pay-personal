@@ -87,22 +87,36 @@ export async function handleEventsRoutes(ctx: {
   if (path === '/api/events/import' && method === 'POST') {
     try {
       const body = await readJsonBody<{
-        format?: 'json' | 'contacts_csv';
+        format?: 'json' | 'contacts_csv' | 'gifts_csv';
         content?: string;
         payload?: Record<string, unknown>;
         mode?: 'merge' | 'replace';
         include_contacts?: boolean;
         include_events?: boolean;
         include_gifts?: boolean;
+        default_event_title?: string;
+        default_event_date?: string;
+        default_event_type?: string;
+        default_direction?: 'given' | 'received';
       }>(request, 2 * 1024 * 1024);
+      const fmt =
+        body?.format === 'contacts_csv'
+          ? 'contacts_csv'
+          : body?.format === 'gifts_csv'
+            ? 'gifts_csv'
+            : 'json';
       const out = await importEventsBundle(env.DB, {
-        format: body?.format === 'contacts_csv' ? 'contacts_csv' : 'json',
+        format: fmt,
         content: typeof body?.content === 'string' ? body.content : undefined,
         payload: body?.payload as never,
         mode: body?.mode === 'replace' ? 'replace' : 'merge',
         include_contacts: body?.include_contacts !== false,
         include_events: body?.include_events !== false,
         include_gifts: body?.include_gifts !== false,
+        default_event_title: typeof body?.default_event_title === 'string' ? body.default_event_title : undefined,
+        default_event_date: typeof body?.default_event_date === 'string' ? body.default_event_date : undefined,
+        default_event_type: typeof body?.default_event_type === 'string' ? (body.default_event_type as never) : undefined,
+        default_direction: body?.default_direction === 'given' ? 'given' : 'received',
       });
       return json({ ok: true, data: out });
     } catch (err) {

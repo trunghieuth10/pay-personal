@@ -48,6 +48,8 @@ export function EventsCalendarView({
   const [incEvents, setIncEvents] = useState(true);
   const [incGifts, setIncGifts] = useState(true);
   const [dataImporting, setDataImporting] = useState(false);
+  const [csvEventTitle, setCsvEventTitle] = useState('Đám cưới');
+  const [csvEventDate, setCsvEventDate] = useState('');
   const dataFileRef = useRef<HTMLInputElement | null>(null);
 
   const loadAll = useCallback(async () => {
@@ -424,6 +426,28 @@ export function EventsCalendarView({
                     <span>Sổ Hiếu Hỉ</span>
                   </label>
                 </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span>Tên sự kiện (CSV Hiếu Hỉ):</span>
+                    <input
+                      className="input"
+                      style={{ padding: '4px 8px', fontSize: '12px', width: 170 }}
+                      value={csvEventTitle}
+                      onChange={(e) => setCsvEventTitle(e.target.value)}
+                      placeholder="VD: Đám cưới, Tân gia..."
+                    />
+                  </label>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span>Ngày sự kiện:</span>
+                    <input
+                      type="date"
+                      className="input"
+                      style={{ padding: '4px 8px', fontSize: '12px' }}
+                      value={csvEventDate}
+                      onChange={(e) => setCsvEventDate(e.target.value)}
+                    />
+                  </label>
+                </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <input
                     ref={dataFileRef}
@@ -449,16 +473,30 @@ export function EventsCalendarView({
                       setDataImporting(true);
                       void file
                         .text()
-                        .then((content) =>
-                          api.importEventsBundle({
-                            format: isCsv ? 'contacts_csv' : 'json',
+                        .then((content) => {
+                          const headSample = content.slice(0, 1500).toLowerCase();
+                          const isGiftsCsv =
+                            isCsv &&
+                            (headSample.includes('số tiền') ||
+                              headSample.includes('so tien') ||
+                              headSample.includes('amount') ||
+                              headSample.includes('khách của') ||
+                              headSample.includes('khach cua') ||
+                              headSample.includes('hình thức'));
+                          const fmt = isCsv ? (isGiftsCsv ? 'gifts_csv' : 'contacts_csv') : 'json';
+                          return api.importEventsBundle({
+                            format: fmt,
                             content,
                             mode: isCsv ? 'merge' : dataImportMode,
                             include_contacts: incContacts,
                             include_events: incEvents,
                             include_gifts: incGifts,
-                          }),
-                        )
+                            default_event_title: isGiftsCsv ? csvEventTitle.trim() || 'Đám cưới' : undefined,
+                            default_event_date: isGiftsCsv ? csvEventDate || undefined : undefined,
+                            default_event_type: isGiftsCsv ? 'wedding' : undefined,
+                            default_direction: isGiftsCsv ? 'received' : undefined,
+                          });
+                        })
                         .then(async (res) => {
                           const d = res.data;
                           notify(
@@ -480,7 +518,7 @@ export function EventsCalendarView({
                     onClick={() => dataFileRef.current?.click()}
                   >
                     <Upload size={13} />
-                    <span>{dataImporting ? 'Đang nhập...' : 'Chọn file .json hoặc CSV danh bạ'}</span>
+                    <span>{dataImporting ? 'Đang nhập...' : 'Chọn file .json hoặc .csv (Danh bạ / Sổ Hiếu Hỉ)'}</span>
                   </button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDataImportOpen(false)}>
                     Đóng

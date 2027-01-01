@@ -94,6 +94,7 @@ export function SocialGiftsPanel({
   const [recFilter, setRecFilter] = useState<'all' | GiftReciprocityType>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | SocialEventType>('all');
   const [formFilter, setFormFilter] = useState<'all' | GiftFormKind>('all');
+  const [invitedByFilter, setInvitedByFilter] = useState<string>('all');
   const [groupByType, setGroupByType] = useState<boolean>(true);
 
   const [modalOpen, setModalOpen] = useState(Boolean(externalCreateDate || externalPresetContact));
@@ -124,6 +125,7 @@ export function SocialGiftsPanel({
   const [eventId, setEventId] = useState('');
   const [eventType, setEventType] = useState<SocialEventType>('wedding');
   const [eventTitle, setEventTitle] = useState('');
+  const [invitedBy, setInvitedBy] = useState('');
   const [reciprocity, setReciprocity] = useState<GiftReciprocityType>('initial');
   const [replyToGiftId, setReplyToGiftId] = useState<string>('');
   const [giftForm, setGiftForm] = useState<GiftFormKind>('cash');
@@ -167,6 +169,26 @@ export function SocialGiftsPanel({
     [replyToGiftId, openPriorGifts],
   );
 
+  const invitedByOptions = useMemo(() => {
+    const stats = new Map<string, { label: string; count: number; totalVnd: number; assetCount: number }>();
+    for (const g of gifts) {
+      const label = (g.invited_by || '').trim();
+      if (!label) continue;
+      if (typeFilter !== 'all' && g.event_type !== typeFilter) continue;
+      if (dirFilter !== 'all' && g.direction !== dirFilter) continue;
+      const cur = stats.get(label) || { label, count: 0, totalVnd: 0, assetCount: 0 };
+      cur.count += 1;
+      if (g.gift_form === 'cash' || g.gift_form === 'transfer') {
+        cur.totalVnd += g.amount_vnd;
+      } else {
+        cur.assetCount += 1;
+        cur.totalVnd += g.current_estimated_vnd || g.amount_vnd;
+      }
+      stats.set(label, cur);
+    }
+    return Array.from(stats.values()).sort((a, b) => b.count - a.count);
+  }, [gifts, typeFilter, dirFilter]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return gifts.filter((g) => {
@@ -174,13 +196,14 @@ export function SocialGiftsPanel({
       if (recFilter !== 'all' && g.reciprocity_type !== recFilter) return false;
       if (typeFilter !== 'all' && g.event_type !== typeFilter) return false;
       if (formFilter !== 'all' && g.gift_form !== formFilter) return false;
+      if (invitedByFilter !== 'all' && (g.invited_by || '').trim() !== invitedByFilter) return false;
       if (q) {
-        const hay = `${g.contact_name} ${g.contact_household_note} ${g.event_title} ${g.in_kind_description} ${g.proxy_person} ${g.note}`.toLowerCase();
+        const hay = `${g.contact_name} ${g.contact_household_note} ${g.invited_by || ''} ${g.event_title} ${g.in_kind_description} ${g.proxy_person} ${g.note}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [gifts, dirFilter, recFilter, typeFilter, formFilter, search]);
+  }, [gifts, dirFilter, recFilter, typeFilter, formFilter, invitedByFilter, search]);
 
   const openCreate = (presetDir: GiftDirection = 'given') => {
     setEditing(null);
@@ -192,6 +215,7 @@ export function SocialGiftsPanel({
     setEventId('');
     setEventType('wedding');
     setEventTitle('');
+    setInvitedBy('');
     setReciprocity('initial');
     setReplyToGiftId('');
     setGiftForm('cash');
@@ -221,6 +245,7 @@ export function SocialGiftsPanel({
     setEventId(g.event_id ? String(g.event_id) : '');
     setEventType(g.event_type);
     setEventTitle(g.event_title);
+    setInvitedBy(g.invited_by || '');
     setReciprocity(g.reciprocity_type);
     setReplyToGiftId(g.reply_to_gift_id ? String(g.reply_to_gift_id) : '');
     setGiftForm(g.gift_form);
@@ -283,6 +308,7 @@ export function SocialGiftsPanel({
         event_id: eventId ? Number(eventId) : null,
         event_type: eventType,
         event_title: eventTitle.trim() || SOCIAL_EVENT_TYPE_LABELS[eventType],
+        invited_by: invitedBy.trim(),
         direction,
         reciprocity_type: reciprocity,
         reply_to_gift_id: replyToGiftId ? Number(replyToGiftId) : null,
@@ -438,7 +464,7 @@ export function SocialGiftsPanel({
           <span className="badge">{GIFT_RECIPROCITY_LABELS[g.reciprocity_type]}</span>
         </div>
         <div style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', marginTop: 3 }}>
-          {g.event_title || SOCIAL_EVENT_TYPE_LABELS[g.event_type]} · {formatSolarVi(g.gift_date)} ({g.lunar_date_label}) · {GIFT_FORM_LABELS[g.gift_form]}
+          {g.invited_by ? `${g.invited_by} · ` : ''}{g.event_title || SOCIAL_EVENT_TYPE_LABELS[g.event_type]} · {formatSolarVi(g.gift_date)} ({g.lunar_date_label}) · {GIFT_FORM_LABELS[g.gift_form]}
           {g.attendance_mode === 'proxy' && g.proxy_person ? ` · Gửi qua ${g.proxy_person}` : ''}
         </div>
         {g.reply_to_summary && (
@@ -608,6 +634,16 @@ export function SocialGiftsPanel({
             <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
           ))}
         </select>
+        {invitedByOptions.length > 0 && (
+          <select className="select" value={invitedByFilter} onChange={(e) => setInvitedByFilter(e.target.value)}>
+            <option value="all">Tất cả chủ tiệc</option>
+            {invitedByOptions.map((opt) => (
+              <option key={opt.label} value={opt.label}>
+                {opt.label} ({opt.count})
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="button"
           className={`btn btn-sm ${groupByType ? 'btn-primary' : 'btn-secondary'}`}
@@ -631,6 +667,34 @@ export function SocialGiftsPanel({
           </button>
         </div>
       </div>
+
+      {invitedByOptions.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${invitedByFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setInvitedByFilter('all')}
+          >
+            Tất cả ({gifts.length})
+          </button>
+          {invitedByOptions.map((opt) => (
+            <button
+              key={opt.label}
+              type="button"
+              className={`btn btn-sm ${invitedByFilter === opt.label ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setInvitedByFilter((prev) => (prev === opt.label ? 'all' : opt.label))}
+              title={`Lọc theo ${opt.label}`}
+            >
+              <span>{opt.label}:</span>
+              <strong className="mono">{opt.count}</strong>
+              <span style={{ opacity: 0.85 }}>
+                · {formatVND(opt.totalVnd)}
+                {opt.assetCount > 0 ? ` +${opt.assetCount} tài sản` : ''}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* List / Grouped Sections */}
       {filtered.length === 0 ? (
@@ -800,10 +864,16 @@ export function SocialGiftsPanel({
                 </label>
               </div>
 
-              <label className="field">
-                <span className="field-label">Tên sự kiện / Dịp cụ thể</span>
-                <input className="input" value={eventTitle} onChange={(e) => setEventTitle(e.target.value)} placeholder="VD: Đám cưới anh Nam, Đầy tháng bé Bống..." />
-              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <label className="field">
+                  <span className="field-label">Tên sự kiện / Dịp cụ thể</span>
+                  <input className="input" value={eventTitle} onChange={(e) => setEventTitle(e.target.value)} placeholder="VD: Đám cưới anh Nam, Đầy tháng bé Bống..." />
+                </label>
+                <label className="field">
+                  <span className="field-label">Khách của (chủ tiệc)</span>
+                  <input className="input" value={invitedBy} onChange={(e) => setInvitedBy(e.target.value)} placeholder="VD: Nhà trai, Nhà gái, Bạn bè..." />
+                </label>
+              </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 <label className="field">

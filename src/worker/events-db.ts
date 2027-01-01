@@ -154,6 +154,7 @@ function mapGiftRow(r: Record<string, unknown>): SocialGiftRecord {
     event_id: r.event_id !== null && r.event_id !== undefined ? Number(r.event_id) : null,
     event_type: normEventType(r.event_type, 'wedding'),
     event_title: String(r.event_title || ''),
+    invited_by: String(r.invited_by || ''),
     direction: normDirection(r.direction),
     reciprocity_type: normReciprocity(r.reciprocity_type),
     reply_to_gift_id:
@@ -897,18 +898,19 @@ export async function createSocialGift(
   const res = await db
     .prepare(
       `INSERT INTO social_gifts (
-        contact_id, event_id, event_type, event_title, direction, reciprocity_type,
+        contact_id, event_id, event_type, event_title, invited_by, direction, reciprocity_type,
         reply_to_gift_id, gift_form, amount_vnd, asset_quantity, asset_unit,
         asset_quote_code, asset_label, in_kind_description, attendance_mode,
         proxy_person, gift_date, lunar_date_label, linked_transaction_id,
         linked_precious_holding_id, note, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       contact?.id ?? null,
       eventId,
       eventType,
       eventTitle,
+      String(input.invited_by || '').trim().slice(0, 80),
       direction,
       reciprocityType,
       replyToId,
@@ -1006,10 +1008,12 @@ export async function updateSocialGift(
       : cur.linked_transaction_id;
   const nowIso = new Date().toISOString();
 
+  const nextInvitedBy =
+    patch.invited_by !== undefined ? String(patch.invited_by || '').trim().slice(0, 80) : cur.invited_by;
   await db
     .prepare(
       `UPDATE social_gifts
-       SET contact_id = ?, event_id = ?, event_type = ?, event_title = ?, direction = ?,
+       SET contact_id = ?, event_id = ?, event_type = ?, event_title = ?, invited_by = ?, direction = ?,
            reciprocity_type = ?, reply_to_gift_id = ?, gift_form = ?, amount_vnd = ?,
            asset_quantity = ?, asset_unit = ?, asset_quote_code = ?, asset_label = ?,
            in_kind_description = ?, attendance_mode = ?, proxy_person = ?,
@@ -1021,6 +1025,7 @@ export async function updateSocialGift(
       nextEventId,
       nextEventType,
       nextEventTitle,
+      nextInvitedBy,
       nextDirection,
       nextReciprocity,
       nextReplyId,
@@ -1118,6 +1123,7 @@ export async function createBatchSocialGifts(
       event_id: eventId,
       event_type: eventType,
       event_title: eventTitle,
+      invited_by: String(item.invited_by ?? input.invited_by ?? '').trim().slice(0, 80),
       direction,
       reciprocity_type: reciprocity,
       reply_to_gift_id: replyToId,
@@ -1274,6 +1280,7 @@ export async function exportSocialGiftsCsv(db: D1Database, env?: Env): Promise<s
     'Ghi chú nhận diện',
     'Loại sự kiện',
     'Tên sự kiện',
+    'Khách của',
     'Tính chất đối ứng',
     'Hình thức',
     'Số tiền gốc (VNĐ)',
@@ -1300,6 +1307,7 @@ export async function exportSocialGiftsCsv(db: D1Database, env?: Env): Promise<s
         g.contact_household_note,
         SOCIAL_EVENT_TYPE_LABELS[g.event_type],
         g.event_title,
+        g.invited_by || '',
         GIFT_RECIPROCITY_LABELS[g.reciprocity_type],
         GIFT_FORM_LABELS[g.gift_form],
         g.amount_vnd,
@@ -1739,6 +1747,7 @@ export interface ExportedSocialGiftItem {
   event_key: string | null;
   event_type: SocialEventType;
   event_title: string;
+  invited_by?: string;
   direction: GiftDirection;
   reciprocity_type: GiftReciprocityType;
   reply_to_key: string | null;
@@ -1874,6 +1883,7 @@ export async function exportEventsBundle(db: D1Database): Promise<EventsExportBu
         event_key: g.event_id != null ? `e:${g.event_id}` : null,
         event_type: g.event_type,
         event_title: g.event_title,
+        invited_by: g.invited_by || '',
         direction: g.direction,
         reciprocity_type: g.reciprocity_type,
         reply_to_key: g.reply_to_gift_id != null ? `g:${g.reply_to_gift_id}` : null,
@@ -1897,27 +1907,201 @@ export async function exportEventsBundle(db: D1Database): Promise<EventsExportBu
 export async function importEventsBundle(
   db: D1Database,
   options: {
-    format?: 'json' | 'contacts_csv';
+    format?: 'json' | 'contacts_csv' | 'gifts_csv';
     content?: string;
     payload?: Partial<EventsExportBundle>;
     mode?: 'merge' | 'replace';
     include_contacts?: boolean;
     include_events?: boolean;
     include_gifts?: boolean;
+    default_event_title?: string;
+    default_event_date?: string;
+    default_event_type?: SocialEventType;
+    default_direction?: GiftDirection;
   },
 ): Promise<EventsImportResult> {
   await ensureSchema(db);
   const mode = options.mode === 'replace' ? 'replace' : 'merge';
-  const format = options.format === 'contacts_csv' ? 'contacts_csv' : 'json';
+  const format =
+    options.format === 'contacts_csv'
+      ? 'contacts_csv'
+      : options.format === 'gifts_csv'
+        ? 'gifts_csv'
+        : 'json';
   const includeContacts = options.include_contacts !== false;
   const includeEvents = options.include_events !== false;
-  const includeGifts = format === 'json' && options.include_gifts !== false;
+  const includeGifts = (format === 'json' || format === 'gifts_csv') && options.include_gifts !== false;
 
   let rawContacts: Partial<ExportedEventContactItem>[] = [];
   let rawEvents: Partial<ExportedPersonalEventItem>[] = [];
   let rawGifts: Partial<ExportedSocialGiftItem>[] = [];
 
-  if (format === 'contacts_csv') {
+  if (format === 'gifts_csv') {
+    const rawCsv = String(options.content || '');
+    const allLines = rawCsv.replace(/^\uFEFF/, '').split(/\r?\n/);
+    // Auto-skip title/banner lines before the actual header row
+    let headerIdx = 0;
+    const headerHints = ['họ và tên', 'họ tên', 'tên', 'name', 'số tiền', 'so tien', 'amount', 'khách của', 'khach cua', 'hình thức'];
+    for (let i = 0; i < Math.min(allLines.length, 15); i += 1) {
+      const low = allLines[i].toLowerCase();
+      const hits = headerHints.filter((h) => low.includes(h)).length;
+      if (hits >= 2) {
+        headerIdx = i;
+        break;
+      }
+    }
+    const parsed = parseCsvTable(allLines.slice(headerIdx).join('\n'));
+    if (parsed.rows.length === 0) {
+      throw new Error('File CSV Sổ Hiếu Hỉ không có dữ liệu');
+    }
+    const headers = parsed.headers.map((h) => h.trim().toLowerCase());
+    const idxAny = (names: string[]) =>
+      headers.findIndex((h) => names.some((n) => h === n || h.includes(n)));
+    const iName = idxAny(['họ và tên / đơn vị', 'họ và tên', 'họ tên', 'người / hộ gia đình', 'name', 'tên', 'ten', 'khách']);
+    const iInvitedBy = idxAny(['khách của', 'khach cua', 'invited_by', 'người mời', 'chủ tiệc']);
+    const iAmount = idxAny(['số tiền gốc', 'số tiền', 'so tien', 'amount_vnd', 'amount', 'tiền']);
+    const iForm = idxAny(['hình thức', 'hinh thuc', 'gift_form', 'form']);
+    const iDate = idxAny(['ngày dương', 'gift_date', 'ngày', 'date']);
+    const iEventTitle = idxAny(['tên sự kiện', 'event_title', 'sự kiện', 'event']);
+    const iGroup = idxAny(['nhóm quan hệ', 'relation_group', 'group', 'nhóm']);
+    const iNote = idxAny(['ghi chú', 'ghi chu', 'note']);
+    if (iName < 0) {
+      throw new Error('File CSV Sổ Hiếu Hỉ thiếu cột tên khách (Họ và Tên / Name)');
+    }
+    const defTitle = String(options.default_event_title || 'Đám cưới').trim().slice(0, 120) || 'Đám cưới';
+    const defDateRaw = String(options.default_event_date || '').trim().slice(0, 10);
+    const defDate = parseIsoDate(defDateRaw) ? defDateRaw : getTodayVnIso();
+    const defType = normEventType(options.default_event_type || 'wedding', 'wedding');
+    const defDir = options.default_direction === 'given' ? 'given' : 'received';
+
+    const eventKeyByKey = new Map<string, string>();
+    const contactKeyByNatural = new Map<string, string>();
+    let seq = 0;
+
+    const getRelFromInvitedBy = (invitedBy: string, explicitRel: string): EventRelationGroup => {
+      if (explicitRel && VALID_RELATION_GROUPS.has(explicitRel)) return explicitRel as EventRelationGroup;
+      const low = invitedBy.toLowerCase();
+      if (low.includes('bố') || low.includes('ba ') || low.includes('nội')) return 'family_paternal';
+      if (low.includes('mẹ') || low.includes('me ') || low.includes('ngoại')) return 'family_maternal';
+      if (low.includes('đồng nghiệp') || low.includes('công ty')) return 'colleague';
+      return 'friend';
+    };
+
+    for (const row of parsed.rows) {
+      const name = String(row[iName] || '').trim();
+      if (!name) continue;
+      seq += 1;
+      const invitedBy = iInvitedBy >= 0 ? String(row[iInvitedBy] || '').trim().slice(0, 80) : '';
+      const rawRel = iGroup >= 0 ? String(row[iGroup] || '').trim() : '';
+      const rel = getRelFromInvitedBy(invitedBy, rawRel);
+      const rawDate = iDate >= 0 ? String(row[iDate] || '').trim() : '';
+      const dMatch = rawDate.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
+      const giftDate = parseIsoDate(rawDate.slice(0, 10))
+        ? rawDate.slice(0, 10)
+        : dMatch
+          ? `${dMatch[3]}-${dMatch[2]}-${dMatch[1]}`
+          : defDate;
+      const evTitle = (iEventTitle >= 0 ? String(row[iEventTitle] || '').trim() : '') || defTitle;
+      const evNat = `${evTitle.toLowerCase()}::${giftDate}`;
+      let evKey = eventKeyByKey.get(evNat);
+      if (!evKey) {
+        evKey = `csv_ev_${eventKeyByKey.size + 1}`;
+        eventKeyByKey.set(evNat, evKey);
+        rawEvents.push({
+          key: evKey,
+          title: evTitle,
+          event_type: defType,
+          calendar_type: 'solar',
+          solar_date: giftDate,
+          recurrence: 'none',
+          remind_enabled: false,
+          remind_days_before: [],
+          is_host_event: defDir === 'received',
+          event_cost_vnd: 0,
+          default_exclude_report: false,
+          location: '',
+          note: 'Nhập từ CSV Sổ Hiếu Hỉ',
+          is_archived: false,
+        });
+      }
+
+      const cNat = `${normalizeContactKey(name)}::${rel}::${normalizeContactKey(invitedBy)}`;
+      let cKey = contactKeyByNatural.get(cNat);
+      if (!cKey) {
+        cKey = `csv_c_${contactKeyByNatural.size + 1}`;
+        contactKeyByNatural.set(cNat, cKey);
+        rawContacts.push({
+          key: cKey,
+          name,
+          relation_group: rel,
+          household_note: invitedBy,
+          phone: '',
+          address: '',
+          note: '',
+          is_archived: false,
+        });
+      }
+
+      const formRaw = iForm >= 0 ? String(row[iForm] || '').trim() : '';
+      const formLow = formRaw.toLowerCase();
+      const amtRaw = iAmount >= 0 ? String(row[iAmount] || '').trim() : '';
+      const noteRaw = iNote >= 0 ? String(row[iNote] || '').trim() : '';
+      let giftForm: GiftFormKind = 'cash';
+      let amountVnd = 0;
+      let assetQty: number | null = null;
+      let assetUnit: string | null = null;
+      let assetLabel: string | null = null;
+      let attendance: GiftAttendanceMode = 'attended';
+
+      if (formLow.includes('doji') || formLow.includes('vàng') || formLow === 'gold' || formLow.includes('sjc') || formLow.includes('pnj')) {
+        giftForm = 'gold';
+        const q = Number(amtRaw.replace(/[^\d.]/g, '') || '1');
+        assetQty = Number.isFinite(q) && q > 0 ? q : 1;
+        assetUnit = 'chi';
+        assetLabel = formRaw.toLowerCase() === 'doji' ? 'Vàng DOJI' : formRaw || 'Vàng';
+      } else if (formLow.includes('bạc') || formLow === 'silver') {
+        giftForm = 'silver';
+        const q = Number(amtRaw.replace(/[^\d.]/g, '') || '1');
+        assetQty = Number.isFinite(q) && q > 0 ? q : 1;
+        assetUnit = 'lượng';
+        assetLabel = formRaw || 'Bạc';
+      } else if (formLow.includes('chuyển khoản') || formLow.includes('chuyen khoan') || formLow === 'transfer' || formLow === 'ck') {
+        giftForm = 'transfer';
+        attendance = 'transfer';
+        amountVnd = Math.max(0, Math.round(Number(amtRaw.replace(/[^\d]/g, '') || '0')));
+      } else {
+        giftForm = 'cash';
+        attendance = 'attended';
+        amountVnd = Math.max(0, Math.round(Number(amtRaw.replace(/[^\d]/g, '') || '0')));
+      }
+
+      rawGifts.push({
+        key: `csv_g_${seq}`,
+        contact_key: cKey,
+        contact_name: name,
+        contact_relation_group: rel,
+        contact_household_note: invitedBy,
+        event_key: evKey,
+        event_type: defType,
+        event_title: evTitle,
+        invited_by: invitedBy,
+        direction: defDir,
+        reciprocity_type: 'initial',
+        reply_to_key: null,
+        gift_form: giftForm,
+        amount_vnd: amountVnd,
+        asset_quantity: assetQty,
+        asset_unit: assetUnit,
+        asset_quote_code: null,
+        asset_label: assetLabel,
+        in_kind_description: '',
+        attendance_mode: attendance,
+        proxy_person: '',
+        gift_date: giftDate,
+        note: noteRaw || (formRaw ? `Hình thức gốc: ${formRaw}` : ''),
+      });
+    }
+  } else if (format === 'contacts_csv') {
     const parsed = parseCsvTable(String(options.content || ''));
     if (parsed.rows.length === 0) {
       throw new Error('File CSV danh bạ không có dữ liệu');
@@ -1993,6 +2177,21 @@ export async function importEventsBundle(
   }
   const contactKeyToId = new Map<string, number>();
 
+  const contactUpdateStmts: D1PreparedStatement[] = [];
+  const pendingContactInserts: Array<{
+    itemKey: string | null;
+    nKey: string;
+    name: string;
+    rel: EventRelationGroup;
+    house: string;
+    phone: string;
+    address: string;
+    note: string;
+    archived: number;
+    stmt: D1PreparedStatement;
+  }> = [];
+  const pendingContactByNatural = new Map<string, string[]>();
+
   for (const item of rawContacts) {
     const name = String(item.name || '').trim().slice(0, 120);
     if (!name) continue;
@@ -2005,37 +2204,64 @@ export async function importEventsBundle(
     const nKey = `${normalizeContactKey(name)}::${rel}::${normalizeContactKey(house)}`;
     const existing = contactByNaturalKey.get(nKey);
     if (existing) {
-      await db
-        .prepare(
-          `UPDATE event_contacts SET phone = ?, address = ?, note = ?, is_archived = ?, updated_at = ? WHERE id = ?`,
-        )
-        .bind(phone || existing.phone, address || existing.address, note || existing.note, archived, nowIso, existing.id)
-        .run();
+      contactUpdateStmts.push(
+        db
+          .prepare(
+            `UPDATE event_contacts SET phone = ?, address = ?, note = ?, is_archived = ?, updated_at = ? WHERE id = ?`,
+          )
+          .bind(phone || existing.phone, address || existing.address, note || existing.note, archived, nowIso, existing.id),
+      );
       if (item.key) contactKeyToId.set(String(item.key), existing.id);
       contactsUpdated += 1;
+    } else if (pendingContactByNatural.has(nKey)) {
+      if (item.key) pendingContactByNatural.get(nKey)!.push(String(item.key));
     } else {
-      const ins = await db
-        .prepare(
-          `INSERT INTO event_contacts (name, relation_group, household_note, phone, address, note, is_archived, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(name, rel, house, phone, address, note, archived, nowIso, nowIso)
-        .run();
-      const newId = Number(ins.meta.last_row_id);
-      const rec: EventContactRecord = {
-        id: newId,
+      pendingContactByNatural.set(nKey, item.key ? [String(item.key)] : []);
+      pendingContactInserts.push({
+        itemKey: item.key ? String(item.key) : null,
+        nKey,
         name,
-        relation_group: rel,
-        household_note: house,
+        rel,
+        house,
         phone,
         address,
         note,
-        is_archived: Boolean(archived),
+        archived,
+        stmt: db
+          .prepare(
+            `INSERT INTO event_contacts (name, relation_group, household_note, phone, address, note, is_archived, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(name, rel, house, phone, address, note, archived, nowIso, nowIso),
+      });
+    }
+  }
+
+  for (let i = 0; i < contactUpdateStmts.length; i += 40) {
+    await db.batch(contactUpdateStmts.slice(i, i + 40));
+  }
+  for (let i = 0; i < pendingContactInserts.length; i += 40) {
+    const chunk = pendingContactInserts.slice(i, i + 40);
+    const results = await db.batch(chunk.map((c) => c.stmt));
+    for (let j = 0; j < chunk.length; j += 1) {
+      const c = chunk[j];
+      const newId = Number(results[j]?.meta?.last_row_id || 0);
+      const rec: EventContactRecord = {
+        id: newId,
+        name: c.name,
+        relation_group: c.rel,
+        household_note: c.house,
+        phone: c.phone,
+        address: c.address,
+        note: c.note,
+        is_archived: Boolean(c.archived),
         created_at: nowIso,
         updated_at: nowIso,
       };
-      contactByNaturalKey.set(nKey, rec);
-      if (item.key) contactKeyToId.set(String(item.key), newId);
+      contactByNaturalKey.set(c.nKey, rec);
+      for (const aliasKey of pendingContactByNatural.get(c.nKey) || []) {
+        contactKeyToId.set(aliasKey, newId);
+      }
       contactsCreated += 1;
     }
   }
@@ -2148,6 +2374,11 @@ export async function importEventsBundle(
     );
     const giftKeyToId = new Map<string, number>();
     const pendingReplies: Array<{ newId: number; replyToKey: string }> = [];
+    const pendingGiftInserts: Array<{
+      itemKey: string | null;
+      replyToKey: string | null;
+      stmt: D1PreparedStatement;
+    }> = [];
 
     for (const item of rawGifts) {
       const giftDate = String(item.gift_date || '').slice(0, 10);
@@ -2182,55 +2413,68 @@ export async function importEventsBundle(
           return l ? formatLunarShort(l, false) : '';
         })();
 
-      const ins = await db
-        .prepare(
-          `INSERT INTO social_gifts (
-             contact_id, event_id, event_type, event_title, direction, reciprocity_type, reply_to_gift_id,
-             gift_form, amount_vnd, asset_quantity, asset_unit, asset_quote_code, asset_label,
-             in_kind_description, attendance_mode, proxy_person, gift_date, lunar_date_label,
-             note, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          contactId,
-          eventId,
-          eventType,
-          String(item.event_title || '').trim().slice(0, 160),
-          direction,
-          reciprocity,
-          giftForm,
-          amountVnd,
-          item.asset_quantity != null ? Number(item.asset_quantity) : null,
-          item.asset_unit ? String(item.asset_unit).trim().slice(0, 20) : null,
-          item.asset_quote_code ? String(item.asset_quote_code).trim().slice(0, 64) : null,
-          item.asset_label ? String(item.asset_label).trim().slice(0, 120) : null,
-          String(item.in_kind_description || '').trim().slice(0, 200),
-          normAttendance(item.attendance_mode, giftForm),
-          String(item.proxy_person || '').trim().slice(0, 120),
-          giftDate,
-          lunarLabel,
-          String(item.note || '').trim().slice(0, 600),
-          nowIso,
-          nowIso,
-        )
-        .run();
-      const newId = Number(ins.meta.last_row_id);
-      if (item.key) giftKeyToId.set(String(item.key), newId);
-      if (item.reply_to_key) {
-        pendingReplies.push({ newId, replyToKey: String(item.reply_to_key) });
+      pendingGiftInserts.push({
+        itemKey: item.key ? String(item.key) : null,
+        replyToKey: item.reply_to_key ? String(item.reply_to_key) : null,
+        stmt: db
+          .prepare(
+            `INSERT INTO social_gifts (
+               contact_id, event_id, event_type, event_title, invited_by, direction, reciprocity_type, reply_to_gift_id,
+               gift_form, amount_vnd, asset_quantity, asset_unit, asset_quote_code, asset_label,
+               in_kind_description, attendance_mode, proxy_person, gift_date, lunar_date_label,
+               note, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            contactId,
+            eventId,
+            eventType,
+            String(item.event_title || '').trim().slice(0, 160),
+            String(item.invited_by || '').trim().slice(0, 80),
+            direction,
+            reciprocity,
+            giftForm,
+            amountVnd,
+            item.asset_quantity != null ? Number(item.asset_quantity) : null,
+            item.asset_unit ? String(item.asset_unit).trim().slice(0, 20) : null,
+            item.asset_quote_code ? String(item.asset_quote_code).trim().slice(0, 64) : null,
+            item.asset_label ? String(item.asset_label).trim().slice(0, 120) : null,
+            String(item.in_kind_description || '').trim().slice(0, 200),
+            normAttendance(item.attendance_mode, giftForm),
+            String(item.proxy_person || '').trim().slice(0, 120),
+            giftDate,
+            lunarLabel,
+            String(item.note || '').trim().slice(0, 600),
+            nowIso,
+            nowIso,
+          ),
+      });
+    }
+
+    for (let i = 0; i < pendingGiftInserts.length; i += 40) {
+      const chunk = pendingGiftInserts.slice(i, i + 40);
+      const results = await db.batch(chunk.map((g) => g.stmt));
+      for (let j = 0; j < chunk.length; j += 1) {
+        const g = chunk[j];
+        const newId = Number(results[j]?.meta?.last_row_id || 0);
+        if (g.itemKey) giftKeyToId.set(g.itemKey, newId);
+        if (g.replyToKey) pendingReplies.push({ newId, replyToKey: g.replyToKey });
+        giftsCreated += 1;
       }
-      giftsCreated += 1;
     }
 
     // Pass 2: Restore reply_to_gift_id chains
+    const replyStmts: D1PreparedStatement[] = [];
     for (const pr of pendingReplies) {
       const targetId = giftKeyToId.get(pr.replyToKey);
       if (targetId && targetId !== pr.newId) {
-        await db
-          .prepare('UPDATE social_gifts SET reply_to_gift_id = ? WHERE id = ?')
-          .bind(targetId, pr.newId)
-          .run();
+        replyStmts.push(
+          db.prepare('UPDATE social_gifts SET reply_to_gift_id = ? WHERE id = ?').bind(targetId, pr.newId),
+        );
       }
+    }
+    for (let i = 0; i < replyStmts.length; i += 40) {
+      await db.batch(replyStmts.slice(i, i + 40));
     }
   }
 
