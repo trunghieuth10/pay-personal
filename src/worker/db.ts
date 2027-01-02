@@ -2625,15 +2625,11 @@ export function buildTransactionWhere(
       params.push(upper, `${upper}\uffff`);
     } else if (ftsQuery) {
       if (searchAmt !== null) {
-        clauses.push(
-          "(amount = ? OR id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?) OR note LIKE ? ESCAPE '\\' OR bank_name LIKE ? ESCAPE '\\' OR bank_code LIKE ? ESCAPE '\\')",
-        );
-        params.push(searchAmt, ftsQuery, like, like, like);
+        clauses.push('(amount = ? OR id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?))');
+        params.push(searchAmt, ftsQuery);
       } else {
-        clauses.push(
-          "(id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?) OR note LIKE ? ESCAPE '\\' OR bank_name LIKE ? ESCAPE '\\' OR bank_code LIKE ? ESCAPE '\\')",
-        );
-        params.push(ftsQuery, like, like, like);
+        clauses.push('id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)');
+        params.push(ftsQuery);
       }
     } else {
       if (searchAmt !== null) {

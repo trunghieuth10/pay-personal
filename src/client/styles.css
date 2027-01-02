@@ -1635,6 +1635,19 @@ a {
   white-space: nowrap;
 }
 
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.tx-search-mark {
+  background: rgba(250, 204, 21, 0.35);
+  color: inherit;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+
 .data-table td {
   padding: 11px 14px;
   border-bottom: 1px solid var(--border-subtle);

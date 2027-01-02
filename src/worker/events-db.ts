@@ -1998,9 +1998,36 @@ export async function syncExternalIcsUrl(
     if (!res.ok) {
       throw new Error(`Không tải được lịch (HTTP ${res.status}). Hãy kiểm tra lại URL bí mật iCal.`);
     }
-    icsText = await res.text();
-    if (icsText.length > 2 * 1024 * 1024) {
+    const MAX_ICS_BYTES = 2 * 1024 * 1024;
+    const contentLength = Number(res.headers.get('content-length') || 0);
+    if (Number.isFinite(contentLength) && contentLength > MAX_ICS_BYTES) {
+      void res.body?.cancel().catch(() => {});
       throw new Error('File lịch .ics quá lớn (vượt quá 2 MB)');
+    }
+    if (res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let totalBytes = 0;
+      const chunks: string[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_ICS_BYTES) {
+            void reader.cancel().catch(() => {});
+            throw new Error('File lịch .ics quá lớn (vượt quá 2 MB)');
+          }
+          chunks.push(decoder.decode(value, { stream: true }));
+        }
+      }
+      chunks.push(decoder.decode());
+      icsText = chunks.join('');
+    } else {
+      icsText = await res.text();
+      if (icsText.length > MAX_ICS_BYTES) {
+        throw new Error('File lịch .ics quá lớn (vượt quá 2 MB)');
+      }
     }
   } finally {
     clearTimeout(timer);

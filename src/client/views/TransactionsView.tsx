@@ -66,6 +66,24 @@ function formatYmd(y: number, m: number, d: number): string {
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
+function highlightMatchText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q || !text) return text;
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(re);
+  if (parts.length <= 1) return text;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="tx-search-mark">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
 export function TransactionsView({ onInspectTransaction, refreshTrigger, pendingAction, onActionConsumed }: TransactionsViewProps) {
   const [items, setItems] = useState<TransactionRecord[]>([]);
   const [total, setTotal] = useState(0);
@@ -93,6 +111,28 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
   const [loading, setLoading] = useState(true);
   const loadAbortRef = useRef<AbortController | null>(null);
   const isSearchComposingRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [tableSort, setTableSort] = useState<SortState<'date' | 'bank' | 'account' | 'desc' | 'amount' | 'source' | 'status'> | null>(null);
   const [colFilters, setColFilters] = useState<{
     bank: string;
@@ -1146,11 +1186,12 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
             <div className="input-with-action tx-filter-search">
               <Search size={14} className="input-leading-icon" aria-hidden="true" />
               <input
+                ref={searchInputRef}
                 type="search"
                 className="input"
                 style={{ paddingLeft: 32 }}
                 aria-label="Tìm nội dung, ghi chú, mã đơn, ngân hàng, số tiền"
-                placeholder="Tìm nội dung, ghi chú, mã đơn, ngân hàng, số tiền (VD: 150k)..."
+                placeholder="Tìm nội dung, ghi chú, mã đơn, ngân hàng, số tiền (phím /)..."
                 value={search}
                 onCompositionStart={() => {
                   isSearchComposingRef.current = true;
@@ -2121,7 +2162,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                         })()}
                         {tx.note && (
                           <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(217,119,6,0.35)', color: '#b45309', background: 'rgba(245,158,11,0.08)' }} title={tx.note}>
-                            🗒️ {tx.note.length > 36 ? `${tx.note.slice(0, 36)}…` : tx.note}
+                            🗒️ {highlightMatchText(tx.note.length > 36 ? `${tx.note.slice(0, 36)}…` : tx.note, debouncedSearch)}
                           </span>
                         )}
                         {isCreditCardTx(tx) && (
@@ -2140,7 +2181,9 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                           </span>
                         )}
                       </div>
-                      <div className="mobile-tx-desc">{tx.description || 'Không có nội dung'}</div>
+                      <div className="mobile-tx-desc">
+                        {tx.description ? highlightMatchText(tx.description, debouncedSearch) : 'Không có nội dung'}
+                      </div>
                       {(() => {
                         const txCat = tx.category_id ? categoryById.get(tx.category_id) : undefined;
                         if (!txCat && (!tx.tags || tx.tags.length === 0)) return null;
@@ -2375,7 +2418,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                             })()}
                             {tx.note && (
                               <span className="tag-chip" style={{ fontSize: 10.5, borderColor: 'rgba(217,119,6,0.35)', color: '#b45309', background: 'rgba(245,158,11,0.08)' }} title={tx.note}>
-                                🗒️ {tx.note.length > 32 ? `${tx.note.slice(0, 32)}…` : tx.note}
+                                🗒️ {highlightMatchText(tx.note.length > 32 ? `${tx.note.slice(0, 32)}…` : tx.note, debouncedSearch)}
                               </span>
                             )}
                             {isCreditCardTx(tx) && (
@@ -2406,7 +2449,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                                 maxWidth: 250,
                               }}
                             >
-                              {tx.description || '—'}
+                              {tx.description ? highlightMatchText(tx.description, debouncedSearch) : '—'}
                             </span>
                           </div>
                           {(() => {

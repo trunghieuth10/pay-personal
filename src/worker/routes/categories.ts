@@ -170,6 +170,9 @@ export async function handleCategoriesRoutes(ctx: CategoriesRouteContext): Promi
     }
   }
   if (path === '/api/category-rules/apply' && method === 'POST') {
+    if (user?.allowed_banks?.length) {
+      return json({ error: 'Tài khoản bị giới hạn ngân hàng không được chạy quy tắc phân loại toàn hệ thống' }, 403);
+    }
     const res = await applyCategoryRulesToUncategorized(env.DB);
     return json({ ok: true, data: res });
   }
@@ -198,6 +201,9 @@ export async function handleCategoriesRoutes(ctx: CategoriesRouteContext): Promi
     }
   }
   if (path === '/api/category-budgets') {
+    if (user?.allowed_banks?.length) {
+      return json({ error: 'Ngân sách danh mục tổng hợp không khả dụng cho tài khoản bị giới hạn ngân hàng' }, 403);
+    }
     if (method === 'GET') {
       const month = url.searchParams.get('month') || '';
       return json({ ok: true, data: await getCategoryBudgetSummary(env.DB, month) });

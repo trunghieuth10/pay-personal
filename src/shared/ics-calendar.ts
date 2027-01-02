@@ -184,17 +184,22 @@ export function validateExternalIcalUrl(raw: string): string {
     throw new Error('Chỉ hỗ trợ đường dẫn https:// hoặc webcal://');
   }
   const host = parsed.hostname.toLowerCase();
+  const bareHost = host.replace(/^\[|\]$/g, '');
   if (
-    !host ||
-    host === 'localhost' ||
-    host.endsWith('.local') ||
-    host === '0.0.0.0' ||
-    host.startsWith('127.') ||
-    host.startsWith('10.') ||
-    host.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    host === '::1' ||
-    host.startsWith('169.254.')
+    !bareHost ||
+    bareHost === 'localhost' ||
+    bareHost.endsWith('.local') ||
+    bareHost === '0.0.0.0' ||
+    bareHost.startsWith('127.') ||
+    bareHost.startsWith('10.') ||
+    bareHost.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(bareHost) ||
+    bareHost.startsWith('169.254.') ||
+    bareHost === '::1' ||
+    bareHost === '::' ||
+    bareHost.startsWith('::ffff:') ||
+    /^f[cd][0-9a-f]{2}:/i.test(bareHost) ||
+    /^fe[89ab][0-9a-f]:/i.test(bareHost)
   ) {
     throw new Error('Không cho phép địa chỉ nội bộ (localhost / private IP)');
   }

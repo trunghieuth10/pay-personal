@@ -129,6 +129,11 @@ export default function CategoriesView({ refreshTrigger, notify }: CategoriesVie
   // Budget form state
   const [totalBudgetInput, setTotalBudgetInput] = useState('');
   const [catBudgetId, setCatBudgetId] = useState('');
+  useEffect(() => {
+    if (catBudgetId && !categories.some((c) => String(c.id) === catBudgetId)) {
+      setCatBudgetId('');
+    }
+  }, [categories, catBudgetId]);
   const [catBudgetInput, setCatBudgetInput] = useState('');
   const [budgetBusy, setBudgetBusy] = useState(false);
 

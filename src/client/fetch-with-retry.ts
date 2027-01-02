@@ -23,8 +23,13 @@ export async function fetchWithRetry(path: string, init: RequestInit = {}): Prom
     const caller = init.signal;
     if (caller?.aborted) throw caller.reason ?? new DOMException('Aborted', 'AbortError');
     if (caller) return fetch(path, init);
+    const isHeavyMutation = /\/(restore|import|auto-match|sync|apply|batch|reset|extract-receipt)(\/|\?|$)/i.test(path);
+    const timeoutMs = isHeavyMutation ? 60_000 : 15_000;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new DOMException('Yêu cầu quá thời gian chờ (15s)', 'TimeoutError')), 15_000);
+    const timer = setTimeout(
+      () => controller.abort(new DOMException(`Yêu cầu quá thời gian chờ (${Math.round(timeoutMs / 1000)}s)`, 'TimeoutError')),
+      timeoutMs,
+    );
     try {
       return await fetch(path, { ...init, signal: controller.signal });
     } finally {
