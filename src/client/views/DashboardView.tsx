@@ -467,9 +467,47 @@ export function DashboardView({
       return 'all';
     }
   });
-  const [pieTxs, setPieTxs] = useState<TransactionRecord[]>([]);
-  const [pieCategories, setPieCategories] = useState<CategoryRecord[]>([]);
-  useEffect(() => { void api.listCategories(true).then((r) => setPieCategories(r.data || [])).catch(() => {}); }, [refreshTrigger]);
+  const [cashflowRange, setCashflowRange] = useState<'7d' | '30d' | '90d' | 'month' | 'year'>(() => {
+    try {
+      const saved = window.localStorage.getItem('pp_dashboard_cf_range');
+      if (saved === '7d' || saved === '30d' || saved === '90d' || saved === 'month' || saved === 'year') {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return '7d';
+  });
+  const selectCashflowRange = useCallback((next: '7d' | '30d' | '90d' | 'month' | 'year') => {
+    setCashflowRange(next);
+    setSelectedDay(null);
+    try {
+      window.localStorage.setItem('pp_dashboard_cf_range', next);
+    } catch {
+      // ignore
+    }
+  }, []);
+  const [cashflowAnalytics, setCashflowAnalytics] = useState<Awaited<ReturnType<typeof api.dashboardCashflow>>['data'] | null>(null);
+  const [cashflowLoading, setCashflowLoading] = useState(false);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setCashflowLoading(true);
+    void api
+      .dashboardCashflow(cashflowRange, { signal: ctrl.signal })
+      .then((res) => {
+        if (!ctrl.signal.aborted) setCashflowAnalytics(res.data || null);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setCashflowAnalytics(null);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setCashflowLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [cashflowRange, refreshTrigger]);
+
+  const [pieAnalytics, setPieAnalytics] = useState<Awaited<ReturnType<typeof api.dashboardPie>>['data'] | null>(null);
   const [pieLoading, setPieLoading] = useState(false);
   const [activeSliceIdx, setActiveSliceIdx] = useState<number | null>(null);
 
@@ -539,33 +577,84 @@ export function DashboardView({
       setPieLoading(false);
       return;
     }
-    let cancelled = false;
-    const today = vnIsoDateOffset(0);
-    const dateFrom =
-      piePeriod === 'today'
-        ? today
-        : piePeriod === '7d'
-          ? vnIsoDateOffset(-6)
-          : piePeriod === 'year'
-            ? `${today.slice(0, 4)}-01-01`
-            : `${today.slice(0, 8)}01`;
+    const ctrl = new AbortController();
     setPieLoading(true);
     setActiveSliceIdx(null);
     void api
-      .listTransactions({ page: 1, limit: piePeriod === 'year' ? 500 : 200, date_from: dateFrom, date_to: today })
+      .dashboardPie({ mode: pieMode, period: piePeriod, direction: pieDirection }, { signal: ctrl.signal })
       .then((res) => {
-        if (!cancelled) setPieTxs(res.data || []);
+        if (!ctrl.signal.aborted) setPieAnalytics(res.data || null);
       })
       .catch(() => {
-        if (!cancelled) setPieTxs([]);
+        if (!ctrl.signal.aborted) setPieAnalytics(null);
       })
       .finally(() => {
-        if (!cancelled) setPieLoading(false);
+        if (!ctrl.signal.aborted) setPieLoading(false);
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [piePeriod, pieMode, refreshTrigger]);
+    return () => ctrl.abort();
+  }, [piePeriod, pieMode, pieDirection, refreshTrigger]);
+
+  const drillDownToTransactions = useCallback(
+    (filter: {
+      date_from?: string;
+      date_to?: string;
+      search?: string;
+      bank_code?: string;
+      wallet_id?: string;
+      category_id?: string;
+      type?: 'credit' | 'debit' | '';
+      source?: string;
+      tag_ids?: number[];
+    }) => {
+      try {
+        window.sessionStorage.setItem('pp_tx_drilldown_filter', JSON.stringify(filter));
+      } catch {
+        // ignore
+      }
+      onNavigate('transactions');
+    },
+    [onNavigate],
+  );
+
+  const handlePieSliceDrillDown = useCallback(
+    (slice: { filterKey?: string }) => {
+      if (!slice.filterKey || !pieAnalytics) return;
+      const base: {
+        date_from: string;
+        date_to: string;
+        type?: 'credit' | 'debit';
+        bank_code?: string;
+        wallet_id?: string;
+        category_id?: string;
+        source?: string;
+        tag_ids?: number[];
+      } = {
+        date_from: pieAnalytics.date_from,
+        date_to: pieAnalytics.date_to,
+      };
+      if (pieMode === 'pie_inout') {
+        if (slice.filterKey === 'debit' || slice.filterKey === 'credit') base.type = slice.filterKey;
+      } else if (pieMode === 'pie_debit_cat' || pieMode === 'pie_credit_cat') {
+        base.type = pieMode === 'pie_debit_cat' ? 'debit' : 'credit';
+        base.category_id = slice.filterKey;
+      } else if (pieMode === 'pie_debit_tag' || pieMode === 'pie_credit_tag') {
+        base.type = pieMode === 'pie_debit_tag' ? 'debit' : 'credit';
+        const tagId = Number(slice.filterKey);
+        if (Number.isFinite(tagId) && tagId > 0) base.tag_ids = [tagId];
+      } else if (pieMode === 'pie_bank') {
+        if (pieDirection !== 'all') base.type = pieDirection;
+        base.bank_code = slice.filterKey;
+      } else if (pieMode === 'pie_wallet') {
+        if (pieDirection !== 'all') base.type = pieDirection;
+        if (slice.filterKey !== '0') base.wallet_id = slice.filterKey;
+      } else if (pieMode === 'pie_source') {
+        if (pieDirection !== 'all') base.type = pieDirection;
+        base.source = slice.filterKey;
+      }
+      drillDownToTransactions(base);
+    },
+    [pieAnalytics, pieMode, pieDirection, drillDownToTransactions],
+  );
 
   const walletLookup = useMemo(() => {
     const map = new Map<number, { name: string; color?: string }>();
@@ -620,31 +709,23 @@ export function DashboardView({
     };
   }, [accounts, data?.account_summaries, walletsOverview, savingsOverview, precious, debtSummary, creditCards]);
 
-  const pieFlowTotals = useMemo(() => {
-    let credit = 0;
-    let debit = 0;
-    for (const tx of pieTxs) {
-      if (tx.exclude_from_report) continue;
-      if (tx.transaction_type === 'credit') credit += tx.amount;
-      else if (tx.transaction_type === 'debit') debit += tx.amount;
-    }
-    return { credit, debit, net: credit - debit };
-  }, [pieTxs]);
-
-  const pieBreakdown = useMemo(
-    () =>
-      isPortfolioPieMode(pieMode)
-        ? buildPortfolioPieBreakdown(portfolioChartSnapshot, pieMode)
-        : buildPieBreakdown(
-            pieTxs,
-            pieMode,
-            6,
-            walletLookup,
-            new Map(pieCategories.map((c) => [c.id, { name: c.name, color: c.color }])),
-            pieDirection,
-          ),
-    [pieTxs, pieMode, pieDirection, walletLookup, pieCategories, portfolioChartSnapshot],
+  const pieFlowTotals = useMemo(
+    () => pieAnalytics?.flow_totals || { credit: 0, debit: 0, net: 0 },
+    [pieAnalytics],
   );
+
+  const pieBreakdown = useMemo(() => {
+    if (isPortfolioPieMode(pieMode)) {
+      return buildPortfolioPieBreakdown(portfolioChartSnapshot, pieMode);
+    }
+    if (pieAnalytics?.breakdown) {
+      return {
+        ...pieAnalytics.breakdown,
+        mode: pieMode,
+      };
+    }
+    return { mode: pieMode, total: 0, count: 0, excludedCount: 0, slices: [] };
+  }, [pieAnalytics, pieMode, portfolioChartSnapshot]);
   const activeSlice =
     activeSliceIdx !== null && pieBreakdown.slices[activeSliceIdx]
       ? pieBreakdown.slices[activeSliceIdx]
@@ -1585,7 +1666,7 @@ export function DashboardView({
             );
           })(),
           cashflow_7d: (
-      <section style={{ marginBottom: 20 }} aria-label="Biểu đồ thu chi 7 ngày qua">
+      <section style={{ marginBottom: 20 }} aria-label="Biểu đồ thu chi">
         <div
           style={{
             display: 'flex',
@@ -1595,17 +1676,23 @@ export function DashboardView({
             marginBottom: collapsedSet.has('cashflow_7d') ? 0 : 10,
           }}
         >
-          {renderSectionToggle('cashflow_7d', 'Biểu đồ thu chi 7 ngày qua')}
+          {renderSectionToggle('cashflow_7d', 'Biểu đồ dòng tiền thu chi')}
         </div>
 
         {!collapsedSet.has('cashflow_7d') && (
           <DashboardCashflowChart
-            series={series}
-            loading={loading}
-            hasData={Boolean(data)}
+            series={cashflowAnalytics?.series || series}
+            loading={loading || cashflowLoading}
+            hasData={Boolean(cashflowAnalytics || data)}
             selectedDay={selectedDay}
             onSelectDay={setSelectedDay}
             compactVndLabel={compactVndLabel}
+            range={cashflowRange}
+            onSelectRange={selectCashflowRange}
+            granularity={cashflowAnalytics?.granularity || 'day'}
+            deltas={cashflowAnalytics?.deltas || null}
+            topCounterparties={cashflowAnalytics?.top_counterparties || []}
+            onDrillDown={(f) => drillDownToTransactions(f)}
           />
         )}
       </section>
@@ -1630,7 +1717,7 @@ export function DashboardView({
             piePeriod={piePeriod}
             pieDirection={pieDirection}
             pieLoading={pieLoading}
-            pieTxsLength={pieTxs.length}
+            pieTxsLength={pieBreakdown.count}
             pieFlowTotals={pieFlowTotals}
             pieBreakdown={pieBreakdown}
             activeSliceIdx={activeSliceIdx}
@@ -1639,6 +1726,7 @@ export function DashboardView({
             onSelectPiePeriod={selectPiePeriod}
             onSelectPieDirection={selectPieDirection}
             onSelectPieMode={selectPieMode}
+            onDrillDownSlice={handlePieSliceDrillDown}
             formatCompact={formatCompact}
             compactVndLabel={compactVndLabel}
           />

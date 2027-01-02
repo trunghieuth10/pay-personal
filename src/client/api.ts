@@ -408,6 +408,47 @@ export const api = {
 
   dashboard: () => requestJson<{ data: DashboardSummary }>('/api/dashboard'),
 
+  dashboardCashflow: (range: '7d' | '30d' | '90d' | 'month' | 'year' = '7d', init?: { signal?: AbortSignal }) =>
+    requestJson<{
+      data: {
+        range: '7d' | '30d' | '90d' | 'month' | 'year';
+        granularity: 'day' | 'month';
+        date_from: string;
+        date_to: string;
+        prev_date_from: string;
+        prev_date_to: string;
+        series: Array<{ date: string; credit: number; debit: number; count: number }>;
+        totals: { credit: number; debit: number; net: number; count: number };
+        prev_totals: { credit: number; debit: number; net: number };
+        deltas: { credit_pct: number | null; debit_pct: number | null; net_pct: number | null };
+        top_counterparties: Array<{ name: string; credit: number; debit: number; total: number; count: number }>;
+      };
+    }>(`/api/dashboard/cashflow?range=${encodeURIComponent(range)}`, { signal: init?.signal }),
+
+  dashboardPie: (
+    params: { mode: string; period: 'today' | '7d' | 'month' | 'year'; direction: 'all' | 'debit' | 'credit' },
+    init?: { signal?: AbortSignal },
+  ) =>
+    requestJson<{
+      data: {
+        mode: string;
+        period: 'today' | '7d' | 'month' | 'year';
+        date_from: string;
+        date_to: string;
+        flow_totals: { credit: number; debit: number; net: number };
+        breakdown: {
+          mode: string;
+          total: number;
+          count: number;
+          excludedCount: number;
+          slices: Array<{ label: string; value: number; percent: number; count: number; color: string; filterKey?: string }>;
+        };
+      };
+    }>(
+      `/api/dashboard/pie?mode=${encodeURIComponent(params.mode)}&period=${encodeURIComponent(params.period)}&direction=${encodeURIComponent(params.direction)}`,
+      { signal: init?.signal },
+    ),
+
   listTransactions: (
     params: Record<string, string | number | number[] | undefined>,
     init?: { signal?: AbortSignal },

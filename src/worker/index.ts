@@ -191,6 +191,9 @@ import {
   importTransactionsCsv,
   importDebtsCsv,
   getDashboardSummary,
+  getDashboardCashflowAnalytics,
+  getDashboardPieAnalytics,
+  type DashboardCashflowRange,
   getInboundEvent,
   getInboundFilterStats,
   getPublicPaymentLinkBySlug,
@@ -3132,6 +3135,33 @@ async function handleVisionVerifyReceipt(params: {
       });
     }
     return json({ data: summary });
+  }
+
+  if (method === 'GET' && path === '/api/dashboard/cashflow') {
+    const rawRange = url.searchParams.get('range') || '7d';
+    const range: DashboardCashflowRange =
+      rawRange === '30d' || rawRange === '90d' || rawRange === 'month' || rawRange === 'year'
+        ? rawRange
+        : '7d';
+    const allowedBanks = adminAuth.user?.allowed_banks?.length
+      ? adminAuth.user.allowed_banks.map((b) => String(b).split(':')[0].trim().toUpperCase()).filter(Boolean)
+      : null;
+    const data = await getDashboardCashflowAnalytics(env.DB, { range, allowedBanks });
+    return json({ data });
+  }
+
+  if (method === 'GET' && path === '/api/dashboard/pie') {
+    const mode = url.searchParams.get('mode') || 'pie_inout';
+    const rawPeriod = url.searchParams.get('period') || 'month';
+    const period =
+      rawPeriod === 'today' || rawPeriod === '7d' || rawPeriod === 'year' ? rawPeriod : 'month';
+    const rawDir = url.searchParams.get('direction') || 'all';
+    const direction = rawDir === 'debit' || rawDir === 'credit' ? rawDir : 'all';
+    const allowedBanks = adminAuth.user?.allowed_banks?.length
+      ? adminAuth.user.allowed_banks.map((b) => String(b).split(':')[0].trim().toUpperCase()).filter(Boolean)
+      : null;
+    const data = await getDashboardPieAnalytics(env.DB, { mode, period, direction, allowedBanks });
+    return json({ data });
   }
 
   // Transactions

@@ -1,13 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { BarChart3, LineChart, TrendingDown, TrendingUp, Activity } from 'lucide-react';
+import { BarChart3, LineChart, TrendingDown, TrendingUp, Activity, ArrowUpRight } from 'lucide-react';
 import { formatVND } from '../../../shared/vietqr';
 
 export type CashflowChartMode = 'bars' | 'net_line' | 'cumulative';
+export type CashflowRange = '7d' | '30d' | '90d' | 'month' | 'year';
 
 export interface CashflowDayPoint {
   date: string;
   credit: number;
   debit: number;
+  count: number;
+}
+
+export interface CashflowCounterparty {
+  name: string;
+  credit: number;
+  debit: number;
+  total: number;
   count: number;
 }
 
@@ -18,16 +27,75 @@ interface DashboardCashflowChartProps {
   selectedDay: string | null;
   onSelectDay: (date: string) => void;
   compactVndLabel: (value: number) => string;
+  range?: CashflowRange;
+  onSelectRange?: (range: CashflowRange) => void;
+  granularity?: 'day' | 'month';
+  deltas?: { credit_pct: number | null; debit_pct: number | null; net_pct: number | null } | null;
+  topCounterparties?: CashflowCounterparty[];
+  onDrillDown?: (filter: { date_from?: string; date_to?: string; search?: string }) => void;
 }
 
+const RANGE_OPTIONS: Array<{ key: CashflowRange; label: string; title: string }> = [
+  { key: '7d', label: '7N', title: '7 ngày gần nhất' },
+  { key: '30d', label: '30N', title: '30 ngày gần nhất' },
+  { key: 'month', label: 'Tháng', title: 'Tháng này' },
+  { key: '90d', label: '90N', title: '90 ngày (gộp tháng)' },
+  { key: 'year', label: 'Năm', title: 'Năm nay (gộp tháng)' },
+];
+
 function formatDayShort(dateStr: string): string {
-  if (!dateStr || dateStr.length < 10) return dateStr;
+  if (!dateStr) return '';
+  if (dateStr.length === 7) {
+    return `T${dateStr.slice(5, 7)}/${dateStr.slice(2, 4)}`;
+  }
+  if (dateStr.length < 10) return dateStr;
   return `${dateStr.slice(8, 10)}/${dateStr.slice(5, 7)}`;
 }
 
 function formatDayFull(dateStr: string): string {
-  if (!dateStr || dateStr.length < 10) return dateStr;
+  if (!dateStr) return '';
+  if (dateStr.length === 7) {
+    return `Tháng ${dateStr.slice(5, 7)}/${dateStr.slice(0, 4)}`;
+  }
+  if (dateStr.length < 10) return dateStr;
   return dateStr.split('-').reverse().join('/');
+}
+
+function bucketToDateRange(dateStr: string): { date_from: string; date_to: string } {
+  if (dateStr.length === 7) {
+    const y = Number(dateStr.slice(0, 4));
+    const m = Number(dateStr.slice(5, 7));
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return {
+      date_from: `${dateStr}-01`,
+      date_to: `${dateStr}-${String(lastDay).padStart(2, '0')}`,
+    };
+  }
+  return { date_from: dateStr, date_to: dateStr };
+}
+
+function renderDeltaBadge(pct: number | null | undefined, invertColor = false) {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return null;
+  const isUp = pct > 0;
+  const isGood = invertColor ? !isUp : isUp;
+  return (
+    <span
+      className="mono"
+      title="So với kỳ trước tương đương"
+      style={{
+        fontSize: '10.5px',
+        fontWeight: 600,
+        padding: '1px 5px',
+        borderRadius: 999,
+        marginLeft: 4,
+        background: pct === 0 ? 'var(--bg-well)' : isGood ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.12)',
+        color: pct === 0 ? 'var(--ink-muted)' : isGood ? 'var(--emerald-ink, #059669)' : 'var(--danger, #dc2626)',
+      }}
+    >
+      {isUp ? '+' : ''}
+      {pct}%
+    </span>
+  );
 }
 
 /** Build a smooth monotone-ish cubic Bezier SVG path through points */
@@ -51,6 +119,12 @@ export function DashboardCashflowChart({
   selectedDay,
   onSelectDay,
   compactVndLabel,
+  range = '7d',
+  onSelectRange,
+  granularity = 'day',
+  deltas = null,
+  topCounterparties = [],
+  onDrillDown,
 }: DashboardCashflowChartProps) {
   const [chartMode, setChartMode] = useState<CashflowChartMode>(() => {
     try {
@@ -71,6 +145,17 @@ export function DashboardCashflowChart({
       // ignore
     }
   };
+
+  const rangeLabel =
+    range === '30d'
+      ? '30 ngày'
+      : range === '90d'
+        ? '90 ngày'
+        : range === 'month'
+          ? 'Tháng này'
+          : range === 'year'
+            ? 'Năm nay'
+            : '7 ngày';
 
   const stats = useMemo(() => {
     let weekCredit = 0;
@@ -131,7 +216,7 @@ export function DashboardCashflowChart({
   const PLOT_H = H - PAD_T - PAD_B;
   const BASE_Y = PAD_T + PLOT_H;
   const ZERO_Y = PAD_T + PLOT_H / 2;
-  const count = Math.max(stats.enriched.length, 7);
+  const count = Math.max(stats.enriched.length, 3);
   const colW = PLOT_W / count;
 
   const linePoints = useMemo(() => {
@@ -167,19 +252,21 @@ export function DashboardCashflowChart({
             <div className="dash-cf-kpi">
               <span className="dash-cf-kpi-label">
                 <span className="legend-dot" style={{ background: 'var(--emerald)' }} />
-                Thu 7 ngày
+                Thu {rangeLabel}
               </span>
               <strong className="dash-cf-kpi-val mono amount-credit">
                 +{compactVndLabel(stats.weekCredit)}
+                {renderDeltaBadge(deltas?.credit_pct, false)}
               </strong>
             </div>
             <div className="dash-cf-kpi">
               <span className="dash-cf-kpi-label">
                 <span className="legend-dot" style={{ background: 'var(--danger)' }} />
-                Chi 7 ngày
+                Chi {rangeLabel}
               </span>
               <strong className="dash-cf-kpi-val mono" style={{ color: 'var(--danger)' }}>
                 -{compactVndLabel(stats.weekDebit)}
+                {renderDeltaBadge(deltas?.debit_pct, true)}
               </strong>
             </div>
             <div className="dash-cf-kpi">
@@ -189,7 +276,7 @@ export function DashboardCashflowChart({
                 ) : (
                   <TrendingDown size={12} style={{ color: 'var(--danger)' }} aria-hidden="true" />
                 )}
-                Ròng 7 ngày
+                Ròng {rangeLabel}
               </span>
               <strong
                 className="dash-cf-kpi-val mono"
@@ -204,52 +291,73 @@ export function DashboardCashflowChart({
               >
                 {stats.netTotal >= 0 ? '+' : '-'}
                 {compactVndLabel(Math.abs(stats.netTotal))}
+                {renderDeltaBadge(deltas?.net_pct, false)}
               </strong>
             </div>
           </div>
 
-          <div className="segmented dash-chart-mode-tabs" role="tablist" aria-label="Chế độ biểu đồ thu chi">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={chartMode === 'bars'}
-              className={chartMode === 'bars' ? 'is-active' : ''}
-              title="Cột Thu / Chi"
-              onClick={() => selectMode('bars')}
-            >
-              <BarChart3 size={13} aria-hidden="true" />
-              <span>Cột</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={chartMode === 'net_line'}
-              className={chartMode === 'net_line' ? 'is-active' : ''}
-              title="Đường Thu − Chi theo ngày"
-              onClick={() => selectMode('net_line')}
-            >
-              <Activity size={13} aria-hidden="true" />
-              <span>Ròng</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={chartMode === 'cumulative'}
-              className={chartMode === 'cumulative' ? 'is-active' : ''}
-              title="Dòng tiền ròng tích luỹ 7 ngày"
-              onClick={() => selectMode('cumulative')}
-            >
-              <LineChart size={13} aria-hidden="true" />
-              <span>Tích luỹ</span>
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {onSelectRange && (
+              <div className="segmented" role="tablist" aria-label="Khoảng thời gian biểu đồ thu chi">
+                {RANGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={range === opt.key}
+                    className={range === opt.key ? 'is-active' : ''}
+                    title={opt.title}
+                    onClick={() => onSelectRange(opt.key)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="segmented dash-chart-mode-tabs" role="tablist" aria-label="Chế độ biểu đồ thu chi">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chartMode === 'bars'}
+                className={chartMode === 'bars' ? 'is-active' : ''}
+                title="Cột Thu / Chi"
+                onClick={() => selectMode('bars')}
+              >
+                <BarChart3 size={13} aria-hidden="true" />
+                <span>Cột</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chartMode === 'net_line'}
+                className={chartMode === 'net_line' ? 'is-active' : ''}
+                title="Đường Thu − Chi"
+                onClick={() => selectMode('net_line')}
+              >
+                <Activity size={13} aria-hidden="true" />
+                <span>Ròng</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chartMode === 'cumulative'}
+                className={chartMode === 'cumulative' ? 'is-active' : ''}
+                title="Dòng tiền ròng tích luỹ"
+                onClick={() => selectMode('cumulative')}
+              >
+                <LineChart size={13} aria-hidden="true" />
+                <span>Tích luỹ</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Active day floating readout bar */}
+        {/* Active day/month floating readout bar */}
         {activeItem && (
           <div className="dash-cf-active-bar">
             <span className="dash-cf-active-date mono">
-              Ngày {formatDayFull(activeItem.date)}
+              {granularity === 'month' ? formatDayFull(activeItem.date) : `Ngày ${formatDayFull(activeItem.date)}`}
             </span>
             <span className="dash-cf-active-metrics">
               <span className="amount-credit mono">+{formatVND(activeItem.credit)}</span>
@@ -276,6 +384,18 @@ export function DashboardCashflowChart({
               <span className="badge badge-neutral" style={{ fontSize: 10.5, padding: '1px 6px' }}>
                 {activeItem.count} GD
               </span>
+              {onDrillDown && activeItem.count > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  style={{ height: 22, padding: '0 6px', fontSize: '11px', gap: 3 }}
+                  onClick={() => onDrillDown(bucketToDateRange(activeItem.date))}
+                  title="Mở lịch sử giao dịch của mốc thời gian này"
+                >
+                  <span>Xem GD</span>
+                  <ArrowUpRight size={11} aria-hidden="true" />
+                </button>
+              )}
             </span>
           </div>
         )}
@@ -291,7 +411,7 @@ export function DashboardCashflowChart({
                 className="cashflow-svg dash-cf-svg"
                 viewBox={`0 0 ${W} ${H}`}
                 role="img"
-                aria-label="Biểu đồ thu chi trong 7 ngày gần nhất"
+                aria-label={`Biểu đồ thu chi ${rangeLabel}`}
               >
                 <defs>
                   <linearGradient id="dash-cf-credit-grad" x1="0" y1="0" x2="0" y2="1">
@@ -554,33 +674,121 @@ export function DashboardCashflowChart({
               </svg>
             </div>
 
-            <div className="cashflow-day-strip" role="list" aria-label="Số lượng giao dịch theo từng ngày">
-              {stats.enriched.map((day, idx) => {
-                const isSelected = idx === activeIdx;
-                const netRatio = Math.min(100, Math.round((Math.abs(day.net) / Math.max(stats.maxAbsNet, 1)) * 100));
-                return (
-                  <button
-                    key={day.date}
-                    type="button"
-                    className={`cashflow-day-pill${isSelected ? ' is-selected' : ''}`}
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onMouseLeave={() => setHoveredIdx(null)}
-                    onClick={() => onSelectDay(day.date)}
-                  >
-                    <div className="cashflow-day-date">{formatDayShort(day.date)}</div>
-                    <div className="cashflow-day-count">{day.count} GD</div>
-                    <div className="dash-cf-day-bar" aria-hidden="true">
-                      <span
-                        style={{
-                          width: `${day.count > 0 ? Math.max(12, netRatio) : 0}%`,
-                          background: day.net >= 0 ? 'var(--emerald)' : 'var(--danger)',
-                        }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            {stats.enriched.length <= 14 && (
+              <div className="cashflow-day-strip" role="list" aria-label="Số lượng giao dịch theo từng mốc">
+                {stats.enriched.map((day, idx) => {
+                  const isSelected = idx === activeIdx;
+                  const netRatio = Math.min(100, Math.round((Math.abs(day.net) / Math.max(stats.maxAbsNet, 1)) * 100));
+                  return (
+                    <button
+                      key={day.date}
+                      type="button"
+                      className={`cashflow-day-pill${isSelected ? ' is-selected' : ''}`}
+                      onMouseEnter={() => setHoveredIdx(idx)}
+                      onMouseLeave={() => setHoveredIdx(null)}
+                      onClick={() => onSelectDay(day.date)}
+                    >
+                      <div className="cashflow-day-date">{formatDayShort(day.date)}</div>
+                      <div className="cashflow-day-count">{day.count} GD</div>
+                      <div className="dash-cf-day-bar" aria-hidden="true">
+                        <span
+                          style={{
+                            width: `${day.count > 0 ? Math.max(12, netRatio) : 0}%`,
+                            background: day.net >= 0 ? 'var(--emerald)' : 'var(--danger)',
+                          }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {topCounterparties.length > 0 && (
+              <div
+                style={{
+                  marginTop: 14,
+                  paddingTop: 12,
+                  borderTop: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 8,
+                    fontSize: '12px',
+                    color: 'var(--ink-secondary)',
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>Top đối tác / nội dung ({rangeLabel})</span>
+                  {onDrillDown && <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>Bấm để lọc GD</span>}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 6 }}>
+                  {(() => {
+                    const maxCp = Math.max(1, ...topCounterparties.map((c) => c.total));
+                    return topCounterparties.map((cp) => {
+                      const pct = Math.max(6, Math.round((cp.total / maxCp) * 100));
+                      const isMostlyCredit = cp.credit >= cp.debit;
+                      return (
+                        <button
+                          key={cp.name}
+                          type="button"
+                          onClick={() => onDrillDown?.({ search: cp.name })}
+                          style={{
+                            textAlign: 'left',
+                            padding: '7px 9px',
+                            borderRadius: 10,
+                            border: '1px solid var(--border-subtle)',
+                            background: 'var(--bg-subtle)',
+                            cursor: onDrillDown ? 'pointer' : 'default',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                          }}
+                          title={`${cp.name} — ${cp.count} GD (Thu: ${formatVND(cp.credit)}, Chi: ${formatVND(cp.debit)})`}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <span
+                              style={{
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                color: 'var(--ink-primary)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {cp.name}
+                            </span>
+                            <span className="mono" style={{ fontSize: '11.5px', fontWeight: 700, flexShrink: 0, color: isMostlyCredit ? 'var(--emerald-ink)' : 'var(--danger)' }}>
+                              {compactVndLabel(cp.total)}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div style={{ flex: 1, height: 4, borderRadius: 99, background: 'var(--bg-well)', overflow: 'hidden' }}>
+                              <div
+                                style={{
+                                  width: `${pct}%`,
+                                  height: '100%',
+                                  background: isMostlyCredit ? 'var(--emerald)' : 'var(--danger)',
+                                  borderRadius: 99,
+                                }}
+                              />
+                            </div>
+                            <span className="mono" style={{ fontSize: '10.5px', color: 'var(--ink-muted)' }}>
+                              {cp.count} GD
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

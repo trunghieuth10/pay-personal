@@ -1,5 +1,6 @@
 import React from 'react';
-import type { PieBreakdownResult, ReportChartPeriod } from '../../../shared/report-charts';
+import { ArrowUpRight } from 'lucide-react';
+import type { PieBreakdownResult, PieSlice, ReportChartPeriod } from '../../../shared/report-charts';
 import { isPortfolioPieMode } from '../../../shared/report-charts';
 import { formatVND } from '../../../shared/vietqr';
 
@@ -30,6 +31,7 @@ interface DashboardPieChartProps {
   onSelectPiePeriod: (period: 'today' | '7d' | 'month' | 'year') => void;
   onSelectPieDirection: (dir: 'all' | 'debit' | 'credit') => void;
   onSelectPieMode: (mode: ReportPieMode) => void;
+  onDrillDownSlice?: (slice: PieSlice) => void;
   formatCompact: (val: number) => string;
   compactVndLabel: (val: number) => string;
 }
@@ -48,6 +50,7 @@ export function DashboardPieChart({
   onSelectPiePeriod,
   onSelectPieDirection,
   onSelectPieMode,
+  onDrillDownSlice,
   formatCompact,
   compactVndLabel,
 }: DashboardPieChartProps) {
@@ -332,6 +335,7 @@ export function DashboardPieChart({
             <div className="dash-pie-legend">
               {pieBreakdown.slices.map((slice, idx) => {
                 const isActive = activeSliceIdx === idx;
+                const canDrill = Boolean(!isPortfolio && onDrillDownSlice && slice.filterKey);
                 return (
                   <button
                     key={slice.label}
@@ -339,7 +343,14 @@ export function DashboardPieChart({
                     className={`pie-legend-card${isActive ? ' is-active' : ''}`}
                     onMouseEnter={() => onSetActiveSliceIdx(idx)}
                     onMouseLeave={() => onSetActiveSliceIdx(null)}
-                    onClick={() => onSetActiveSliceIdx(isActive ? null : idx)}
+                    onClick={() => {
+                      if (canDrill) {
+                        onDrillDownSlice!(slice);
+                      } else {
+                        onSetActiveSliceIdx(isActive ? null : idx);
+                      }
+                    }}
+                    title={canDrill ? `Bấm để xem giao dịch thuộc "${slice.label}"` : slice.label}
                     style={{
                       borderColor: isActive ? slice.color : undefined,
                     }}
@@ -366,6 +377,7 @@ export function DashboardPieChart({
                         >
                           {slice.percent}%
                         </span>
+                        {canDrill && <ArrowUpRight size={12} style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />}
                       </span>
                     </div>
                     <div className="pie-legend-bar-track" aria-hidden="true">

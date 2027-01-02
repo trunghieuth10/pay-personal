@@ -117,6 +117,7 @@ export interface PieSlice {
   percent: number;
   count: number;
   color: string;
+  filterKey?: string;
 }
 
 export interface PieBreakdownResult {

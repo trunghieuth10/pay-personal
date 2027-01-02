@@ -3830,6 +3830,419 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
   return summary;
 }
 
+export type DashboardCashflowRange = '7d' | '30d' | '90d' | 'month' | 'year';
+
+export interface DashboardCashflowAnalytics {
+  range: DashboardCashflowRange;
+  granularity: 'day' | 'month';
+  date_from: string;
+  date_to: string;
+  prev_date_from: string;
+  prev_date_to: string;
+  series: Array<{ date: string; credit: number; debit: number; count: number }>;
+  totals: { credit: number; debit: number; net: number; count: number };
+  prev_totals: { credit: number; debit: number; net: number };
+  deltas: { credit_pct: number | null; debit_pct: number | null; net_pct: number | null };
+  top_counterparties: Array<{ name: string; credit: number; debit: number; total: number; count: number }>;
+}
+
+function calcDeltaPct(cur: number, prev: number): number | null {
+  if (!Number.isFinite(prev) || prev === 0) return null;
+  return Math.round(((cur - prev) / Math.abs(prev)) * 100);
+}
+
+function buildBankScopeClause(allowedBanks?: string[] | null, alias = ''): { clause: string; params: unknown[] } {
+  if (!allowedBanks) return { clause: '', params: [] };
+  if (allowedBanks.length === 0) return { clause: ' AND 1 = 0', params: [] };
+  const col = alias ? `${alias}.bank_code` : 'bank_code';
+  const placeholders = allowedBanks.map(() => '?').join(', ');
+  return { clause: ` AND UPPER(COALESCE(${col}, '')) IN (${placeholders})`, params: allowedBanks.map((b) => b.toUpperCase()) };
+}
+
+export async function getDashboardCashflowAnalytics(
+  db: D1Database,
+  opts: { range: DashboardCashflowRange; allowedBanks?: string[] | null },
+): Promise<DashboardCashflowAnalytics> {
+  await ensureSchema(db);
+  const range = opts.range;
+  const now = new Date();
+  const todayVn = getVietnamDateString(now);
+  const y = Number(todayVn.slice(0, 4));
+  const m = Number(todayVn.slice(5, 7));
+
+  let dateFrom: string;
+  let prevDateFrom: string;
+  let prevDateTo: string;
+  let granularity: 'day' | 'month' = 'day';
+
+  if (range === '7d') {
+    dateFrom = getVietnamDateString(new Date(now.getTime() - 6 * 86400 * 1000));
+    prevDateFrom = getVietnamDateString(new Date(now.getTime() - 13 * 86400 * 1000));
+    prevDateTo = getVietnamDateString(new Date(now.getTime() - 7 * 86400 * 1000));
+  } else if (range === '30d') {
+    dateFrom = getVietnamDateString(new Date(now.getTime() - 29 * 86400 * 1000));
+    prevDateFrom = getVietnamDateString(new Date(now.getTime() - 59 * 86400 * 1000));
+    prevDateTo = getVietnamDateString(new Date(now.getTime() - 30 * 86400 * 1000));
+  } else if (range === '90d') {
+    granularity = 'month';
+    dateFrom = getVietnamDateString(new Date(now.getTime() - 89 * 86400 * 1000));
+    prevDateFrom = getVietnamDateString(new Date(now.getTime() - 179 * 86400 * 1000));
+    prevDateTo = getVietnamDateString(new Date(now.getTime() - 90 * 86400 * 1000));
+  } else if (range === 'year') {
+    granularity = 'month';
+    dateFrom = `${y}-01-01`;
+    prevDateFrom = `${y - 1}-01-01`;
+    prevDateTo = `${y - 1}-${todayVn.slice(5)}`;
+  } else {
+    // 'month' (current calendar month vs previous month same day span)
+    dateFrom = `${todayVn.slice(0, 8)}01`;
+    const prevY = m === 1 ? y - 1 : y;
+    const prevM = m === 1 ? 12 : m - 1;
+    const prevLastDay = new Date(Date.UTC(prevY, prevM, 0)).getUTCDate();
+    const curDay = Math.min(Number(todayVn.slice(8, 10)), prevLastDay);
+    prevDateFrom = `${prevY}-${String(prevM).padStart(2, '0')}-01`;
+    prevDateTo = `${prevY}-${String(prevM).padStart(2, '0')}-${String(curDay).padStart(2, '0')}`;
+  }
+
+  const startIso = vnDateStartUtcIso(dateFrom) || `${dateFrom}T00:00:00.000Z`;
+  const endIso = vnDateEndUtcIso(todayVn) || `${todayVn}T23:59:59.999Z`;
+  const prevStartIso = vnDateStartUtcIso(prevDateFrom) || `${prevDateFrom}T00:00:00.000Z`;
+  const prevEndIso = vnDateEndUtcIso(prevDateTo) || `${prevDateTo}T23:59:59.999Z`;
+  const bankScope = buildBankScopeClause(opts.allowedBanks);
+  const bucketExpr =
+    granularity === 'month'
+      ? `substr(datetime(transaction_date, '+7 hours'), 1, 7)`
+      : `substr(datetime(transaction_date, '+7 hours'), 1, 10)`;
+
+  const [seriesRes, prevRes, topCpRes] = await db.batch([
+    db
+      .prepare(
+        `SELECT ${bucketExpr} AS bucket, transaction_type, SUM(amount) AS total_amt, COUNT(*) AS tx_cnt
+         FROM transactions
+         WHERE transaction_date >= ? AND transaction_date <= ?
+           AND COALESCE(exclude_from_report, 0) = 0${bankScope.clause}
+         GROUP BY bucket, transaction_type
+         ORDER BY bucket ASC`,
+      )
+      .bind(startIso, endIso, ...bankScope.params),
+    db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN transaction_type = 'debit' THEN 0 ELSE amount END), 0) AS credit,
+           COALESCE(SUM(CASE WHEN transaction_type = 'debit' THEN amount ELSE 0 END), 0) AS debit
+         FROM transactions
+         WHERE transaction_date >= ? AND transaction_date <= ?
+           AND COALESCE(exclude_from_report, 0) = 0${bankScope.clause}`,
+      )
+      .bind(prevStartIso, prevEndIso, ...bankScope.params),
+    db
+      .prepare(
+        `SELECT
+           TRIM(COALESCE(
+             NULLIF(TRIM(sender_name), ''),
+             NULLIF(TRIM(note), ''),
+             substr(TRIM(COALESCE(description, '')), 1, 44)
+           )) AS entity,
+           COALESCE(SUM(CASE WHEN transaction_type = 'debit' THEN 0 ELSE amount END), 0) AS credit,
+           COALESCE(SUM(CASE WHEN transaction_type = 'debit' THEN amount ELSE 0 END), 0) AS debit,
+           SUM(amount) AS total,
+           COUNT(*) AS cnt
+         FROM transactions
+         WHERE transaction_date >= ? AND transaction_date <= ?
+           AND COALESCE(exclude_from_report, 0) = 0${bankScope.clause}
+           AND TRIM(COALESCE(NULLIF(TRIM(sender_name), ''), NULLIF(TRIM(note), ''), COALESCE(description, ''))) != ''
+         GROUP BY entity
+         ORDER BY total DESC
+         LIMIT 6`,
+      )
+      .bind(startIso, endIso, ...bankScope.params),
+  ]);
+
+  const bucketMap = new Map<string, { date: string; credit: number; debit: number; count: number }>();
+  if (granularity === 'day') {
+    const startMs = Date.parse(`${dateFrom}T00:00:00Z`);
+    const endMs = Date.parse(`${todayVn}T00:00:00Z`);
+    for (let ms = startMs; ms <= endMs; ms += 86400 * 1000) {
+      const key = new Date(ms).toISOString().slice(0, 10);
+      bucketMap.set(key, { date: key, credit: 0, debit: 0, count: 0 });
+    }
+  } else {
+    let curY = Number(dateFrom.slice(0, 4));
+    let curM = Number(dateFrom.slice(5, 7));
+    const endY = Number(todayVn.slice(0, 4));
+    const endM = Number(todayVn.slice(5, 7));
+    while (curY < endY || (curY === endY && curM <= endM)) {
+      const key = `${curY}-${String(curM).padStart(2, '0')}`;
+      bucketMap.set(key, { date: key, credit: 0, debit: 0, count: 0 });
+      curM += 1;
+      if (curM > 12) {
+        curM = 1;
+        curY += 1;
+      }
+    }
+  }
+
+  let totalCredit = 0;
+  let totalDebit = 0;
+  let totalCount = 0;
+  for (const r of seriesRes.results as Array<{ bucket: string; transaction_type: string; total_amt: number; tx_cnt: number }>) {
+    const amt = Number(r.total_amt || 0);
+    const cnt = Number(r.tx_cnt || 0);
+    const entry = bucketMap.get(r.bucket) || { date: r.bucket, credit: 0, debit: 0, count: 0 };
+    if (r.transaction_type === 'debit') {
+      entry.debit += amt;
+      totalDebit += amt;
+    } else {
+      entry.credit += amt;
+      totalCredit += amt;
+    }
+    entry.count += cnt;
+    totalCount += cnt;
+    bucketMap.set(r.bucket, entry);
+  }
+
+  const prevRow = (prevRes.results[0] as { credit?: number; debit?: number } | undefined) || {};
+  const prevCredit = Number(prevRow.credit || 0);
+  const prevDebit = Number(prevRow.debit || 0);
+  const prevNet = prevCredit - prevDebit;
+  const net = totalCredit - totalDebit;
+
+  const topCounterparties = (
+    topCpRes.results as Array<{ entity: string; credit: number; debit: number; total: number; cnt: number }>
+  ).map((r) => ({
+    name: String(r.entity || '').trim(),
+    credit: Number(r.credit || 0),
+    debit: Number(r.debit || 0),
+    total: Number(r.total || 0),
+    count: Number(r.cnt || 0),
+  }));
+
+  return {
+    range,
+    granularity,
+    date_from: dateFrom,
+    date_to: todayVn,
+    prev_date_from: prevDateFrom,
+    prev_date_to: prevDateTo,
+    series: Array.from(bucketMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+    totals: { credit: totalCredit, debit: totalDebit, net, count: totalCount },
+    prev_totals: { credit: prevCredit, debit: prevDebit, net: prevNet },
+    deltas: {
+      credit_pct: calcDeltaPct(totalCredit, prevCredit),
+      debit_pct: calcDeltaPct(totalDebit, prevDebit),
+      net_pct: calcDeltaPct(net, prevNet),
+    },
+    top_counterparties: topCounterparties,
+  };
+}
+
+const SQL_PIE_PALETTE = [
+  '#2563eb',
+  '#059669',
+  '#f59e0b',
+  '#ec4899',
+  '#8b5cf6',
+  '#06b6d4',
+  '#ef4444',
+  '#14b8a6',
+  '#f97316',
+  '#64748b',
+];
+
+export interface DashboardPieAnalyticsResponse {
+  mode: string;
+  period: 'today' | '7d' | 'month' | 'year';
+  date_from: string;
+  date_to: string;
+  flow_totals: { credit: number; debit: number; net: number };
+  breakdown: {
+    mode: string;
+    total: number;
+    count: number;
+    excludedCount: number;
+    slices: Array<{ label: string; value: number; percent: number; count: number; color: string; filterKey?: string }>;
+  };
+}
+
+export async function getDashboardPieAnalytics(
+  db: D1Database,
+  opts: {
+    mode: string;
+    period: 'today' | '7d' | 'month' | 'year';
+    direction: 'all' | 'debit' | 'credit';
+    allowedBanks?: string[] | null;
+  },
+): Promise<DashboardPieAnalyticsResponse> {
+  await ensureSchema(db);
+  const now = new Date();
+  const todayVn = getVietnamDateString(now);
+  const dateFrom =
+    opts.period === 'today'
+      ? todayVn
+      : opts.period === '7d'
+        ? getVietnamDateString(new Date(now.getTime() - 6 * 86400 * 1000))
+        : opts.period === 'year'
+          ? `${todayVn.slice(0, 4)}-01-01`
+          : `${todayVn.slice(0, 8)}01`;
+
+  const startIso = vnDateStartUtcIso(dateFrom) || `${dateFrom}T00:00:00.000Z`;
+  const endIso = vnDateEndUtcIso(todayVn) || `${todayVn}T23:59:59.999Z`;
+  const bankScopeT = buildBankScopeClause(opts.allowedBanks, 't');
+
+  const dirFilterType =
+    opts.mode === 'pie_debit_cat' || opts.mode === 'pie_debit_tag'
+      ? 'debit'
+      : opts.mode === 'pie_credit_cat' || opts.mode === 'pie_credit_tag'
+        ? 'credit'
+        : opts.direction === 'debit' || opts.direction === 'credit'
+          ? opts.direction
+          : null;
+  const dirClause = dirFilterType ? ` AND t.transaction_type = ?` : '';
+  const dirParams = dirFilterType ? [dirFilterType] : [];
+
+  let sliceSql: string;
+  if (opts.mode === 'pie_inout') {
+    sliceSql = `SELECT t.transaction_type AS k,
+      CASE WHEN t.transaction_type = 'debit' THEN 'Tiền ra (-)' ELSE 'Tiền vào (+)' END AS label,
+      CASE WHEN t.transaction_type = 'debit' THEN '#ef4444' ELSE '#10b981' END AS color,
+      SUM(t.amount) AS val, COUNT(*) AS cnt
+      FROM transactions t
+      WHERE t.transaction_date >= ? AND t.transaction_date <= ?
+        AND COALESCE(t.exclude_from_report, 0) = 0${bankScopeT.clause}${dirClause}
+      GROUP BY t.transaction_type
+      ORDER BY val DESC`;
+  } else if (opts.mode === 'pie_debit_cat' || opts.mode === 'pie_credit_cat') {
+    sliceSql = `SELECT CAST(COALESCE(t.category_id, 0) AS TEXT) AS k,
+      COALESCE(c.name, 'Chưa phân loại') AS label,
+      COALESCE(c.color, '#94a3b8') AS color,
+      SUM(t.amount) AS val, COUNT(*) AS cnt
+      FROM transactions t
+      LEFT JOIN categories c ON c.id = t.category_id
+      WHERE t.transaction_date >= ? AND t.transaction_date <= ?
+        AND COALESCE(t.exclude_from_report, 0) = 0${bankScopeT.clause}${dirClause}
+      GROUP BY COALESCE(t.category_id, 0)
+      ORDER BY val DESC`;
+  } else if (opts.mode === 'pie_debit_tag' || opts.mode === 'pie_credit_tag') {
+    sliceSql = `SELECT CAST(COALESCE(tg.id, 0) AS TEXT) AS k,
+      COALESCE(tg.name, 'Chưa gắn thẻ') AS label,
+      COALESCE(tg.color, '#94a3b8') AS color,
+      SUM(t.amount) AS val, COUNT(DISTINCT t.id) AS cnt
+      FROM transactions t
+      LEFT JOIN transaction_tag_links ttl ON ttl.transaction_id = t.id
+      LEFT JOIN transaction_tags tg ON tg.id = ttl.tag_id
+      WHERE t.transaction_date >= ? AND t.transaction_date <= ?
+        AND COALESCE(t.exclude_from_report, 0) = 0${bankScopeT.clause}${dirClause}
+      GROUP BY COALESCE(tg.id, 0)
+      ORDER BY val DESC`;
+  } else if (opts.mode === 'pie_wallet') {
+    sliceSql = `SELECT CAST(COALESCE(t.wallet_id, 0) AS TEXT) AS k,
+      COALESCE(w.name, 'Không gắn ví (NH)') AS label,
+      COALESCE(w.color, '#64748b') AS color,
+      SUM(t.amount) AS val, COUNT(*) AS cnt
+      FROM transactions t
+      LEFT JOIN wallets w ON w.id = t.wallet_id
+      WHERE t.transaction_date >= ? AND t.transaction_date <= ?
+        AND COALESCE(t.exclude_from_report, 0) = 0${bankScopeT.clause}${dirClause}
+      GROUP BY COALESCE(t.wallet_id, 0)
+      ORDER BY val DESC`;
+  } else if (opts.mode === 'pie_source') {
+    sliceSql = `SELECT COALESCE(NULLIF(TRIM(t.source), ''), 'webhook') AS k,
+      CASE COALESCE(NULLIF(TRIM(t.source), ''), 'webhook')
+        WHEN 'email' THEN 'Email ngân hàng'
+        WHEN 'manual' THEN 'Ghi tay'
+        WHEN 'csv' THEN 'Nhập CSV'
+        ELSE 'Điện thoại'
+      END AS label,
+      '' AS color,
+      SUM(t.amount) AS val, COUNT(*) AS cnt
+      FROM transactions t
+      WHERE t.transaction_date >= ? AND t.transaction_date <= ?
+        AND COALESCE(t.exclude_from_report, 0) = 0${bankScopeT.clause}${dirClause}
+      GROUP BY COALESCE(NULLIF(TRIM(t.source), ''), 'webhook')
+      ORDER BY val DESC`;
+  } else {
+    // pie_bank
+    sliceSql = `SELECT UPPER(COALESCE(NULLIF(TRIM(t.bank_code), ''), 'OTHER')) AS k,
+      COALESCE(NULLIF(TRIM(t.bank_name), ''), UPPER(COALESCE(NULLIF(TRIM(t.bank_code), ''), 'Khác'))) AS label,
+      '' AS color,
+      SUM(t.amount) AS val, COUNT(*) AS cnt
+      FROM transactions t
+      WHERE t.transaction_date >= ? AND t.transaction_date <= ?
+        AND COALESCE(t.exclude_from_report, 0) = 0${bankScopeT.clause}${dirClause}
+      GROUP BY UPPER(COALESCE(NULLIF(TRIM(t.bank_code), ''), 'OTHER'))
+      ORDER BY val DESC`;
+  }
+
+  const [totalsRes, slicesRes] = await db.batch([
+    db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN COALESCE(t.exclude_from_report, 0) = 0 AND t.transaction_type != 'debit' THEN t.amount ELSE 0 END), 0) AS credit,
+           COALESCE(SUM(CASE WHEN COALESCE(t.exclude_from_report, 0) = 0 AND t.transaction_type = 'debit' THEN t.amount ELSE 0 END), 0) AS debit,
+           COALESCE(SUM(CASE WHEN COALESCE(t.exclude_from_report, 0) = 1 THEN 1 ELSE 0 END), 0) AS excluded_cnt
+         FROM transactions t
+         WHERE t.transaction_date >= ? AND t.transaction_date <= ?${bankScopeT.clause}`,
+      )
+      .bind(startIso, endIso, ...bankScopeT.params),
+    db.prepare(sliceSql).bind(startIso, endIso, ...bankScopeT.params, ...dirParams),
+  ]);
+
+  const totRow = (totalsRes.results[0] as { credit?: number; debit?: number; excluded_cnt?: number } | undefined) || {};
+  const flowCredit = Number(totRow.credit || 0);
+  const flowDebit = Number(totRow.debit || 0);
+  const excludedCount = Number(totRow.excluded_cnt || 0);
+
+  const rawRows = (slicesRes.results as Array<{ k: string; label: string; color: string; val: number; cnt: number }>)
+    .map((r) => ({
+      filterKey: String(r.k || ''),
+      label: String(r.label || 'Khác'),
+      color: String(r.color || ''),
+      value: Number(r.val || 0),
+      count: Number(r.cnt || 0),
+    }))
+    .filter((r) => r.value > 0);
+
+  const total = rawRows.reduce((acc, r) => acc + r.value, 0);
+  const totalCount = rawRows.reduce((acc, r) => acc + r.count, 0);
+
+  const MAX_SLICES = 7;
+  const topRows = rawRows.slice(0, MAX_SLICES);
+  if (rawRows.length > MAX_SLICES) {
+    const rest = rawRows.slice(MAX_SLICES);
+    topRows.push({
+      filterKey: '',
+      label: `Khác (${rest.length} nhóm)`,
+      color: '#94a3b8',
+      value: rest.reduce((s, r) => s + r.value, 0),
+      count: rest.reduce((s, r) => s + r.count, 0),
+    });
+  }
+
+  const slices = topRows.map((item, idx) => ({
+    label: item.label,
+    value: item.value,
+    count: item.count,
+    percent: total > 0 ? Math.round((item.value / total) * 1000) / 10 : 0,
+    color: item.color || SQL_PIE_PALETTE[idx % SQL_PIE_PALETTE.length],
+    filterKey: item.filterKey || undefined,
+  }));
+
+  return {
+    mode: opts.mode,
+    period: opts.period,
+    date_from: dateFrom,
+    date_to: todayVn,
+    flow_totals: { credit: flowCredit, debit: flowDebit, net: flowCredit - flowDebit },
+    breakdown: {
+      mode: opts.mode,
+      total,
+      count: totalCount,
+      excludedCount,
+      slices,
+    },
+  };
+}
+
 export * from './webhooks-db';
 
 function mapInboundRow(row: Record<string, unknown>, includePayload: boolean): InboundEventRecord {

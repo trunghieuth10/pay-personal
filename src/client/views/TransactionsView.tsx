@@ -289,6 +289,44 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
   }, [minAmount, maxAmount]);
 
   useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem('pp_tx_drilldown_filter');
+      if (!raw) return;
+      window.sessionStorage.removeItem('pp_tx_drilldown_filter');
+      const preset = JSON.parse(raw) as {
+        date_from?: string;
+        date_to?: string;
+        search?: string;
+        bank_code?: string;
+        wallet_id?: string;
+        category_id?: string;
+        type?: 'credit' | 'debit' | '';
+        source?: string;
+        tag_ids?: number[];
+      };
+      setSearch(preset.search || '');
+      setDebouncedSearch(preset.search || '');
+      setBankCode(preset.bank_code || '');
+      setWalletId(preset.wallet_id || '');
+      setCategoryFilter(preset.category_id ?? '');
+      setTxType(preset.type || '');
+      setSource(preset.source || '');
+      setWhStatus('');
+      setDateFrom(preset.date_from || '');
+      setDateTo(preset.date_to || '');
+      setPeriod(preset.date_from || preset.date_to ? 'custom' : 'all');
+      setSelectedTagIds(Array.isArray(preset.tag_ids) ? preset.tag_ids : []);
+      setMinAmount('');
+      setMaxAmount('');
+      setDebouncedMinAmount('');
+      setDebouncedMaxAmount('');
+      setPage(1);
+    } catch {
+      // ignore invalid preset
+    }
+  }, [refreshTrigger]);
+
+  useEffect(() => {
     void load();
   }, [load, refreshTrigger]);
 
