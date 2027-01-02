@@ -168,8 +168,19 @@ export function InboundView({
   const [pendingConfirms, setPendingConfirms] = useState<InboundEventRecord[]>([]);
   const [events, setEvents] = useState<InboundEventRecord[]>([]);
   const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsLoadingMore, setEventsLoadingMore] = useState(false);
+  const [eventsHasMore, setEventsHasMore] = useState(false);
   const [eventChannelFilter, setEventChannelFilter] = useState('');
   const [eventStatusFilter, setEventStatusFilter] = useState('');
+  const [eventSearch, setEventSearch] = useState('');
+  const [debouncedEventSearch, setDebouncedEventSearch] = useState('');
+  const [eventDateFrom, setEventDateFrom] = useState('');
+  const [eventDateTo, setEventDateTo] = useState('');
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedEventSearch(eventSearch.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [eventSearch]);
 
   const [showApiKey, setShowApiKey] = useState(false);
   const [showHmac, setShowHmac] = useState(false);
@@ -226,21 +237,45 @@ export function InboundView({
     }
   }, [emailDomain]);
 
-  const loadEvents = useCallback(async () => {
-    setEventsLoading(true);
-    try {
-      const res = await api.listInboundEvents({
-        channel: eventChannelFilter || undefined,
-        status: eventStatusFilter || undefined,
-        limit: 100,
-      });
-      setEvents(res.data);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Lỗi tải lịch sử tin nhận', 'error');
-    } finally {
-      setEventsLoading(false);
-    }
-  }, [eventChannelFilter, eventStatusFilter, notify]);
+  const EVENTS_PAGE_SIZE = 50;
+
+  const loadEvents = useCallback(
+    async (appendOffset?: number) => {
+      const isAppend = typeof appendOffset === 'number' && appendOffset > 0;
+      if (isAppend) setEventsLoadingMore(true);
+      else setEventsLoading(true);
+      try {
+        const res = await api.listInboundEvents({
+          channel: eventChannelFilter || undefined,
+          status: eventStatusFilter || undefined,
+          q: debouncedEventSearch || undefined,
+          limit: EVENTS_PAGE_SIZE,
+          offset: isAppend ? appendOffset : 0,
+        });
+        const rows = res.data || [];
+        setEventsHasMore(rows.length === EVENTS_PAGE_SIZE);
+        setEvents((prev) => (isAppend ? [...prev, ...rows] : rows));
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Lỗi tải lịch sử tin nhận', 'error');
+      } finally {
+        if (isAppend) setEventsLoadingMore(false);
+        else setEventsLoading(false);
+      }
+    },
+    [eventChannelFilter, eventStatusFilter, debouncedEventSearch, notify],
+  );
+
+  const visibleEvents = useMemo(() => {
+    if (!eventDateFrom && !eventDateTo) return events;
+    return events.filter((ev) => {
+      const ms = Date.parse(ev.received_at || '');
+      if (Number.isNaN(ms)) return true;
+      const vnDate = new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
+      if (eventDateFrom && vnDate < eventDateFrom) return false;
+      if (eventDateTo && vnDate > eventDateTo) return false;
+      return true;
+    });
+  }, [events, eventDateFrom, eventDateTo]);
 
   useEffect(() => {
     void loadMeta();
@@ -1966,6 +2001,16 @@ export function InboundView({
               <p className="panel-sub">Mọi thông báo từ điện thoại và Email đi vào cổng nhận đều được ghi lại tại đây để bạn tiện kiểm tra.</p>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type="search"
+                className="input"
+                style={{ width: 210, height: 34, fontSize: '12.5px' }}
+                aria-label="Tìm người gửi, tiêu đề hoặc nội dung tin"
+                placeholder="Tìm người gửi, nội dung tin..."
+                value={eventSearch}
+                onChange={(e) => setEventSearch(e.target.value)}
+              />
+
               <select
                 className="select"
                 style={{ width: 146, height: 34, fontSize: '12.5px', padding: '4px 8px' }}
@@ -1993,6 +2038,43 @@ export function InboundView({
                 <option value="skipped">Bỏ qua (tin rỗng / quảng cáo)</option>
               </select>
 
+              <input
+                type="date"
+                className="input mono"
+                style={{ width: 132, height: 34, fontSize: '12px' }}
+                aria-label="Từ ngày"
+                title="Từ ngày"
+                value={eventDateFrom}
+                onChange={(e) => setEventDateFrom(e.target.value)}
+              />
+              <input
+                type="date"
+                className="input mono"
+                style={{ width: 132, height: 34, fontSize: '12px' }}
+                aria-label="Đến ngày"
+                title="Đến ngày"
+                value={eventDateTo}
+                onChange={(e) => setEventDateTo(e.target.value)}
+              />
+
+              {(eventSearch || eventChannelFilter || eventStatusFilter || eventDateFrom || eventDateTo) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => {
+                    setEventSearch('');
+                    setDebouncedEventSearch('');
+                    setEventChannelFilter('');
+                    setEventStatusFilter('');
+                    setEventDateFrom('');
+                    setEventDateTo('');
+                  }}
+                >
+                  <X size={13} aria-hidden="true" />
+                  <span>Xoá lọc</span>
+                </button>
+              )}
+
               {onOpenMail ? (
                 <button type="button" className="btn btn-sm" onClick={() => onOpenMail()}>
                   <Mail size={13} aria-hidden="true" />
@@ -2017,7 +2099,7 @@ export function InboundView({
               <div className="skeleton" style={{ height: 38 }} />
               <div className="skeleton" style={{ height: 38 }} />
             </div>
-          ) : !events.length ? (
+          ) : !visibleEvents.length ? (
             <div className="empty-state">
               <div className="empty-state-icon" aria-hidden="true">
                 <Inbox size={20} />
@@ -2028,7 +2110,7 @@ export function InboundView({
           ) : (
             <>
               <div className="mobile-tx-list">
-                {events.map((ev) => {
+                {visibleEvents.map((ev) => {
                   const dt = formatShortDateTime(ev.received_at);
                   return (
                     <div key={ev.id} className="mobile-tx-item" style={{ cursor: 'default' }}>
@@ -2073,7 +2155,7 @@ export function InboundView({
                     </tr>
                   </thead>
                   <tbody>
-                    {events.map((ev) => {
+                    {visibleEvents.map((ev) => {
                       const dt = formatShortDateTime(ev.received_at);
                       return (
                         <tr key={ev.id}>
@@ -2141,6 +2223,29 @@ export function InboundView({
                   </tbody>
                 </table>
               </div>
+
+              {eventsHasMore && (
+                <div
+                  style={{
+                    padding: '12px 18px',
+                    borderTop: '1px solid var(--border-subtle)',
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    gap: 10,
+                    background: 'var(--bg-subtle)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={eventsLoadingMore}
+                    onClick={() => void loadEvents(events.length)}
+                  >
+                    {eventsLoadingMore ? 'Đang tải thêm...' : `Tải thêm (đang hiện ${visibleEvents.length} bản ghi)`}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </section>

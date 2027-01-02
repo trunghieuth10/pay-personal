@@ -40,6 +40,7 @@ import {
   reorderArray,
   UNBRANDED_GOLD_PRESETS,
 } from '../../shared/precious-assets';
+import { matchesVietnameseSearch } from '../../shared/text-search';
 import { api } from '../api';
 import { useSmoothListDrag } from '../hooks/useSmoothListDrag';
 import { parseXlsxSheets, sheetsToPreciousCsv } from '../xlsx-reader';
@@ -181,6 +182,10 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   }, [ledgerAsset]);
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [ledgerSort, setLedgerSort] = useState<HoldingSortMode>('newest');
+  const [ledgerActionFilter, setLedgerActionFilter] = useState<'all' | 'buy' | 'sell'>('all');
+  const [ledgerLinkFilter, setLedgerLinkFilter] = useState<'all' | 'linked' | 'unlinked'>('all');
+  const [ledgerDateFrom, setLedgerDateFrom] = useState('');
+  const [ledgerDateTo, setLedgerDateTo] = useState('');
   const [hExtraTab, setHExtraTab] = useState<'note' | 'image'>('note');
   const [hImageDataUrl, setHImageDataUrl] = useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
@@ -366,15 +371,20 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
   );
 
   const filteredHoldings = useMemo(() => {
-    const q = ledgerSearch.trim().toLowerCase();
     const list = holdings.filter((h) => {
       if (h.asset_type !== ledgerAsset) return false;
-      if (!q) return true;
-      return (
-        h.brand_name.toLowerCase().includes(q) ||
-        (h.note || '').toLowerCase().includes(q) ||
-        h.trade_date.includes(q)
-      );
+      if (ledgerActionFilter !== 'all' && h.action !== ledgerActionFilter) return false;
+      if (ledgerLinkFilter === 'linked' && !h.linked_transaction_id) return false;
+      if (ledgerLinkFilter === 'unlinked' && h.linked_transaction_id) return false;
+      if (ledgerDateFrom && h.trade_date < ledgerDateFrom) return false;
+      if (ledgerDateTo && h.trade_date > ledgerDateTo) return false;
+      if (
+        ledgerSearch.trim() &&
+        !matchesVietnameseSearch([h.brand_name, h.quote_code, h.note, h.trade_date, h.unit], ledgerSearch)
+      ) {
+        return false;
+      }
+      return true;
     });
     return list.slice().sort((a, b) => {
       if (ledgerSort === 'oldest') {
@@ -386,7 +396,38 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
       const cmp = b.trade_date.localeCompare(a.trade_date);
       return cmp !== 0 ? cmp : b.id - a.id;
     });
-  }, [holdings, ledgerAsset, ledgerSearch, ledgerSort]);
+  }, [holdings, ledgerAsset, ledgerSearch, ledgerSort, ledgerActionFilter, ledgerLinkFilter, ledgerDateFrom, ledgerDateTo]);
+
+  const hasLedgerFilters = Boolean(
+    ledgerSearch.trim() || ledgerActionFilter !== 'all' || ledgerLinkFilter !== 'all' || ledgerDateFrom || ledgerDateTo,
+  );
+
+  const filteredLedgerStats = useMemo(() => {
+    let buyAmount = 0;
+    let sellAmount = 0;
+    let buyQty = 0;
+    let sellQty = 0;
+    let linkedCount = 0;
+    for (const h of filteredHoldings) {
+      if (h.action === 'sell') {
+        sellAmount += h.total_amount;
+        sellQty += h.quantity;
+      } else {
+        buyAmount += h.total_amount;
+        buyQty += h.quantity;
+      }
+      if (h.linked_transaction_id) linkedCount += 1;
+    }
+    return { count: filteredHoldings.length, buyAmount, sellAmount, buyQty, sellQty, linkedCount };
+  }, [filteredHoldings]);
+
+  const resetLedgerFilters = () => {
+    setLedgerSearch('');
+    setLedgerActionFilter('all');
+    setLedgerLinkFilter('all');
+    setLedgerDateFrom('');
+    setLedgerDateTo('');
+  };
 
   const quotesByGroup = useMemo(() => {
     if (marketFilter === 'all') return quotes;
@@ -1145,7 +1186,47 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select
                   className="input"
-                  style={{ width: 170 }}
+                  style={{ width: 120 }}
+                  aria-label="Lọc loại giao dịch"
+                  value={ledgerActionFilter}
+                  onChange={(e) => setLedgerActionFilter(e.target.value as 'all' | 'buy' | 'sell')}
+                >
+                  <option value="all">Mua &amp; Bán</option>
+                  <option value="buy">Chỉ mua</option>
+                  <option value="sell">Chỉ bán</option>
+                </select>
+                <select
+                  className="input"
+                  style={{ width: 138 }}
+                  aria-label="Lọc liên kết giao dịch"
+                  value={ledgerLinkFilter}
+                  onChange={(e) => setLedgerLinkFilter(e.target.value as 'all' | 'linked' | 'unlinked')}
+                >
+                  <option value="all">Mọi liên kết GD</option>
+                  <option value="linked">Đã gắn GD</option>
+                  <option value="unlinked">Chưa gắn GD</option>
+                </select>
+                <input
+                  type="date"
+                  className="input mono"
+                  style={{ width: 136 }}
+                  aria-label="Từ ngày"
+                  title="Từ ngày"
+                  value={ledgerDateFrom}
+                  onChange={(e) => setLedgerDateFrom(e.target.value)}
+                />
+                <input
+                  type="date"
+                  className="input mono"
+                  style={{ width: 136 }}
+                  aria-label="Đến ngày"
+                  title="Đến ngày"
+                  value={ledgerDateTo}
+                  onChange={(e) => setLedgerDateTo(e.target.value)}
+                />
+                <select
+                  className="input"
+                  style={{ width: 162 }}
                   aria-label="Sắp xếp lịch sử tích lũy"
                   value={ledgerSort}
                   onChange={(e) => setLedgerSort(e.target.value as HoldingSortMode)}
@@ -1158,26 +1239,60 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                 <input
                   type="search"
                   className="input"
-                  style={{ maxWidth: 240 }}
-                  placeholder="Lọc thương hiệu, ngày, ghi chú..."
+                  style={{ maxWidth: 220 }}
+                  placeholder="Lọc thương hiệu, ghi chú (không dấu)..."
                   value={ledgerSearch}
                   onChange={(e) => setLedgerSearch(e.target.value)}
                 />
+                {hasLedgerFilters && (
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={resetLedgerFilters}>
+                    <X size={13} aria-hidden="true" />
+                    <span>Xoá lọc</span>
+                  </button>
+                )}
               </div>
             </div>
+            {hasLedgerFilters && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  padding: '8px 16px',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  background: 'var(--bg-subtle)',
+                  fontSize: '12.5px',
+                }}
+              >
+                <span>
+                  Khớp lọc: <strong className="mono">{filteredLedgerStats.count}</strong> lô
+                  {' · '}Đã gắn GD: <strong className="mono">{filteredLedgerStats.linkedCount}</strong>
+                </span>
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  <span>Mua: <strong className="mono">{formatVND(filteredLedgerStats.buyAmount)}</strong> ({filteredLedgerStats.buyQty.toLocaleString('vi-VN')})</span>
+                  {filteredLedgerStats.sellAmount > 0 && (
+                    <span>Bán: <strong className="mono" style={{ color: 'var(--success)' }}>{formatVND(filteredLedgerStats.sellAmount)}</strong> ({filteredLedgerStats.sellQty.toLocaleString('vi-VN')})</span>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="panel-body">
               {filteredHoldings.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--ink-secondary)' }}>
-                  Chưa có giao dịch tích lũy nào ở mục này. Bấm <strong>Thêm giao dịch</strong> để ghi nhận lô mua/bán đầu tiên.
+                  {hasLedgerFilters
+                    ? 'Không có lô tích lũy nào khớp bộ lọc hiện tại.'
+                    : <>Chưa có giao dịch tích lũy nào ở mục này. Bấm <strong>Thêm giao dịch</strong> để ghi nhận lô mua/bán đầu tiên.</>}
                 </div>
               ) : (() => {
                 const actF = holdingFilters.action.trim();
-                const brF = holdingFilters.brand.trim().toLowerCase();
+                const brF = holdingFilters.brand.trim();
                 let list = filteredHoldings;
                 if (actF || brF) {
                   list = filteredHoldings.filter((h) => {
                     if (actF && h.action !== actF) return false;
-                    if (brF && !`${h.brand_name} ${h.note || ''}`.toLowerCase().includes(brF)) return false;
+                    if (brF && !matchesVietnameseSearch([h.brand_name, h.quote_code, h.note], brF)) return false;
                     return true;
                   });
                 }

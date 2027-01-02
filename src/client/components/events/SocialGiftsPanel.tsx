@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Download, ExternalLink, Link2, Pencil, Plus, Trash2, Unlink, Zap } from 'lucide-react';
+import { Check, Download, ExternalLink, LayoutGrid, Link2, Pencil, Plus, Table2, Trash2, Unlink, X, Zap } from 'lucide-react';
 import { formatSolarVi, getTodayVnIso } from '../../../shared/lunar-calendar';
 import { resolveUnbrandedGoldUnitPrice, UNBRANDED_GOLD_PRESETS } from '../../../shared/precious-assets';
 import {
@@ -15,6 +15,7 @@ import {
   SOCIAL_EVENT_TYPE_LABELS,
   SOCIAL_EVENT_TYPE_OPTIONS,
 } from '../../../shared/social-events';
+import { matchesVietnameseSearch } from '../../../shared/text-search';
 import { formatVND } from '../../../shared/vietqr';
 import type {
   BankAccountRecord,
@@ -36,6 +37,8 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../api';
 import type { ToastTone } from '../Toast';
+
+type SocialGiftSortMode = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc' | 'name_asc';
 
 interface SocialGiftsPanelProps {
   contacts: EventContactSummary[];
@@ -96,8 +99,29 @@ export function SocialGiftsPanel({
   const [recFilter, setRecFilter] = useState<'all' | GiftReciprocityType>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | SocialEventType>('all');
   const [formFilter, setFormFilter] = useState<'all' | GiftFormKind>('all');
+  const [linkFilter, setLinkFilter] = useState<'all' | 'linked' | 'unlinked'>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [minAmount, setMinAmount] = useState('');
+  const [sortMode, setSortMode] = useState<SocialGiftSortMode>('date_desc');
   const [invitedByFilter, setInvitedByFilter] = useState<string>('all');
   const [groupByType, setGroupByType] = useState<boolean>(true);
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>(() => {
+    try {
+      const saved = window.localStorage.getItem('pp_social_gifts_view_mode');
+      return saved === 'table' || saved === 'cards' ? saved : 'cards';
+    } catch {
+      return 'cards';
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pp_social_gifts_view_mode', viewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [viewMode]);
+  const [visibleCount, setVisibleCount] = useState(40);
 
   const [modalOpen, setModalOpen] = useState(Boolean(externalCreateDate || externalPresetContact));
   const [editing, setEditing] = useState<SocialGiftViewRecord | null>(null);
@@ -212,21 +236,118 @@ export function SocialGiftsPanel({
     [invitedByFilter, invitedByOptions],
   );
 
+  const minAmountNum = Number(minAmount.replace(/[^\d]/g, '')) || 0;
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return gifts.filter((g) => {
+    const list = gifts.filter((g) => {
       if (dirFilter !== 'all' && g.direction !== dirFilter) return false;
       if (recFilter !== 'all' && g.reciprocity_type !== recFilter) return false;
       if (typeFilter !== 'all' && g.event_type !== typeFilter) return false;
       if (formFilter !== 'all' && g.gift_form !== formFilter) return false;
+      if (linkFilter === 'linked' && !g.linked_transaction_id) return false;
+      if (linkFilter === 'unlinked' && g.linked_transaction_id) return false;
+      if (dateFrom && g.gift_date < dateFrom) return false;
+      if (dateTo && g.gift_date > dateTo) return false;
+      if (minAmountNum > 0 && (g.current_estimated_vnd || g.amount_vnd) < minAmountNum) return false;
       if (effectiveInvitedByFilter !== 'all' && (g.invited_by || '').trim() !== effectiveInvitedByFilter) return false;
-      if (q) {
-        const hay = `${g.contact_name} ${g.contact_household_note} ${g.invited_by || ''} ${g.event_title} ${g.in_kind_description} ${g.proxy_person} ${g.note}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (
+        search.trim() &&
+        !matchesVietnameseSearch(
+          [
+            g.contact_name,
+            g.contact_household_note,
+            g.invited_by,
+            g.event_title,
+            g.in_kind_description,
+            g.asset_label,
+            g.proxy_person,
+            g.note,
+          ],
+          search,
+        )
+      ) {
+        return false;
       }
       return true;
     });
-  }, [gifts, dirFilter, recFilter, typeFilter, formFilter, effectiveInvitedByFilter, search]);
+    return list.slice().sort((a, b) => {
+      switch (sortMode) {
+        case 'date_asc': {
+          const cmp = a.gift_date.localeCompare(b.gift_date);
+          return cmp !== 0 ? cmp : a.id - b.id;
+        }
+        case 'amount_desc':
+          return (b.current_estimated_vnd || b.amount_vnd) - (a.current_estimated_vnd || a.amount_vnd);
+        case 'amount_asc':
+          return (a.current_estimated_vnd || a.amount_vnd) - (b.current_estimated_vnd || b.amount_vnd);
+        case 'name_asc':
+          return a.contact_name.localeCompare(b.contact_name, 'vi');
+        case 'date_desc':
+        default: {
+          const cmp = b.gift_date.localeCompare(a.gift_date);
+          return cmp !== 0 ? cmp : b.id - a.id;
+        }
+      }
+    });
+  }, [
+    gifts,
+    dirFilter,
+    recFilter,
+    typeFilter,
+    formFilter,
+    linkFilter,
+    dateFrom,
+    dateTo,
+    minAmountNum,
+    effectiveInvitedByFilter,
+    search,
+    sortMode,
+  ]);
+
+  useEffect(() => {
+    setVisibleCount(40);
+  }, [dirFilter, recFilter, typeFilter, formFilter, linkFilter, dateFrom, dateTo, minAmount, effectiveInvitedByFilter, search, sortMode]);
+
+  const filteredStats = useMemo(() => {
+    let givenVnd = 0;
+    let receivedVnd = 0;
+    let linkedCount = 0;
+    for (const g of filtered) {
+      const val = g.current_estimated_vnd || g.amount_vnd;
+      if (g.direction === 'given') givenVnd += val;
+      else receivedVnd += val;
+      if (g.linked_transaction_id) linkedCount += 1;
+    }
+    return { count: filtered.length, givenVnd, receivedVnd, netVnd: receivedVnd - givenVnd, linkedCount };
+  }, [filtered]);
+
+  const hasGiftFilters = Boolean(
+    search.trim() ||
+      dirFilter !== 'all' ||
+      recFilter !== 'all' ||
+      typeFilter !== 'all' ||
+      formFilter !== 'all' ||
+      linkFilter !== 'all' ||
+      dateFrom ||
+      dateTo ||
+      minAmount.trim() ||
+      invitedByFilter !== 'all' ||
+      sortMode !== 'date_desc',
+  );
+
+  const resetGiftFilters = () => {
+    setSearch('');
+    setDirFilter('all');
+    setRecFilter('all');
+    setTypeFilter('all');
+    setFormFilter('all');
+    setLinkFilter('all');
+    setDateFrom('');
+    setDateTo('');
+    setMinAmount('');
+    setInvitedByFilter('all');
+    setSortMode('date_desc');
+  };
 
   const canLinkMoneyTx = giftForm === 'cash' || giftForm === 'transfer' || direction === 'given';
 
@@ -700,108 +821,195 @@ export function SocialGiftsPanel({
         })}
       </div>
 
-      {/* Selected Event-Type Summary Strip */}
-      {typeFilter !== 'all' && (() => {
-        const s = eventTypeCounts.get(typeFilter) || { count: 0, givenVnd: 0, receivedVnd: 0 };
-        const diff = s.receivedVnd - s.givenVnd;
-        return (
-          <div
-            className="card"
-            style={{
-              padding: '10px 14px',
-              borderLeft: `4px solid ${SOCIAL_EVENT_TYPE_COLORS[typeFilter]}`,
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 14,
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontSize: '12.5px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <strong>{SOCIAL_EVENT_TYPE_LABELS[typeFilter]}</strong>
-              <span className="badge">{s.count} lượt</span>
-            </div>
-            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-              <span>Đã đi: <strong className="mono">{formatVND(s.givenVnd)}</strong></span>
-              <span>Đã nhận: <strong className="mono" style={{ color: '#059669' }}>{formatVND(s.receivedVnd)}</strong></span>
-              <span>
-                Chênh lệch:{' '}
-                <strong className="mono" style={{ color: diff >= 0 ? '#059669' : '#b45309' }}>
-                  {diff >= 0 ? '+' : ''}{formatVND(diff)}
-                </strong>
-              </span>
-            </div>
+      {/* Dynamic Filtered Summary Strip */}
+      {gifts.length > 0 && (
+        <div
+          className="card"
+          style={{
+            padding: '10px 14px',
+            borderLeft: `4px solid ${typeFilter !== 'all' ? SOCIAL_EVENT_TYPE_COLORS[typeFilter] : 'var(--brand, #2563eb)'}`,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 14,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '12.5px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong>{typeFilter !== 'all' ? SOCIAL_EVENT_TYPE_LABELS[typeFilter] : 'Tổng hợp khớp bộ lọc'}</strong>
+            <span className="badge">{filteredStats.count} lượt</span>
+            <span className="badge badge-neutral" title="Số mục đã gắn với giao dịch ngân hàng/ví">
+              Đã khớp GD: {filteredStats.linkedCount}/{filteredStats.count}
+            </span>
           </div>
-        );
-      })()}
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+            <span>Đã đi: <strong className="mono">{formatVND(filteredStats.givenVnd)}</strong></span>
+            <span>Đã nhận: <strong className="mono" style={{ color: '#059669' }}>{formatVND(filteredStats.receivedVnd)}</strong></span>
+            <span>
+              Chênh lệch:{' '}
+              <strong className="mono" style={{ color: filteredStats.netVnd >= 0 ? '#059669' : '#b45309' }}>
+                {filteredStats.netVnd >= 0 ? '+' : ''}{formatVND(filteredStats.netVnd)}
+              </strong>
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Filters & Actions */}
-      <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        <input
-          className="input"
-          style={{ flex: '1 1 180px', minWidth: 150 }}
-          placeholder="Tìm tên người mừng, sự kiện, người cầm hộ..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select className="select" value={dirFilter} onChange={(e) => setDirFilter(e.target.value as 'all' | GiftDirection)}>
-          <option value="all">Đi &amp; Nhận</option>
-          <option value="given">Mình đi</option>
-          <option value="received">Mình nhận</option>
-        </select>
-        <select className="select" value={recFilter} onChange={(e) => setRecFilter(e.target.value as 'all' | GiftReciprocityType)}>
-          <option value="all">Mọi tính chất</option>
-          {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
-            <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
-          ))}
-        </select>
-        <select className="select" value={formFilter} onChange={(e) => setFormFilter(e.target.value as 'all' | GiftFormKind)}>
-          <option value="all">Mọi hình thức</option>
-          {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
-            <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
-          ))}
-        </select>
-        {invitedByOptions.length > 0 && (
-          <select className="select" value={invitedByFilter} onChange={(e) => setInvitedByFilter(e.target.value)}>
-            <option value="all">Tất cả chủ tiệc</option>
-            {invitedByOptions.map((opt) => (
-              <option key={opt.label} value={opt.label}>
-                {opt.label} ({opt.count})
-              </option>
+      <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <input
+            type="search"
+            className="input"
+            style={{ flex: '1 1 200px', minWidth: 160 }}
+            placeholder="Tìm tên người mừng, sự kiện, ghi chú (không dấu)..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <select className="select" value={dirFilter} onChange={(e) => setDirFilter(e.target.value as 'all' | GiftDirection)}>
+            <option value="all">Đi &amp; Nhận</option>
+            <option value="given">Mình đi</option>
+            <option value="received">Mình nhận</option>
+          </select>
+          <select className="select" value={recFilter} onChange={(e) => setRecFilter(e.target.value as 'all' | GiftReciprocityType)}>
+            <option value="all">Mọi tính chất</option>
+            {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
+              <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
             ))}
           </select>
-        )}
-        <button
-          type="button"
-          className={`btn btn-sm ${groupByType ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setGroupByType((v) => !v)}
-          title="Chuyển giữa xem gom theo từng loại sự kiện và danh sách phẳng"
-        >
-          {groupByType ? 'Đang gom theo loại' : 'Gom theo loại'}
-        </button>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => void openAutoMatchModal()}
-            title="Tự động gợi ý khớp các mục Hiếu Hỉ chưa liên kết với giao dịch ngân hàng"
+          <select className="select" value={formFilter} onChange={(e) => setFormFilter(e.target.value as 'all' | GiftFormKind)}>
+            <option value="all">Mọi hình thức</option>
+            {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
+              <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
+            ))}
+          </select>
+          <select
+            className="select"
+            aria-label="Lọc liên kết giao dịch"
+            value={linkFilter}
+            onChange={(e) => setLinkFilter(e.target.value as 'all' | 'linked' | 'unlinked')}
           >
-            <Link2 size={13} />
-            <span>Khớp GD</span>
-          </button>
-          <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm">
-            <Download size={13} />
-            <span>CSV</span>
-          </a>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBatchOpen(true)}>
-            <Zap size={13} />
-            <span>Kiểm phong bì nhanh</span>
-          </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreate('given')}>
-            <Plus size={14} />
-            <span>Ghi mới</span>
-          </button>
+            <option value="all">Mọi liên kết GD</option>
+            <option value="linked">Đã gắn GD</option>
+            <option value="unlinked">Chưa gắn GD</option>
+          </select>
+          <select
+            className="select"
+            aria-label="Sắp xếp sổ Hiếu Hỉ"
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SocialGiftSortMode)}
+          >
+            <option value="date_desc">Mới nhất trước</option>
+            <option value="date_asc">Cũ nhất trước</option>
+            <option value="amount_desc">Giá trị cao → thấp</option>
+            <option value="amount_asc">Giá trị thấp → cao</option>
+            <option value="name_asc">Tên A → Z</option>
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <input
+            type="date"
+            className="input mono"
+            style={{ width: 138, height: 32, fontSize: '12px' }}
+            aria-label="Từ ngày"
+            title="Từ ngày"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+          />
+          <span style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>→</span>
+          <input
+            type="date"
+            className="input mono"
+            style={{ width: 138, height: 32, fontSize: '12px' }}
+            aria-label="Đến ngày"
+            title="Đến ngày"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+          />
+          <input
+            type="text"
+            inputMode="numeric"
+            className="input mono"
+            style={{ width: 136, height: 32, fontSize: '12px' }}
+            placeholder="Từ số tiền (đ)..."
+            aria-label="Giá trị tối thiểu (VNĐ)"
+            value={minAmount}
+            onChange={(e) => setMinAmount(e.target.value.replace(/[^\d]/g, ''))}
+          />
+          {invitedByOptions.length > 0 && (
+            <select
+              className="select"
+              style={{ height: 32, fontSize: '12px' }}
+              value={invitedByFilter}
+              onChange={(e) => setInvitedByFilter(e.target.value)}
+            >
+              <option value="all">Tất cả chủ tiệc</option>
+              {invitedByOptions.map((opt) => (
+                <option key={opt.label} value={opt.label}>
+                  {opt.label} ({opt.count})
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="segmented" role="group" aria-label="Chế độ hiển thị" style={{ height: 30 }}>
+            <button
+              type="button"
+              className={viewMode === 'cards' ? 'is-active' : ''}
+              onClick={() => setViewMode('cards')}
+              title="Xem dạng thẻ"
+            >
+              <LayoutGrid size={13} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'table' ? 'is-active' : ''}
+              onClick={() => setViewMode('table')}
+              title="Xem dạng bảng"
+            >
+              <Table2 size={13} aria-hidden="true" />
+            </button>
+          </div>
+          {viewMode === 'cards' && (
+            <button
+              type="button"
+              className={`btn btn-sm ${groupByType ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setGroupByType((v) => !v)}
+              title="Chuyển giữa xem gom theo từng loại sự kiện và danh sách phẳng"
+            >
+              {groupByType ? 'Đang gom theo loại' : 'Gom theo loại'}
+            </button>
+          )}
+          {hasGiftFilters && (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={resetGiftFilters}>
+              <X size={13} aria-hidden="true" />
+              <span>Xoá lọc</span>
+            </button>
+          )}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => void openAutoMatchModal()}
+              title="Tự động gợi ý khớp các mục Hiếu Hỉ chưa liên kết với giao dịch ngân hàng"
+            >
+              <Link2 size={13} />
+              <span>Khớp GD</span>
+            </button>
+            <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm">
+              <Download size={13} />
+              <span>CSV</span>
+            </a>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBatchOpen(true)}>
+              <Zap size={13} />
+              <span>Kiểm phong bì nhanh</span>
+            </button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreate('given')}>
+              <Plus size={14} />
+              <span>Ghi mới</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -833,10 +1041,114 @@ export function SocialGiftsPanel({
         </div>
       )}
 
-      {/* List / Grouped Sections */}
+      {/* List / Table / Grouped Sections */}
       {filtered.length === 0 ? (
         <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-secondary)', fontSize: '13.5px' }}>
           Chưa có mục nào trong sổ Hiếu Hỉ phù hợp bộ lọc.
+        </div>
+      ) : viewMode === 'table' ? (
+        <div className="panel" style={{ margin: 0 }}>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Ngày</th>
+                  <th>Người mừng / Sự kiện</th>
+                  <th>Chiều &amp; Tính chất</th>
+                  <th>Hình thức</th>
+                  <th className="align-right">Giá trị</th>
+                  <th>GD liên kết</th>
+                  <th className="align-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.slice(0, visibleCount).map((g) => (
+                  <tr key={g.id}>
+                    <td className="mono" style={{ whiteSpace: 'nowrap', fontSize: '12px' }}>
+                      <div>{formatSolarVi(g.gift_date)}</div>
+                      <div style={{ color: 'var(--ink-muted)', fontSize: '11px' }}>{g.lunar_date_label}</div>
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{g.contact_name}</div>
+                      <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            background: SOCIAL_EVENT_TYPE_COLORS[g.event_type],
+                            marginRight: 5,
+                          }}
+                        />
+                        {g.invited_by ? `${g.invited_by} · ` : ''}
+                        {g.event_title || SOCIAL_EVENT_TYPE_LABELS[g.event_type]}
+                      </div>
+                      {g.note && <div style={{ fontSize: '11.5px', color: 'var(--ink-muted)' }}>{g.note}</div>}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        <span className={`badge ${g.direction === 'received' ? 'badge-success' : 'badge-warn'}`}>
+                          {GIFT_DIRECTION_LABELS[g.direction]}
+                        </span>
+                        <span className="badge">{GIFT_RECIPROCITY_LABELS[g.reciprocity_type]}</span>
+                      </div>
+                    </td>
+                    <td style={{ fontSize: '12.5px' }}>{GIFT_FORM_LABELS[g.gift_form]}</td>
+                    <td className="align-right mono">
+                      <div style={{ fontWeight: 700, color: g.direction === 'received' ? '#059669' : 'var(--ink-primary)' }}>
+                        {g.direction === 'received' ? '+' : '-'}{formatGiftValueShort(g)}
+                      </div>
+                      {g.asset_revalued && (
+                        <div style={{ fontSize: '11px', color: 'var(--ink-muted)' }}>
+                          ≈ {formatVND(g.current_estimated_vnd)}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      {g.linked_transaction_id ? (
+                        onInspectTransaction ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm mono"
+                            onClick={() => onInspectTransaction(g.linked_transaction_id!)}
+                          >
+                            <ExternalLink size={12} />
+                            <span>#{g.linked_transaction_id}</span>
+                          </button>
+                        ) : (
+                          <span className="badge badge-success mono">#{g.linked_transaction_id}</span>
+                        )
+                      ) : (
+                        <span style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>—</span>
+                      )}
+                    </td>
+                    <td className="align-right">
+                      <div style={{ display: 'inline-flex', gap: 4 }}>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(g)} aria-label="Sửa">
+                          <Pencil size={13} />
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDelete(g)} aria-label="Xoá">
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {filtered.length > visibleCount && (
+            <div style={{ padding: 12, textAlign: 'center', borderTop: '1px solid var(--border-subtle)' }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setVisibleCount((c) => c + 40)}
+              >
+                Xem thêm ({filtered.length - visibleCount} mục còn lại)
+              </button>
+            </div>
+          )}
         </div>
       ) : groupByType && typeFilter === 'all' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -865,13 +1177,24 @@ export function SocialGiftsPanel({
                   <span>Nhận: <strong className="mono" style={{ color: '#059669' }}>{formatVND(group.receivedVnd)}</strong></span>
                 </div>
               </div>
-              {group.items.map(renderGiftRow)}
+              {group.items.slice(0, visibleCount).map(renderGiftRow)}
             </div>
           ))}
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {filtered.map(renderGiftRow)}
+          {filtered.slice(0, visibleCount).map(renderGiftRow)}
+          {filtered.length > visibleCount && (
+            <div style={{ textAlign: 'center', paddingTop: 4 }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setVisibleCount((c) => c + 40)}
+              >
+                Xem thêm ({filtered.length - visibleCount} mục còn lại)
+              </button>
+            </div>
+          )}
         </div>
       )}
 
