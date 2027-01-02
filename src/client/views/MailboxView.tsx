@@ -451,7 +451,7 @@ export function MailboxView({
         </div>
 
         <div
-          className="chip-group"
+          className="chip-scroll-row"
           role="tablist"
           aria-label="Lọc trạng thái thư"
           style={{

@@ -760,6 +760,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
 
   const headerFilterCount = Object.values(colFilters).filter((v) => v.trim()).length;
   const advancedFilterCount = [
+    reportVisibility,
+    serverSort !== 'date_desc' ? '1' : '',
     bankCode,
     walletId,
     categoryFilter !== '' ? '1' : '',
@@ -1180,16 +1182,17 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
       </section>
 
       <section className="panel">
-        {/* Primary Search & Quick Chips — 1 compact line on desktop, wraps cleanly on mobile */}
-        <div className="panel-header">
-          <div className="tx-filter-toolbar">
-            <div className="input-with-action tx-filter-search">
+        {/* Cake-Statement Style Compact Search & Collapsible Filter Header */}
+        <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+          {/* Row 1: Search + Filter toggle + Reset */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+            <div className="input-with-action" style={{ flex: 1, minWidth: 0 }}>
               <Search size={14} className="input-leading-icon" aria-hidden="true" />
               <input
                 ref={searchInputRef}
                 type="search"
                 className="input"
-                style={{ paddingLeft: 32 }}
+                style={{ paddingLeft: 32, height: 36 }}
                 aria-label="Tìm nội dung, ghi chú, mã đơn, ngân hàng, số tiền"
                 placeholder="Tìm nội dung, ghi chú, mã đơn, ngân hàng, số tiền (phím /)..."
                 value={search}
@@ -1216,6 +1219,35 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
               />
             </div>
 
+            <button
+              type="button"
+              className={`btn btn-sm${showAdvancedFilters || advancedFilterCount > 0 ? ' btn-primary' : ''}`}
+              style={{ height: 36, flexShrink: 0, padding: '0 10px' }}
+              aria-expanded={showAdvancedFilters}
+              onClick={() => setShowAdvancedFilters((v) => !v)}
+            >
+              <SlidersHorizontal size={13} aria-hidden="true" />
+              <span>
+                Lọc{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
+              </span>
+            </button>
+
+            {hasFilters && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                style={{ height: 36, flexShrink: 0, padding: '0 8px' }}
+                onClick={resetFilters}
+                title="Xoá toàn bộ bộ lọc"
+              >
+                <X size={13} aria-hidden="true" />
+                <span>Xoá</span>
+              </button>
+            )}
+          </div>
+
+          {/* Row 2: Single-line horizontal scroll for Direction + Quick Periods */}
+          <div className="chip-scroll-row" role="group" aria-label="Lọc nhanh chiều tiền và thời gian">
             <div className="segmented" role="group" aria-label="Lọc chiều tiền">
               <button
                 type="button"
@@ -1237,7 +1269,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                   setPage(1);
                 }}
               >
-                Tiền vào (+)
+                Thu (+)
               </button>
               <button
                 type="button"
@@ -1248,105 +1280,29 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
                   setPage(1);
                 }}
               >
-                Tiền ra (-)
+                Chi (-)
               </button>
             </div>
 
-            <div className="segmented" role="group" aria-label="Lọc trạng thái báo cáo">
+            {periodChips.map((chip) => (
               <button
+                key={chip.key}
                 type="button"
-                aria-pressed={reportVisibility === ''}
-                className={reportVisibility === '' ? 'is-active' : ''}
-                onClick={() => {
-                  setReportVisibility('');
-                  setPage(1);
-                }}
+                className={`filter-chip${period === chip.key ? ' is-active' : ''}`}
+                aria-pressed={period === chip.key}
+                onClick={() => applyPeriod(chip.key)}
               >
-                Tất cả BC
+                {chip.label}
               </button>
-              <button
-                type="button"
-                aria-pressed={reportVisibility === 'visible'}
-                className={reportVisibility === 'visible' ? 'is-active' : ''}
-                onClick={() => {
-                  setReportVisibility('visible');
-                  setPage(1);
-                }}
-              >
-                Tính BC
-              </button>
-              <button
-                type="button"
-                aria-pressed={reportVisibility === 'hidden'}
-                className={reportVisibility === 'hidden' ? 'is-active' : ''}
-                onClick={() => {
-                  setReportVisibility('hidden');
-                  setPage(1);
-                }}
-              >
-                Ẩn BC
-              </button>
-            </div>
-
-            <select
-              className="select"
-              aria-label="Sắp xếp giao dịch"
-              value={serverSort}
-              onChange={(e) => {
-                setServerSort(e.target.value as ServerTxSort);
-                setPage(1);
-              }}
-              style={{ width: 'auto', minWidth: 142, height: 34, fontSize: '12.5px' }}
-            >
-              <option value="date_desc">Mới nhất trước</option>
-              <option value="date_asc">Cũ nhất trước</option>
-              <option value="amount_desc">Số tiền giảm dần</option>
-              <option value="amount_asc">Số tiền tăng dần</option>
-            </select>
-
-            <div className="chip-group" role="group" aria-label="Chọn nhanh thời gian">
-              {periodChips.map((chip) => (
-                <button
-                  key={chip.key}
-                  type="button"
-                  className={`filter-chip${period === chip.key ? ' is-active' : ''}`}
-                  aria-pressed={period === chip.key}
-                  onClick={() => applyPeriod(chip.key)}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              className={`btn btn-sm${showAdvancedFilters || advancedFilterCount > 0 ? ' is-copied-btn' : ''}`}
-              aria-expanded={showAdvancedFilters}
-              onClick={() => setShowAdvancedFilters((v) => !v)}
-            >
-              <SlidersHorizontal size={13} aria-hidden="true" />
-              <span>
-                Lọc thêm{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ''}
-              </span>
-            </button>
-
-            {hasFilters && (
-              <button type="button" className="btn btn-sm btn-ghost" onClick={resetFilters}>
-                <X size={13} aria-hidden="true" />
-                <span>Xoá bộ lọc</span>
-              </button>
-            )}
+            ))}
           </div>
         </div>
 
-        {/* Adaptive Quick Bank / Wallet Bar (shown when <= 9 sources) */}
+        {/* Adaptive Quick Bank / Wallet Bar (1-line horizontal scroll when <= 9 sources) */}
         {quickSources.length > 0 && quickSources.length < 10 && (
           <div
+            className="chip-scroll-row"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              flexWrap: 'wrap',
               padding: '8px 16px',
               borderBottom: '1px solid var(--border-subtle)',
               background: 'var(--bg-subtle)',
@@ -1394,11 +1350,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
         {/* Active Filter Chips */}
         {activeFilterChips.length > 0 && (
           <div
+            className="chip-scroll-row"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              flexWrap: 'wrap',
               padding: '8px 16px',
               borderBottom: '1px solid var(--border-subtle)',
               background: 'var(--bg-surface)',
@@ -1440,9 +1393,44 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger, pending
           </div>
         )}
 
-        {/* Collapsible Advanced Filters */}
+        {/* Collapsible Cake-Style 2-Column Mobile Filter Drawer */}
         {showAdvancedFilters && (
           <div className="filter-bar">
+            <label className="filter-item">
+              <span>Sắp xếp</span>
+              <select
+                className="select"
+                aria-label="Sắp xếp giao dịch"
+                value={serverSort}
+                onChange={(e) => {
+                  setServerSort(e.target.value as ServerTxSort);
+                  setPage(1);
+                }}
+              >
+                <option value="date_desc">Mới nhất trước</option>
+                <option value="date_asc">Cũ nhất trước</option>
+                <option value="amount_desc">Số tiền giảm dần</option>
+                <option value="amount_asc">Số tiền tăng dần</option>
+              </select>
+            </label>
+
+            <label className="filter-item">
+              <span>Báo cáo thu chi</span>
+              <select
+                className="select"
+                aria-label="Lọc trạng thái báo cáo"
+                value={reportVisibility}
+                onChange={(e) => {
+                  setReportVisibility(e.target.value as '' | 'visible' | 'hidden');
+                  setPage(1);
+                }}
+              >
+                <option value="">Tất cả báo cáo</option>
+                <option value="visible">Chỉ tính báo cáo</option>
+                <option value="hidden">Chỉ mục ẩn BC</option>
+              </select>
+            </label>
+
             <label className="filter-item">
               <span>Ngân hàng</span>
               <select

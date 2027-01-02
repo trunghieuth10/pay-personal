@@ -15,6 +15,7 @@ import {
   RefreshCw,
   RotateCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlink,
@@ -393,6 +394,7 @@ export default function SavingsBooksView({
     }
   }, [filterStatus]);
   const [filterBank, setFilterBank] = useState<string>('all');
+  const [showSavingsFilters, setShowSavingsFilters] = useState(false);
   const [filterType, setFilterType] = useState<TermFilter>('all');
   const [sortBy, setSortBy] = useState<SortKey>('maturity_asc');
   const [search, setSearch] = useState('');
@@ -1087,80 +1089,101 @@ export default function SavingsBooksView({
               </button>
             </div>
 
-            <div style={{ position: 'relative', flex: '1 1 200px', maxWidth: 280 }}>
-              <Search
-                size={14}
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: 10,
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--ink-muted)',
-                }}
-              />
-              <input
-                type="search"
-                className="input"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm tên sổ, ngân hàng, #GD..."
-                style={{ paddingLeft: 30, height: 34 }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 220px', maxWidth: 380 }}>
+              <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                <Search
+                  size={14}
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: 10,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--ink-muted)',
+                  }}
+                />
+                <input
+                  type="search"
+                  className="input"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Tìm tên sổ, ngân hàng, #GD..."
+                  style={{ paddingLeft: 30, height: 34 }}
+                />
+              </div>
+              {(() => {
+                const advCount =
+                  (filterBank !== 'all' ? 1 : 0) +
+                  (filterType !== 'all' ? 1 : 0) +
+                  (sortBy !== 'maturity_asc' ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showSavingsFilters || advCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ height: 34, flexShrink: 0 }}
+                    aria-expanded={showSavingsFilters}
+                    onClick={() => setShowSavingsFilters((v) => !v)}
+                  >
+                    <SlidersHorizontal size={13} aria-hidden="true" />
+                    <span>Lọc{advCount > 0 ? ` (${advCount})` : ''}</span>
+                  </button>
+                );
+              })()}
+              {hasSecondaryFilters && (
+                <button type="button" className="btn btn-sm btn-ghost" style={{ height: 34, flexShrink: 0 }} onClick={resetFilters}>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Secondary filter grid: Bank, Term/Alert/Link, Sort */}
-          <div className="compact-filter-grid">
-            <select
-              className="input"
-              aria-label="Lọc theo ngân hàng"
-              value={filterBank}
-              onChange={(e) => setFilterBank(e.target.value)}
-              style={{ height: 32, fontSize: 12.5 }}
-            >
-              <option value="all">Tất cả ngân hàng</option>
-              {bankOptions.map(([code, name]) => (
-                <option key={code} value={code}>
-                  {name} ({code})
-                </option>
-              ))}
-            </select>
+          {/* Collapsible secondary filter grid: Bank, Term/Alert/Link, Sort */}
+          {showSavingsFilters && (
+            <div className="compact-filter-grid" style={{ paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+              <select
+                className="input"
+                aria-label="Lọc theo ngân hàng"
+                value={filterBank}
+                onChange={(e) => setFilterBank(e.target.value)}
+                style={{ height: 32, fontSize: 12.5 }}
+              >
+                <option value="all">Tất cả ngân hàng</option>
+                {bankOptions.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name} ({code})
+                  </option>
+                ))}
+              </select>
 
-            <select
-              className="input"
-              aria-label="Lọc theo kỳ hạn và trạng thái"
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value as TermFilter)}
-              style={{ height: 32, fontSize: 12.5 }}
-            >
-              <option value="all">Tất cả kỳ hạn</option>
-              <option value="term">Có kỳ hạn</option>
-              <option value="demand">Không kỳ hạn</option>
-              <option value="due_soon">Sắp / Đã đáo hạn</option>
-              <option value="linked">Đã liên kết GD</option>
-              <option value="unlinked">Chưa liên kết GD</option>
-            </select>
+              <select
+                className="input"
+                aria-label="Lọc theo kỳ hạn và trạng thái"
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value as TermFilter)}
+                style={{ height: 32, fontSize: 12.5 }}
+              >
+                <option value="all">Tất cả kỳ hạn</option>
+                <option value="term">Có kỳ hạn</option>
+                <option value="demand">Không kỳ hạn</option>
+                <option value="due_soon">Sắp / Đã đáo hạn</option>
+                <option value="linked">Đã liên kết GD</option>
+                <option value="unlinked">Chưa liên kết GD</option>
+              </select>
 
-            <select
-              className="input"
-              aria-label="Sắp xếp sổ tiết kiệm"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              style={{ height: 32, fontSize: 12.5 }}
-            >
-              <option value="maturity_asc">Sắp xếp: Đáo hạn gần nhất</option>
-              <option value="principal_desc">Sắp xếp: Tiền gốc cao nhất</option>
-              <option value="rate_desc">Sắp xếp: Lãi suất cao nhất</option>
-              <option value="newest">Sắp xếp: Mới mở gần đây</option>
-            </select>
-
-            {hasSecondaryFilters && (
-              <button type="button" className="btn btn-sm" onClick={resetFilters}>
-                <X size={12} /> Xóa bộ lọc
-              </button>
-            )}
-          </div>
+              <select
+                className="input"
+                aria-label="Sắp xếp sổ tiết kiệm"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortKey)}
+                style={{ height: 32, fontSize: 12.5 }}
+              >
+                <option value="maturity_asc">Sắp xếp: Đáo hạn gần nhất</option>
+                <option value="principal_desc">Sắp xếp: Tiền gốc cao nhất</option>
+                <option value="rate_desc">Sắp xếp: Lãi suất cao nhất</option>
+                <option value="newest">Sắp xếp: Mới mở gần đây</option>
+              </select>
+            </div>
+          )}
 
           {hasSecondaryFilters && filteredItems.length > 0 && (
             <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>

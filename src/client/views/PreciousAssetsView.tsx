@@ -232,6 +232,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
     }
   }, [marketFilter]);
   const [marketSearch, setMarketSearch] = useState('');
+  const [showMarketFilters, setShowMarketFilters] = useState(false);
   const [marketSource, setMarketSource] = useState('');
   const [marketSort, setMarketSort] = useState<MarketSortMode>('default');
   const [holdingSort, setHoldingSort] = useState<SortState<HoldingSortKey> | null>(null);
@@ -1821,36 +1822,63 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
                 )}
               </div>
 
-              <select
-                className="input"
-                style={{ flex: '0 1 190px', minWidth: 150 }}
-                value={marketSource}
-                onChange={(e) => setMarketSource(e.target.value)}
-                aria-label="Lọc theo nguồn"
-              >
-                <option value="">Tất cả nguồn ({marketSources.length})</option>
-                {marketSources.map((src) => (
-                  <option key={src} value={src}>
-                    {src}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                className="input"
-                style={{ flex: '0 1 210px', minWidth: 165 }}
-                value={marketSort}
-                onChange={(e) => setMarketSort(e.target.value as MarketSortMode)}
-                aria-label="Sắp xếp bảng giá"
-              >
-                <option value="default">Sắp xếp: Mặc định</option>
-                <option value="buy_desc">Giá mua cao → thấp</option>
-                <option value="buy_asc">Giá mua thấp → cao</option>
-                <option value="sell_asc">Giá bán thấp → cao</option>
-                <option value="sell_desc">Giá bán cao → thấp</option>
-                <option value="spread_asc">Chênh lệch mua/bán thấp nhất</option>
-              </select>
+              {(() => {
+                const mktFilterCount = (marketSource ? 1 : 0) + (marketSort !== 'default' ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showMarketFilters || mktFilterCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ height: 34, flexShrink: 0 }}
+                    aria-expanded={showMarketFilters}
+                    onClick={() => setShowMarketFilters((v) => !v)}
+                  >
+                    <SlidersHorizontal size={13} aria-hidden="true" />
+                    <span>Lọc{mktFilterCount > 0 ? ` (${mktFilterCount})` : ''}</span>
+                  </button>
+                );
+              })()}
             </div>
+
+            {showMarketFilters && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                  gap: 8,
+                  paddingTop: 8,
+                  borderTop: '1px solid var(--border-subtle)',
+                  width: '100%',
+                }}
+              >
+                <select
+                  className="input"
+                  value={marketSource}
+                  onChange={(e) => setMarketSource(e.target.value)}
+                  aria-label="Lọc theo nguồn"
+                >
+                  <option value="">Tất cả nguồn ({marketSources.length})</option>
+                  {marketSources.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  className="input"
+                  value={marketSort}
+                  onChange={(e) => setMarketSort(e.target.value as MarketSortMode)}
+                  aria-label="Sắp xếp bảng giá"
+                >
+                  <option value="default">Sắp xếp: Mặc định</option>
+                  <option value="buy_desc">Giá mua cao → thấp</option>
+                  <option value="buy_asc">Giá mua thấp → cao</option>
+                  <option value="sell_asc">Giá bán thấp → cao</option>
+                  <option value="sell_desc">Giá bán cao → thấp</option>
+                  <option value="spread_asc">Chênh lệch mua/bán thấp nhất</option>
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="panel-body">

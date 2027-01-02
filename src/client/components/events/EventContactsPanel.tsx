@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { Pencil, Plus, Search, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
 import { formatSolarVi } from '../../../shared/lunar-calendar';
 import {
   CONTACT_STATUS_LABELS,
@@ -11,6 +11,7 @@ import {
   RELATION_GROUP_OPTIONS,
   SOCIAL_EVENT_TYPE_LABELS,
 } from '../../../shared/social-events';
+import { matchesVietnameseSearch } from '../../../shared/text-search';
 import { formatVND } from '../../../shared/vietqr';
 import type {
   ContactReciprocityStatus,
@@ -38,6 +39,7 @@ export function EventContactsPanel({
   notify,
 }: EventContactsPanelProps) {
   const [search, setSearch] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
   const [groupFilter, setGroupFilter] = useState<'all' | EventRelationGroup>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | ContactReciprocityStatus>('all');
   const [modalOpen, setModalOpen] = useState(false);
@@ -53,14 +55,18 @@ export function EventContactsPanel({
   const [note, setNote] = useState('');
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return contacts.filter((cs) => {
       if (cs.contact.is_archived) return false;
       if (groupFilter !== 'all' && cs.contact.relation_group !== groupFilter) return false;
       if (statusFilter !== 'all' && cs.status !== statusFilter) return false;
-      if (q) {
-        const hay = `${cs.contact.name} ${cs.contact.household_note} ${cs.contact.phone} ${cs.contact.address} ${cs.contact.note}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (
+        search.trim() &&
+        !matchesVietnameseSearch(
+          [cs.contact.name, cs.contact.household_note, cs.contact.phone, cs.contact.address, cs.contact.note],
+          search,
+        )
+      ) {
+        return false;
       }
       return true;
     });
@@ -139,41 +145,96 @@ export function EventContactsPanel({
   }, [historyContact, gifts]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="card" style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        <input
-          className="input"
-          style={{ flex: '1 1 200px', minWidth: 160 }}
-          placeholder="Tìm theo tên, ghi chú hộ gia đình, SĐT..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select
-          className="select"
-          value={groupFilter}
-          onChange={(e) => setGroupFilter(e.target.value as 'all' | EventRelationGroup)}
-        >
-          <option value="all">Tất cả quan hệ</option>
-          {RELATION_GROUP_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>{o.label}</option>
-          ))}
-        </select>
-        <select
-          className="select"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | ContactReciprocityStatus)}
-        >
-          <option value="all">Mọi trạng thái đối ứng</option>
-          <option value="waiting_us">Chờ mình đáp lễ</option>
-          <option value="waiting_them">Mình đã đi trước</option>
-          <option value="balanced">Đã đi lại</option>
-          <option value="one_way">Một chiều</option>
-        </select>
-        <button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
-          <Plus size={14} />
-          <span>Thêm hộ / người</span>
-        </button>
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {(() => {
+        const advCount = (groupFilter !== 'all' ? 1 : 0) + (statusFilter !== 'all' ? 1 : 0);
+        const hasAny = Boolean(search.trim() || advCount > 0);
+        return (
+          <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div className="input-with-action" style={{ flex: 1, minWidth: 0 }}>
+                <Search size={14} className="input-leading-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  className="input"
+                  style={{ paddingLeft: 32, height: 36 }}
+                  placeholder="Tìm tên, hộ gia đình, SĐT..."
+                  aria-label="Tìm danh bạ Hiếu Hỉ"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${showFilters || advCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ height: 36, flexShrink: 0, padding: '0 10px' }}
+                aria-expanded={showFilters}
+                onClick={() => setShowFilters((v) => !v)}
+              >
+                <SlidersHorizontal size={13} aria-hidden="true" />
+                <span>Lọc{advCount > 0 ? ` (${advCount})` : ''}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ height: 36, flexShrink: 0, padding: '0 10px' }}
+                onClick={openCreate}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>Thêm</span>
+              </button>
+            </div>
+
+            {showFilters && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                  gap: 8,
+                  paddingTop: 8,
+                  borderTop: '1px solid var(--border-subtle)',
+                }}
+              >
+                <select
+                  className="select"
+                  value={groupFilter}
+                  onChange={(e) => setGroupFilter(e.target.value as 'all' | EventRelationGroup)}
+                >
+                  <option value="all">Tất cả quan hệ</option>
+                  {RELATION_GROUP_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as 'all' | ContactReciprocityStatus)}
+                >
+                  <option value="all">Mọi trạng thái đối ứng</option>
+                  <option value="waiting_us">Chờ mình đáp lễ</option>
+                  <option value="waiting_them">Mình đã đi trước</option>
+                  <option value="balanced">Đã đi lại</option>
+                  <option value="one_way">Một chiều</option>
+                </select>
+                {hasAny && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => {
+                      setSearch('');
+                      setGroupFilter('all');
+                      setStatusFilter('all');
+                    }}
+                  >
+                    <X size={13} aria-hidden="true" />
+                    <span>Xoá lọc</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {filtered.length === 0 ? (
         <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--ink-secondary)', fontSize: '13.5px' }}>
