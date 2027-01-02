@@ -20,6 +20,7 @@ import {
   ArrowDown,
   X,
   Search,
+  SlidersHorizontal,
   GripVertical,
   Star,
 } from 'lucide-react';
@@ -181,6 +182,7 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
     }
   }, [ledgerAsset]);
   const [ledgerSearch, setLedgerSearch] = useState('');
+  const [showLedgerFilters, setShowLedgerFilters] = useState(false);
   const [ledgerSort, setLedgerSort] = useState<HoldingSortMode>('newest');
   const [ledgerActionFilter, setLedgerActionFilter] = useState<'all' | 'buy' | 'sell'>('all');
   const [ledgerLinkFilter, setLedgerLinkFilter] = useState<'all' | 'linked' | 'unlinked'>('all');
@@ -1181,77 +1183,108 @@ export function PreciousAssetsView({ refreshTrigger = 0 }: PreciousAssetsViewPro
           </section>
 
           <section className="panel">
-            <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-              <h3 className="panel-title">Lịch sử tích lũy</h3>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <select
-                  className="input"
-                  style={{ width: 120 }}
-                  aria-label="Lọc loại giao dịch"
-                  value={ledgerActionFilter}
-                  onChange={(e) => setLedgerActionFilter(e.target.value as 'all' | 'buy' | 'sell')}
-                >
-                  <option value="all">Mua &amp; Bán</option>
-                  <option value="buy">Chỉ mua</option>
-                  <option value="sell">Chỉ bán</option>
-                </select>
-                <select
-                  className="input"
-                  style={{ width: 138 }}
-                  aria-label="Lọc liên kết giao dịch"
-                  value={ledgerLinkFilter}
-                  onChange={(e) => setLedgerLinkFilter(e.target.value as 'all' | 'linked' | 'unlinked')}
-                >
-                  <option value="all">Mọi liên kết GD</option>
-                  <option value="linked">Đã gắn GD</option>
-                  <option value="unlinked">Chưa gắn GD</option>
-                </select>
-                <input
-                  type="date"
-                  className="input mono"
-                  style={{ width: 136 }}
-                  aria-label="Từ ngày"
-                  title="Từ ngày"
-                  value={ledgerDateFrom}
-                  onChange={(e) => setLedgerDateFrom(e.target.value)}
-                />
-                <input
-                  type="date"
-                  className="input mono"
-                  style={{ width: 136 }}
-                  aria-label="Đến ngày"
-                  title="Đến ngày"
-                  value={ledgerDateTo}
-                  onChange={(e) => setLedgerDateTo(e.target.value)}
-                />
-                <select
-                  className="input"
-                  style={{ width: 162 }}
-                  aria-label="Sắp xếp lịch sử tích lũy"
-                  value={ledgerSort}
-                  onChange={(e) => setLedgerSort(e.target.value as HoldingSortMode)}
-                >
-                  <option value="newest">Mới nhất trước</option>
-                  <option value="oldest">Cũ nhất trước</option>
-                  <option value="value_desc">Giá trị cao → thấp</option>
-                  <option value="qty_desc">Số lượng nhiều → ít</option>
-                </select>
-                <input
-                  type="search"
-                  className="input"
-                  style={{ maxWidth: 220 }}
-                  placeholder="Lọc thương hiệu, ghi chú (không dấu)..."
-                  value={ledgerSearch}
-                  onChange={(e) => setLedgerSearch(e.target.value)}
-                />
-                {hasLedgerFilters && (
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={resetLedgerFilters}>
-                    <X size={13} aria-hidden="true" />
-                    <span>Xoá lọc</span>
-                  </button>
-                )}
-              </div>
-            </div>
+            {(() => {
+              const advCount = [
+                ledgerActionFilter !== 'all' ? '1' : '',
+                ledgerLinkFilter !== 'all' ? '1' : '',
+                ledgerDateFrom || ledgerDateTo ? '1' : '',
+                ledgerSort !== 'newest' ? '1' : '',
+              ].filter(Boolean).length;
+              return (
+                <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <h3 className="panel-title" style={{ marginRight: 'auto' }}>Lịch sử tích lũy</h3>
+                    <div className="input-with-action" style={{ flex: '1 1 180px', maxWidth: 280 }}>
+                      <Search size={14} className="input-leading-icon" aria-hidden="true" />
+                      <input
+                        type="search"
+                        className="input"
+                        style={{ paddingLeft: 32, height: 34 }}
+                        placeholder="Tìm thương hiệu, ghi chú..."
+                        aria-label="Tìm lịch sử tích lũy"
+                        value={ledgerSearch}
+                        onChange={(e) => setLedgerSearch(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${showLedgerFilters || advCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ height: 34, flexShrink: 0 }}
+                      aria-expanded={showLedgerFilters}
+                      onClick={() => setShowLedgerFilters((v) => !v)}
+                    >
+                      <SlidersHorizontal size={13} aria-hidden="true" />
+                      <span>Lọc{advCount > 0 ? ` (${advCount})` : ''}</span>
+                    </button>
+                    {hasLedgerFilters && (
+                      <button type="button" className="btn btn-sm btn-ghost" style={{ height: 34 }} onClick={resetLedgerFilters}>
+                        <X size={13} aria-hidden="true" />
+                        <span>Xoá</span>
+                      </button>
+                    )}
+                  </div>
+                  {showLedgerFilters && (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))',
+                        gap: 8,
+                        paddingTop: 8,
+                        borderTop: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <select
+                        className="input"
+                        aria-label="Lọc loại giao dịch"
+                        value={ledgerActionFilter}
+                        onChange={(e) => setLedgerActionFilter(e.target.value as 'all' | 'buy' | 'sell')}
+                      >
+                        <option value="all">Mua &amp; Bán</option>
+                        <option value="buy">Chỉ mua</option>
+                        <option value="sell">Chỉ bán</option>
+                      </select>
+                      <select
+                        className="input"
+                        aria-label="Lọc liên kết giao dịch"
+                        value={ledgerLinkFilter}
+                        onChange={(e) => setLedgerLinkFilter(e.target.value as 'all' | 'linked' | 'unlinked')}
+                      >
+                        <option value="all">Mọi liên kết GD</option>
+                        <option value="linked">Đã gắn GD</option>
+                        <option value="unlinked">Chưa gắn GD</option>
+                      </select>
+                      <select
+                        className="input"
+                        aria-label="Sắp xếp lịch sử tích lũy"
+                        value={ledgerSort}
+                        onChange={(e) => setLedgerSort(e.target.value as HoldingSortMode)}
+                      >
+                        <option value="newest">Mới nhất trước</option>
+                        <option value="oldest">Cũ nhất trước</option>
+                        <option value="value_desc">Giá trị cao → thấp</option>
+                        <option value="qty_desc">Số lượng nhiều → ít</option>
+                      </select>
+                      <input
+                        type="date"
+                        className="input mono"
+                        aria-label="Từ ngày"
+                        title="Từ ngày"
+                        value={ledgerDateFrom}
+                        onChange={(e) => setLedgerDateFrom(e.target.value)}
+                      />
+                      <input
+                        type="date"
+                        className="input mono"
+                        aria-label="Đến ngày"
+                        title="Đến ngày"
+                        value={ledgerDateTo}
+                        onChange={(e) => setLedgerDateTo(e.target.value)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             {hasLedgerFilters && (
               <div
                 style={{

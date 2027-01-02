@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Download, ExternalLink, LayoutGrid, Link2, Pencil, Plus, Table2, Trash2, Unlink, X, Zap } from 'lucide-react';
+import { Check, Download, ExternalLink, LayoutGrid, Link2, Pencil, Plus, Search, SlidersHorizontal, Table2, Trash2, Unlink, X, Zap } from 'lucide-react';
 import { formatSolarVi, getTodayVnIso } from '../../../shared/lunar-calendar';
 import { resolveUnbrandedGoldUnitPrice, UNBRANDED_GOLD_PRESETS } from '../../../shared/precious-assets';
 import {
@@ -95,6 +95,7 @@ export function SocialGiftsPanel({
 }: SocialGiftsPanelProps) {
   const todayIso = useMemo(() => getTodayVnIso(), []);
   const [search, setSearch] = useState('');
+  const [showGiftFilters, setShowGiftFilters] = useState(false);
   const [dirFilter, setDirFilter] = useState<'all' | GiftDirection>('all');
   const [recFilter, setRecFilter] = useState<'all' | GiftReciprocityType>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | SocialEventType>('all');
@@ -856,168 +857,214 @@ export function SocialGiftsPanel({
         </div>
       )}
 
-      {/* Filters & Actions */}
-      <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <input
-            type="search"
-            className="input"
-            style={{ flex: '1 1 200px', minWidth: 160 }}
-            placeholder="Tìm tên người mừng, sự kiện, ghi chú (không dấu)..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select className="select" value={dirFilter} onChange={(e) => setDirFilter(e.target.value as 'all' | GiftDirection)}>
-            <option value="all">Đi &amp; Nhận</option>
-            <option value="given">Mình đi</option>
-            <option value="received">Mình nhận</option>
-          </select>
-          <select className="select" value={recFilter} onChange={(e) => setRecFilter(e.target.value as 'all' | GiftReciprocityType)}>
-            <option value="all">Mọi tính chất</option>
-            {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
-              <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
-            ))}
-          </select>
-          <select className="select" value={formFilter} onChange={(e) => setFormFilter(e.target.value as 'all' | GiftFormKind)}>
-            <option value="all">Mọi hình thức</option>
-            {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
-              <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
-            ))}
-          </select>
-          <select
-            className="select"
-            aria-label="Lọc liên kết giao dịch"
-            value={linkFilter}
-            onChange={(e) => setLinkFilter(e.target.value as 'all' | 'linked' | 'unlinked')}
-          >
-            <option value="all">Mọi liên kết GD</option>
-            <option value="linked">Đã gắn GD</option>
-            <option value="unlinked">Chưa gắn GD</option>
-          </select>
-          <select
-            className="select"
-            aria-label="Sắp xếp sổ Hiếu Hỉ"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as SocialGiftSortMode)}
-          >
-            <option value="date_desc">Mới nhất trước</option>
-            <option value="date_asc">Cũ nhất trước</option>
-            <option value="amount_desc">Giá trị cao → thấp</option>
-            <option value="amount_asc">Giá trị thấp → cao</option>
-            <option value="name_asc">Tên A → Z</option>
-          </select>
-        </div>
+      {/* Compact Mobile-First Search & Actions Bar */}
+      {(() => {
+        const advancedGiftFilterCount = [
+          dirFilter !== 'all' ? '1' : '',
+          recFilter !== 'all' ? '1' : '',
+          formFilter !== 'all' ? '1' : '',
+          linkFilter !== 'all' ? '1' : '',
+          dateFrom || dateTo ? '1' : '',
+          minAmount.trim() ? '1' : '',
+          sortMode !== 'date_desc' ? '1' : '',
+        ].filter(Boolean).length;
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <input
-            type="date"
-            className="input mono"
-            style={{ width: 138, height: 32, fontSize: '12px' }}
-            aria-label="Từ ngày"
-            title="Từ ngày"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-          />
-          <span style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>→</span>
-          <input
-            type="date"
-            className="input mono"
-            style={{ width: 138, height: 32, fontSize: '12px' }}
-            aria-label="Đến ngày"
-            title="Đến ngày"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-          />
-          <input
-            type="text"
-            inputMode="numeric"
-            className="input mono"
-            style={{ width: 136, height: 32, fontSize: '12px' }}
-            placeholder="Từ số tiền (đ)..."
-            aria-label="Giá trị tối thiểu (VNĐ)"
-            value={minAmount}
-            onChange={(e) => setMinAmount(e.target.value.replace(/[^\d]/g, ''))}
-          />
-          {invitedByOptions.length > 0 && (
-            <select
-              className="select"
-              style={{ height: 32, fontSize: '12px' }}
-              value={invitedByFilter}
-              onChange={(e) => setInvitedByFilter(e.target.value)}
-            >
-              <option value="all">Tất cả chủ tiệc</option>
-              {invitedByOptions.map((opt) => (
-                <option key={opt.label} value={opt.label}>
-                  {opt.label} ({opt.count})
-                </option>
-              ))}
-            </select>
-          )}
-          <div className="segmented" role="group" aria-label="Chế độ hiển thị" style={{ height: 30 }}>
-            <button
-              type="button"
-              className={viewMode === 'cards' ? 'is-active' : ''}
-              onClick={() => setViewMode('cards')}
-              title="Xem dạng thẻ"
-            >
-              <LayoutGrid size={13} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={viewMode === 'table' ? 'is-active' : ''}
-              onClick={() => setViewMode('table')}
-              title="Xem dạng bảng"
-            >
-              <Table2 size={13} aria-hidden="true" />
-            </button>
+        return (
+          <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {/* Row 1: Search + Filter toggle + Primary Create */}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div className="input-with-action" style={{ flex: 1, minWidth: 0 }}>
+                <Search size={14} className="input-leading-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  className="input"
+                  style={{ paddingLeft: 32, height: 36, fontSize: '13.5px' }}
+                  placeholder="Tìm tên, sự kiện, ghi chú..."
+                  aria-label="Tìm kiếm sổ Hiếu Hỉ"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${showGiftFilters || advancedGiftFilterCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ height: 36, flexShrink: 0, padding: '0 10px' }}
+                aria-expanded={showGiftFilters}
+                onClick={() => setShowGiftFilters((v) => !v)}
+                title="Mở/đóng bộ lọc và sắp xếp"
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>Lọc{advancedGiftFilterCount > 0 ? ` (${advancedGiftFilterCount})` : ''}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ height: 36, flexShrink: 0, padding: '0 10px' }}
+                onClick={() => openCreate('given')}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>Ghi mới</span>
+              </button>
+            </div>
+
+            {/* Row 2: Compact horizontal-scroll quick actions */}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', overflowX: 'auto', paddingBottom: 2 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                onClick={() => void openAutoMatchModal()}
+                title="Tự động gợi ý khớp các mục Hiếu Hỉ chưa liên kết với giao dịch ngân hàng"
+              >
+                <Link2 size={13} />
+                <span>Khớp GD</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                onClick={() => setBatchOpen(true)}
+              >
+                <Zap size={13} />
+                <span>Kiểm phong bì</span>
+              </button>
+              <a
+                href={api.exportSocialGiftsCsvUrl()}
+                className="btn btn-secondary btn-sm"
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+              >
+                <Download size={13} />
+                <span>CSV</span>
+              </a>
+              <div className="segmented" role="group" aria-label="Chế độ hiển thị" style={{ height: 28, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className={viewMode === 'cards' ? 'is-active' : ''}
+                  onClick={() => setViewMode('cards')}
+                  title="Xem dạng thẻ"
+                >
+                  <LayoutGrid size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={viewMode === 'table' ? 'is-active' : ''}
+                  onClick={() => setViewMode('table')}
+                  title="Xem dạng bảng"
+                >
+                  <Table2 size={13} aria-hidden="true" />
+                </button>
+              </div>
+              {viewMode === 'cards' && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${groupByType ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  onClick={() => setGroupByType((v) => !v)}
+                  title="Chuyển giữa xem gom theo từng loại sự kiện và danh sách phẳng"
+                >
+                  {groupByType ? 'Đang gom nhóm' : 'Gom nhóm'}
+                </button>
+              )}
+              {hasGiftFilters && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  onClick={resetGiftFilters}
+                >
+                  <X size={13} aria-hidden="true" />
+                  <span>Xoá lọc</span>
+                </button>
+              )}
+            </div>
+
+            {/* Collapsible 2-Column Advanced Filter Drawer */}
+            {showGiftFilters && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                  gap: 8,
+                  paddingTop: 8,
+                  borderTop: '1px solid var(--border-subtle)',
+                }}
+              >
+                <select className="select" value={dirFilter} onChange={(e) => setDirFilter(e.target.value as 'all' | GiftDirection)}>
+                  <option value="all">Đi &amp; Nhận</option>
+                  <option value="given">Mình đi</option>
+                  <option value="received">Mình nhận</option>
+                </select>
+                <select className="select" value={recFilter} onChange={(e) => setRecFilter(e.target.value as 'all' | GiftReciprocityType)}>
+                  <option value="all">Mọi tính chất</option>
+                  {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
+                    <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
+                  ))}
+                </select>
+                <select className="select" value={formFilter} onChange={(e) => setFormFilter(e.target.value as 'all' | GiftFormKind)}>
+                  <option value="all">Mọi hình thức</option>
+                  {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
+                    <option key={k} value={k}>{GIFT_FORM_LABELS[k]}</option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  aria-label="Lọc liên kết giao dịch"
+                  value={linkFilter}
+                  onChange={(e) => setLinkFilter(e.target.value as 'all' | 'linked' | 'unlinked')}
+                >
+                  <option value="all">Mọi liên kết GD</option>
+                  <option value="linked">Đã gắn GD</option>
+                  <option value="unlinked">Chưa gắn GD</option>
+                </select>
+                <select
+                  className="select"
+                  aria-label="Sắp xếp sổ Hiếu Hỉ"
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SocialGiftSortMode)}
+                >
+                  <option value="date_desc">Mới nhất trước</option>
+                  <option value="date_asc">Cũ nhất trước</option>
+                  <option value="amount_desc">Giá trị cao → thấp</option>
+                  <option value="amount_asc">Giá trị thấp → cao</option>
+                  <option value="name_asc">Tên A → Z</option>
+                </select>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  className="input mono"
+                  placeholder="Từ số tiền (đ)..."
+                  aria-label="Giá trị tối thiểu (VNĐ)"
+                  value={minAmount}
+                  onChange={(e) => setMinAmount(e.target.value.replace(/[^\d]/g, ''))}
+                />
+                <input
+                  type="date"
+                  className="input mono"
+                  aria-label="Từ ngày"
+                  title="Từ ngày"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                />
+                <input
+                  type="date"
+                  className="input mono"
+                  aria-label="Đến ngày"
+                  title="Đến ngày"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                />
+              </div>
+            )}
           </div>
-          {viewMode === 'cards' && (
-            <button
-              type="button"
-              className={`btn btn-sm ${groupByType ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setGroupByType((v) => !v)}
-              title="Chuyển giữa xem gom theo từng loại sự kiện và danh sách phẳng"
-            >
-              {groupByType ? 'Đang gom theo loại' : 'Gom theo loại'}
-            </button>
-          )}
-          {hasGiftFilters && (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={resetGiftFilters}>
-              <X size={13} aria-hidden="true" />
-              <span>Xoá lọc</span>
-            </button>
-          )}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void openAutoMatchModal()}
-              title="Tự động gợi ý khớp các mục Hiếu Hỉ chưa liên kết với giao dịch ngân hàng"
-            >
-              <Link2 size={13} />
-              <span>Khớp GD</span>
-            </button>
-            <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm">
-              <Download size={13} />
-              <span>CSV</span>
-            </a>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBatchOpen(true)}>
-              <Zap size={13} />
-              <span>Kiểm phong bì nhanh</span>
-            </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => openCreate('given')}>
-              <Plus size={14} />
-              <span>Ghi mới</span>
-            </button>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {invitedByOptions.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <div style={{ display: 'flex', flexWrap: 'nowrap', overflowX: 'auto', gap: 6, paddingBottom: 2 }}>
           <button
             type="button"
             className={`btn btn-sm ${invitedByFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
             onClick={() => setInvitedByFilter('all')}
           >
             Tất cả ({gifts.length})
@@ -1027,6 +1074,7 @@ export function SocialGiftsPanel({
               key={opt.label}
               type="button"
               className={`btn btn-sm ${invitedByFilter === opt.label ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
               onClick={() => setInvitedByFilter((prev) => (prev === opt.label ? 'all' : opt.label))}
               title={`Lọc theo ${opt.label}`}
             >
@@ -1034,7 +1082,7 @@ export function SocialGiftsPanel({
               <strong className="mono">{opt.count}</strong>
               <span style={{ opacity: 0.85 }}>
                 · {formatVND(opt.totalVnd)}
-                {opt.assetCount > 0 ? ` +${opt.assetCount} tài sản` : ''}
+                {opt.assetCount > 0 ? ` +${opt.assetCount} TS` : ''}
               </span>
             </button>
           ))}

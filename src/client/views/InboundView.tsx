@@ -29,6 +29,8 @@ import {
   ZoomIn,
   X,
   Download,
+  Search,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -173,6 +175,7 @@ export function InboundView({
   const [eventChannelFilter, setEventChannelFilter] = useState('');
   const [eventStatusFilter, setEventStatusFilter] = useState('');
   const [eventSearch, setEventSearch] = useState('');
+  const [showEventFilters, setShowEventFilters] = useState(false);
   const [debouncedEventSearch, setDebouncedEventSearch] = useState('');
   const [eventDateFrom, setEventDateFrom] = useState('');
   const [eventDateTo, setEventDateTo] = useState('');
@@ -1995,103 +1998,134 @@ export function InboundView({
       {/* Sub-tab 3: Inbound Audit Log */}
       {subTab === 'events' && (
         <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Nhật ký tin nhận vào</h2>
-              <p className="panel-sub">Mọi thông báo từ điện thoại và Email đi vào cổng nhận đều được ghi lại tại đây để bạn tiện kiểm tra.</p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <input
-                type="search"
-                className="input"
-                style={{ width: 210, height: 34, fontSize: '12.5px' }}
-                aria-label="Tìm người gửi, tiêu đề hoặc nội dung tin"
-                placeholder="Tìm người gửi, nội dung tin..."
-                value={eventSearch}
-                onChange={(e) => setEventSearch(e.target.value)}
-              />
+          {(() => {
+            const advEventCount = [eventChannelFilter, eventStatusFilter, eventDateFrom || eventDateTo].filter(Boolean).length;
+            const hasAnyEventFilter = Boolean(eventSearch || advEventCount > 0);
+            return (
+              <div className="panel-header" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <h2>Nhật ký tin nhận vào</h2>
+                    <p className="panel-sub">Mọi thông báo từ điện thoại và Email đi vào cổng nhận đều được ghi lại tại đây để bạn tiện kiểm tra.</p>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {onOpenMail ? (
+                      <button type="button" className="btn btn-sm" onClick={() => onOpenMail()}>
+                        <Mail size={13} aria-hidden="true" />
+                        <span>Mở hộp thư</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void loadEvents()}
+                      disabled={eventsLoading}
+                    >
+                      <RefreshCw size={13} className={eventsLoading ? 'spin-icon' : ''} aria-hidden="true" />
+                      <span>Làm mới</span>
+                    </button>
+                  </div>
+                </div>
 
-              <select
-                className="select"
-                style={{ width: 146, height: 34, fontSize: '12.5px', padding: '4px 8px' }}
-                aria-label="Lọc nguồn tin"
-                value={eventChannelFilter}
-                onChange={(e) => setEventChannelFilter(e.target.value)}
-              >
-                <option value="">Mọi nguồn</option>
-                <option value="webhook">Điện thoại</option>
-                <option value="email">Email ngân hàng</option>
-              </select>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div className="input-with-action" style={{ flex: 1, minWidth: 0 }}>
+                    <Search size={14} className="input-leading-icon" aria-hidden="true" />
+                    <input
+                      type="search"
+                      className="input"
+                      style={{ paddingLeft: 32, height: 36, fontSize: '13px' }}
+                      aria-label="Tìm người gửi, tiêu đề hoặc nội dung tin"
+                      placeholder="Tìm người gửi, nội dung tin..."
+                      value={eventSearch}
+                      onChange={(e) => setEventSearch(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showEventFilters || advEventCount > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                    style={{ height: 36, flexShrink: 0 }}
+                    aria-expanded={showEventFilters}
+                    onClick={() => setShowEventFilters((v) => !v)}
+                  >
+                    <SlidersHorizontal size={13} aria-hidden="true" />
+                    <span>Lọc{advEventCount > 0 ? ` (${advEventCount})` : ''}</span>
+                  </button>
+                  {hasAnyEventFilter && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{ height: 36, flexShrink: 0 }}
+                      onClick={() => {
+                        setEventSearch('');
+                        setDebouncedEventSearch('');
+                        setEventChannelFilter('');
+                        setEventStatusFilter('');
+                        setEventDateFrom('');
+                        setEventDateTo('');
+                      }}
+                    >
+                      <X size={13} aria-hidden="true" />
+                      <span>Xoá</span>
+                    </button>
+                  )}
+                </div>
 
-              <select
-                className="select"
-                style={{ width: 162, height: 34, fontSize: '12.5px', padding: '4px 8px' }}
-                aria-label="Lọc trạng thái xử lý"
-                value={eventStatusFilter}
-                onChange={(e) => setEventStatusFilter(e.target.value)}
-              >
-                <option value="">Mọi trạng thái</option>
-                <option value="processed">Đã ghi sổ</option>
-                <option value="duplicate">Trùng lặp</option>
-                <option value="forward_confirmation">Duyệt Gmail</option>
-                <option value="rejected_spoof">Thư lạ bị chặn</option>
-                <option value="skipped">Bỏ qua (tin rỗng / quảng cáo)</option>
-              </select>
+                {showEventFilters && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                      gap: 8,
+                      paddingTop: 8,
+                      borderTop: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <select
+                      className="select"
+                      aria-label="Lọc nguồn tin"
+                      value={eventChannelFilter}
+                      onChange={(e) => setEventChannelFilter(e.target.value)}
+                    >
+                      <option value="">Mọi nguồn</option>
+                      <option value="webhook">Điện thoại</option>
+                      <option value="email">Email ngân hàng</option>
+                    </select>
 
-              <input
-                type="date"
-                className="input mono"
-                style={{ width: 132, height: 34, fontSize: '12px' }}
-                aria-label="Từ ngày"
-                title="Từ ngày"
-                value={eventDateFrom}
-                onChange={(e) => setEventDateFrom(e.target.value)}
-              />
-              <input
-                type="date"
-                className="input mono"
-                style={{ width: 132, height: 34, fontSize: '12px' }}
-                aria-label="Đến ngày"
-                title="Đến ngày"
-                value={eventDateTo}
-                onChange={(e) => setEventDateTo(e.target.value)}
-              />
+                    <select
+                      className="select"
+                      aria-label="Lọc trạng thái xử lý"
+                      value={eventStatusFilter}
+                      onChange={(e) => setEventStatusFilter(e.target.value)}
+                    >
+                      <option value="">Mọi trạng thái</option>
+                      <option value="processed">Đã ghi sổ</option>
+                      <option value="duplicate">Trùng lặp</option>
+                      <option value="forward_confirmation">Duyệt Gmail</option>
+                      <option value="rejected_spoof">Thư lạ bị chặn</option>
+                      <option value="skipped">Bỏ qua (tin rỗng / quảng cáo)</option>
+                    </select>
 
-              {(eventSearch || eventChannelFilter || eventStatusFilter || eventDateFrom || eventDateTo) && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
-                    setEventSearch('');
-                    setDebouncedEventSearch('');
-                    setEventChannelFilter('');
-                    setEventStatusFilter('');
-                    setEventDateFrom('');
-                    setEventDateTo('');
-                  }}
-                >
-                  <X size={13} aria-hidden="true" />
-                  <span>Xoá lọc</span>
-                </button>
-              )}
-
-              {onOpenMail ? (
-                <button type="button" className="btn btn-sm" onClick={() => onOpenMail()}>
-                  <Mail size={13} aria-hidden="true" />
-                  <span>Mở hộp thư</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void loadEvents()}
-                disabled={eventsLoading}
-              >
-                <RefreshCw size={13} className={eventsLoading ? 'spin-icon' : ''} aria-hidden="true" />
-                <span>Làm mới</span>
-              </button>
-            </div>
-          </div>
+                    <input
+                      type="date"
+                      className="input mono"
+                      aria-label="Từ ngày"
+                      title="Từ ngày"
+                      value={eventDateFrom}
+                      onChange={(e) => setEventDateFrom(e.target.value)}
+                    />
+                    <input
+                      type="date"
+                      className="input mono"
+                      aria-label="Đến ngày"
+                      title="Đến ngày"
+                      value={eventDateTo}
+                      onChange={(e) => setEventDateTo(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {eventsLoading && !events.length ? (
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
