@@ -245,7 +245,7 @@ export function EventContactsPanel({
 
       {modalOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && setModalOpen(false)}>
-          <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <strong>{editing ? 'Sửa hồ sơ người / hộ gia đình' : 'Thêm người / hộ gia đình'}</strong>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setModalOpen(false)}>Đóng</button>
@@ -292,7 +292,7 @@ export function EventContactsPanel({
 
       {historyContact && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setHistoryContact(null)}>
-          <div className="modal" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <strong>Lịch sử đối ứng · {historyContact.contact.name}</strong>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHistoryContact(null)}>Đóng</button>

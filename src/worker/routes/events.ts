@@ -18,11 +18,15 @@ import {
   importEventsFromIcs,
   rotateEventsIcalToken,
   sendTestEventReminderTelegram,
+  suggestAutoMatchesForUnlinkedGifts,
+  suggestTransactionsForSocialGift,
   syncExternalIcsUrl,
   updateEventContact,
   updatePersonalEvent,
   updateSocialGift,
 } from '../events-db';
+import { canViewBankAccount, hasPermission, type AuthUserProfile } from '../../shared/rbac';
+import { getTransactionDetail } from '../db';
 import type { Env } from '../env';
 
 export async function handleEventsRoutes(ctx: {
@@ -30,21 +34,42 @@ export async function handleEventsRoutes(ctx: {
   env: Env;
   method: string;
   path: string;
+  user?: AuthUserProfile | null;
   json: (data: unknown, status?: number) => Response;
   readJsonBody: <T>(req: Request, maxBytes?: number) => Promise<T>;
 }): Promise<Response | null> {
-  const { request, env, method, path, json, readJsonBody } = ctx;
+  const { request, env, method, path, user, json, readJsonBody } = ctx;
 
   // Transaction ↔ Social Gift link routes
   const txGiftGetMatch = path.match(/^\/api\/transactions\/(\d+)\/social-gift$/);
   if (txGiftGetMatch && method === 'GET') {
+    if (user && !hasPermission(user, 'finance.view')) {
+      return json({ error: 'Bạn không có quyền xem dữ liệu Sổ Hiếu Hỉ' }, 403);
+    }
     const txId = Number(txGiftGetMatch[1]);
+    if (user?.allowed_banks?.length) {
+      const existingTx = await getTransactionDetail(env.DB, txId);
+      if (!existingTx) return json({ error: 'Không tìm thấy giao dịch' }, 404);
+      if (!canViewBankAccount(user, existingTx.bank_code, existingTx.account_number)) {
+        return json({ error: 'Bạn không có quyền truy cập giao dịch của tài khoản ngân hàng này' }, 403);
+      }
+    }
     const gift = await getSocialGiftByTransactionId(env.DB, txId);
     return json({ data: gift });
   }
   const txGiftConvertMatch = path.match(/^\/api\/transactions\/(\d+)\/to-social-gift$/);
   if (txGiftConvertMatch && method === 'POST') {
+    if (user && !hasPermission(user, 'finance.manage')) {
+      return json({ error: 'Bạn không có quyền quản lý Sổ Hiếu Hỉ' }, 403);
+    }
     const txId = Number(txGiftConvertMatch[1]);
+    if (user?.allowed_banks?.length) {
+      const existingTx = await getTransactionDetail(env.DB, txId);
+      if (!existingTx) return json({ error: 'Không tìm thấy giao dịch' }, 404);
+      if (!canViewBankAccount(user, existingTx.bank_code, existingTx.account_number)) {
+        return json({ error: 'Bạn không có quyền chuyển đổi giao dịch của tài khoản ngân hàng này' }, 403);
+      }
+    }
     try {
       const body = await readJsonBody<Record<string, unknown>>(request, 32 * 1024);
       const out = await convertTransactionToSocialGift(env.DB, txId, body as never);
@@ -239,6 +264,38 @@ export async function handleEventsRoutes(ctx: {
   }
 
   // Social Gifts
+  if (path === '/api/events/gifts/tx-candidates' && method === 'GET') {
+    const reqUrl = new URL(request.url);
+    const dirParam = reqUrl.searchParams.get('direction');
+    const direction = dirParam === 'given' || dirParam === 'received' ? dirParam : undefined;
+    const amountRaw = Number(reqUrl.searchParams.get('amount') || 0);
+    const giftDate = reqUrl.searchParams.get('date') || undefined;
+    const contactName = reqUrl.searchParams.get('contact') || undefined;
+    const query = reqUrl.searchParams.get('q') || undefined;
+    const excludeGiftIdRaw = Number(reqUrl.searchParams.get('exclude_gift_id') || 0);
+    const limitRaw = Number(reqUrl.searchParams.get('limit') || 20);
+    const filterBank = user?.allowed_banks?.length
+      ? (bankCode: string, accNum: string | null) => canViewBankAccount(user, bankCode, accNum)
+      : undefined;
+    const items = await suggestTransactionsForSocialGift(env.DB, {
+      direction,
+      amountVnd: Number.isFinite(amountRaw) && amountRaw > 0 ? amountRaw : undefined,
+      giftDate,
+      contactName,
+      query,
+      excludeGiftId: excludeGiftIdRaw > 0 ? excludeGiftIdRaw : null,
+      limit: Number.isFinite(limitRaw) ? limitRaw : 20,
+      filterBank,
+    });
+    return json({ data: items });
+  }
+  if (path === '/api/events/gifts/auto-match' && method === 'GET') {
+    const filterBank = user?.allowed_banks?.length
+      ? (bankCode: string, accNum: string | null) => canViewBankAccount(user, bankCode, accNum)
+      : undefined;
+    const items = await suggestAutoMatchesForUnlinkedGifts(env.DB, env, filterBank);
+    return json({ data: items });
+  }
   if (path === '/api/events/gifts/export.csv' && method === 'GET') {
     const csv = await exportSocialGiftsCsv(env.DB, env);
     return new Response(csv, {
@@ -281,7 +338,9 @@ export async function handleEventsRoutes(ctx: {
       }
     }
     if (method === 'DELETE') {
-      await deleteSocialGift(env.DB, id);
+      const reqUrl = new URL(request.url);
+      const deleteTx = reqUrl.searchParams.get('delete_transaction') === '1';
+      await deleteSocialGift(env.DB, id, { deleteLinkedManualTx: deleteTx });
       return json({ ok: true });
     }
   }

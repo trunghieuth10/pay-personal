@@ -44,9 +44,20 @@ describe('precious asset valuation & fallback matching', () => {
       },
     ];
 
-    const summary = computePreciousSummary('gold', holdings, quotes);
-    expect(summary.total_cost).toBe(28_000_000);
-    expect(summary.current_value).toBe(26_140_000);
-    expect(summary.pnl_amount).toBe(-1_860_000);
+    // MANUAL:GOLD retains user-entered unit_price instead of fuzzy-matching market quotes
+    const manualSummary = computePreciousSummary('gold', holdings, quotes);
+    expect(manualSummary.total_cost).toBe(28_000_000);
+    expect(manualSummary.current_value).toBe(28_000_000);
+    expect(manualSummary.pnl_amount).toBe(0);
+
+    // UNBRANDED:GOLD_9999 matches 9999 ring gold benchmark quote
+    const unbrandedSummary = computePreciousSummary(
+      'gold',
+      [{ ...holdings[0], quote_code: 'UNBRANDED:GOLD_9999' }],
+      quotes,
+    );
+    expect(unbrandedSummary.total_cost).toBe(28_000_000);
+    expect(unbrandedSummary.current_value).toBe(26_140_000);
+    expect(unbrandedSummary.pnl_amount).toBe(-1_860_000);
   });
 });

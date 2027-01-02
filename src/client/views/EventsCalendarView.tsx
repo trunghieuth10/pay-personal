@@ -474,15 +474,21 @@ export function EventsCalendarView({
                       void file
                         .text()
                         .then((content) => {
-                          const headSample = content.slice(0, 1500).toLowerCase();
+                          const headerLine =
+                            content
+                              .replace(/^\uFEFF/, '')
+                              .split(/\r?\n/)
+                              .slice(0, 6)
+                              .find((l) => l.includes(',') || l.includes(';'))
+                              ?.toLowerCase() || '';
                           const isGiftsCsv =
                             isCsv &&
-                            (headSample.includes('số tiền') ||
-                              headSample.includes('so tien') ||
-                              headSample.includes('amount') ||
-                              headSample.includes('khách của') ||
-                              headSample.includes('khach cua') ||
-                              headSample.includes('hình thức'));
+                            (headerLine.includes('số tiền') ||
+                              headerLine.includes('so tien') ||
+                              headerLine.includes('amount') ||
+                              headerLine.includes('khách của') ||
+                              headerLine.includes('khach cua') ||
+                              headerLine.includes('hình thức'));
                           const fmt = isCsv ? (isGiftsCsv ? 'gifts_csv' : 'contacts_csv') : 'json';
                           return api.importEventsBundle({
                             format: fmt,

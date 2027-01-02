@@ -895,7 +895,7 @@ export function PersonalEventsPanel({
       {/* Create/Edit Event Modal */}
       {modalOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && closeModal()}>
-          <div className="modal" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <strong>{editing ? 'Chỉnh sửa sự kiện' : 'Thêm sự kiện / Giỗ Tết / Sinh nhật'}</strong>
               <button type="button" className="btn btn-ghost btn-sm" onClick={closeModal}>Đóng</button>

@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, ArrowLeftRight, Printer, Volume2, Pencil, Check, Tag, Plus, Eye, EyeOff, HandCoins, CreditCard, Coins, ChevronDown, Wallet, CalendarHeart } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
-import type { CategoryRecord, CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, EventContactSummary, EventRelationGroup, GiftReciprocityType, PersonalEventSummary, PreciousHoldingRecord, PreciousQuoteRecord, SocialEventType, SocialGiftRecord, TransactionDirection, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
+import type { CategoryRecord, CreditCardSummary, KnownAccountOption, DebtDirection, DebtRecord, EventContactSummary, EventRelationGroup, GiftFormKind, GiftReciprocityType, PersonalEventSummary, PreciousHoldingRecord, PreciousQuoteRecord, SocialEventType, SocialGiftRecord, SocialGiftViewRecord, TransactionDirection, TransactionRecord, TransactionTagRecord, WalletSummary } from '../../shared/types';
 import { UNBRANDED_GOLD_PRESETS, resolveUnbrandedGoldUnitPrice } from '../../shared/precious-assets';
-import { GIFT_RECIPROCITY_LABELS, RELATION_GROUP_OPTIONS, SOCIAL_EVENT_TYPE_LABELS, SOCIAL_EVENT_TYPE_OPTIONS } from '../../shared/social-events';
+import { formatGiftValueShort, GIFT_FORM_LABELS, GIFT_RECIPROCITY_LABELS, RELATION_GROUP_OPTIONS, SOCIAL_EVENT_TYPE_LABELS, SOCIAL_EVENT_TYPE_OPTIONS } from '../../shared/social-events';
 import { WALLET_TYPE_LABELS } from '../../shared/wallets';
 import { formatVND } from '../../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../../shared/vn-speech';
@@ -159,6 +159,15 @@ export function TransactionDetailDrawer({
   const [socialGiftPanelOpen, setSocialGiftPanelOpen] = useState(false);
   const [evContacts, setEvContacts] = useState<EventContactSummary[]>([]);
   const [evItems, setEvItems] = useState<PersonalEventSummary[]>([]);
+  const [evUnlinkedGifts, setEvUnlinkedGifts] = useState<SocialGiftViewRecord[]>([]);
+  const [sgMode, setSgMode] = useState<'create' | 'existing'>('create');
+  const [sgExistingGiftId, setSgExistingGiftId] = useState('');
+  const [sgGiftForm, setSgGiftForm] = useState<GiftFormKind>('transfer');
+  const [sgAssetQty, setSgAssetQty] = useState('1');
+  const [sgAssetUnit, setSgAssetUnit] = useState('chỉ');
+  const [sgAssetLabel, setSgAssetLabel] = useState('');
+  const [sgInKindDesc, setSgInKindDesc] = useState('');
+  const [sgInvitedBy, setSgInvitedBy] = useState('');
   const [sgContactId, setSgContactId] = useState('');
   const [sgNewContactName, setSgNewContactName] = useState('');
   const [sgNewContactGroup, setSgNewContactGroup] = useState<EventRelationGroup>('friend');
@@ -635,6 +644,14 @@ export function TransactionDetailDrawer({
     setCcPanelOpen(false);
     setDebtPanelOpen(false);
     setSgExcludeReport(tx.transaction_type === 'credit');
+    setSgMode('create');
+    setSgExistingGiftId('');
+    setSgGiftForm(String(tx.bank_code || '').toUpperCase() === 'CASH' ? 'cash' : 'transfer');
+    setSgAssetQty('1');
+    setSgAssetUnit('chỉ');
+    setSgAssetLabel('');
+    setSgInKindDesc('');
+    setSgInvitedBy('');
     setSgNewContactName(tx.sender_name || '');
     setSgEventTitle('');
     setSgNote(tx.description ? tx.description.slice(0, 160) : '');
@@ -642,6 +659,20 @@ export function TransactionDetailDrawer({
       const res = await api.getEventsOverview();
       setEvContacts(res.data?.contacts || []);
       setEvItems((res.data?.events || []).filter((e) => !e.is_archived));
+      const expectedDir = tx.transaction_type === 'credit' ? 'received' : 'given';
+      const txAmt = Math.round(Number(tx.amount || 0));
+      const unlinked = (res.data?.gifts || [])
+        .filter((g) => !g.linked_transaction_id && g.direction === expectedDir)
+        .sort((a, b) => {
+          const aExact = (a.amount_vnd || a.current_estimated_vnd) === txAmt ? 1 : 0;
+          const bExact = (b.amount_vnd || b.current_estimated_vnd) === txAmt ? 1 : 0;
+          if (bExact !== aExact) return bExact - aExact;
+          return b.gift_date.localeCompare(a.gift_date);
+        });
+      setEvUnlinkedGifts(unlinked);
+      if (unlinked.length > 0 && (unlinked[0].amount_vnd || unlinked[0].current_estimated_vnd) === txAmt) {
+        setSgExistingGiftId(String(unlinked[0].id));
+      }
     } catch {
       // ignore
     }
@@ -649,23 +680,43 @@ export function TransactionDetailDrawer({
 
   const handleConvertTxToSocialGift = async () => {
     if (!tx) return;
-    if (!sgContactId && !sgNewContactName.trim()) {
+    if (sgMode === 'existing') {
+      if (!sgExistingGiftId) {
+        notify('Vui lòng chọn mục Hiếu Hỉ đã có để gắn giao dịch', 'error');
+        return;
+      }
+    } else if (!sgContactId && !sgNewContactName.trim()) {
       notify('Vui lòng chọn hoặc nhập tên người / hộ gia đình', 'error');
       return;
     }
+    const isPrecious = sgGiftForm === 'gold' || sgGiftForm === 'silver' || sgGiftForm === 'fx';
     setSgBusy(true);
     try {
-      const res = await api.convertTransactionToSocialGift(tx.id, {
-        contact_id: sgContactId ? Number(sgContactId) : null,
-        new_contact_name: !sgContactId ? sgNewContactName.trim() : undefined,
-        new_contact_relation_group: !sgContactId ? sgNewContactGroup : undefined,
-        event_id: sgEventId ? Number(sgEventId) : null,
-        event_type: sgEventType,
-        event_title: sgEventTitle.trim() || SOCIAL_EVENT_TYPE_LABELS[sgEventType],
-        reciprocity_type: sgReciprocity,
-        note: sgNote.trim() || undefined,
-        exclude_from_report: sgExcludeReport,
-      });
+      const res = await api.convertTransactionToSocialGift(
+        tx.id,
+        sgMode === 'existing'
+          ? {
+              existing_gift_id: Number(sgExistingGiftId),
+              exclude_from_report: sgExcludeReport,
+            }
+          : {
+              contact_id: sgContactId ? Number(sgContactId) : null,
+              new_contact_name: !sgContactId ? sgNewContactName.trim() : undefined,
+              new_contact_relation_group: !sgContactId ? sgNewContactGroup : undefined,
+              event_id: sgEventId ? Number(sgEventId) : null,
+              event_type: sgEventType,
+              event_title: sgEventTitle.trim() || SOCIAL_EVENT_TYPE_LABELS[sgEventType],
+              invited_by: sgInvitedBy.trim() || undefined,
+              reciprocity_type: sgReciprocity,
+              gift_form: sgGiftForm,
+              asset_quantity: isPrecious ? Math.max(0.01, Number(sgAssetQty) || 1) : null,
+              asset_unit: isPrecious ? sgAssetUnit.trim() || 'chỉ' : null,
+              asset_label: isPrecious ? sgAssetLabel.trim() || GIFT_FORM_LABELS[sgGiftForm] : null,
+              in_kind_description: sgGiftForm === 'in_kind' ? sgInKindDesc.trim() : '',
+              note: sgNote.trim() || undefined,
+              exclude_from_report: sgExcludeReport,
+            },
+      );
       setLinkedSocialGift(res.data.gift);
       setSocialGiftPanelOpen(false);
       if (res.data.transaction_excluded) {
@@ -2564,91 +2615,196 @@ export function TransactionDetailDrawer({
 
                   {socialGiftPanelOpen && !linkedSocialGift && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6 }}>
-                      <select
-                        className="input"
-                        value={sgContactId}
-                        onChange={(e) => setSgContactId(e.target.value)}
-                      >
-                        <option value="">— Tạo mới người / hộ gia đình bên dưới —</option>
-                        {evContacts.map((cs) => (
-                          <option key={cs.contact.id} value={cs.contact.id}>
-                            {cs.contact.name}{cs.contact.household_note ? ` · ${cs.contact.household_note}` : ''}
-                          </option>
-                        ))}
-                      </select>
-
-                      {!sgContactId && (
-                        <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 8 }}>
-                          <input
-                            className="input"
-                            placeholder="Tên người / hộ gia đình *"
-                            value={sgNewContactName}
-                            onChange={(e) => setSgNewContactName(e.target.value)}
-                          />
-                          <select
-                            className="input"
-                            value={sgNewContactGroup}
-                            onChange={(e) => setSgNewContactGroup(e.target.value as EventRelationGroup)}
-                          >
-                            {RELATION_GROUP_OPTIONS.map((o) => (
-                              <option key={o.value} value={o.value}>{o.label}</option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                        <select
-                          className="input"
-                          value={sgEventType}
-                          onChange={(e) => setSgEventType(e.target.value as SocialEventType)}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${sgMode === 'create' ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => setSgMode('create')}
                         >
-                          {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>{o.label}</option>
-                          ))}
-                        </select>
-                        <select
-                          className="input"
-                          value={sgReciprocity}
-                          onChange={(e) => setSgReciprocity(e.target.value as GiftReciprocityType)}
+                          Tạo mục Hiếu Hỉ mới
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${sgMode === 'existing' ? 'btn-primary' : 'btn-secondary'}`}
+                          disabled={evUnlinkedGifts.length === 0}
+                          onClick={() => setSgMode('existing')}
                         >
-                          {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
-                            <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
-                          ))}
-                        </select>
+                          Gắn mục đã có ({evUnlinkedGifts.length})
+                        </button>
                       </div>
 
-                      <select
-                        className="input"
-                        value={sgEventId}
-                        onChange={(e) => {
-                          setSgEventId(e.target.value);
-                          const hit = evItems.find((ev) => ev.id === Number(e.target.value));
-                          if (hit) {
-                            setSgEventType(hit.event_type);
-                            if (!sgEventTitle) setSgEventTitle(hit.title);
-                          }
-                        }}
-                      >
-                        <option value="">— Không gắn sự kiện cụ thể —</option>
-                        {evItems.map((ev) => (
-                          <option key={ev.id} value={ev.id}>{ev.title}</option>
-                        ))}
-                      </select>
+                      {sgMode === 'existing' ? (
+                        <select
+                          className="input"
+                          value={sgExistingGiftId}
+                          onChange={(e) => setSgExistingGiftId(e.target.value)}
+                        >
+                          <option value="">— Chọn mục Hiếu Hỉ chưa gắn GD —</option>
+                          {evUnlinkedGifts.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.contact_name} · {formatGiftValueShort(g)} · {g.event_title} ({g.gift_date})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <>
+                          <select
+                            className="input"
+                            value={sgContactId}
+                            onChange={(e) => setSgContactId(e.target.value)}
+                          >
+                            <option value="">— Tạo mới người / hộ gia đình bên dưới —</option>
+                            {evContacts.map((cs) => (
+                              <option key={cs.contact.id} value={cs.contact.id}>
+                                {cs.contact.name}{cs.contact.household_note ? ` · ${cs.contact.household_note}` : ''}
+                              </option>
+                            ))}
+                          </select>
 
-                      <input
-                        className="input"
-                        placeholder="Tên sự kiện / dịp (VD: Cưới anh Nam)"
-                        value={sgEventTitle}
-                        onChange={(e) => setSgEventTitle(e.target.value)}
-                      />
+                          {!sgContactId && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 8 }}>
+                              <input
+                                className="input"
+                                placeholder="Tên người / hộ gia đình *"
+                                value={sgNewContactName}
+                                onChange={(e) => setSgNewContactName(e.target.value)}
+                              />
+                              <select
+                                className="input"
+                                value={sgNewContactGroup}
+                                onChange={(e) => setSgNewContactGroup(e.target.value as EventRelationGroup)}
+                              >
+                                {RELATION_GROUP_OPTIONS.map((o) => (
+                                  <option key={o.value} value={o.value}>{o.label}</option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
 
-                      <input
-                        className="input"
-                        placeholder="Ghi chú (tuỳ chọn)"
-                        value={sgNote}
-                        onChange={(e) => setSgNote(e.target.value)}
-                      />
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                            <select
+                              className="input"
+                              value={sgEventType}
+                              onChange={(e) => setSgEventType(e.target.value as SocialEventType)}
+                            >
+                              {SOCIAL_EVENT_TYPE_OPTIONS.map((o) => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                              ))}
+                            </select>
+                            <select
+                              className="input"
+                              value={sgGiftForm}
+                              onChange={(e) => {
+                                const nextForm = e.target.value as GiftFormKind;
+                                setSgGiftForm(nextForm);
+                                if (nextForm === 'gold') {
+                                  setSgAssetUnit('chỉ');
+                                  if (!sgAssetLabel) setSgAssetLabel('Vàng 9999');
+                                } else if (nextForm === 'silver') {
+                                  setSgAssetUnit('lượng');
+                                  if (!sgAssetLabel) setSgAssetLabel('Bạc');
+                                } else if (nextForm === 'fx') {
+                                  setSgAssetUnit('USD');
+                                  if (!sgAssetLabel) setSgAssetLabel('USD');
+                                }
+                              }}
+                            >
+                              {(Object.keys(GIFT_FORM_LABELS) as GiftFormKind[]).map((k) => (
+                                <option key={k} value={k}>
+                                  {k === 'gold' || k === 'silver' || k === 'fx' || k === 'in_kind'
+                                    ? `Mua ${GIFT_FORM_LABELS[k]}`
+                                    : GIFT_FORM_LABELS[k]}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {(sgGiftForm === 'gold' || sgGiftForm === 'silver' || sgGiftForm === 'fx') && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '0.7fr 0.8fr 1.3fr', gap: 6 }}>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min={0.01}
+                                className="input mono"
+                                placeholder="SL (VD: 1)"
+                                value={sgAssetQty}
+                                onChange={(e) => setSgAssetQty(e.target.value)}
+                              />
+                              <input
+                                className="input"
+                                placeholder="Đơn vị"
+                                value={sgAssetUnit}
+                                onChange={(e) => setSgAssetUnit(e.target.value)}
+                              />
+                              <input
+                                className="input"
+                                placeholder="Nhãn (VD: Vàng DOJI)"
+                                value={sgAssetLabel}
+                                onChange={(e) => setSgAssetLabel(e.target.value)}
+                              />
+                            </div>
+                          )}
+
+                          {sgGiftForm === 'in_kind' && (
+                            <input
+                              className="input"
+                              placeholder="Mô tả quà hiện vật (VD: Lẵng hoa, giỏ quà...)"
+                              value={sgInKindDesc}
+                              onChange={(e) => setSgInKindDesc(e.target.value)}
+                            />
+                          )}
+
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                            <select
+                              className="input"
+                              value={sgReciprocity}
+                              onChange={(e) => setSgReciprocity(e.target.value as GiftReciprocityType)}
+                            >
+                              {(Object.keys(GIFT_RECIPROCITY_LABELS) as GiftReciprocityType[]).map((k) => (
+                                <option key={k} value={k}>{GIFT_RECIPROCITY_LABELS[k]}</option>
+                              ))}
+                            </select>
+                            <input
+                              className="input"
+                              placeholder="Khách của (VD: Bố, Mẹ, Con...)"
+                              value={sgInvitedBy}
+                              onChange={(e) => setSgInvitedBy(e.target.value)}
+                            />
+                          </div>
+
+                          <select
+                            className="input"
+                            value={sgEventId}
+                            onChange={(e) => {
+                              setSgEventId(e.target.value);
+                              const hit = evItems.find((ev) => ev.id === Number(e.target.value));
+                              if (hit) {
+                                setSgEventType(hit.event_type);
+                                if (!sgEventTitle) setSgEventTitle(hit.title);
+                              }
+                            }}
+                          >
+                            <option value="">— Không gắn sự kiện cụ thể —</option>
+                            {evItems.map((ev) => (
+                              <option key={ev.id} value={ev.id}>{ev.title}</option>
+                            ))}
+                          </select>
+
+                          <input
+                            className="input"
+                            placeholder="Tên sự kiện / dịp (VD: Cưới anh Nam)"
+                            value={sgEventTitle}
+                            onChange={(e) => setSgEventTitle(e.target.value)}
+                          />
+
+                          <input
+                            className="input"
+                            placeholder="Ghi chú (tuỳ chọn)"
+                            value={sgNote}
+                            onChange={(e) => setSgNote(e.target.value)}
+                          />
+                        </>
+                      )}
 
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '12.5px', cursor: 'pointer' }}>
                         <input

@@ -1498,7 +1498,10 @@ export async function bulkAssignPreciousHoldingBrand(
 
 export async function deletePreciousHolding(db: D1Database, id: number): Promise<void> {
   await ensurePreciousDefaults(db);
-  await db.prepare('DELETE FROM precious_holdings WHERE id = ?').bind(id).run();
+  await db.batch([
+    db.prepare('UPDATE social_gifts SET linked_precious_holding_id = NULL WHERE linked_precious_holding_id = ?').bind(id),
+    db.prepare('DELETE FROM precious_holdings WHERE id = ?').bind(id),
+  ]);
 }
 
 export async function createCustomPreciousSource(

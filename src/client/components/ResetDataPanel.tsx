@@ -290,6 +290,7 @@ export function ResetDataPanel({ onResetSuccess }: ResetDataPanelProps) {
               style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
               onSubmit={async (e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 if (!resetPassword) {
                   setResetError('Vui lòng nhập mật khẩu quản trị');
                   return;

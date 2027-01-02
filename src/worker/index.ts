@@ -2598,6 +2598,7 @@ async function handleVisionVerifyReceipt(params: {
     env,
     method,
     path,
+    user: adminAuth.user,
     json,
     readJsonBody,
   });
@@ -3481,14 +3482,18 @@ async function handleVisionVerifyReceipt(params: {
 
   const checkTxIdsAllowed = async (ids: number[]): Promise<boolean> => {
     if (!adminAuth.user?.allowed_banks?.length || ids.length === 0) return true;
-    const placeholders = ids.map(() => '?').join(',');
-    const res = await env.DB
-      .prepare(`SELECT id, bank_code, account_number FROM transactions WHERE id IN (${placeholders})`)
-      .bind(...ids)
-      .all<{ id: number; bank_code: string; account_number: string | null }>();
-    for (const row of res.results || []) {
-      if (!canViewBankAccount(adminAuth.user, row.bank_code, row.account_number)) {
-        return false;
+    const CHUNK_SIZE = 80;
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+      const chunk = ids.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(',');
+      const res = await env.DB
+        .prepare(`SELECT id, bank_code, account_number FROM transactions WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ id: number; bank_code: string; account_number: string | null }>();
+      for (const row of res.results || []) {
+        if (!canViewBankAccount(adminAuth.user, row.bank_code, row.account_number)) {
+          return false;
+        }
       }
     }
     return true;

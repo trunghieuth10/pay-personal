@@ -1750,8 +1750,31 @@ export interface CreateSocialGiftInput {
   bank_account_id?: number | null;
   exclude_from_report?: boolean;
   linked_transaction_id?: number | null;
+  sync_linked_transaction?: boolean;
   sync_precious_holding?: boolean;
   linked_precious_holding_id?: number | null;
+}
+
+export interface SocialGiftTxMatchCandidate {
+  id: number;
+  tx_code: string | null;
+  amount: number;
+  transaction_type: 'credit' | 'debit';
+  bank_code: string;
+  bank_name: string;
+  account_number: string | null;
+  sender_name: string | null;
+  description: string | null;
+  transaction_date: string;
+  source: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface SocialGiftAutoMatchItem {
+  gift: SocialGiftViewRecord;
+  best_tx: SocialGiftTxMatchCandidate;
+  alternatives: SocialGiftTxMatchCandidate[];
 }
 
 export interface BatchSocialGiftEnvelopeItem {

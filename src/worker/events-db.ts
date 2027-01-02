@@ -39,7 +39,9 @@ import type {
   PersonalEventRecord,
   PersonalEventSummary,
   SocialEventType,
+  SocialGiftAutoMatchItem,
   SocialGiftRecord,
+  SocialGiftTxMatchCandidate,
   SocialGiftViewRecord,
 } from '../shared/types';
 import {
@@ -50,6 +52,7 @@ import {
 } from '../shared/ics-calendar';
 import {
   createManualTransaction,
+  deleteTransactionsByIds,
   ensureSchema,
   getSettings,
   invalidateTransactionCaches,
@@ -845,13 +848,41 @@ export async function createSocialGift(
       ? Number(input.linked_transaction_id)
       : null;
 
-  if (!linkedTxId && input.create_transaction && amountVnd > 0 && (giftForm === 'cash' || giftForm === 'transfer')) {
-    const ep = await resolveTransactionEndpoint(db, giftForm, input.wallet_id, input.bank_account_id);
+  if (linkedTxId) {
+    const txExists = await db
+      .prepare('SELECT id FROM transactions WHERE id = ? LIMIT 1')
+      .bind(linkedTxId)
+      .first<{ id: number }>();
+    if (!txExists) {
+      throw new Error(`Không tìm thấy giao dịch #${linkedTxId} để liên kết`);
+    }
+  }
+
+  const canCreateTxForForm =
+    giftForm === 'cash' || giftForm === 'transfer' || direction === 'given';
+
+  if (!linkedTxId && input.create_transaction && amountVnd > 0 && canCreateTxForForm) {
+    const endpointForm: GiftFormKind =
+      giftForm === 'cash' || giftForm === 'transfer'
+        ? giftForm
+        : input.bank_account_id
+          ? 'transfer'
+          : 'cash';
+    const ep = await resolveTransactionEndpoint(db, endpointForm, input.wallet_id, input.bank_account_id);
     const excludeDefault = direction === 'received';
     const shouldExclude =
       input.exclude_from_report !== undefined ? Boolean(input.exclude_from_report) : excludeDefault;
+    let actionLabel = direction === 'given' ? 'Mừng/Viếng' : 'Nhận mừng/viếng';
+    if (direction === 'given') {
+      if (isPrecious) {
+        const assetShort = `${assetQty ?? ''} ${assetUnit || ''} ${assetLabel || GIFT_FORM_LABELS[giftForm]}`.replace(/\s+/g, ' ').trim();
+        actionLabel = `Mua ${assetShort} mừng/viếng`;
+      } else if (giftForm === 'in_kind') {
+        actionLabel = inKindDesc ? `Mua quà (${inKindDesc}) mừng/viếng` : 'Mua quà mừng/viếng';
+      }
+    }
     const descParts = [
-      direction === 'given' ? 'Mừng/Viếng' : 'Nhận mừng/viếng',
+      actionLabel,
       eventTitle,
       contact ? `- ${contact.name}` : '',
       proxyPerson ? `(gửi qua ${proxyPerson})` : '',
@@ -1006,6 +1037,21 @@ export async function updateSocialGift(
         ? Number(patch.linked_transaction_id)
         : null
       : cur.linked_transaction_id;
+  if (nextLinkedTx && nextLinkedTx !== cur.linked_transaction_id) {
+    const txExists = await db
+      .prepare('SELECT id FROM transactions WHERE id = ? LIMIT 1')
+      .bind(nextLinkedTx)
+      .first<{ id: number }>();
+    if (!txExists) {
+      throw new Error(`Không tìm thấy giao dịch #${nextLinkedTx} để liên kết`);
+    }
+  }
+  const nextLinkedHolding =
+    patch.linked_precious_holding_id !== undefined
+      ? patch.linked_precious_holding_id && Number(patch.linked_precious_holding_id) > 0
+        ? Number(patch.linked_precious_holding_id)
+        : null
+      : cur.linked_precious_holding_id;
   const nowIso = new Date().toISOString();
 
   const nextInvitedBy =
@@ -1017,7 +1063,8 @@ export async function updateSocialGift(
            reciprocity_type = ?, reply_to_gift_id = ?, gift_form = ?, amount_vnd = ?,
            asset_quantity = ?, asset_unit = ?, asset_quote_code = ?, asset_label = ?,
            in_kind_description = ?, attendance_mode = ?, proxy_person = ?,
-           gift_date = ?, lunar_date_label = ?, linked_transaction_id = ?, note = ?, updated_at = ?
+           gift_date = ?, lunar_date_label = ?, linked_transaction_id = ?,
+           linked_precious_holding_id = ?, note = ?, updated_at = ?
        WHERE id = ?`,
     )
     .bind(
@@ -1041,11 +1088,28 @@ export async function updateSocialGift(
       nextDate,
       nextLunarLabel,
       nextLinkedTx,
+      nextLinkedHolding,
       nextNote,
       nowIso,
       id,
     )
     .run();
+
+  if (patch.sync_linked_transaction && nextLinkedTx && nextAmount > 0) {
+    const linkedTx = await db
+      .prepare("SELECT id, source FROM transactions WHERE id = ? LIMIT 1")
+      .bind(nextLinkedTx)
+      .first<{ id: number; source: string }>();
+    if (linkedTx && linkedTx.source === 'manual') {
+      await db
+        .prepare(
+          'UPDATE transactions SET amount = ?, transaction_type = ?, transaction_date = ? WHERE id = ?',
+        )
+        .bind(nextAmount, nextDirection === 'received' ? 'credit' : 'debit', `${nextDate}T12:00:00+07:00`, nextLinkedTx)
+        .run();
+      invalidateTransactionCaches(db);
+    }
+  }
 
   const row = await db
     .prepare('SELECT * FROM social_gifts WHERE id = ?')
@@ -1054,12 +1118,40 @@ export async function updateSocialGift(
   return mapGiftRow(row!);
 }
 
-export async function deleteSocialGift(db: D1Database, id: number): Promise<void> {
+export async function deleteSocialGift(
+  db: D1Database,
+  id: number,
+  opts?: { deleteLinkedManualTx?: boolean },
+): Promise<void> {
   await ensureSchema(db);
+  let manualTxToDelete: number | null = null;
+  if (opts?.deleteLinkedManualTx) {
+    const row = await db
+      .prepare('SELECT linked_transaction_id FROM social_gifts WHERE id = ? LIMIT 1')
+      .bind(id)
+      .first<{ linked_transaction_id: number | null }>();
+    const txId = row?.linked_transaction_id ? Number(row.linked_transaction_id) : null;
+    if (txId) {
+      const tx = await db
+        .prepare("SELECT id, source FROM transactions WHERE id = ? LIMIT 1")
+        .bind(txId)
+        .first<{ id: number; source: string }>();
+      const otherRef = await db
+        .prepare('SELECT id FROM social_gifts WHERE linked_transaction_id = ? AND id != ? LIMIT 1')
+        .bind(txId, id)
+        .first<{ id: number }>();
+      if (tx && tx.source === 'manual' && !otherRef) {
+        manualTxToDelete = txId;
+      }
+    }
+  }
   await db.batch([
     db.prepare('UPDATE social_gifts SET reply_to_gift_id = NULL WHERE reply_to_gift_id = ?').bind(id),
     db.prepare('DELETE FROM social_gifts WHERE id = ?').bind(id),
   ]);
+  if (manualTxToDelete) {
+    await deleteTransactionsByIds(db, [manualTxToDelete]);
+  }
 }
 
 export async function createBatchSocialGifts(
@@ -1190,15 +1282,24 @@ export async function convertTransactionToSocialGift(
   db: D1Database,
   txId: number,
   input: {
+    existing_gift_id?: number | null;
     contact_id?: number | null;
     new_contact_name?: string;
     new_contact_relation_group?: EventRelationGroup;
     new_contact_household_note?: string;
     event_id?: number | null;
-    event_type: SocialEventType;
+    event_type?: SocialEventType;
     event_title?: string;
+    invited_by?: string;
     reciprocity_type?: GiftReciprocityType;
     reply_to_gift_id?: number | null;
+    gift_form?: GiftFormKind;
+    asset_quantity?: number | null;
+    asset_unit?: string | null;
+    asset_quote_code?: string | null;
+    asset_label?: string | null;
+    in_kind_description?: string;
+    sync_precious_holding?: boolean;
     attendance_mode?: GiftAttendanceMode;
     proxy_person?: string;
     note?: string;
@@ -1225,33 +1326,49 @@ export async function convertTransactionToSocialGift(
     throw new Error(`Giao dịch #${txId} đã được liên kết với sổ Hiếu Hỉ (${existing.event_title})`);
   }
 
-  const direction: GiftDirection = tx.transaction_type === 'credit' ? 'received' : 'given';
-  const giftForm: GiftFormKind = String(tx.bank_code || '').toUpperCase() === 'CASH' ? 'cash' : 'transfer';
-  const giftDate = /^\d{4}-\d{2}-\d{2}/.test(String(tx.transaction_date || ''))
-    ? String(tx.transaction_date).slice(0, 10)
-    : getTodayVnIso();
+  let gift: SocialGiftRecord;
+  if (input.existing_gift_id && Number(input.existing_gift_id) > 0) {
+    const targetGiftId = Number(input.existing_gift_id);
+    gift = await updateSocialGift(db, targetGiftId, {
+      linked_transaction_id: tx.id,
+    });
+  } else {
+    const direction: GiftDirection = tx.transaction_type === 'credit' ? 'received' : 'given';
+    const defaultForm: GiftFormKind = String(tx.bank_code || '').toUpperCase() === 'CASH' ? 'cash' : 'transfer';
+    const giftForm: GiftFormKind = input.gift_form ? normGiftForm(input.gift_form) : defaultForm;
+    const giftDate = /^\d{4}-\d{2}-\d{2}/.test(String(tx.transaction_date || ''))
+      ? String(tx.transaction_date).slice(0, 10)
+      : getTodayVnIso();
 
-  const gift = await createSocialGift(db, {
-    contact_id: input.contact_id,
-    new_contact_name:
-      input.new_contact_name || (!input.contact_id ? tx.sender_name || '' : ''),
-    new_contact_relation_group: input.new_contact_relation_group,
-    new_contact_household_note: input.new_contact_household_note,
-    event_id: input.event_id,
-    event_type: input.event_type,
-    event_title: input.event_title,
-    direction,
-    reciprocity_type: input.reciprocity_type || 'initial',
-    reply_to_gift_id: input.reply_to_gift_id,
-    gift_form: giftForm,
-    amount_vnd: Math.round(Number(tx.amount || 0)),
-    attendance_mode: input.attendance_mode || (giftForm === 'transfer' ? 'transfer' : 'attended'),
-    proxy_person: input.proxy_person,
-    gift_date: giftDate,
-    note: input.note || (tx.description ? tx.description.slice(0, 200) : ''),
-    create_transaction: false,
-    linked_transaction_id: tx.id,
-  });
+    gift = await createSocialGift(db, {
+      contact_id: input.contact_id,
+      new_contact_name:
+        input.new_contact_name || (!input.contact_id ? tx.sender_name || '' : ''),
+      new_contact_relation_group: input.new_contact_relation_group,
+      new_contact_household_note: input.new_contact_household_note,
+      event_id: input.event_id,
+      event_type: input.event_type || 'wedding',
+      event_title: input.event_title,
+      invited_by: input.invited_by,
+      direction,
+      reciprocity_type: input.reciprocity_type || 'initial',
+      reply_to_gift_id: input.reply_to_gift_id,
+      gift_form: giftForm,
+      amount_vnd: Math.round(Number(tx.amount || 0)),
+      asset_quantity: input.asset_quantity,
+      asset_unit: input.asset_unit,
+      asset_quote_code: input.asset_quote_code,
+      asset_label: input.asset_label,
+      in_kind_description: input.in_kind_description,
+      sync_precious_holding: Boolean(input.sync_precious_holding),
+      attendance_mode: input.attendance_mode || (giftForm === 'transfer' ? 'transfer' : 'attended'),
+      proxy_person: input.proxy_person,
+      gift_date: giftDate,
+      note: input.note || (tx.description ? tx.description.slice(0, 200) : ''),
+      create_transaction: false,
+      linked_transaction_id: tx.id,
+    });
+  }
 
   let excluded = false;
   if (input.exclude_from_report) {
@@ -1260,6 +1377,253 @@ export async function convertTransactionToSocialGift(
     excluded = true;
   }
   return { gift, transaction_excluded: excluded };
+}
+
+function foldVietnameseSearchText(input: string): string {
+  return String(input || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function dateDiffDays(isoA: string, isoB: string): number | null {
+  if (!parseIsoDate(isoA.slice(0, 10)) || !parseIsoDate(isoB.slice(0, 10))) return null;
+  const a = Date.parse(`${isoA.slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${isoB.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round(Math.abs(a - b) / 86400_000);
+}
+
+function scoreTxCandidate(
+  tx: {
+    id: number;
+    tx_code: string | null;
+    amount: number;
+    transaction_type: 'credit' | 'debit';
+    bank_code: string;
+    bank_name: string;
+    account_number: string | null;
+    sender_name: string | null;
+    description: string | null;
+    transaction_date: string;
+    source: string;
+  },
+  criteria: {
+    direction?: GiftDirection;
+    amountVnd?: number;
+    giftDate?: string;
+    contactName?: string;
+    query?: string;
+  },
+): SocialGiftTxMatchCandidate {
+  let score = 0;
+  const reasons: string[] = [];
+  const expectedTxType =
+    criteria.direction === 'received' ? 'credit' : criteria.direction === 'given' ? 'debit' : null;
+  if (expectedTxType && tx.transaction_type === expectedTxType) {
+    score += 20;
+  }
+  if (criteria.amountVnd && criteria.amountVnd > 0) {
+    const diff = Math.abs(Math.round(tx.amount) - Math.round(criteria.amountVnd));
+    if (diff === 0) {
+      score += 50;
+      reasons.push('Khớp đúng số tiền');
+    } else if (diff <= Math.max(50_000, criteria.amountVnd * 0.05)) {
+      score += 20;
+      reasons.push('Số tiền gần khớp');
+    }
+  }
+  if (criteria.giftDate) {
+    const days = dateDiffDays(tx.transaction_date, criteria.giftDate);
+    if (days !== null) {
+      if (days === 0) {
+        score += 20;
+        reasons.push('Cùng ngày');
+      } else if (days <= 3) {
+        score += 14;
+        reasons.push(`Lệch ${days} ngày`);
+      } else if (days <= 10) {
+        score += 6;
+      }
+    }
+  }
+  const hay = foldVietnameseSearchText(`${tx.sender_name || ''} ${tx.description || ''} ${tx.bank_name || ''} ${tx.tx_code || ''}`);
+  if (criteria.contactName) {
+    const tokens = foldVietnameseSearchText(criteria.contactName)
+      .split(' ')
+      .filter((t) => t.length >= 2);
+    if (tokens.length > 0) {
+      const matchedTokens = tokens.filter((t) => hay.includes(t));
+      if (matchedTokens.length === tokens.length) {
+        score += 30;
+        reasons.push('Khớp tên khách');
+      } else if (matchedTokens.length >= Math.max(1, Math.ceil(tokens.length / 2))) {
+        score += 18;
+        reasons.push('Gần khớp tên');
+      }
+    }
+  }
+  if (criteria.query) {
+    const qFold = foldVietnameseSearchText(criteria.query);
+    if (qFold && (hay.includes(qFold) || String(tx.amount).includes(qFold.replace(/\s+/g, '')))) {
+      score += 25;
+    }
+  }
+  return { ...tx, score, reasons };
+}
+
+export async function suggestTransactionsForSocialGift(
+  db: D1Database,
+  opts: {
+    direction?: GiftDirection;
+    amountVnd?: number;
+    giftDate?: string;
+    contactName?: string;
+    query?: string;
+    excludeGiftId?: number | null;
+    limit?: number;
+    filterBank?: (bankCode: string, accountNumber: string | null) => boolean;
+  },
+): Promise<SocialGiftTxMatchCandidate[]> {
+  await ensureSchema(db);
+  const limit = Math.min(40, Math.max(5, Number(opts.limit || 20)));
+  const whereClauses: string[] = [
+    opts.excludeGiftId
+      ? `id NOT IN (SELECT linked_transaction_id FROM social_gifts WHERE linked_transaction_id IS NOT NULL AND id != ${Math.trunc(opts.excludeGiftId)})`
+      : 'id NOT IN (SELECT linked_transaction_id FROM social_gifts WHERE linked_transaction_id IS NOT NULL)',
+  ];
+  const binds: unknown[] = [];
+  if (opts.direction === 'received') {
+    whereClauses.push("transaction_type = 'credit'");
+  } else if (opts.direction === 'given') {
+    whereClauses.push("transaction_type = 'debit'");
+  }
+  if (opts.query && opts.query.trim()) {
+    const rawQ = opts.query.trim();
+    const digits = rawQ.replace(/[^\d]/g, '');
+    if (digits.length >= 4 && digits === rawQ.replace(/[\s.,đ₫]/gi, '')) {
+      whereClauses.push('amount = ?');
+      binds.push(Number(digits));
+    } else {
+      const like = `%${rawQ}%`;
+      whereClauses.push('(description LIKE ? OR sender_name LIKE ? OR tx_code LIKE ? OR bank_name LIKE ?)');
+      binds.push(like, like, like, like);
+    }
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT id, tx_code, amount, transaction_type, bank_code, bank_name, account_number,
+              sender_name, description, transaction_date, source
+       FROM transactions
+       WHERE ${whereClauses.join(' AND ')}
+       ORDER BY transaction_date DESC, id DESC
+       LIMIT 250`,
+    )
+    .bind(...binds)
+    .all<Record<string, unknown>>();
+
+  const candidates: SocialGiftTxMatchCandidate[] = [];
+  for (const r of results || []) {
+    const bankCode = String(r.bank_code || '');
+    const accountNumber = r.account_number != null ? String(r.account_number) : null;
+    if (opts.filterBank && !opts.filterBank(bankCode, accountNumber)) continue;
+    candidates.push(
+      scoreTxCandidate(
+        {
+          id: Number(r.id),
+          tx_code: r.tx_code != null ? String(r.tx_code) : null,
+          amount: Math.round(Number(r.amount || 0)),
+          transaction_type: r.transaction_type === 'debit' ? 'debit' : 'credit',
+          bank_code: bankCode,
+          bank_name: String(r.bank_name || bankCode),
+          account_number: accountNumber,
+          sender_name: r.sender_name != null ? String(r.sender_name) : null,
+          description: r.description != null ? String(r.description) : null,
+          transaction_date: String(r.transaction_date || ''),
+          source: String(r.source || 'manual'),
+        },
+        opts,
+      ),
+    );
+  }
+
+  candidates.sort((a, b) => b.score - a.score || b.transaction_date.localeCompare(a.transaction_date) || b.id - a.id);
+  return candidates.slice(0, limit);
+}
+
+export async function suggestAutoMatchesForUnlinkedGifts(
+  db: D1Database,
+  env?: Env,
+  filterBank?: (bankCode: string, accountNumber: string | null) => boolean,
+): Promise<SocialGiftAutoMatchItem[]> {
+  const overview = await getEventsOverview(db, env);
+  const unlinkedGifts = overview.gifts.filter((g) => {
+    if (g.linked_transaction_id) return false;
+    const effectiveVnd = g.amount_vnd > 0 ? g.amount_vnd : g.current_estimated_vnd;
+    if (effectiveVnd <= 0) return false;
+    // Suggest for cash/transfer (both directions) and given precious/in_kind (bought with money)
+    return g.gift_form === 'cash' || g.gift_form === 'transfer' || g.direction === 'given';
+  });
+  if (unlinkedGifts.length === 0) return [];
+
+  const { results } = await db
+    .prepare(
+      `SELECT id, tx_code, amount, transaction_type, bank_code, bank_name, account_number,
+              sender_name, description, transaction_date, source
+       FROM transactions
+       WHERE id NOT IN (SELECT linked_transaction_id FROM social_gifts WHERE linked_transaction_id IS NOT NULL)
+       ORDER BY transaction_date DESC, id DESC
+       LIMIT 500`,
+    )
+    .all<Record<string, unknown>>();
+
+  const pool = (results || [])
+    .map((r) => ({
+      id: Number(r.id),
+      tx_code: r.tx_code != null ? String(r.tx_code) : null,
+      amount: Math.round(Number(r.amount || 0)),
+      transaction_type: (r.transaction_type === 'debit' ? 'debit' : 'credit') as 'credit' | 'debit',
+      bank_code: String(r.bank_code || ''),
+      bank_name: String(r.bank_name || r.bank_code || ''),
+      account_number: r.account_number != null ? String(r.account_number) : null,
+      sender_name: r.sender_name != null ? String(r.sender_name) : null,
+      description: r.description != null ? String(r.description) : null,
+      transaction_date: String(r.transaction_date || ''),
+      source: String(r.source || 'manual'),
+    }))
+    .filter((tx) => (!filterBank ? true : filterBank(tx.bank_code, tx.account_number)));
+
+  const items: SocialGiftAutoMatchItem[] = [];
+  for (const gift of unlinkedGifts) {
+    const targetAmt = gift.amount_vnd > 0 ? gift.amount_vnd : gift.current_estimated_vnd;
+    const expectedType = gift.direction === 'received' ? 'credit' : 'debit';
+    const scored = pool
+      .filter((tx) => tx.transaction_type === expectedType)
+      .map((tx) =>
+        scoreTxCandidate(tx, {
+          direction: gift.direction,
+          amountVnd: targetAmt,
+          giftDate: gift.gift_date,
+          contactName: gift.contact_name,
+        }),
+      )
+      .filter((c) => c.score >= 70)
+      .sort((a, b) => b.score - a.score || b.transaction_date.localeCompare(a.transaction_date));
+
+    if (scored.length > 0) {
+      items.push({
+        gift,
+        best_tx: scored[0],
+        alternatives: scored.slice(1, 4),
+      });
+    }
+  }
+  return items.sort((a, b) => b.best_tx.score - a.best_tx.score);
 }
 
 function csvCell(val: unknown): string {
@@ -1955,19 +2319,64 @@ export async function importEventsBundle(
       throw new Error('File CSV Sổ Hiếu Hỉ không có dữ liệu');
     }
     const headers = parsed.headers.map((h) => h.trim().toLowerCase());
-    const idxAny = (names: string[]) =>
-      headers.findIndex((h) => names.some((n) => h === n || h.includes(n)));
-    const iName = idxAny(['họ và tên / đơn vị', 'họ và tên', 'họ tên', 'người / hộ gia đình', 'name', 'tên', 'ten', 'khách']);
+    const usedCols = new Set<number>();
+    const idxAny = (names: string[]) => {
+      for (const n of names) {
+        const exact = headers.findIndex((h, idx) => !usedCols.has(idx) && h === n);
+        if (exact >= 0) {
+          usedCols.add(exact);
+          return exact;
+        }
+      }
+      for (const n of names) {
+        const sub = headers.findIndex((h, idx) => !usedCols.has(idx) && h.includes(n));
+        if (sub >= 0) {
+          usedCols.add(sub);
+          return sub;
+        }
+      }
+      return -1;
+    };
     const iInvitedBy = idxAny(['khách của', 'khach cua', 'invited_by', 'người mời', 'chủ tiệc']);
+    const iEventTitle = idxAny(['tên sự kiện', 'event_title', 'sự kiện', 'event']);
+    const iName = idxAny(['họ và tên / đơn vị', 'họ và tên', 'họ tên', 'người / hộ gia đình', 'contact_name', 'name', 'tên', 'ten', 'khách']);
     const iAmount = idxAny(['số tiền gốc', 'số tiền', 'so tien', 'amount_vnd', 'amount', 'tiền']);
+    const iAssetQty = idxAny(['tài sản (sl)', 'asset_quantity', 'số lượng', 'so luong']);
+    const iAssetUnit = idxAny(['đơn vị tài sản', 'asset_unit', 'đơn vị']);
+    const iDirection = idxAny(['chiều', 'direction']);
     const iForm = idxAny(['hình thức', 'hinh thuc', 'gift_form', 'form']);
     const iDate = idxAny(['ngày dương', 'gift_date', 'ngày', 'date']);
-    const iEventTitle = idxAny(['tên sự kiện', 'event_title', 'sự kiện', 'event']);
     const iGroup = idxAny(['nhóm quan hệ', 'relation_group', 'group', 'nhóm']);
     const iNote = idxAny(['ghi chú', 'ghi chu', 'note']);
     if (iName < 0) {
       throw new Error('File CSV Sổ Hiếu Hỉ thiếu cột tên khách (Họ và Tên / Name)');
     }
+    const parseCsvVndAmount = (raw: string): number => {
+      const cleaned = raw.trim().replace(/[^\d.,-]/g, '');
+      if (!cleaned) return 0;
+      // Handle trailing decimal fraction like 500000.00 or 500,000.00 or 500.000,00
+      const decimalTrimmed = cleaned.replace(/[.,]\d{1,2}$/, (m) => {
+        const prefix = cleaned.slice(0, cleaned.length - m.length);
+        // Only strip as decimal if prefix is plain digits or uses the opposite thousands separator
+        if (/^-?\d+$/.test(prefix) || (m[0] === '.' && prefix.includes(',')) || (m[0] === ',' && prefix.includes('.'))) {
+          return '';
+        }
+        return m;
+      });
+      const digitsOnly = decimalTrimmed.replace(/[^\d]/g, '');
+      const n = Number(digitsOnly || '0');
+      return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+    };
+    const parseCsvAssetQty = (raw: string): number => {
+      const cleaned = raw.trim().replace(/[^\d.,]/g, '');
+      if (!cleaned) return 1;
+      // Vietnamese comma decimal like "0,5" or "1,5" -> "0.5"
+      const normalized = cleaned.includes(',') && !cleaned.includes('.')
+        ? cleaned.replace(',', '.')
+        : cleaned.replace(/,/g, '');
+      const q = Number(normalized);
+      return Number.isFinite(q) && q > 0 ? q : 1;
+    };
     const defTitle = String(options.default_event_title || 'Đám cưới').trim().slice(0, 120) || 'Đám cưới';
     const defDateRaw = String(options.default_event_date || '').trim().slice(0, 10);
     const defDate = parseIsoDate(defDateRaw) ? defDateRaw : getTodayVnIso();
@@ -1995,12 +2404,22 @@ export async function importEventsBundle(
       const rawRel = iGroup >= 0 ? String(row[iGroup] || '').trim() : '';
       const rel = getRelFromInvitedBy(invitedBy, rawRel);
       const rawDate = iDate >= 0 ? String(row[iDate] || '').trim() : '';
-      const dMatch = rawDate.match(/^(\d{2})[/-](\d{2})[/-](\d{4})$/);
+      const dMatch = rawDate.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+      const candidateDmy = dMatch
+        ? `${dMatch[3]}-${dMatch[2].padStart(2, '0')}-${dMatch[1].padStart(2, '0')}`
+        : '';
       const giftDate = parseIsoDate(rawDate.slice(0, 10))
         ? rawDate.slice(0, 10)
-        : dMatch
-          ? `${dMatch[3]}-${dMatch[2]}-${dMatch[1]}`
+        : candidateDmy && parseIsoDate(candidateDmy)
+          ? candidateDmy
           : defDate;
+      const rowDirRaw = iDirection >= 0 ? String(row[iDirection] || '').trim().toLowerCase() : '';
+      const rowDir: 'given' | 'received' =
+        rowDirRaw === 'given' || rowDirRaw.includes('đi mừng') || rowDirRaw.includes('phúng') || rowDirRaw.includes('chi')
+          ? 'given'
+          : rowDirRaw === 'received' || rowDirRaw.includes('nhận') || rowDirRaw.includes('thu')
+            ? 'received'
+            : defDir;
       const evTitle = (iEventTitle >= 0 ? String(row[iEventTitle] || '').trim() : '') || defTitle;
       const evNat = `${evTitle.toLowerCase()}::${giftDate}`;
       let evKey = eventKeyByKey.get(evNat);
@@ -2016,7 +2435,7 @@ export async function importEventsBundle(
           recurrence: 'none',
           remind_enabled: false,
           remind_days_before: [],
-          is_host_event: defDir === 'received',
+          is_host_event: rowDir === 'received',
           event_cost_vnd: 0,
           default_exclude_report: false,
           location: '',
@@ -2045,6 +2464,8 @@ export async function importEventsBundle(
       const formRaw = iForm >= 0 ? String(row[iForm] || '').trim() : '';
       const formLow = formRaw.toLowerCase();
       const amtRaw = iAmount >= 0 ? String(row[iAmount] || '').trim() : '';
+      const qtyRaw = iAssetQty >= 0 ? String(row[iAssetQty] || '').trim() : '';
+      const unitRaw = iAssetUnit >= 0 ? String(row[iAssetUnit] || '').trim() : '';
       const noteRaw = iNote >= 0 ? String(row[iNote] || '').trim() : '';
       let giftForm: GiftFormKind = 'cash';
       let amountVnd = 0;
@@ -2055,24 +2476,22 @@ export async function importEventsBundle(
 
       if (formLow.includes('doji') || formLow.includes('vàng') || formLow === 'gold' || formLow.includes('sjc') || formLow.includes('pnj')) {
         giftForm = 'gold';
-        const q = Number(amtRaw.replace(/[^\d.]/g, '') || '1');
-        assetQty = Number.isFinite(q) && q > 0 ? q : 1;
-        assetUnit = 'chi';
+        assetQty = parseCsvAssetQty(qtyRaw || amtRaw);
+        assetUnit = unitRaw || 'chỉ';
         assetLabel = formRaw.toLowerCase() === 'doji' ? 'Vàng DOJI' : formRaw || 'Vàng';
       } else if (formLow.includes('bạc') || formLow === 'silver') {
         giftForm = 'silver';
-        const q = Number(amtRaw.replace(/[^\d.]/g, '') || '1');
-        assetQty = Number.isFinite(q) && q > 0 ? q : 1;
-        assetUnit = 'lượng';
+        assetQty = parseCsvAssetQty(qtyRaw || amtRaw);
+        assetUnit = unitRaw || 'lượng';
         assetLabel = formRaw || 'Bạc';
       } else if (formLow.includes('chuyển khoản') || formLow.includes('chuyen khoan') || formLow === 'transfer' || formLow === 'ck') {
         giftForm = 'transfer';
         attendance = 'transfer';
-        amountVnd = Math.max(0, Math.round(Number(amtRaw.replace(/[^\d]/g, '') || '0')));
+        amountVnd = parseCsvVndAmount(amtRaw);
       } else {
         giftForm = 'cash';
         attendance = 'attended';
-        amountVnd = Math.max(0, Math.round(Number(amtRaw.replace(/[^\d]/g, '') || '0')));
+        amountVnd = parseCsvVndAmount(amtRaw);
       }
 
       rawGifts.push({
@@ -2085,7 +2504,7 @@ export async function importEventsBundle(
         event_type: defType,
         event_title: evTitle,
         invited_by: invitedBy,
-        direction: defDir,
+        direction: rowDir,
         reciprocity_type: 'initial',
         reply_to_key: null,
         gift_form: giftForm,

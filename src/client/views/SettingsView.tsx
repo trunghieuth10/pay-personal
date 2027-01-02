@@ -2453,6 +2453,15 @@ export function SettingsView({
         <CategoriesView refreshTrigger={refreshTrigger} notify={notify} />
       )}
 
+      {subTab === 'reset' && (
+        <ResetDataPanel
+          onResetSuccess={async () => {
+            await load();
+            onSettingsSaved?.();
+          }}
+        />
+      )}
+
       {/* Centralized D1 Settings Form */}
       <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {subTab === 'store' && (
@@ -5338,15 +5347,6 @@ export function SettingsView({
             handleRestoreFromR2={handleRestoreFromR2}
             applyLoaded={applyLoaded}
             notify={notify}
-          />
-        )}
-
-        {subTab === 'reset' && (
-          <ResetDataPanel
-            onResetSuccess={async () => {
-              await load();
-              onSettingsSaved?.();
-            }}
           />
         )}
 

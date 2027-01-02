@@ -3,6 +3,7 @@ import type { FullBackupPayload } from './types';
 export const SQL_BACKUP_TABLES_ORDER = [
   'settings',
   'users',
+  'telegram_users',
   'bank_accounts',
   'credit_card_installments',
   'credit_card_installment_payments',

@@ -10,6 +10,7 @@ import { ensureSchema, invalidateSettingsCache, invalidateTransactionCaches } fr
 export const BACKUP_TABLES_RESTORE_ORDER = [
   'settings',
   'users',
+  'telegram_users',
   'bank_accounts',
   'credit_card_installments',
   'credit_card_installment_payments',

@@ -698,16 +698,17 @@ describe('Telegram quickmenu interactive input prompts', () => {
     const page1 = buildTransactionInlineKeyboard(fakeTx, allTags, 1);
     const flat1 = page1.inline_keyboard.flat();
     expect(flat1.some((b) => b.callback_data === 'tx:tag:14:1:1')).toBe(true);
-    expect(flat1.some((b) => b.callback_data === 'tx:tag:14:7:1')).toBe(false);
+    expect(flat1.some((b) => b.callback_data === 'tx:tag:14:3:1')).toBe(true);
+    expect(flat1.some((b) => b.callback_data === 'tx:tag:14:4:1')).toBe(false);
     expect(flat1.some((b) => b.callback_data === 'tx:tagpage:14:2' && b.text.includes('Thẻ sau'))).toBe(true);
-    expect(flat1.some((b) => b.callback_data === 'ui:noop' && b.text === '📑 Thẻ 1/2')).toBe(true);
+    expect(flat1.some((b) => b.callback_data === 'ui:noop' && b.text === '📑 Thẻ 1/3')).toBe(true);
 
-    const page2 = buildTransactionInlineKeyboard(fakeTx, allTags, 2);
-    const flat2 = page2.inline_keyboard.flat();
-    expect(flat2.some((b) => b.callback_data === 'tx:tag:14:7:2')).toBe(true);
-    expect(flat2.some((b) => b.callback_data === 'tx:tag:14:8:2' && b.text.startsWith('✅ '))).toBe(true);
-    expect(flat2.some((b) => b.callback_data === 'tx:tagpage:14:1' && b.text.includes('Thẻ trước'))).toBe(true);
-    expect(flat2.some((b) => b.callback_data === 'ui:noop' && b.text === '📑 Thẻ 2/2')).toBe(true);
+    const page3 = buildTransactionInlineKeyboard(fakeTx, allTags, 3);
+    const flat3 = page3.inline_keyboard.flat();
+    expect(flat3.some((b) => b.callback_data === 'tx:tag:14:7:3')).toBe(true);
+    expect(flat3.some((b) => b.callback_data === 'tx:tag:14:8:3' && b.text.startsWith('✅ '))).toBe(true);
+    expect(flat3.some((b) => b.callback_data === 'tx:tagpage:14:2' && b.text.includes('Thẻ trước'))).toBe(true);
+    expect(flat3.some((b) => b.callback_data === 'ui:noop' && b.text === '📑 Thẻ 3/3')).toBe(true);
   });
 
   it('renders 1 summary inline button per transaction in list views', () => {

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Download, ExternalLink, Pencil, Plus, Trash2, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Download, ExternalLink, Link2, Pencil, Plus, Trash2, Unlink, Zap } from 'lucide-react';
 import { formatSolarVi, getTodayVnIso } from '../../../shared/lunar-calendar';
 import { resolveUnbrandedGoldUnitPrice, UNBRANDED_GOLD_PRESETS } from '../../../shared/precious-assets';
 import {
@@ -29,6 +29,8 @@ import type {
   PersonalEventSummary,
   PreciousQuoteRecord,
   SocialEventType,
+  SocialGiftAutoMatchItem,
+  SocialGiftTxMatchCandidate,
   SocialGiftViewRecord,
   WalletSummary,
 } from '../../../shared/types';
@@ -116,6 +118,19 @@ export function SocialGiftsPanel({
   const [batchRows, setBatchRows] = useState<BatchRow[]>([makeBatchRow(1), makeBatchRow(2), makeBatchRow(3)]);
   const [batchBusy, setBatchBusy] = useState(false);
 
+  // Transaction link & auto-match states
+  const [txLinkMode, setTxLinkMode] = useState<'none' | 'link_existing' | 'create_new'>('create_new');
+  const [linkedTxId, setLinkedTxId] = useState<number | null>(null);
+  const [syncLinkedTx, setSyncLinkedTx] = useState(false);
+  const [txSearchQuery, setTxSearchQuery] = useState('');
+  const [txCandidates, setTxCandidates] = useState<SocialGiftTxMatchCandidate[]>([]);
+  const [txCandidatesLoading, setTxCandidatesLoading] = useState(false);
+  const [autoMatchOpen, setAutoMatchOpen] = useState(false);
+  const [autoMatchLoading, setAutoMatchLoading] = useState(false);
+  const [autoMatchItems, setAutoMatchItems] = useState<SocialGiftAutoMatchItem[]>([]);
+  const [autoMatchBusyId, setAutoMatchBusyId] = useState<number | null>(null);
+  const [autoMatchAllBusy, setAutoMatchAllBusy] = useState(false);
+
   // Gift form state
   const [direction, setDirection] = useState<GiftDirection>(externalPresetContact?.direction || 'given');
   const [contactId, setContactId] = useState<string>(externalPresetContact ? String(externalPresetContact.contact.id) : '');
@@ -189,6 +204,14 @@ export function SocialGiftsPanel({
     return Array.from(stats.values()).sort((a, b) => b.count - a.count);
   }, [gifts, typeFilter, dirFilter]);
 
+  const effectiveInvitedByFilter = useMemo(
+    () =>
+      invitedByFilter !== 'all' && invitedByOptions.some((o) => o.label === invitedByFilter)
+        ? invitedByFilter
+        : 'all',
+    [invitedByFilter, invitedByOptions],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return gifts.filter((g) => {
@@ -196,14 +219,107 @@ export function SocialGiftsPanel({
       if (recFilter !== 'all' && g.reciprocity_type !== recFilter) return false;
       if (typeFilter !== 'all' && g.event_type !== typeFilter) return false;
       if (formFilter !== 'all' && g.gift_form !== formFilter) return false;
-      if (invitedByFilter !== 'all' && (g.invited_by || '').trim() !== invitedByFilter) return false;
+      if (effectiveInvitedByFilter !== 'all' && (g.invited_by || '').trim() !== effectiveInvitedByFilter) return false;
       if (q) {
         const hay = `${g.contact_name} ${g.contact_household_note} ${g.invited_by || ''} ${g.event_title} ${g.in_kind_description} ${g.proxy_person} ${g.note}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [gifts, dirFilter, recFilter, typeFilter, formFilter, invitedByFilter, search]);
+  }, [gifts, dirFilter, recFilter, typeFilter, formFilter, effectiveInvitedByFilter, search]);
+
+  const canLinkMoneyTx = giftForm === 'cash' || giftForm === 'transfer' || direction === 'given';
+
+  useEffect(() => {
+    if (!modalOpen || txLinkMode !== 'link_existing' || !canLinkMoneyTx) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setTxCandidatesLoading(true);
+      const selectedContact = contactId ? contacts.find((c) => String(c.contact.id) === contactId)?.contact.name : newContactName.trim();
+      const parsedAmt = Math.max(0, Number(String(amountVnd).replace(/[^\d]/g, '')) || 0);
+      void api
+        .suggestTransactionsForGift({
+          direction,
+          amount: parsedAmt > 0 ? parsedAmt : undefined,
+          date: giftDate,
+          contact: selectedContact || undefined,
+          q: txSearchQuery.trim() || undefined,
+          exclude_gift_id: editing?.id,
+          limit: 15,
+        })
+        .then((res) => {
+          if (!cancelled) setTxCandidates(res.data || []);
+        })
+        .catch(() => {
+          if (!cancelled) setTxCandidates([]);
+        })
+        .finally(() => {
+          if (!cancelled) setTxCandidatesLoading(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [modalOpen, txLinkMode, canLinkMoneyTx, direction, amountVnd, giftDate, contactId, newContactName, txSearchQuery, editing?.id, contacts]);
+
+  const openAutoMatchModal = async () => {
+    setAutoMatchOpen(true);
+    setAutoMatchLoading(true);
+    try {
+      const res = await api.suggestAutoMatchSocialGifts();
+      setAutoMatchItems(res.data || []);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không tải được gợi ý khớp giao dịch', 'error');
+      setAutoMatchItems([]);
+    } finally {
+      setAutoMatchLoading(false);
+    }
+  };
+
+  const handleApplySingleAutoMatch = async (giftId: number, txId: number) => {
+    setAutoMatchBusyId(giftId);
+    try {
+      await api.updateSocialGift(giftId, { linked_transaction_id: txId });
+      setAutoMatchItems((prev) => prev.filter((item) => item.gift.id !== giftId));
+      notify(`Đã gắn GD #${txId} vào mục Hiếu Hỉ`);
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Không gắn được giao dịch', 'error');
+    } finally {
+      setAutoMatchBusyId(null);
+    }
+  };
+
+  const handleApplyAllAutoMatches = async () => {
+    const usedTxIds = new Set<number>();
+    const pairs: Array<{ giftId: number; txId: number }> = [];
+    for (const item of autoMatchItems) {
+      const chosen = [item.best_tx, ...item.alternatives].find((c) => !usedTxIds.has(c.id));
+      if (chosen) {
+        usedTxIds.add(chosen.id);
+        pairs.push({ giftId: item.gift.id, txId: chosen.id });
+      }
+    }
+    if (pairs.length === 0) return;
+    setAutoMatchAllBusy(true);
+    let okCount = 0;
+    try {
+      for (const p of pairs) {
+        await api.updateSocialGift(p.giftId, { linked_transaction_id: p.txId });
+        okCount += 1;
+      }
+      notify(`Đã khớp thành công ${okCount} mục Hiếu Hỉ với giao dịch ngân hàng`);
+      setAutoMatchOpen(false);
+      setAutoMatchItems([]);
+      await onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : `Đã khớp ${okCount} mục, gặp lỗi ở mục tiếp theo`, 'error');
+      await onChanged();
+    } finally {
+      setAutoMatchAllBusy(false);
+    }
+  };
 
   const openCreate = (presetDir: GiftDirection = 'given') => {
     setEditing(null);
@@ -230,6 +346,10 @@ export function SocialGiftsPanel({
     setGiftDate(todayIso);
     setNote('');
     setCreateTx(true);
+    setTxLinkMode('create_new');
+    setLinkedTxId(null);
+    setSyncLinkedTx(false);
+    setTxSearchQuery('');
     setExcludeReport(presetDir === 'received');
     const defCash = activeWallets.find((w) => w.wallet.wallet_type === 'cash' && w.wallet.is_default) || activeWallets[0];
     setTxEndpoint(defCash ? `wallet:${defCash.wallet.id}` : '');
@@ -260,6 +380,10 @@ export function SocialGiftsPanel({
     setGiftDate(g.gift_date);
     setNote(g.note || '');
     setCreateTx(false);
+    setTxLinkMode(g.linked_transaction_id ? 'link_existing' : 'none');
+    setLinkedTxId(g.linked_transaction_id || null);
+    setSyncLinkedTx(false);
+    setTxSearchQuery('');
     setSyncPrecious(false);
     setModalOpen(true);
   };
@@ -300,6 +424,8 @@ export function SocialGiftsPanel({
     try {
       const walletId = txEndpoint.startsWith('wallet:') ? Number(txEndpoint.slice(7)) : null;
       const bankAccountId = txEndpoint.startsWith('bank:') ? Number(txEndpoint.slice(5)) : null;
+      const shouldCreateNewTx = !editing && canLinkMoneyTx && txLinkMode === 'create_new' && createTx && parsedVnd > 0;
+      const effectiveLinkedTxId = canLinkMoneyTx && txLinkMode === 'link_existing' ? linkedTxId : null;
       const payload = {
         contact_id: contactId ? Number(contactId) : null,
         new_contact_name: !contactId ? newContactName.trim() : undefined,
@@ -323,7 +449,9 @@ export function SocialGiftsPanel({
         proxy_person: attendance === 'proxy' ? proxyPerson.trim() : '',
         gift_date: giftDate,
         note: note.trim(),
-        create_transaction: !editing && createTx && (giftForm === 'cash' || giftForm === 'transfer'),
+        create_transaction: shouldCreateNewTx,
+        linked_transaction_id: editing ? effectiveLinkedTxId : effectiveLinkedTxId || undefined,
+        sync_linked_transaction: Boolean(editing && effectiveLinkedTxId && syncLinkedTx),
         wallet_id: walletId,
         bank_account_id: bankAccountId,
         exclude_from_report: excludeReport,
@@ -653,6 +781,15 @@ export function SocialGiftsPanel({
           {groupByType ? 'Đang gom theo loại' : 'Gom theo loại'}
         </button>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void openAutoMatchModal()}
+            title="Tự động gợi ý khớp các mục Hiếu Hỉ chưa liên kết với giao dịch ngân hàng"
+          >
+            <Link2 size={13} />
+            <span>Khớp GD</span>
+          </button>
           <a href={api.exportSocialGiftsCsvUrl()} className="btn btn-secondary btn-sm">
             <Download size={13} />
             <span>CSV</span>
@@ -741,7 +878,7 @@ export function SocialGiftsPanel({
       {/* Smart Gift Modal */}
       {modalOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && closeModal()}>
-          <div className="modal" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <strong>{editing ? 'Chỉnh sửa mục Hiếu Hỉ' : 'Ghi sổ Hiếu Hỉ / Tiền mừng'}</strong>
               <button type="button" className="btn btn-ghost btn-sm" onClick={closeModal}>Đóng</button>
@@ -924,18 +1061,21 @@ export function SocialGiftsPanel({
                       onChange={(e) => {
                         const code = e.target.value;
                         setAssetQuoteCode(code);
+                        let nextUnit = assetUnit;
                         const unbranded = UNBRANDED_GOLD_PRESETS.find((p) => p.code === code);
                         if (unbranded) {
                           setAssetLabel(unbranded.name);
-                          setAssetUnit(unbranded.defaultUnit);
+                          nextUnit = unbranded.defaultUnit;
+                          setAssetUnit(nextUnit);
                         } else {
                           const q = quotes.find((x) => x.code === code);
                           if (q) {
                             setAssetLabel(q.name);
-                            setAssetUnit(q.unit === 'VND' ? q.code.replace('FX:', '') : q.unit);
+                            nextUnit = q.unit === 'VND' ? q.code.replace('FX:', '') : q.unit;
+                            setAssetUnit(nextUnit);
                           }
                         }
-                        applyUnbrandedOrQuotePrice(code, assetUnit, assetQty);
+                        applyUnbrandedOrQuotePrice(code, nextUnit, assetQty);
                       }}
                     >
                       {giftForm === 'gold' && (
@@ -979,13 +1119,196 @@ export function SocialGiftsPanel({
                 <input type="number" min={0} className="input mono" placeholder="VD: 500000" value={amountVnd} onChange={(e) => setAmountVnd(e.target.value)} />
               </label>
 
-              {!editing && (giftForm === 'cash' || giftForm === 'transfer') && (
+              {canLinkMoneyTx && (
                 <div style={{ padding: 10, borderRadius: 10, background: 'var(--surface-elevated)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12.5px', fontWeight: 600 }}>
-                    <input type="checkbox" checked={createTx} onChange={(e) => setCreateTx(e.target.checked)} />
-                    <span>Tự tạo giao dịch thu/chi tương ứng</span>
-                  </label>
-                  {createTx && (
+                  <div style={{ fontSize: '12.5px', fontWeight: 600 }}>
+                    Liên kết Sổ Giao dịch{' '}
+                    {giftForm !== 'cash' && giftForm !== 'transfer' && (
+                      <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>
+                        (nếu bạn mua {GIFT_FORM_LABELS[giftForm].toLowerCase()} mới bằng tiền/CK)
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${txLinkMode === 'none' ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => {
+                        setTxLinkMode('none');
+                        setCreateTx(false);
+                        setLinkedTxId(null);
+                        if (!editing && (giftForm === 'gold' || giftForm === 'silver' || giftForm === 'fx')) {
+                          setSyncPrecious(true);
+                        }
+                      }}
+                    >
+                      Không gắn GD
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${txLinkMode === 'link_existing' ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => {
+                        setTxLinkMode('link_existing');
+                        setCreateTx(false);
+                        if (!editing && direction === 'given' && (giftForm === 'gold' || giftForm === 'silver' || giftForm === 'fx')) {
+                          setSyncPrecious(false);
+                        }
+                      }}
+                    >
+                      <Link2 size={13} />
+                      <span>Gắn GD có sẵn</span>
+                    </button>
+                    {!editing && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${txLinkMode === 'create_new' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => {
+                          setTxLinkMode('create_new');
+                          setCreateTx(true);
+                          setLinkedTxId(null);
+                          if (direction === 'given' && (giftForm === 'gold' || giftForm === 'silver' || giftForm === 'fx')) {
+                            setSyncPrecious(false);
+                          }
+                        }}
+                      >
+                        <Plus size={13} />
+                        <span>Tạo GD mới</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {txLinkMode === 'link_existing' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {linkedTxId && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '6px 9px',
+                            borderRadius: 8,
+                            background: 'rgba(16,185,129,0.1)',
+                            border: '1px solid rgba(16,185,129,0.3)',
+                            fontSize: '12px',
+                          }}
+                        >
+                          <span>
+                            Đã gắn giao dịch <strong className="mono">#{linkedTxId}</strong>
+                          </span>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            {onInspectTransaction && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => onInspectTransaction(linkedTxId)}
+                              >
+                                <ExternalLink size={12} /> Xem
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setLinkedTxId(null)}
+                            >
+                              <Unlink size={12} /> Gỡ
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {editing && linkedTxId && (
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '12px' }}>
+                          <input
+                            type="checkbox"
+                            checked={syncLinkedTx}
+                            onChange={(e) => setSyncLinkedTx(e.target.checked)}
+                          />
+                          <span>Đồng bộ số tiền &amp; ngày sang GD thủ công (chỉ áp dụng nếu là GD tự tạo)</span>
+                        </label>
+                      )}
+                      <input
+                        className="input"
+                        placeholder="Tìm GD theo tên người chuyển, nội dung hoặc số tiền..."
+                        value={txSearchQuery}
+                        onChange={(e) => setTxSearchQuery(e.target.value)}
+                      />
+                      <div
+                        style={{
+                          maxHeight: 165,
+                          overflowY: 'auto',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                          border: '1px solid var(--border-subtle)',
+                          borderRadius: 8,
+                          padding: 4,
+                        }}
+                      >
+                        {txCandidatesLoading ? (
+                          <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: 8, textAlign: 'center' }}>
+                            Đang tìm giao dịch khớp...
+                          </div>
+                        ) : txCandidates.length === 0 ? (
+                          <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: 8, textAlign: 'center' }}>
+                            Không có giao dịch chưa liên kết phù hợp.
+                          </div>
+                        ) : (
+                          txCandidates.map((cand) => {
+                            const selected = linkedTxId === cand.id;
+                            return (
+                              <button
+                                key={cand.id}
+                                type="button"
+                                onClick={() => setLinkedTxId(selected ? null : cand.id)}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: 8,
+                                  padding: '6px 8px',
+                                  borderRadius: 7,
+                                  border: selected ? '1.5px solid var(--brand)' : '1px solid transparent',
+                                  background: selected ? 'rgba(16,185,129,0.1)' : 'transparent',
+                                  textAlign: 'left',
+                                  cursor: 'pointer',
+                                  color: 'inherit',
+                                  width: '100%',
+                                }}
+                              >
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontSize: '12px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    #{cand.id} · {cand.bank_name} · {cand.transaction_date.slice(0, 10)}
+                                    {cand.sender_name ? ` · ${cand.sender_name}` : ''}
+                                  </div>
+                                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {cand.description || '(Không có nội dung)'}
+                                  </div>
+                                  {cand.reasons.length > 0 && (
+                                    <div style={{ fontSize: '11px', color: '#059669' }}>
+                                      {cand.reasons.join(' · ')}
+                                    </div>
+                                  )}
+                                </div>
+                                <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                  <div className="mono" style={{ fontSize: '12px', fontWeight: 700, color: cand.transaction_type === 'debit' ? 'var(--danger)' : '#059669' }}>
+                                    {cand.transaction_type === 'debit' ? '-' : '+'}
+                                    {formatVND(cand.amount)}
+                                  </div>
+                                  {selected && (
+                                    <span style={{ fontSize: '11px', color: '#059669', display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                                      <Check size={11} /> Đang chọn
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {!editing && txLinkMode === 'create_new' && (
                     <>
                       <select className="select" value={txEndpoint} onChange={(e) => setTxEndpoint(e.target.value)}>
                         <option value="">Ví tiền mặt mặc định</option>
@@ -1028,10 +1351,111 @@ export function SocialGiftsPanel({
         </div>
       )}
 
+      {/* Auto-Match Transactions Modal */}
+      {autoMatchOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !autoMatchAllBusy && setAutoMatchOpen(false)}
+        >
+          <div className="modal-card" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <strong>🔗 Gợi ý khớp Hiếu Hỉ ↔ Giao dịch</strong>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAutoMatchOpen(false)}>Đóng</button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
+                Tự động đối chiếu các mục Hiếu Hỉ chưa liên kết (tiền mặt, chuyển khoản, mua vàng/quà đi mừng) với các giao dịch chưa gắn trong sổ dựa trên số tiền, chiều thu/chi, ngày (±3 ngày) và tên khách.
+              </div>
+              {autoMatchLoading ? (
+                <div style={{ padding: 20, textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
+                  Đang quét giao dịch phù hợp...
+                </div>
+              ) : autoMatchItems.length === 0 ? (
+                <div style={{ padding: 20, textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
+                  Không tìm thấy cặp giao dịch nào khớp thêm. Bạn vẫn có thể mở <strong>Sửa</strong> từng mục để tìm và gắn thủ công.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {autoMatchItems.map((item) => {
+                    const tx = item.best_tx;
+                    return (
+                      <div
+                        key={item.gift.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: 'var(--surface-elevated)',
+                          border: '1px solid var(--border-subtle)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ flex: '1 1 260px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          <div style={{ fontSize: '13px', fontWeight: 600 }}>
+                            {item.gift.contact_name} · {formatGiftValueShort(item.gift)}{' '}
+                            <span style={{ fontWeight: 400, color: 'var(--text-muted)', fontSize: '12px' }}>
+                              ({item.gift.event_title} · {formatSolarVi(item.gift.gift_date)})
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '12px', color: 'var(--ink-secondary)' }}>
+                            ↳ <strong>GD #{tx.id}</strong> ({tx.bank_name} · {tx.transaction_date.slice(0, 10)}) ·{' '}
+                            <span className="mono" style={{ fontWeight: 600 }}>
+                              {tx.transaction_type === 'debit' ? '-' : '+'}
+                              {formatVND(tx.amount)}
+                            </span>
+                            {tx.sender_name ? ` · ${tx.sender_name}` : ''}
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {tx.description || '(Không có nội dung)'}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#059669' }}>
+                            {tx.reasons.join(' · ')}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={autoMatchBusyId === item.gift.id || autoMatchAllBusy}
+                          onClick={() => void handleApplySingleAutoMatch(item.gift.id, tx.id)}
+                        >
+                          <Link2 size={13} />
+                          <span>{autoMatchBusyId === item.gift.id ? 'Đang gắn...' : 'Gắn'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAutoMatchOpen(false)} disabled={autoMatchAllBusy}>
+                Đóng
+              </button>
+              {autoMatchItems.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={autoMatchAllBusy}
+                  onClick={() => void handleApplyAllAutoMatches()}
+                >
+                  <Check size={13} />
+                  <span>{autoMatchAllBusy ? 'Đang gắn tất cả...' : `Gắn tất cả (${autoMatchItems.length})`}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Batch Envelope Modal */}
       {batchOpen && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !batchBusy && closeBatch()}>
-          <div className="modal" style={{ maxWidth: 740 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card" style={{ maxWidth: 740 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <strong>⚡ Kiểm phong bì nhanh (nhập hàng loạt)</strong>
               <button type="button" className="btn btn-ghost btn-sm" onClick={closeBatch}>Đóng</button>

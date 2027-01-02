@@ -54,7 +54,11 @@ import type {
   GiftReciprocityType,
   PersonalEventRecord,
   SocialEventType,
+  GiftDirection,
+  GiftFormKind,
+  SocialGiftAutoMatchItem,
   SocialGiftRecord,
+  SocialGiftTxMatchCandidate,
   KnownAccountOption,
   CatalogFieldMapping,
   CatalogItem,
@@ -1267,10 +1271,33 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  deleteSocialGift: (id: number) =>
-    requestJson<{ ok: boolean }>(`/api/events/gifts/${id}`, {
+  deleteSocialGift: (id: number, deleteTransaction = false) =>
+    requestJson<{ ok: boolean }>(`/api/events/gifts/${id}${deleteTransaction ? '?delete_transaction=1' : ''}`, {
       method: 'DELETE',
     }),
+
+  suggestTransactionsForGift: (params: {
+    direction?: GiftDirection;
+    amount?: number;
+    date?: string;
+    contact?: string;
+    q?: string;
+    exclude_gift_id?: number;
+    limit?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.direction) sp.set('direction', params.direction);
+    if (params.amount && params.amount > 0) sp.set('amount', String(Math.round(params.amount)));
+    if (params.date) sp.set('date', params.date);
+    if (params.contact) sp.set('contact', params.contact);
+    if (params.q) sp.set('q', params.q);
+    if (params.exclude_gift_id) sp.set('exclude_gift_id', String(params.exclude_gift_id));
+    if (params.limit) sp.set('limit', String(params.limit));
+    return requestJson<{ data: SocialGiftTxMatchCandidate[] }>(`/api/events/gifts/tx-candidates?${sp.toString()}`);
+  },
+
+  suggestAutoMatchSocialGifts: () =>
+    requestJson<{ data: SocialGiftAutoMatchItem[] }>('/api/events/gifts/auto-match'),
 
   createBatchSocialGifts: (payload: BatchSocialGiftsInput) =>
     requestJson<{
@@ -1371,15 +1398,24 @@ export const api = {
   convertTransactionToSocialGift: (
     txId: number,
     payload: {
+      existing_gift_id?: number | null;
       contact_id?: number | null;
       new_contact_name?: string;
       new_contact_relation_group?: EventRelationGroup;
       new_contact_household_note?: string;
       event_id?: number | null;
-      event_type: SocialEventType;
+      event_type?: SocialEventType;
       event_title?: string;
+      invited_by?: string;
       reciprocity_type?: GiftReciprocityType;
       reply_to_gift_id?: number | null;
+      gift_form?: GiftFormKind;
+      asset_quantity?: number | null;
+      asset_unit?: string | null;
+      asset_quote_code?: string | null;
+      asset_label?: string | null;
+      in_kind_description?: string;
+      sync_precious_holding?: boolean;
       attendance_mode?: GiftAttendanceMode;
       proxy_person?: string;
       note?: string;

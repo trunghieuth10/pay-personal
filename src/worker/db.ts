@@ -3886,11 +3886,10 @@ export async function deleteTransactionsByIds(db: D1Database, txIds: number[]): 
     for (const r of byOrder || []) affectedLinkIds.add(Number(r.id));
   }
 
-  const statements: D1PreparedStatement[] = [];
   for (let i = 0; i < cleanTxIds.length; i += 90) {
     const chunk = cleanTxIds.slice(i, i + 90);
     const placeholders = chunk.map(() => '?').join(', ');
-    statements.push(
+    await db.batch([
       db
         .prepare(
           `UPDATE inbound_events SET status = 'skipped', transaction_id = NULL, error_message = 'Giao dịch liên kết đã bị xóa', processed_at = NULL WHERE transaction_id IN (${placeholders})`,
@@ -3905,6 +3904,7 @@ export async function deleteTransactionsByIds(db: D1Database, txIds: number[]): 
       db.prepare(`UPDATE debts SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE debt_payments SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE precious_holdings SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
+      db.prepare(`UPDATE social_gifts SET linked_transaction_id = NULL WHERE linked_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE credit_card_installments SET origin_transaction_id = NULL WHERE origin_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE credit_card_installments SET refund_transaction_id = NULL WHERE refund_transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`UPDATE credit_card_installment_payments SET transaction_id = NULL WHERE transaction_id IN (${placeholders})`).bind(...chunk),
@@ -3912,9 +3912,8 @@ export async function deleteTransactionsByIds(db: D1Database, txIds: number[]): 
       db.prepare(`DELETE FROM transaction_tag_links WHERE transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`DELETE FROM webhook_deliveries WHERE transaction_id IN (${placeholders})`).bind(...chunk),
       db.prepare(`DELETE FROM transactions WHERE id IN (${placeholders})`).bind(...chunk),
-    );
+    ]);
   }
-  await db.batch(statements);
 
   // Recalculate paid_amount, status, matched_tx_id, and paid_at for affected payment links
   if (affectedLinkIds.size > 0) {

@@ -3,6 +3,7 @@ import { getSettings, updateSettings } from '../db';
 import { telegramApiCall } from '../dispatcher';
 import type { Env } from '../env';
 import type { AuthUserProfile } from '../../shared/rbac';
+import { revokeAdminRealtimeSockets } from '../realtime';
 import {
   deleteTelegramUser,
   getTelegramUserById,
@@ -26,6 +27,8 @@ export async function handleTelegramUsersRoutes(ctx: {
   if (path !== '/api/telegram-users' && !path.startsWith('/api/telegram-users/')) {
     return null;
   }
+
+  const isCallerOwner = !user || Boolean(user.is_owner) || user.role === 'owner';
 
   const clientIp =
     request.headers.get('cf-connecting-ip') ||
@@ -57,8 +60,30 @@ export async function handleTelegramUsersRoutes(ctx: {
       return json({ error: 'Không tìm thấy người dùng Telegram.' }, 404);
     }
 
+    const nextRole = body.role !== undefined ? normalizeTelegramUserRole(body.role) : undefined;
+    if (!isCallerOwner) {
+      if (existing.role === 'admin') {
+        return json({ error: 'Chỉ Chủ sở hữu mới có quyền chỉnh sửa tài khoản Telegram cấp quản trị.' }, 403);
+      }
+      if (nextRole === 'admin') {
+        return json({ error: 'Chỉ Chủ sở hữu mới có quyền cấp vai trò Admin trên Telegram.' }, 403);
+      }
+      const checkWebUserIds = new Set<number>();
+      if (existing.linked_user_id) checkWebUserIds.add(existing.linked_user_id);
+      if (body.linked_user_id && Number(body.linked_user_id) > 0) checkWebUserIds.add(Number(body.linked_user_id));
+      for (const uid of checkWebUserIds) {
+        const webUser = await env.DB
+          .prepare('SELECT id, role, is_owner FROM users WHERE id = ? LIMIT 1')
+          .bind(uid)
+          .first<{ id: number; role: string; is_owner: number }>();
+        if (webUser && (Number(webUser.is_owner) === 1 || webUser.role === 'owner' || webUser.role === 'admin')) {
+          return json({ error: 'Không có quyền liên kết hoặc tác động đến tài khoản web cấp quản trị/Chủ sở hữu.' }, 403);
+        }
+      }
+    }
+
     const updated = await updateTelegramUser(env.DB, id, {
-      role: body.role !== undefined ? normalizeTelegramUserRole(body.role) : undefined,
+      role: nextRole,
       is_blocked_bot: body.is_blocked_bot,
       is_blocked_web: body.is_blocked_web,
       linked_user_id: body.linked_user_id,
@@ -88,13 +113,21 @@ export async function handleTelegramUsersRoutes(ctx: {
       }
     }
 
-    // If blocking web access on a linked web account, immediately kick active sessions
+    // If blocking web access on a linked web account, immediately kick active sessions & realtime sockets
     if (updated.is_blocked_web && updated.linked_user_id) {
       try {
+        const sessRes = await env.DB
+          .prepare('SELECT session_id FROM admin_sessions WHERE user_id = ?')
+          .bind(updated.linked_user_id)
+          .all<{ session_id: string }>();
+        const sids = (sessRes.results || []).map((r) => r.session_id).filter(Boolean);
         await env.DB.batch([
           env.DB.prepare('DELETE FROM admin_sessions WHERE user_id = ?').bind(updated.linked_user_id),
           env.DB.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').bind(updated.linked_user_id),
         ]);
+        if (sids.length > 0) {
+          await revokeAdminRealtimeSockets(env, { onlySessionIds: sids });
+        }
       } catch (err) {
         console.warn('[telegram-users] Failed to revoke web sessions:', err instanceof Error ? err.message : String(err));
       }
@@ -150,6 +183,9 @@ export async function handleTelegramUsersRoutes(ctx: {
     const existing = await getTelegramUserById(env.DB, id);
     if (!existing) {
       return json({ error: 'Không tìm thấy người dùng Telegram.' }, 404);
+    }
+    if (!isCallerOwner && existing.role === 'admin') {
+      return json({ error: 'Chỉ Chủ sở hữu mới có quyền xoá tài khoản Telegram cấp quản trị.' }, 403);
     }
     const deleted = await deleteTelegramUser(env.DB, id);
     if (!deleted) {
