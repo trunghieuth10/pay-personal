@@ -2453,6 +2453,16 @@ export async function saveUniversalParserConfig(
   return normalized;
 }
 
+export type TransactionSortKey = 'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc';
+
+export interface TransactionListSummary {
+  total_credit: number;
+  total_debit: number;
+  net_amount: number;
+  credit_count: number;
+  debit_count: number;
+}
+
 export interface TransactionQueryFilters {
   page?: number;
   limit?: number;
@@ -2463,6 +2473,9 @@ export interface TransactionQueryFilters {
   webhook_status?: string;
   date_from?: string;
   date_to?: string;
+  min_amount?: number;
+  max_amount?: number;
+  sort?: TransactionSortKey;
   tag_id?: number;
   tag_ids?: number[];
   exclude_hidden?: boolean;
@@ -2572,6 +2585,14 @@ export function buildTransactionWhere(
     clauses.push(`id IN (SELECT transaction_id FROM transaction_tag_links WHERE tag_id IN (${ph}))`);
     params.push(...uniqueTagIds);
   }
+  if (filters.min_amount !== undefined && Number.isFinite(Number(filters.min_amount)) && Number(filters.min_amount) > 0) {
+    clauses.push('amount >= ?');
+    params.push(Math.round(Number(filters.min_amount)));
+  }
+  if (filters.max_amount !== undefined && Number.isFinite(Number(filters.max_amount)) && Number(filters.max_amount) > 0) {
+    clauses.push('amount <= ?');
+    params.push(Math.round(Number(filters.max_amount)));
+  }
   if (filters.report_visibility === 'hidden') {
     clauses.push('COALESCE(exclude_from_report, 0) = 1');
   } else if (filters.report_visibility === 'visible' || filters.exclude_hidden) {
@@ -2579,21 +2600,53 @@ export function buildTransactionWhere(
   }
   if (filters.search?.trim()) {
     const rawSearch = filters.search.trim();
+    const parseSearchAmount = (raw: string): number | null => {
+      const m = raw.replace(/\s+/g, '').toLowerCase().match(/^(\d+(?:[.,]\d{1,3})*)(k|ng|nghin|ngan|tr|trieu|m)?(?:đ|d|vnd)?$/i);
+      if (!m) return null;
+      const suffix = m[2] || '';
+      if (suffix) {
+        const num = Number(m[1].replace(',', '.'));
+        if (!Number.isFinite(num) || num <= 0) return null;
+        const mult = suffix === 'tr' || suffix === 'trieu' || suffix === 'm' ? 1_000_000 : 1_000;
+        return Math.round(num * mult);
+      }
+      const digits = m[1].replace(/[.,]/g, '');
+      if (digits.length < 4) return null;
+      const num = Number(digits);
+      return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+    };
+    const searchAmt = parseSearchAmount(rawSearch);
     const ftsQuery = useFts ? buildFtsMatchQuery(rawSearch) : null;
+    const escaped = rawSearch.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+    const like = `%${escaped}%`;
     if (/^GD\d{6}(?:-[A-Z0-9]{1,4})?$/i.test(rawSearch)) {
       const upper = rawSearch.toUpperCase();
       clauses.push('tx_code >= ? AND tx_code < ?');
       params.push(upper, `${upper}\uffff`);
     } else if (ftsQuery) {
-      clauses.push('id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?)');
-      params.push(ftsQuery);
+      if (searchAmt !== null) {
+        clauses.push(
+          "(amount = ? OR id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?) OR note LIKE ? ESCAPE '\\' OR bank_name LIKE ? ESCAPE '\\' OR bank_code LIKE ? ESCAPE '\\')",
+        );
+        params.push(searchAmt, ftsQuery, like, like, like);
+      } else {
+        clauses.push(
+          "(id IN (SELECT rowid FROM transactions_fts WHERE transactions_fts MATCH ?) OR note LIKE ? ESCAPE '\\' OR bank_name LIKE ? ESCAPE '\\' OR bank_code LIKE ? ESCAPE '\\')",
+        );
+        params.push(ftsQuery, like, like, like);
+      }
     } else {
-      const escaped = rawSearch.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-      const like = `%${escaped}%`;
-      clauses.push(
-        "(tx_code LIKE ? ESCAPE '\\' OR order_id LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR account_number LIKE ? ESCAPE '\\' OR reference_code LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\')",
-      );
-      params.push(like, like, like, like, like, like, like);
+      if (searchAmt !== null) {
+        clauses.push(
+          "(amount = ? OR tx_code LIKE ? ESCAPE '\\' OR order_id LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR account_number LIKE ? ESCAPE '\\' OR reference_code LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\' OR bank_name LIKE ? ESCAPE '\\' OR bank_code LIKE ? ESCAPE '\\')",
+        );
+        params.push(searchAmt, like, like, like, like, like, like, like, like, like);
+      } else {
+        clauses.push(
+          "(tx_code LIKE ? ESCAPE '\\' OR order_id LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR note LIKE ? ESCAPE '\\' OR account_number LIKE ? ESCAPE '\\' OR reference_code LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\' OR bank_name LIKE ? ESCAPE '\\' OR bank_code LIKE ? ESCAPE '\\')",
+        );
+        params.push(like, like, like, like, like, like, like, like, like);
+      }
     }
   }
 
@@ -2603,37 +2656,77 @@ export function buildTransactionWhere(
   };
 }
 
+function resolveTransactionOrderBy(sort?: TransactionSortKey): string {
+  switch (sort) {
+    case 'date_asc':
+      return 'transaction_date ASC, id ASC';
+    case 'amount_desc':
+      return 'amount DESC, transaction_date DESC, id DESC';
+    case 'amount_asc':
+      return 'amount ASC, transaction_date DESC, id DESC';
+    case 'date_desc':
+    default:
+      return 'transaction_date DESC, id DESC';
+  }
+}
+
 export async function listTransactions(
   db: D1Database,
   filters: TransactionQueryFilters,
-): Promise<{ data: TransactionRecord[]; total: number; page: number; limit: number }> {
+): Promise<{
+  data: TransactionRecord[];
+  total: number;
+  page: number;
+  limit: number;
+  summary: TransactionListSummary;
+}> {
   await ensureSchema(db);
   const page = Math.max(1, Number(filters.page || 1));
   const limit = Math.min(500, Math.max(1, Number(filters.limit || 30)));
   const offset = (page - 1) * limit;
   const { whereSql, params } = buildTransactionWhere(filters, ftsAvailableDbs.has(db as unknown as object));
+  const orderBy = resolveTransactionOrderBy(filters.sort);
 
-  const countStmt =
-    whereSql === ''
-      ? db.prepare('SELECT total_count AS cnt FROM tx_global_stats WHERE id = 1')
-      : db.prepare(`SELECT COUNT(*) AS cnt FROM transactions ${whereSql}`).bind(...params);
+  const aggStmt = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS cnt,
+         COALESCE(SUM(CASE WHEN transaction_type = 'credit' THEN amount ELSE 0 END), 0) AS total_credit,
+         COALESCE(SUM(CASE WHEN transaction_type = 'debit' THEN amount ELSE 0 END), 0) AS total_debit,
+         COALESCE(SUM(CASE WHEN transaction_type = 'credit' THEN 1 ELSE 0 END), 0) AS credit_count,
+         COALESCE(SUM(CASE WHEN transaction_type = 'debit' THEN 1 ELSE 0 END), 0) AS debit_count
+       FROM transactions ${whereSql}`,
+    )
+    .bind(...params);
 
   const dataStmt = db
     .prepare(
-      `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions ${whereSql} ORDER BY transaction_date DESC, id DESC LIMIT ? OFFSET ?`,
+      `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
     .bind(...params, limit, offset);
 
-  const [countRes, dataRes] = await db.batch([countStmt, dataStmt]);
-  const countRow = countRes.results[0] as { cnt?: number } | undefined;
+  const [aggRes, dataRes] = await db.batch([aggStmt, dataStmt]);
+  const aggRow = aggRes.results[0] as
+    | { cnt?: number; total_credit?: number; total_debit?: number; credit_count?: number; debit_count?: number }
+    | undefined;
   const rows = (dataRes.results as Record<string, unknown>[]).map(mapTransactionRow);
   await attachTagsToTransactions(db, rows);
 
+  const totalCredit = Math.round(Number(aggRow?.total_credit || 0));
+  const totalDebit = Math.round(Number(aggRow?.total_debit || 0));
+
   return {
     data: rows,
-    total: Number(countRow?.cnt || 0),
+    total: Number(aggRow?.cnt || 0),
     page,
     limit,
+    summary: {
+      total_credit: totalCredit,
+      total_debit: totalDebit,
+      net_amount: totalCredit - totalDebit,
+      credit_count: Number(aggRow?.credit_count || 0),
+      debit_count: Number(aggRow?.debit_count || 0),
+    },
   };
 }
 

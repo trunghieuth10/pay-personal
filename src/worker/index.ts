@@ -3181,6 +3181,13 @@ async function handleVisionVerifyReceipt(params: {
     const walletIdParam = Number(url.searchParams.get('wallet_id'));
     const rawCatParam = url.searchParams.get('category_id');
     const catIdParam = rawCatParam !== null && rawCatParam !== '' ? Number(rawCatParam) : Number.NaN;
+    const minAmtParam = Number(url.searchParams.get('min_amount') || '');
+    const maxAmtParam = Number(url.searchParams.get('max_amount') || '');
+    const rawSort = url.searchParams.get('sort') || '';
+    const sortParam =
+      rawSort === 'date_asc' || rawSort === 'amount_desc' || rawSort === 'amount_asc' || rawSort === 'date_desc'
+        ? rawSort
+        : undefined;
     const allowedBanks = adminAuth.user?.allowed_banks?.length ? adminAuth.user.allowed_banks : undefined;
     const canViewBalance = hasPermission(adminAuth.user, 'balance.view');
     const result = await listTransactions(env.DB, {
@@ -3196,6 +3203,9 @@ async function handleVisionVerifyReceipt(params: {
       webhook_status: url.searchParams.get('webhook_status') || undefined,
       date_from: url.searchParams.get('date_from') || undefined,
       date_to: url.searchParams.get('date_to') || undefined,
+      min_amount: Number.isFinite(minAmtParam) && minAmtParam > 0 ? minAmtParam : undefined,
+      max_amount: Number.isFinite(maxAmtParam) && maxAmtParam > 0 ? maxAmtParam : undefined,
+      sort: sortParam,
       tag_id: url.searchParams.get('tag_id') ? Number(url.searchParams.get('tag_id')) : undefined,
       tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
       report_visibility: reportVisibility,
@@ -3224,17 +3234,24 @@ async function handleVisionVerifyReceipt(params: {
     const reportVisibility = rv === 'visible' || rv === 'hidden' ? rv : undefined;
     const tagIdParam = Number(url.searchParams.get('tag_id'));
     const walletIdParam = Number(url.searchParams.get('wallet_id'));
+    const rawCatParam = url.searchParams.get('category_id');
+    const catIdParam = rawCatParam !== null && rawCatParam !== '' ? Number(rawCatParam) : Number.NaN;
+    const minAmtParam = Number(url.searchParams.get('min_amount') || '');
+    const maxAmtParam = Number(url.searchParams.get('max_amount') || '');
     const allowedBanks = adminAuth.user?.allowed_banks?.length ? adminAuth.user.allowed_banks : undefined;
     const csv = await exportTransactionsCsv(env.DB, {
       search: url.searchParams.get('search') || undefined,
       bank_code: url.searchParams.get('bank_code') || undefined,
       allowed_banks: allowedBanks,
       wallet_id: Number.isInteger(walletIdParam) && walletIdParam > 0 ? walletIdParam : undefined,
+      category_id: Number.isInteger(catIdParam) && catIdParam >= 0 ? catIdParam : undefined,
       type: url.searchParams.get('type') || undefined,
       source: url.searchParams.get('source') || undefined,
       webhook_status: url.searchParams.get('webhook_status') || undefined,
       date_from: url.searchParams.get('date_from') || undefined,
       date_to: url.searchParams.get('date_to') || undefined,
+      min_amount: Number.isFinite(minAmtParam) && minAmtParam > 0 ? minAmtParam : undefined,
+      max_amount: Number.isFinite(maxAmtParam) && maxAmtParam > 0 ? maxAmtParam : undefined,
       tag_id: Number.isInteger(tagIdParam) && tagIdParam > 0 ? tagIdParam : undefined,
       tag_ids: (url.searchParams.get('tag_ids') || '').split(',').map((v) => Number(v.trim())).filter((n) => Number.isInteger(n) && n > 0),
       report_visibility: reportVisibility,

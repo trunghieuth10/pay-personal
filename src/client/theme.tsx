@@ -6,9 +6,9 @@ export const themes = {
   dark: 'Tối',
   lavender: 'Tím oải hương',
   sand: 'Cát ấm',
-  cake: 'Cake (Hồng)',
-  vpbank: 'VPBank (Xanh ngọc)',
-  mbbank: 'MBBank (Xanh dương)',
+  cake: 'Hồng đào',
+  vpbank: 'Xanh ngọc',
+  mbbank: 'Xanh đại dương',
 } as const;
 
 export type Theme = keyof typeof themes;

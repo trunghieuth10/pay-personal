@@ -408,7 +408,10 @@ export const api = {
 
   dashboard: () => requestJson<{ data: DashboardSummary }>('/api/dashboard'),
 
-  listTransactions: (params: Record<string, string | number | number[] | undefined>) => {
+  listTransactions: (
+    params: Record<string, string | number | number[] | undefined>,
+    init?: { signal?: AbortSignal },
+  ) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
       if (Array.isArray(v)) {
@@ -417,9 +420,19 @@ export const api = {
         qs.set(k, String(v));
       }
     }
-    return requestJson<{ data: TransactionRecord[]; total: number; page: number; limit: number }>(
-      `/api/transactions?${qs.toString()}`,
-    );
+    return requestJson<{
+      data: TransactionRecord[];
+      total: number;
+      page: number;
+      limit: number;
+      summary?: {
+        total_credit: number;
+        total_debit: number;
+        net_amount: number;
+        credit_count: number;
+        debit_count: number;
+      };
+    }>(`/api/transactions?${qs.toString()}`, init);
   },
 
   createTransaction: (payload: {
